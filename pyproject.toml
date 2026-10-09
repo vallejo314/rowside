@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "slack-parquet-viewer"
+version = "0.1.0"
+description = "Native Slack preview for Parquet files"
+requires-python = ">=3.12,<3.14"
+dependencies = ["pydantic>=2.11,<3", "slack-bolt>=1.24,<2", "python-dotenv>=1,<2"]
+
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64", "osx-arm64"]
+
+[tool.pixi.pypi-dependencies]
+slack-parquet-viewer = { path = ".", editable = true }
+
+[tool.pixi.tasks]
+demo = "python -m slack_parquet_viewer.demo.cli"
+socket = "python -m slack_parquet_viewer.demo.socket"
+
+[tool.pixi.feature.dev.dependencies]
+pytest = ">=8,<10"
+ruff = ">=0.13,<1"
+mypy = ">=1.15,<2"
+ipykernel = ">=7.4.0,<8"
+
+[tool.pixi.feature.dev.tasks]
+lint = "ruff check src tests"
+format = "ruff format src tests"
+format-check = "ruff format --check src tests"
+typecheck = "mypy src tests"
+test = "pytest"
+check = { depends-on = ["lint", "format-check", "typecheck", "test"] }
+
+[tool.pixi.environments]
+default = { features = [], solve-group = "default" }
+dev = { features = ["dev"], solve-group = "default" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/slack_parquet_viewer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["D"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"

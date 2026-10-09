@@ -1,0 +1,40 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Environments and tools
+.pixi/
+.venv/
+.tools/
+
+# Python outputs
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Runtime data and generated file fixtures
+data/
+var/
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Frontend dependencies
+node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db

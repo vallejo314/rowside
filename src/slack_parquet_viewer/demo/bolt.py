@@ -51,8 +51,13 @@ def create_demo_app(bot_token: str) -> App:
 
     Returns:
         A Bolt app with shortcut and modal handlers registered.
+
+    Raises:
+        ValueError: If OAuth environment settings replace bot-token authorization.
     """
     app = App(token=bot_token)
+    if app.oauth_flow is not None:
+        raise ValueError("OAuth settings cannot be used by the single-workspace Socket Mode demo")
     submitted_views: set[str] = set()
     submission_lock = Lock()
 

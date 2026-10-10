@@ -1,0 +1,49 @@
+"""Check the generated Parquet fixture's schema and useful edge cases."""
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import duckdb
+
+from slack_parquet_viewer.demo.fixture import write_example_parquet
+
+
+def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path) -> None:
+    path = tmp_path / "nested" / "example-orders.parquet"
+    assert write_example_parquet(path) == path
+    assert path.is_file()
+
+    connection = duckdb.connect(":memory:")
+    try:
+        relation = connection.read_parquet(str(path))
+        assert relation.columns == ["id", "status", "amount", "created_at", "note"]
+        assert [str(data_type) for data_type in relation.types] == [
+            "BIGINT",
+            "VARCHAR",
+            "DECIMAL(10,2)",
+            "TIMESTAMP",
+            "VARCHAR",
+        ]
+        summary = connection.execute(
+            """SELECT count(*), count(*) FILTER (WHERE status IS NULL),
+                      count(DISTINCT status), max(length(note))
+               FROM read_parquet(?)""",
+            [str(path)],
+        ).fetchone()
+        assert summary is not None
+        row_count, null_statuses, status_count, longest_note = summary
+        assert (row_count, null_statuses, status_count) == (400, 23, 3)
+        assert longest_note > 60
+
+        first, last = connection.execute(
+            "SELECT id, amount, created_at FROM read_parquet(?) WHERE id IN (1, 400) ORDER BY id",
+            [str(path)],
+        ).fetchall()
+        assert first == (1, Decimal("19.75"), datetime(2026, 9, 29, 12, 30))
+        assert last == (400, Decimal("2912.50"), first[2] + timedelta(hours=399))
+        assert connection.execute(
+            "SELECT id FROM read_parquet(?) ORDER BY amount DESC LIMIT 1", [str(path)]
+        ).fetchone() == (400,)
+    finally:
+        connection.close()

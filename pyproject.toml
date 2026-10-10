@@ -7,7 +7,7 @@ name = "slack-parquet-viewer"
 version = "0.1.0"
 description = "Native Slack preview for Parquet files"
 requires-python = ">=3.12,<3.14"
-dependencies = ["pydantic>=2.11,<3", "slack-bolt>=1.24,<2", "python-dotenv>=1,<2"]
+dependencies = ["pydantic>=2.11,<3", "slack-bolt>=1.24,<2", "python-dotenv>=1,<2", "fastapi>=0.115,<1"]
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
@@ -26,6 +26,9 @@ pytest = ">=8,<10"
 ruff = ">=0.13,<1"
 mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
+
+[tool.pixi.feature.dev.pypi-dependencies]
+httpx2 = ">=2.9,<3"
 
 [tool.pixi.feature.dev.tasks]
 frontend-install = "npm --prefix frontend ci"

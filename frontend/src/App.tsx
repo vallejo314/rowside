@@ -60,7 +60,7 @@ const datasource = createExampleDatasource(orders);
 
 /** Render the fixed-data viewer used to review grid behavior and themes. */
 export function App() {
-  const [mode, setMode] = useState<ThemeMode>("light");
+  const [mode, setMode] = useState<ThemeMode>("dark");
 
   return (
     <main className={`viewer viewer--${mode} ag-theme-mode`} data-ag-theme-mode={mode}>

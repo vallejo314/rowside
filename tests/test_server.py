@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.row_block import RowBlock, RowRange
 from slack_parquet_viewer.domain.schema import Column
 from slack_parquet_viewer.server import app
 
@@ -33,6 +33,39 @@ def test_example_rows_are_sliced_with_ordered_schema_and_end_marker() -> None:
 def test_invalid_ranges_are_rejected_at_the_http_boundary() -> None:
     for start_row, end_row in ((-1, 2), (1, 1), (2, 1), (0, 201)):
         response = client.get("/api/example/rows", params={"start_row": start_row, "end_row": end_row})
+        assert response.status_code == 422
+
+
+def test_row_range_can_have_no_user_sort() -> None:
+    row_range = RowRange(start_row=0, end_row=1)
+    assert row_range.sort_by is None
+    assert row_range.sort_direction is None
+
+
+def test_sort_runs_before_slicing_and_keeps_nulls_last() -> None:
+    first = client.get(
+        "/api/example/rows",
+        params={"start_row": 0, "end_row": 1, "sort_by": "amount", "sort_direction": "desc"},
+    )
+    assert first.status_code == 200
+    assert first.json()["rows"][0][:3] == [2, "pending", "30.00"]
+
+    status = client.get(
+        "/api/example/rows",
+        params={"start_row": 0, "end_row": 3, "sort_by": "status", "sort_direction": "desc"},
+    )
+    assert status.status_code == 200
+    assert [row[0] for row in status.json()["rows"]] == [2, 1, 3]
+
+
+def test_invalid_sort_is_rejected_at_the_http_boundary() -> None:
+    for params in (
+        {"sort_by": "amount; DROP TABLE data", "sort_direction": "desc"},
+        {"sort_by": "amount"},
+        {"sort_direction": "desc"},
+        {"sort_by": "amount", "sort_direction": "sideways"},
+    ):
+        response = client.get("/api/example/rows", params={"start_row": 0, "end_row": 1, **params})
         assert response.status_code == 422
 
 

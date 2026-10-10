@@ -21,18 +21,23 @@ demo = "python -m slack_parquet_viewer.demo.cli"
 socket = "python -m slack_parquet_viewer.demo.socket"
 
 [tool.pixi.feature.dev.dependencies]
+nodejs = ">=24,<25"
 pytest = ">=8,<10"
 ruff = ">=0.13,<1"
 mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
 
 [tool.pixi.feature.dev.tasks]
+frontend-install = "npm --prefix frontend ci"
+frontend-web-demo = "npm --prefix frontend run dev"
+frontend-build = "npm --prefix frontend run build"
+frontend-test = "npm --prefix frontend test"
 lint = "ruff check src tests"
 format = "ruff format src tests"
 format-check = "ruff format --check src tests"
 typecheck = "mypy src tests"
 test = "pytest"
-check = { depends-on = ["lint", "format-check", "typecheck", "test"] }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-build", "frontend-test"] }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }

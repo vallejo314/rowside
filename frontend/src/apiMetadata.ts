@@ -15,6 +15,15 @@ export async function fetchExampleValues(column: string): Promise<ValueOptionsRe
   return _readJson<ValueOptionsResult>(await fetch(`/api/example/values?${query}`));
 }
 
+/** Load distinct choices from a string column in the current SQL result. */
+export async function fetchQueryValues(sql: string, column: string): Promise<ValueOptionsResult> {
+  return _readJson<ValueOptionsResult>(await fetch("/api/example/query/values", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql, column }),
+  }));
+}
+
 /** Surface API details while keeping the response shape typed at this boundary. */
 async function _readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {

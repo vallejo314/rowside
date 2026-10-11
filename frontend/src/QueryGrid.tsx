@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { type ColDef, type GridOptions } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
+import { StringFilter } from "./StringFilter";
+import { fetchQueryValues } from "./apiMetadata";
 import { createQueryDatasource, type QueryRow, type QueryRowBlock } from "./queryDatasource";
 
 type QueryGridProps = {
@@ -20,7 +22,11 @@ export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
     headerName: column.name,
     minWidth: 120,
     flex: 1,
-  })), [firstBlock]);
+    filter: column.data_type === "VARCHAR" ? { component: StringFilter } : false,
+    filterParams: column.data_type === "VARCHAR"
+      ? { columnLabel: column.name, loadValues: () => fetchQueryValues(sql, column.name) }
+      : undefined,
+  })), [firstBlock, sql]);
   const datasource = useMemo(
     () => createQueryDatasource(sql, firstBlock, setError, setLoading),
     [sql, firstBlock],
@@ -45,6 +51,7 @@ export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
           maxBlocksInCache={3}
           columnDefs={columns}
           defaultColDef={{ resizable: true, sortable: true, filter: false }}
+          enableFilterHandlers
         />
       </section>
     </>

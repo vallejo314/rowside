@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchExampleSchema, fetchExampleValues, fetchQueryValues } from "./apiMetadata";
+import { fetchExampleSchema, fetchQueryValues } from "./apiMetadata";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -12,23 +12,6 @@ describe("example metadata API", () => {
 
     expect(await fetchExampleSchema(controller.signal)).toEqual(schema);
     expect(fetchMock).toHaveBeenCalledWith("/api/example/schema", { signal: controller.signal });
-  });
-
-  it("passes the column name to the capped distinct-value endpoint", async () => {
-    const result = { kind: "values", values: ["active", null] };
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(result), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await fetchExampleValues("status/label")).toEqual(result);
-    expect(fetchMock).toHaveBeenCalledWith("/api/example/values?column=status%2Flabel");
-  });
-
-  it("surfaces a missing-fixture error instead of returning choices", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ detail: "Generate the fixture" }), { status: 503 }),
-    ));
-
-    await expect(fetchExampleValues("status")).rejects.toThrow("Generate the fixture");
   });
 
   it("loads choices for an aliased SQL result column", async () => {

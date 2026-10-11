@@ -14,7 +14,6 @@ from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
-from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.runner import (
     RowWorkerSession,
     WorkerOutputTooLargeError,
@@ -69,7 +68,6 @@ def test_http_rows_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(RowWorkerSession, "start", track_start)
     with TestClient(create_app(path)) as client:
         assert client.get("/api/example/schema").status_code == 200
-        assert client.get("/api/example/values", params={"column": "status"}).status_code == 200
         assert client.post("/api/example/rows", json={"start_row": 0, "end_row": 1}).status_code == 200
         assert client.post("/api/example/rows", json={"start_row": 1, "end_row": 2}).status_code == 200
         assert len(sessions) == 1
@@ -122,13 +120,9 @@ def test_other_parquet_columns_use_the_same_request_type(tmp_path: Path) -> None
         assert [column["name"] for column in response.json()["columns"]] == ["id", "name"]
         assert response.json()["rows"] == [[3, "Charlie"]]
         assert [column["name"] for column in client.get("/api/example/schema").json()["columns"]] == ["id", "name"]
-        assert client.get("/api/example/values", params={"column": "name"}).json() == {
-            "kind": "values",
-            "values": ["Alpha", "Bravo", "Charlie"],
-        }
 
 
-def test_schema_and_value_choices_read_the_fixture(client: TestClient) -> None:
+def test_schema_reads_the_fixture(client: TestClient) -> None:
     schema = client.get("/api/example/schema")
     assert schema.status_code == 200
     assert [(column["name"], column["data_type"]) for column in schema.json()["columns"]] == [
@@ -138,32 +132,6 @@ def test_schema_and_value_choices_read_the_fixture(client: TestClient) -> None:
         ("created_at", "TIMESTAMP"),
         ("note", "VARCHAR"),
     ]
-
-    status = client.get("/api/example/values", params={"column": "status"})
-    assert status.status_code == 200
-    assert status.json() == {"kind": "values", "values": ["active", "complete", "pending", None]}
-
-    note = client.get("/api/example/values", params={"column": "note"})
-    assert note.status_code == 200
-    assert note.json() == {"kind": "too_many"}
-
-
-def test_long_value_choice_falls_back_to_text_filter(tmp_path: Path) -> None:
-    path = tmp_path / "long-value.parquet"
-    writer = duckdb.connect(":memory:")
-    try:
-        writer.sql("SELECT 1 AS id, repeat('x', 257) AS label").write_parquet(str(path))
-    finally:
-        writer.close()
-
-    with TestClient(create_app(path)) as client:
-        assert client.get("/api/example/values", params={"column": "label"}).json() == {"kind": "too_long"}
-
-
-def test_value_choices_reject_unknown_or_non_string_columns(client: TestClient) -> None:
-    for column in ("", "missing", "amount"):
-        response = client.get("/api/example/values", params={"column": column})
-        assert response.status_code == 422
 
 
 def test_sort_runs_before_slicing_and_keeps_nulls_last(client: TestClient) -> None:
@@ -253,14 +221,6 @@ def test_schema_worker_failures_are_mapped_to_http(
     assert client.get("/api/example/schema").status_code == status_code
 
 
-def test_value_picker_maps_worker_timeout_to_http(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fail(_self: DemoSessionManager, _column: str) -> ValueOptionsResult:
-        raise WorkerTimeoutError("too slow")
-
-    monkeypatch.setattr(DemoSessionManager, "fetch_values", fail)
-    assert client.get("/api/example/values", params={"column": "status"}).status_code == 504
-
-
 def test_text_filters_apply_before_sorting_and_paging(client: TestClient) -> None:
     only_last_order = client.post(
         "/api/example/rows",
@@ -331,7 +291,6 @@ def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
         assert response.status_code == 503
         assert "fixture-parquet" in response.json()["detail"]
         assert client.get("/api/example/schema").status_code == 503
-        assert client.get("/api/example/values", params={"column": "status"}).status_code == 503
 
 
 def test_row_block_keeps_duplicate_column_names_positionally() -> None:

@@ -9,12 +9,6 @@ export async function fetchExampleSchema(signal?: AbortSignal): Promise<ResultSc
   return _readJson<ResultSchema>(await fetch("/api/example/schema", { signal }));
 }
 
-/** Load complete distinct choices only when a string filter opens its picker. */
-export async function fetchExampleValues(column: string): Promise<ValueOptionsResult> {
-  const query = new URLSearchParams({ column });
-  return _readJson<ValueOptionsResult>(await fetch(`/api/example/values?${query}`));
-}
-
 /** Load distinct choices from a string column in the current SQL result. */
 export async function fetchQueryValues(sql: string, column: string): Promise<ValueOptionsResult> {
   return _readJson<ValueOptionsResult>(await fetch("/api/example/query/values", {

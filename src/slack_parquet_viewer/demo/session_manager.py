@@ -45,11 +45,6 @@ class DemoSessionManager:
         session = await self._get_session()
         return await session.fetch_query_values(request)
 
-    async def fetch_values(self, column: str) -> ValueOptionsResult:
-        """Read picker choices or a fallback signal through the current session."""
-        session = await self._get_session()
-        return await session.fetch_values(column)
-
     async def close(self) -> None:
         """Close the current worker when the demo API shuts down."""
         async with self._start_lock:

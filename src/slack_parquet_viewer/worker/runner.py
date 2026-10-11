@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
@@ -26,6 +26,7 @@ from slack_parquet_viewer.worker.protocol import (
     RowWorkerStart,
     WorkerErrorResponse,
     WorkerQueryRowsRequest,
+    WorkerQueryValuesRequest,
     WorkerRowsRequest,
     WorkerSchemaRequest,
     WorkerValuesRequest,
@@ -188,6 +189,15 @@ class RowWorkerSession:
     async def fetch_query_rows(self, request: QueryRowRequest, *, timeout_seconds: float | None = None) -> RowBlock:
         """Fetch one SQL result block from the current worker session."""
         return await self._request(WorkerQueryRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds)
+
+    async def fetch_query_values(
+        self, request: QueryValuesRequest, *, timeout_seconds: float | None = None
+    ) -> ValueOptionsResult:
+        """Read string choices from a SQL result through the current worker."""
+        response = await self._request(
+            WorkerQueryValuesRequest(request=request), WorkerValuesResponse, timeout_seconds=timeout_seconds
+        )
+        return response.result
 
     async def fetch_values(self, column: str, *, timeout_seconds: float | None = None) -> ValueOptionsResult:
         """Read complete picker choices or a fallback signal from the worker.

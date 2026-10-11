@@ -217,3 +217,24 @@ def test_sql_value_choices_fall_back_and_validate_the_result_column(tmp_path: Pa
             )
     finally:
         connection.close()
+
+
+def test_sql_value_choices_are_served_through_the_worker_api(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        choices = client.post(
+            "/api/example/query/values",
+            json={"sql": 'SELECT status AS "State Label" FROM data ORDER BY id LIMIT 4', "column": "State Label"},
+        )
+        too_many = client.post(
+            "/api/example/query/values",
+            json={"sql": "SELECT id::VARCHAR AS label FROM data WHERE id <= 26", "column": "label"},
+        )
+        invalid = client.post(
+            "/api/example/query/values",
+            json={"sql": "SELECT id FROM data", "column": "id"},
+        )
+        assert choices.status_code == too_many.status_code == 200
+        assert choices.json() == {"kind": "values", "values": ["active", "complete", "pending"]}
+        assert too_many.json() == {"kind": "too_many"}
+        assert invalid.status_code == 422

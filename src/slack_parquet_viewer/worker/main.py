@@ -12,12 +12,13 @@ from slack_parquet_viewer.data.parquet_query import (
     fetch_parquet_values,
 )
 from slack_parquet_viewer.data.row_display import RowBlockTooLargeError
-from slack_parquet_viewer.data.sql_query import InvalidSqlError, fetch_sql_rows
+from slack_parquet_viewer.data.sql_query import InvalidSqlError, fetch_sql_rows, fetch_sql_values
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     RowWorkerStart,
     WorkerErrorResponse,
     WorkerQueryRowsRequest,
+    WorkerQueryValuesRequest,
     WorkerRequest,
     WorkerRowsRequest,
     WorkerSchemaRequest,
@@ -60,6 +61,10 @@ def main() -> None:
                     )
                 elif isinstance(command, WorkerQueryRowsRequest):
                     result = fetch_sql_rows(command.request, source.path, connection=connection)
+                elif isinstance(command, WorkerQueryValuesRequest):
+                    result = WorkerValuesResponse(
+                        result=fetch_sql_values(command.request, source.path, connection=connection)
+                    )
                 elif isinstance(command, WorkerSchemaRequest):
                     result = fetch_parquet_schema(source.path, connection=connection)
                 else:

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -57,6 +57,15 @@ class WorkerQueryRowsRequest(BaseModel):
     request: QueryRowRequest
 
 
+class WorkerQueryValuesRequest(BaseModel):
+    """Ask the worker for choices in one SQL result column."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["query_values"] = "query_values"
+    request: QueryValuesRequest
+
+
 class WorkerValuesRequest(BaseModel):
     """Ask the assigned worker for choices in one string column."""
 
@@ -75,7 +84,7 @@ class WorkerValuesResponse(BaseModel):
 
 
 type WorkerRequest = Annotated[
-    WorkerRowsRequest | WorkerQueryRowsRequest | WorkerSchemaRequest | WorkerValuesRequest,
+    WorkerRowsRequest | WorkerQueryRowsRequest | WorkerQueryValuesRequest | WorkerSchemaRequest | WorkerValuesRequest,
     Field(discriminator="kind"),
 ]
 

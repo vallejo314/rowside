@@ -10,7 +10,7 @@ from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
@@ -125,6 +125,22 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
             raise HTTPException(status_code=413, detail="Value choices are too large to preview") from error
         except WorkerTimeoutError as error:
             raise HTTPException(status_code=504, detail="Value choices request timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+
+    @viewer_app.post("/api/example/query/values")
+    async def get_example_query_values(request: QueryValuesRequest) -> ValueOptionsResult:
+        """Return bounded choices from one string column in the SQL result."""
+        if not fixture_path.is_file():
+            raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
+        try:
+            return await session_manager.fetch_query_values(request)
+        except InvalidSqlError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="Query choices are too large to preview") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="Query choices request timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 

@@ -78,7 +78,7 @@ export function SqlEditor({ mode, onRun }: SqlEditorProps) {
         theme={mode}
       />
       <p role={runError ? "alert" : undefined}>
-        {runError ?? "Run a SELECT with Ctrl+Enter. Use ORDER BY for stable pages; result columns are not sortable yet."}
+        {runError ?? "Run a SELECT with Ctrl+Enter. Click column headers to sort the result."}
         {schemaError && <span role="status"> Column suggestions are unavailable.</span>}
       </p>
     </section>

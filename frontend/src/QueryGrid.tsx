@@ -16,6 +16,7 @@ export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
   const gridRef = useRef<AgGridReact<QueryRow>>(null);
   const columns = useMemo<ColDef<QueryRow>[]>(() => firstBlock.columns.map((column, index) => ({
     field: `c${index}`,
+    colId: column.name,
     headerName: column.name,
     minWidth: 120,
     flex: 1,
@@ -43,7 +44,7 @@ export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
           cacheBlockSize={50}
           maxBlocksInCache={3}
           columnDefs={columns}
-          defaultColDef={{ resizable: true, sortable: false, filter: false }}
+          defaultColDef={{ resizable: true, sortable: true, filter: false }}
         />
       </section>
     </>

@@ -11,12 +11,19 @@ export type QueryRowBlock = {
 
 export type QueryRow = Record<string, CellValue>;
 
+export type QueryRowsRequest = {
+  sql: string;
+  start_row: number;
+  end_row: number;
+  sorts: Array<{ column: string; direction: "asc" | "desc" }>;
+};
+
 /** Request one SQL result page from the local demo worker. */
-export async function fetchQueryRows(sql: string, startRow: number, endRow: number, signal?: AbortSignal): Promise<QueryRowBlock> {
+export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
   const response = await fetch("/api/example/query/rows", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sql, start_row: startRow, end_row: endRow }),
+    body: JSON.stringify(request),
     signal,
   });
   if (!response.ok) {
@@ -37,21 +44,41 @@ export function createQueryDatasource(
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
 ): IDatasource {
+  let activeSort: string | null = null;
+  let revision = 0;
   let destroyed = false;
-  let pendingCount = 0;
+  let activePending = 0;
   const pending = new Set<AbortController>();
 
   return {
     getRows(params: IGetRowsParams<QueryRow>) {
+      if (destroyed) {
+        params.failCallback();
+        return;
+      }
+      const sorts = params.sortModel.map(({ colId, sort }) => ({ column: colId, direction: sort }));
+      const sortKey = JSON.stringify(sorts);
+      if (sortKey !== activeSort) {
+        activeSort = sortKey;
+        revision += 1;
+        activePending = 0;
+        for (const controller of pending) controller.abort();
+        onError(null);
+      }
+      const requestRevision = revision;
       const controller = new AbortController();
       pending.add(controller);
-      pendingCount += 1;
+      activePending += 1;
       onLoading(true);
-      const blockPromise = params.startRow === 0 && params.endRow === 50
+      const request = { sql, start_row: params.startRow, end_row: params.endRow, sorts };
+      const blockPromise = sorts.length === 0 && params.startRow === 0 && params.endRow === 50
         ? Promise.resolve(firstBlock)
-        : fetchQueryRows(sql, params.startRow, params.endRow, controller.signal);
+        : fetchQueryRows(request, controller.signal);
       void blockPromise.then((block) => {
-        if (destroyed) return;
+        if (destroyed || requestRevision !== revision) {
+          params.failCallback();
+          return;
+        }
         if (block.start_row !== params.startRow || block.columns.length !== firstBlock.columns.length) {
           throw new Error("The SQL result changed while loading rows. Run the query again.");
         }
@@ -62,17 +89,21 @@ export function createQueryDatasource(
         params.successCallback(rows, block.end_of_result ? params.startRow + rows.length : undefined);
         onError(null);
       }).catch((error: unknown) => {
-        if (destroyed) return;
         params.failCallback();
-        onError(error instanceof Error ? error.message : "Could not load SQL rows.");
+        if (!destroyed && requestRevision === revision) {
+          onError(error instanceof Error ? error.message : "Could not load SQL rows.");
+        }
       }).finally(() => {
         pending.delete(controller);
-        pendingCount -= 1;
-        if (!destroyed && pendingCount === 0) onLoading(false);
+        if (!destroyed && requestRevision === revision) {
+          activePending -= 1;
+          if (activePending === 0) onLoading(false);
+        }
       });
     },
     destroy() {
       destroyed = true;
+      revision += 1;
       for (const controller of pending) controller.abort();
     },
   };

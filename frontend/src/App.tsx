@@ -58,7 +58,7 @@ export function App() {
   const datasource = useMemo(() => createApiDatasource({ onError: setError, onLoading: setLoading }), []);
 
   async function runQuery(sql: string) {
-    const firstBlock = await fetchQueryRows(sql, 0, 50);
+    const firstBlock = await fetchQueryRows({ sql, start_row: 0, end_row: 50, sorts: [] });
     setQueryResult((current) => ({ sql, firstBlock, version: (current?.version ?? 0) + 1 }));
   }
 

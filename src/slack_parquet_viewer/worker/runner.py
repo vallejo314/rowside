@@ -1,79 +1,198 @@
-"""Launch and supervise a child process for one row query."""
+"""Supervise one row worker across several block requests."""
 
+import asyncio
 import math
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import TracebackType
+from typing import Self
 
 from pydantic import ValidationError
 
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.worker.protocol import RowWorkerJob
+from slack_parquet_viewer.worker.protocol import RowWorkerSource
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 MAX_TIMEOUT_SECONDS = 600.0
+MAX_RESPONSE_LINE_BYTES = 8 * 1024 * 1024
+_SHUTDOWN_TIMEOUT_SECONDS = 1.0
 _WORKER_MODULE = "slack_parquet_viewer.worker.main"
 _ALLOWED_ENV_KEYS = frozenset({"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR"})
 
 
 class WorkerTimeoutError(TimeoutError):
-    """Signal that the child process exceeded its deadline."""
+    """Signal that a worker startup or row request exceeded its deadline."""
 
 
 class WorkerProcessError(RuntimeError):
     """Signal that the worker failed or returned an invalid response."""
 
 
-def fetch_rows_in_worker(
-    request: RowRequest,
-    path: Path,
-    *,
-    tie_break_column: str,
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
-) -> RowBlock:
-    """Run one fixed-shape Parquet row query in a child process.
+class RowWorkerSession:
+    """Use one child to fetch several row blocks from a caller-trusted Parquet file."""
 
-    Args:
-        request: Validated range, sorts, and filters for one row block.
-        path: Caller-trusted path to a local Parquet file.
-        tie_break_column: Caller-supplied column known to be unique.
-        timeout_seconds: Positive finite wall-clock limit, capped at ten minutes.
+    def __init__(
+        self,
+        path: Path,
+        *,
+        tie_break_column: str,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
+        """Record the source and validate the default deadline without starting a child.
 
-    Returns:
-        The row block returned by the child, validated against its model.
+        Args:
+            path: Caller-trusted path to a local Parquet file, accessed by the worker when it handles a row request.
+            tie_break_column: Caller-supplied column known to be unique.
+            timeout_seconds: Default row-request limit, capped at ten minutes.
 
-    Raises:
-        ValueError: If the deadline is not finite or outside the allowed range.
-        WorkerTimeoutError: If the child exceeds the deadline.
-        WorkerProcessError: If the child fails or returns an invalid response.
-    """
+        Raises:
+            ValueError: If the deadline is not finite or outside the allowed range.
+        """
+        self._source = RowWorkerSource(path=path.resolve(), tie_break_column=tie_break_column)
+        self._timeout_seconds = _validate_timeout(timeout_seconds)
+        self._process: asyncio.subprocess.Process | None = None
+        self._lock = asyncio.Lock()
+        self._closed = False
+
+    @property
+    def process_id(self) -> int | None:
+        """Return the running child's PID for diagnostics."""
+        return self._process.pid if self.is_running and self._process is not None else None
+
+    @property
+    def is_running(self) -> bool:
+        """Report whether the session is open and its child process has not exited."""
+        return not self._closed and self._process is not None and self._process.returncode is None
+
+    async def __aenter__(self) -> Self:
+        """Start the child and wait up to five seconds for its source acknowledgement."""
+        if self._process is not None or self._closed:
+            raise WorkerProcessError("Row worker session cannot be restarted")
+        try:
+            async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS):
+                self._process = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-m",
+                    _WORKER_MODULE,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env=_worker_environment(),
+                    cwd=self._source.path.parent,
+                    limit=MAX_RESPONSE_LINE_BYTES,
+                )
+                await self._write_line(self._source.model_dump_json())
+                if await self._read_line() != b"READY\n":
+                    raise WorkerProcessError("Row worker did not accept its source")
+        except TimeoutError as error:
+            await self._stop(force=True)
+            raise WorkerTimeoutError("Row worker did not start within its deadline") from error
+        except BaseException:
+            await self._stop(force=True)
+            raise
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Close the child when the session ends."""
+        await self.close()
+
+    async def fetch_rows(self, request: RowRequest, *, timeout_seconds: float | None = None) -> RowBlock:
+        """Fetch one row block through the session's serialized worker connection.
+
+        Args:
+            request: Validated range, sorts, and filters for one row block.
+            timeout_seconds: Optional deadline capped at ten minutes; otherwise use the session default.
+
+        Returns:
+            The row block validated after transfer from the child.
+
+        Raises:
+            ValueError: If an override deadline is outside the allowed range.
+            WorkerTimeoutError: If the child exceeds the request deadline.
+            WorkerProcessError: If the child is unavailable or returns an invalid block.
+        """
+        deadline = self._timeout_seconds if timeout_seconds is None else _validate_timeout(timeout_seconds)
+        async with self._lock:
+            if not self.is_running:
+                raise WorkerProcessError("Row worker is not running")
+            try:
+                async with asyncio.timeout(deadline):
+                    await self._write_line(request.model_dump_json())
+                    response = await self._read_line()
+            except TimeoutError as error:
+                await self._stop(force=True)
+                raise WorkerTimeoutError("Row worker exceeded its deadline") from error
+            except asyncio.CancelledError:
+                await self._stop(force=True)
+                raise
+            except (BrokenPipeError, ConnectionResetError, ValueError) as error:
+                await self._stop(force=True)
+                raise WorkerProcessError("Row worker communication failed") from error
+            if not response:
+                await self._stop(force=True)
+                raise WorkerProcessError("Row worker exited before responding")
+            try:
+                return RowBlock.model_validate_json(response)
+            except ValidationError as error:
+                await self._stop(force=True)
+                raise WorkerProcessError("Row worker returned an invalid block") from error
+
+    async def close(self) -> None:
+        """Close stdin, wait briefly for normal exit, then kill a stalled child."""
+        async with self._lock:
+            await self._stop(force=False)
+
+    async def _write_line(self, payload: str) -> None:
+        process = self._process
+        if process is None or process.stdin is None:
+            raise WorkerProcessError("Row worker has no input pipe")
+        process.stdin.write(payload.encode("utf-8") + b"\n")
+        await process.stdin.drain()
+
+    async def _read_line(self) -> bytes:
+        process = self._process
+        if process is None or process.stdout is None:
+            raise WorkerProcessError("Row worker has no output pipe")
+        return await process.stdout.readline()
+
+    async def _stop(self, *, force: bool) -> None:
+        process = self._process
+        self._closed = True
+        if process is None or process.returncode is not None:
+            return
+        if process.stdin is not None:
+            process.stdin.close()
+        if not force:
+            try:
+                async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
+                    await process.wait()
+                return
+            except TimeoutError:
+                pass
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        await process.wait()
+
+
+def _validate_timeout(timeout_seconds: float) -> float:
+    """Reject deadlines that are indefinite or longer than ten minutes."""
     if not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= MAX_TIMEOUT_SECONDS:
         raise ValueError(f"Worker timeout must be greater than zero and at most {MAX_TIMEOUT_SECONDS:g} seconds")
-    job = RowWorkerJob(path=path.resolve(), request=request, tie_break_column=tie_break_column)
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-I", "-B", "-m", _WORKER_MODULE],
-            input=job.model_dump_json(),
-            text=True,
-            encoding="utf-8",
-            capture_output=True,
-            check=False,
-            timeout=timeout_seconds,
-            env=_worker_environment(),
-            cwd=job.path.parent,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise WorkerTimeoutError("Row worker exceeded its deadline") from error
-    if completed.returncode != 0:
-        raise WorkerProcessError(f"Row worker exited with status {completed.returncode}")
-    try:
-        return RowBlock.model_validate_json(completed.stdout)
-    except ValidationError as error:
-        raise WorkerProcessError("Row worker returned an invalid block") from error
+    return timeout_seconds
 
 
 def _worker_environment() -> dict[str, str]:
-    """Keep only required environment keys, excluding Slack credentials and Python overrides."""
+    """Return only allowlisted process environment variables for the child."""
     return {key: value for key, value in os.environ.items() if key.upper() in _ALLOWED_ENV_KEYS}

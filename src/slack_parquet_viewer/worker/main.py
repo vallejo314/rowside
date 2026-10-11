@@ -1,16 +1,22 @@
-"""Execute one fixed-shape row query in a child process."""
+"""Serve fixed-shape row requests from one trusted Parquet source."""
 
 import sys
 
 from slack_parquet_viewer.data.parquet_query import fetch_parquet_rows
-from slack_parquet_viewer.worker.protocol import RowWorkerJob
+from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.worker.protocol import RowWorkerSource
 
 
 def main() -> None:
-    """Read one job from stdin and write the resulting row block to stdout."""
-    job = RowWorkerJob.model_validate_json(sys.stdin.read())
-    block = fetch_parquet_rows(job.request, job.path, tie_break_column=job.tie_break_column)
-    sys.stdout.write(block.model_dump_json())
+    """Read one source, then answer row requests until stdin closes."""
+    source = RowWorkerSource.model_validate_json(sys.stdin.buffer.readline())
+    sys.stdout.buffer.write(b"READY\n")
+    sys.stdout.buffer.flush()
+    for line in sys.stdin.buffer:
+        request = RowRequest.model_validate_json(line)
+        block = fetch_parquet_rows(request, source.path, tie_break_column=source.tie_break_column)
+        sys.stdout.buffer.write(block.model_dump_json().encode("utf-8") + b"\n")
+        sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

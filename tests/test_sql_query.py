@@ -2,10 +2,15 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
+from slack_parquet_viewer.data.sql_query import InvalidSqlError, fetch_sql_values
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.demo.server import create_app
+from slack_parquet_viewer.domain.query_request import QueryValuesRequest
+from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueChoices, ValuesTooLong
 
 
 def test_sql_query_projects_filters_aggregates_and_pages(tmp_path: Path) -> None:
@@ -160,3 +165,55 @@ def test_sql_grid_filter_uses_output_names_and_bound_values(tmp_path: Path) -> N
         assert null_choice.json()["rows"] == [[17, None]]
         assert injection.json()["rows"] == []
         assert invalid.status_code == 422
+
+
+def test_sql_value_choices_come_from_the_limited_query_result(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    connection = open_restricted_parquet_connection(path)
+    try:
+        choices = fetch_sql_values(
+            QueryValuesRequest(
+                sql='SELECT status AS "State Label" FROM data ORDER BY id LIMIT 4', column="State Label"
+            ),
+            path,
+            connection=connection,
+        )
+        null_choice = fetch_sql_values(
+            QueryValuesRequest(sql="SELECT status FROM data WHERE id BETWEEN 16 AND 18", column="status"),
+            path,
+            connection=connection,
+        )
+        assert choices == ValueChoices(values=("active", "complete", "pending"))
+        assert null_choice == ValueChoices(values=("active", "complete", None))
+    finally:
+        connection.close()
+
+
+def test_sql_value_choices_fall_back_and_validate_the_result_column(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    connection = open_restricted_parquet_connection(path)
+    try:
+        too_many = fetch_sql_values(
+            QueryValuesRequest(sql="SELECT id::VARCHAR AS label FROM data WHERE id <= 26", column="label"),
+            path,
+            connection=connection,
+        )
+        too_long = fetch_sql_values(
+            QueryValuesRequest(sql="SELECT repeat('x', 257) AS label", column="label"),
+            path,
+            connection=connection,
+        )
+        assert too_many == TooManyValues()
+        assert too_long == ValuesTooLong()
+        with pytest.raises(InvalidSqlError, match="non-string"):
+            fetch_sql_values(QueryValuesRequest(sql="SELECT id FROM data", column="id"), path, connection=connection)
+        with pytest.raises(InvalidSqlError, match="one SELECT"):
+            fetch_sql_values(QueryValuesRequest(sql="DROP VIEW data", column="label"), path, connection=connection)
+        with pytest.raises(InvalidSqlError, match="unique names"):
+            fetch_sql_values(
+                QueryValuesRequest(sql="SELECT status AS label, note AS label FROM data", column="label"),
+                path,
+                connection=connection,
+            )
+    finally:
+        connection.close()

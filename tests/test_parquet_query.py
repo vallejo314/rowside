@@ -61,3 +61,18 @@ def test_restricted_connection_reads_only_its_selected_file(tmp_path: Path) -> N
             connection.execute("SET allowed_paths = ?", [[str(denied)]])
     finally:
         connection.close()
+
+
+def test_restricted_connection_locks_resource_limits(tmp_path: Path) -> None:
+    connection = open_restricted_parquet_connection(tmp_path / "allowed.parquet")
+    try:
+        settings = connection.execute(
+            """SELECT current_setting('threads'),
+                      current_setting('memory_limit'),
+                      current_setting('max_temp_directory_size')"""
+        ).fetchone()
+        assert settings == (2, "1.0 GiB", "1.0 GiB")
+        with pytest.raises(duckdb.InvalidInputException):
+            connection.execute("SET memory_limit = '2GiB'")
+    finally:
+        connection.close()

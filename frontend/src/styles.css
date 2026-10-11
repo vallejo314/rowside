@@ -116,6 +116,61 @@ body,
   font: inherit;
 }
 
+.viewer__query {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--viewer-border);
+  border-radius: 0.5rem;
+  background: var(--viewer-surface);
+}
+
+.viewer__query-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--viewer-border);
+}
+
+.viewer__query h2 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.viewer__query button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--viewer-border);
+  border-radius: 0.375rem;
+  color: var(--viewer-muted);
+  background: var(--viewer-surface);
+  font: inherit;
+  cursor: not-allowed;
+}
+
+.viewer__query .cm-editor,
+.viewer__query .cm-gutters {
+  color: var(--viewer-text);
+  background: var(--viewer-surface);
+}
+
+.viewer__query .cm-editor {
+  font-size: 0.875rem;
+}
+
+.viewer__query .cm-scroller {
+  max-block-size: 8rem;
+  overflow: auto;
+}
+
+.viewer__query p {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--viewer-border);
+  color: var(--viewer-muted);
+  font-size: 0.75rem;
+}
+
 .viewer__grid {
   flex: 1 1 auto;
   min-height: 0;

@@ -7,6 +7,7 @@ import {
   type ColDef,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
+import { SqlEditor } from "./SqlEditor";
 import { StringFilter } from "./StringFilter";
 import { createApiDatasource } from "./apiDatasource";
 import { fetchExampleValues } from "./apiMetadata";
@@ -72,6 +73,7 @@ export function App() {
           </select>
         </label>
       </header>
+      <SqlEditor mode={mode} />
       {error && (
         <p className="viewer__error" role="alert">
           {error}

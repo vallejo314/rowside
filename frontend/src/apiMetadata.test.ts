@@ -8,9 +8,10 @@ describe("example metadata API", () => {
     const schema = { columns: [{ name: "id", data_type: "BIGINT" }, { name: "status", data_type: "VARCHAR" }] };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(schema), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
 
-    expect(await fetchExampleSchema()).toEqual(schema);
-    expect(fetchMock).toHaveBeenCalledWith("/api/example/schema");
+    expect(await fetchExampleSchema(controller.signal)).toEqual(schema);
+    expect(fetchMock).toHaveBeenCalledWith("/api/example/schema", { signal: controller.signal });
   });
 
   it("passes the column name to the capped distinct-value endpoint", async () => {

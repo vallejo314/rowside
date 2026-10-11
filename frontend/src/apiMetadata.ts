@@ -4,9 +4,9 @@ export type ResultSchema = {
   columns: Array<{ name: string; data_type: string }>;
 };
 
-/** Read the ordered Parquet columns for the editor's future completions. */
-export async function fetchExampleSchema(): Promise<ResultSchema> {
-  return _readJson<ResultSchema>(await fetch("/api/example/schema"));
+/** Read ordered Parquet columns for SQL completion, allowing stale requests to be canceled. */
+export async function fetchExampleSchema(signal?: AbortSignal): Promise<ResultSchema> {
+  return _readJson<ResultSchema>(await fetch("/api/example/schema", { signal }));
 }
 
 /** Load complete distinct choices only when a string filter opens its picker. */

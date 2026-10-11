@@ -1,0 +1,7 @@
+*
+!pyproject.toml
+!pixi.lock
+!src/
+!src/**
+**/__pycache__/
+**/*.pyc

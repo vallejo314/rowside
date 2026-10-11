@@ -90,11 +90,14 @@ def _start_frontend() -> subprocess.Popen[bytes]:
 
 def _spawn(command: list[str], *, cwd: Path) -> subprocess.Popen[bytes]:
     """Give each server a process group that the launcher can stop."""
+    creationflags = 0
+    if sys.platform == "win32":
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
     return subprocess.Popen(
         command,
         cwd=cwd,
         stdin=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+        creationflags=creationflags,
         start_new_session=sys.platform != "win32",
     )
 

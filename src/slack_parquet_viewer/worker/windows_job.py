@@ -30,6 +30,7 @@ class WindowsWorkerJob:
         """
         if memory_limit_bytes <= 0:
             raise ValueError("Worker job memory limit must be positive")
+        self._kernel32: ctypes.CDLL
         if sys.platform != "win32":
             raise OSError("Windows Job Objects are only available on Windows")
 
@@ -131,4 +132,6 @@ def _configure_api(kernel32: ctypes.CDLL) -> None:
 
 def _last_error(message: str) -> OSError:
     """Preserve the Windows error code when a Job Object call fails."""
+    if sys.platform != "win32":
+        return OSError(message)
     return OSError(ctypes.get_last_error(), message)

@@ -13,12 +13,13 @@ const EDITOR_EXTENSIONS = [
 
 type SqlEditorProps = {
   mode: "light" | "dark";
+  initialSql: string;
   onRun: (query: string) => Promise<void>;
 };
 
 /** Edit and run a SQL SELECT with completion from the example data schema. */
-export function SqlEditor({ mode, onRun }: SqlEditorProps) {
-  const [query, setQuery] = useState("SELECT * FROM data");
+export function SqlEditor({ mode, initialSql, onRun }: SqlEditorProps) {
+  const [query, setQuery] = useState(initialSql);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [schema, setSchema] = useState<ResultSchema | null>(null);

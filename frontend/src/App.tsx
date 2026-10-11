@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   CustomFilterModule,
   InfiniteRowModelModule,
@@ -10,7 +10,8 @@ import { AgGridReact } from "ag-grid-react";
 import dayjs from "dayjs";
 import range from "lodash/range";
 import { StringFilter } from "./StringFilter";
-import { createExampleDatasource, loadExampleValues, type OrderRow } from "./exampleDatasource";
+import { createApiDatasource } from "./apiDatasource";
+import { loadExampleValues, type OrderRow } from "./exampleDatasource";
 
 ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
 
@@ -55,12 +56,15 @@ const columns: ColDef<OrderRow>[] = [
     filterParams: { columnLabel: "Note", loadValues: () => loadExampleValues(orders, "note") },
   },
 ];
+const DEFAULT_COLUMN: ColDef<OrderRow> = { resizable: true, sortable: true, filter: false };
 
-const datasource = createExampleDatasource(orders);
-
-/** Render the fixed-data viewer used to review grid behavior and themes. */
+/** Render the example Parquet viewer with API-backed row blocks. */
 export function App() {
   const [mode, setMode] = useState<ThemeMode>("dark");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const gridRef = useRef<AgGridReact<OrderRow>>(null);
+  const datasource = useMemo(() => createApiDatasource({ onError: setError, onLoading: setLoading }), []);
 
   return (
     <main className={`viewer viewer--${mode} ag-theme-mode`} data-ag-theme-mode={mode}>
@@ -68,7 +72,7 @@ export function App() {
         <div className="viewer__heading">
           <p className="viewer__eyebrow">EXAMPLE DATA</p>
           <h1>Orders</h1>
-          <p className="viewer__description">400 generated rows · This preview does not read Slack files.</p>
+          <p className="viewer__description">400 example orders · This preview does not read Slack files.</p>
         </div>
         <label className="viewer__theme-control">
           Theme
@@ -78,15 +82,23 @@ export function App() {
           </select>
         </label>
       </header>
+      {error && (
+        <p className="viewer__error" role="alert">
+          {error}
+          <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
+        </p>
+      )}
       <section className="viewer__grid" aria-label="Example orders table">
         <AgGridReact<OrderRow>
+          ref={gridRef}
           theme={viewerTheme}
           rowModelType="infinite"
           datasource={datasource}
+          loading={loading}
           cacheBlockSize={50}
           maxBlocksInCache={3}
           columnDefs={columns}
-          defaultColDef={{ resizable: true, sortable: true, filter: false }}
+          defaultColDef={DEFAULT_COLUMN}
           enableFilterHandlers
         />
       </section>

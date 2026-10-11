@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from slack_parquet_viewer.demo.fixture import write_example_parquet
-from slack_parquet_viewer.domain.row_block import RowBlock, RowRange
-from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column
 from slack_parquet_viewer.server import create_app
 
@@ -52,15 +52,18 @@ def test_invalid_ranges_are_rejected_at_the_http_boundary(client: TestClient) ->
         assert response.status_code == 422
 
 
-def test_row_range_can_have_no_user_sort() -> None:
-    row_range = RowRange(start_row=0, end_row=1)
-    assert row_range.sort_by is None
-    assert row_range.sort_direction is None
+def test_row_request_can_have_no_user_sort() -> None:
+    request = RowRequest(start_row=0, end_row=1)
+    assert request.sorts == ()
 
 
 def test_row_request_is_independent_of_dataset_columns() -> None:
-    request = RowRequest(start_row=0, end_row=1, sort_by="another_dataset_column", sort_direction="asc")
-    assert request.sort_by == "another_dataset_column"
+    request = RowRequest(
+        start_row=0,
+        end_row=1,
+        sorts=(SortKey(column="another_dataset_column", direction="asc"),),
+    )
+    assert request.sorts[0].column == "another_dataset_column"
 
 
 def test_other_parquet_columns_use_the_same_request_type(tmp_path: Path) -> None:
@@ -79,8 +82,7 @@ def test_other_parquet_columns_use_the_same_request_type(tmp_path: Path) -> None
         json={
             "start_row": 0,
             "end_row": 1,
-            "sort_by": "name",
-            "sort_direction": "desc",
+            "sorts": [{"column": "name", "direction": "desc"}],
             "filters": {"name": {"kind": "text", "operator": "contains", "value": "A"}},
         },
     )
@@ -92,32 +94,47 @@ def test_other_parquet_columns_use_the_same_request_type(tmp_path: Path) -> None
 def test_sort_runs_before_slicing_and_keeps_nulls_last(client: TestClient) -> None:
     first = client.post(
         "/api/example/rows",
-        json={"start_row": 0, "end_row": 1, "sort_by": "amount", "sort_direction": "desc"},
+        json={"start_row": 0, "end_row": 1, "sorts": [{"column": "amount", "direction": "desc"}]},
     )
     assert first.status_code == 200
     assert first.json()["rows"][0][:3] == [400, "active", "2912.50"]
 
     status = client.post(
         "/api/example/rows",
-        json={"start_row": 0, "end_row": 3, "sort_by": "status", "sort_direction": "desc"},
+        json={"start_row": 0, "end_row": 3, "sorts": [{"column": "status", "direction": "desc"}]},
     )
     assert status.status_code == 200
     assert [row[0] for row in status.json()["rows"]] == [2, 5, 8]
 
     null_last = client.post(
         "/api/example/rows",
-        json={"start_row": 399, "end_row": 400, "sort_by": "status", "sort_direction": "desc"},
+        json={"start_row": 399, "end_row": 400, "sorts": [{"column": "status", "direction": "desc"}]},
     )
     assert null_last.status_code == 200
     assert null_last.json()["rows"][0][:2] == [391, None]
 
+    multi_sort = client.post(
+        "/api/example/rows",
+        json={
+            "start_row": 0,
+            "end_row": 3,
+            "sorts": [
+                {"column": "status", "direction": "desc"},
+                {"column": "amount", "direction": "desc"},
+            ],
+        },
+    )
+    assert multi_sort.status_code == 200
+    assert [row[0] for row in multi_sort.json()["rows"]] == [398, 395, 392]
+
 
 def test_invalid_sort_is_rejected_at_the_http_boundary(client: TestClient) -> None:
     for params in (
-        {"sort_by": "amount; DROP TABLE data", "sort_direction": "desc"},
-        {"sort_by": "amount"},
-        {"sort_direction": "desc"},
-        {"sort_by": "amount", "sort_direction": "sideways"},
+        {"sorts": [{"column": "amount; DROP TABLE data", "direction": "desc"}]},
+        {"sorts": [{"column": "amount"}]},
+        {"sorts": [{"column": "amount", "direction": "sideways"}]},
+        {"sorts": [{"column": "amount", "direction": "asc"}, {"column": "amount", "direction": "desc"}]},
+        {"sorts": [{"column": "amount", "direction": "asc"}] * 11},
     ):
         response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1, **params})
         assert response.status_code == 422

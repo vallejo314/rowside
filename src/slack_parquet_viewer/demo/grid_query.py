@@ -8,7 +8,7 @@ import duckdb
 
 from slack_parquet_viewer.domain.query_result import CellValue
 from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column
 from slack_parquet_viewer.domain.string_filter import StringFilter, TextFilter
 
@@ -38,20 +38,16 @@ def fetch_example_rows(request: RowRequest, fixture_path: Path) -> RowBlock:
             for name, data_type in zip(relation.columns, relation.types, strict=True)
         )
         column_types = {column.name: column.data_type for column in columns}
-        sort_by = request.sort_by or "id"
-        if sort_by not in column_types:
-            raise InvalidColumnError(f"Unknown sort column: {sort_by}")
         if "id" not in column_types:
             raise InvalidColumnError("The example result requires an id column for stable row order")
         block_size = request.end_row - request.start_row
-        order_column = _column_sql(sort_by)
-        direction = (request.sort_direction or "asc").upper()
+        order_sql = _order_sql(request.sorts, column_types)
         where_sql, filter_parameters = _filter_sql(request.filters, column_types)
         rows = connection.execute(
             f"""SELECT *
                 FROM read_parquet(?) AS data
                 WHERE {where_sql}
-                ORDER BY {order_column} {direction} NULLS LAST, {_column_sql("id")} ASC
+                ORDER BY {order_sql}
                 LIMIT ? OFFSET ?""",
             [str(fixture_path), *filter_parameters, block_size + 1, request.start_row],
         ).fetchall()
@@ -64,6 +60,29 @@ def fetch_example_rows(request: RowRequest, fixture_path: Path) -> RowBlock:
         start_row=request.start_row,
         end_of_result=len(rows) <= block_size,
     )
+
+
+def _order_sql(sorts: tuple[SortKey, ...], column_types: dict[str, str]) -> str:
+    """Preserve sort priority and add a stable ID tie breaker when needed.
+
+    Args:
+        sorts: Validated sort choices in their requested order.
+        column_types: Types from the opened result schema.
+
+    Returns:
+        Safe SQL order expressions for the complete result.
+
+    Raises:
+        InvalidColumnError: If a sort column is absent from the result.
+    """
+    expressions: list[str] = []
+    for sort in sorts:
+        if sort.column not in column_types:
+            raise InvalidColumnError(f"Unknown sort column: {sort.column}")
+        expressions.append(f"{_column_sql(sort.column)} {sort.direction.upper()} NULLS LAST")
+    if not any(sort.column == "id" for sort in sorts):
+        expressions.append(f"{_column_sql('id')} ASC")
+    return ", ".join(expressions)
 
 
 def _filter_sql(filters: dict[str, StringFilter], column_types: dict[str, str]) -> tuple[str, list[object]]:

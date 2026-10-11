@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+MAX_DISTINCT_VALUES = 25
+
 
 class TextFilter(BaseModel):
     """Match non-null text by a case-insensitive condition."""
@@ -21,7 +23,27 @@ class ValuesFilter(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["values"]
-    values: tuple[str | None, ...] = Field(max_length=25)
+    values: tuple[str | None, ...] = Field(max_length=MAX_DISTINCT_VALUES)
 
 
 type StringFilter = Annotated[TextFilter | ValuesFilter, Field(discriminator="kind")]
+
+
+class ValueChoices(BaseModel):
+    """List distinct string choices, including null, when they fit within the picker cap."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["values"] = "values"
+    values: tuple[str | None, ...] = Field(max_length=MAX_DISTINCT_VALUES)
+
+
+class TooManyValues(BaseModel):
+    """Tell the picker to use text search when distinct choices exceed the cap."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["too_many"] = "too_many"
+
+
+type ValueOptionsResult = Annotated[ValueChoices | TooManyValues, Field(discriminator="kind")]

@@ -1,7 +1,7 @@
 import type { GridApi, IDatasource, IGetRowsParams, SortModelItem } from "ag-grid-community";
 import { describe, expect, it, vi } from "vitest";
 import { createApiDatasource, type RequestRows } from "./apiDatasource";
-import type { OrderRow } from "./exampleDatasource";
+import type { OrderRow } from "./orderTypes";
 import type { StringFilterModel } from "./filterTypes";
 
 type ApiBlock = Awaited<ReturnType<RequestRows>>;

@@ -14,3 +14,11 @@ class Column(BaseModel):
 
     name: str = Field(min_length=1)
     data_type: str = Field(min_length=1)
+
+
+class ResultSchema(BaseModel):
+    """Carry output columns in their result order."""
+
+    model_config = ConfigDict(frozen=True)
+
+    columns: tuple[Column, ...]

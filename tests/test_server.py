@@ -89,6 +89,37 @@ def test_other_parquet_columns_use_the_same_request_type(tmp_path: Path) -> None
     assert response.status_code == 200
     assert [column["name"] for column in response.json()["columns"]] == ["id", "name"]
     assert response.json()["rows"] == [[3, "Charlie"]]
+    assert [column["name"] for column in client.get("/api/example/schema").json()["columns"]] == ["id", "name"]
+    assert client.get("/api/example/values", params={"column": "name"}).json() == {
+        "kind": "values",
+        "values": ["Alpha", "Bravo", "Charlie"],
+    }
+
+
+def test_schema_and_value_choices_read_the_fixture(client: TestClient) -> None:
+    schema = client.get("/api/example/schema")
+    assert schema.status_code == 200
+    assert [(column["name"], column["data_type"]) for column in schema.json()["columns"]] == [
+        ("id", "BIGINT"),
+        ("status", "VARCHAR"),
+        ("amount", "DECIMAL(10,2)"),
+        ("created_at", "TIMESTAMP"),
+        ("note", "VARCHAR"),
+    ]
+
+    status = client.get("/api/example/values", params={"column": "status"})
+    assert status.status_code == 200
+    assert status.json() == {"kind": "values", "values": ["active", "complete", "pending", None]}
+
+    note = client.get("/api/example/values", params={"column": "note"})
+    assert note.status_code == 200
+    assert note.json() == {"kind": "too_many"}
+
+
+def test_value_choices_reject_unknown_or_non_string_columns(client: TestClient) -> None:
+    for column in ("missing", "amount"):
+        response = client.get("/api/example/values", params={"column": column})
+        assert response.status_code == 422
 
 
 def test_sort_runs_before_slicing_and_keeps_nulls_last(client: TestClient) -> None:
@@ -209,6 +240,8 @@ def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
     response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1})
     assert response.status_code == 503
     assert "fixture-parquet" in response.json()["detail"]
+    assert client.get("/api/example/schema").status_code == 503
+    assert client.get("/api/example/values", params={"column": "status"}).status_code == 503
 
 
 def test_row_block_keeps_duplicate_column_names_positionally() -> None:

@@ -7,11 +7,10 @@ import {
   type ColDef,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
-import dayjs from "dayjs";
-import range from "lodash/range";
 import { StringFilter } from "./StringFilter";
 import { createApiDatasource } from "./apiDatasource";
-import { loadExampleValues, type OrderRow } from "./exampleDatasource";
+import { fetchExampleValues } from "./apiMetadata";
+import type { OrderRow } from "./orderTypes";
 
 ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
 
@@ -27,15 +26,6 @@ const viewerTheme = themeQuartz.withParams({
   spacing: "var(--viewer-space)",
 });
 
-const statuses = ["active", "pending", "complete"];
-const orders: OrderRow[] = range(1, 401).map((id) => ({
-  id,
-  status: id % 17 === 0 ? null : statuses[(id - 1) % statuses.length],
-  amount: (12.5 + id * 7.25).toFixed(2),
-  createdAt: dayjs("2026-09-29T12:30:00").add(id - 1, "hour").format("YYYY-MM-DD HH:mm"),
-  note: id % 13 === 0 ? "Customer requested a corrected invoice after changing the shipping address." : `Example order ${id}`,
-}));
-
 const columns: ColDef<OrderRow>[] = [
   { field: "id", headerName: "ID", width: 90 },
   {
@@ -43,7 +33,7 @@ const columns: ColDef<OrderRow>[] = [
     headerName: "Status",
     minWidth: 120,
     filter: { component: StringFilter },
-    filterParams: { columnLabel: "Status", loadValues: () => loadExampleValues(orders, "status") },
+    filterParams: { columnLabel: "Status", loadValues: () => fetchExampleValues("status") },
   },
   { field: "amount", headerName: "Amount", minWidth: 120 },
   { field: "createdAt", headerName: "Created at", minWidth: 175 },
@@ -53,7 +43,7 @@ const columns: ColDef<OrderRow>[] = [
     minWidth: 240,
     flex: 2,
     filter: { component: StringFilter },
-    filterParams: { columnLabel: "Note", loadValues: () => loadExampleValues(orders, "note") },
+    filterParams: { columnLabel: "Note", loadValues: () => fetchExampleValues("note") },
   },
 ];
 const DEFAULT_COLUMN: ColDef<OrderRow> = { resizable: true, sortable: true, filter: false };

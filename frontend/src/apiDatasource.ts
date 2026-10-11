@@ -1,5 +1,5 @@
 import type { IDatasource, IGetRowsParams } from "ag-grid-community";
-import type { OrderRow } from "./exampleDatasource";
+import type { OrderRow } from "./orderTypes";
 import type { StringFilterModel } from "./filterTypes";
 
 type CellValue = string | number | boolean | null;

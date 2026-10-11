@@ -23,7 +23,7 @@ build/
 dist/
 
 # Runtime data and generated file fixtures
-data/
+/data/
 var/
 *.parquet
 *.duckdb

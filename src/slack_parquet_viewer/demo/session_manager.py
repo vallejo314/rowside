@@ -5,7 +5,6 @@ from pathlib import Path
 
 from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.runner import RowWorkerSession, WorkerProcessError, WorkerTimeoutError
@@ -24,11 +23,6 @@ class DemoSessionManager:
         self._path = path
         self._start_lock = asyncio.Lock()
         self._session: RowWorkerSession | None = None
-
-    async def fetch_rows(self, request: RowRequest) -> RowBlock:
-        """Start a worker on demand and fetch one row block from it."""
-        session = await self._get_session()
-        return await session.fetch_rows(request)
 
     async def fetch_schema(self) -> ResultSchema:
         """Read the demo fixture's columns from the reusable worker."""

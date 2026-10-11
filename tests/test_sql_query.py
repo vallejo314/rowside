@@ -9,8 +9,11 @@ from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_
 from slack_parquet_viewer.data.sql_query import InvalidSqlError, fetch_sql_values
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.demo.server import create_app
-from slack_parquet_viewer.domain.query_request import QueryValuesRequest
-from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueChoices, ValuesTooLong
+from slack_parquet_viewer.demo.session_manager import DemoSessionManager
+from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueChoices, ValueOptionsResult, ValuesTooLong
+from slack_parquet_viewer.worker.runner import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 def test_sql_query_projects_filters_aggregates_and_pages(tmp_path: Path) -> None:
@@ -61,6 +64,52 @@ def test_sql_query_rejects_mutations_and_recovers(tmp_path: Path) -> None:
         )
         assert okay.status_code == 200
         assert okay.json()["rows"] == [[1]]
+
+
+def test_sql_query_rejects_invalid_grid_requests(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    base = {"sql": "SELECT id, status, amount FROM data", "start_row": 0, "end_row": 1}
+    bad_changes = (
+        {"start_row": -1},
+        {"end_row": 0},
+        {"end_row": 201},
+        {"sorts": [{"column": "id"}]},
+        {"sorts": [{"column": "id", "direction": "sideways"}]},
+        {"sorts": [{"column": "id", "direction": "asc"}] * 11},
+        {"filters": {"status": {"kind": "text", "operator": "starts_with", "value": "act"}}},
+        {"filters": {"status": {"kind": "text", "operator": "contains", "value": ""}}},
+        {"filters": {"status": {"kind": "values", "values": ["active"] * 26}}},
+        {"filters": {"amount": {"kind": "text", "operator": "equals", "value": "12.50"}}},
+    )
+    with TestClient(create_app(path)) as client:
+        for changes in bad_changes:
+            response = client.post("/api/example/query/rows", json={**base, **changes})
+            assert response.status_code == 422, changes
+        assert client.post("/api/example/query/rows", json=base).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("failure", "status_code"),
+    [
+        (WorkerOutputTooLargeError("too large"), 413),
+        (WorkerTimeoutError("too slow"), 504),
+        (WorkerProcessError("failed"), 503),
+    ],
+)
+def test_sql_worker_failures_are_mapped_to_http(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception, status_code: int
+) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def fail(_self: DemoSessionManager, _request: QueryRowRequest) -> RowBlock:
+        raise failure
+
+    monkeypatch.setattr(DemoSessionManager, "fetch_query_rows", fail)
+    with TestClient(create_app(path)) as client:
+        response = client.post(
+            "/api/example/query/rows", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1}
+        )
+        assert response.status_code == status_code
 
 
 def test_sql_grid_sort_preserves_limited_query_membership_and_stable_pages(tmp_path: Path) -> None:
@@ -160,10 +209,21 @@ def test_sql_grid_filter_uses_output_names_and_bound_values(tmp_path: Path) -> N
                 "filters": {"id": {"kind": "text", "operator": "equals", "value": "16"}},
             },
         )
-        assert text.status_code == null_choice.status_code == injection.status_code == 200
+        none_selected = client.post(
+            "/api/example/query/rows",
+            json={
+                **request,
+                "start_row": 0,
+                "end_row": 2,
+                "filters": {"State Label": {"kind": "values", "values": []}},
+            },
+        )
+        assert text.status_code == null_choice.status_code == injection.status_code == none_selected.status_code == 200
         assert text.json()["rows"] == [[16, "active"]]
         assert null_choice.json()["rows"] == [[17, None]]
         assert injection.json()["rows"] == []
+        assert none_selected.json()["rows"] == []
+        assert none_selected.json()["end_of_result"] is True
         assert invalid.status_code == 422
 
 
@@ -238,3 +298,15 @@ def test_sql_value_choices_are_served_through_the_worker_api(tmp_path: Path) -> 
         assert choices.json() == {"kind": "values", "values": ["active", "complete", "pending"]}
         assert too_many.json() == {"kind": "too_many"}
         assert invalid.status_code == 422
+
+
+def test_sql_value_choices_map_worker_timeout_to_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def fail(_self: DemoSessionManager, _request: QueryValuesRequest) -> ValueOptionsResult:
+        raise WorkerTimeoutError("too slow")
+
+    monkeypatch.setattr(DemoSessionManager, "fetch_query_values", fail)
+    with TestClient(create_app(path)) as client:
+        response = client.post("/api/example/query/values", json={"sql": "SELECT status FROM data", "column": "status"})
+        assert response.status_code == 504

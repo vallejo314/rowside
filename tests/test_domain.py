@@ -1,0 +1,33 @@
+"""Check row request and positional row block contracts."""
+
+import pytest
+from pydantic import ValidationError
+
+from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
+from slack_parquet_viewer.domain.schema import Column
+
+
+def test_row_request_can_have_no_user_sort() -> None:
+    request = RowRequest(start_row=0, end_row=1)
+    assert request.sorts == ()
+
+
+def test_row_request_is_independent_of_dataset_columns() -> None:
+    request = RowRequest(
+        start_row=0,
+        end_row=1,
+        sorts=(SortKey(column="another_dataset_column", direction="asc"),),
+    )
+    assert request.sorts[0].column == "another_dataset_column"
+
+
+def test_row_block_keeps_duplicate_column_names_positionally() -> None:
+    columns = (Column(name="value", data_type="BIGINT"), Column(name="value", data_type="BIGINT"))
+    block = RowBlock(columns=columns, rows=((1, 2),), start_row=0, end_of_result=True)
+    payload = block.model_dump(mode="json")
+    assert [column["name"] for column in payload["columns"]] == ["value", "value"]
+    assert payload["rows"] == [[1, 2]]
+
+    with pytest.raises(ValidationError):
+        RowBlock(columns=columns, rows=((1,),), start_row=0, end_of_result=True)

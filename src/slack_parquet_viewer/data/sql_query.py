@@ -11,9 +11,11 @@ from slack_parquet_viewer.data.row_display import (
     display_char_limit,
     display_column_sql,
     display_value,
+    quoted_identifier,
 )
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.schema import Column
 
 
 class InvalidSqlError(ValueError):
@@ -28,8 +30,9 @@ def fetch_sql_rows(
 ) -> RowBlock:
     """Return one display-bounded range from a SELECT over the source view.
 
-    The user query determines membership and order. Page requests rerun that
-    query, so a changing source could move rows between pages.
+    The user query determines membership. Grid sorts reorder its complete
+    result before paging; without them, the query determines order. Page
+    requests rerun the query, so a changing source could move rows.
 
     Args:
         request: SQL and half-open row range for this preview.
@@ -40,7 +43,7 @@ def fetch_sql_rows(
         The query's output columns and one bounded row block.
 
     Raises:
-        InvalidSqlError: If SQL is not one executable SELECT.
+        InvalidSqlError: If SQL is not one executable SELECT or a sort column is absent.
         RowBlockTooLargeError: If the output is too wide to preview.
     """
     try:
@@ -54,6 +57,8 @@ def fetch_sql_rows(
             raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
         if len({column.name.casefold() for column in columns}) != len(columns):
             raise InvalidSqlError("Query result columns need unique names; add AS aliases")
+        if request.sorts:
+            relation = relation.order(_sort_sql(request, columns))
         block_size = request.end_row - request.start_row
         character_limit = display_char_limit(block_size, len(columns))
         display_sql = ", ".join(display_column_sql(column, character_limit, alias=None) for column in columns)
@@ -67,3 +72,16 @@ def fetch_sql_rows(
         start_row=request.start_row,
         end_of_result=len(rows) <= block_size,
     )
+
+
+def _sort_sql(request: QueryRowRequest, columns: tuple[Column, ...]) -> str:
+    """Order the complete SQL result, using other output columns to break ties."""
+    names = {column.name for column in columns}
+    selected = {sort.column for sort in request.sorts}
+    if not selected <= names:
+        raise InvalidSqlError("Unknown query result sort column")
+    clauses = [f"{quoted_identifier(sort.column)} {sort.direction.upper()} NULLS LAST" for sort in request.sorts]
+    clauses.extend(
+        f"{quoted_identifier(column.name)} ASC NULLS LAST" for column in columns if column.name not in selected
+    )
+    return ", ".join(clauses)

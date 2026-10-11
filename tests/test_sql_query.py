@@ -56,3 +56,44 @@ def test_sql_query_rejects_mutations_and_recovers(tmp_path: Path) -> None:
         )
         assert okay.status_code == 200
         assert okay.json()["rows"] == [[1]]
+
+
+def test_sql_grid_sort_preserves_limited_query_membership_and_stable_pages(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        reversed_page = client.post(
+            "/api/example/query/rows",
+            json={
+                "sql": "SELECT id FROM data ORDER BY id LIMIT 100",
+                "sorts": [{"column": "id", "direction": "desc"}],
+                "start_row": 0,
+                "end_row": 2,
+            },
+        )
+        assert reversed_page.status_code == 200
+        assert reversed_page.json()["rows"] == [[100], [99]]
+
+        request = {
+            "sql": "SELECT id, status FROM data WHERE status = 'active' ORDER BY id DESC LIMIT 4",
+            "sorts": [{"column": "status", "direction": "asc"}],
+        }
+        first = client.post("/api/example/query/rows", json={**request, "start_row": 0, "end_row": 2})
+        second = client.post("/api/example/query/rows", json={**request, "start_row": 2, "end_row": 4})
+        assert first.status_code == second.status_code == 200
+        assert [row[0] for row in first.json()["rows"]] == [388, 394]
+        assert [row[0] for row in second.json()["rows"]] == [397, 400]
+        assert second.json()["end_of_result"] is True
+
+
+def test_sql_grid_sort_rejects_unknown_and_repeated_columns(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        request = {"sql": "SELECT id FROM data", "start_row": 0, "end_row": 1}
+        unknown = client.post(
+            "/api/example/query/rows", json={**request, "sorts": [{"column": "missing", "direction": "asc"}]}
+        )
+        repeated = client.post(
+            "/api/example/query/rows",
+            json={**request, "sorts": [{"column": "id", "direction": "asc"}, {"column": "id", "direction": "desc"}]},
+        )
+        assert unknown.status_code == repeated.status_code == 422

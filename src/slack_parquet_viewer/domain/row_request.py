@@ -19,11 +19,10 @@ class SortKey(BaseModel):
     direction: SortDirection
 
 
-class RowRequest(RowRange):
-    """Request a bounded range with ordered sorts and string filters."""
+class SortableRowRange(RowRange):
+    """Request a bounded range with ordered sort keys."""
 
     sorts: tuple[SortKey, ...] = Field(default=(), max_length=10)
-    filters: dict[str, StringFilter] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_sorts(self) -> Self:
@@ -39,3 +38,9 @@ class RowRequest(RowRange):
         if len(columns) != len(set(columns)):
             raise ValueError("Each sort column may appear only once")
         return self
+
+
+class RowRequest(SortableRowRange):
+    """Request a bounded range with ordered sorts and string filters."""
+
+    filters: dict[str, StringFilter] = Field(default_factory=dict)

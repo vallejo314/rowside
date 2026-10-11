@@ -1,0 +1,58 @@
+"""Exercise bounded SQL previews through the demo HTTP and worker path."""
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from slack_parquet_viewer.demo.fixture import write_example_parquet
+from slack_parquet_viewer.demo.server import create_app
+
+
+def test_sql_query_projects_filters_aggregates_and_pages(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        sql = "SELECT id, status FROM data WHERE status = 'active' ORDER BY id DESC"
+        first = client.post("/api/example/query/rows", json={"sql": sql, "start_row": 0, "end_row": 2})
+        second = client.post("/api/example/query/rows", json={"sql": sql, "start_row": 2, "end_row": 4})
+        assert first.status_code == second.status_code == 200
+        assert [column["name"] for column in first.json()["columns"]] == ["id", "status"]
+        assert first.json()["rows"] == [[400, "active"], [397, "active"]]
+        assert second.json()["rows"] == [[394, "active"], [388, "active"]]
+        assert first.json()["end_of_result"] is False
+
+        aggregate = client.post(
+            "/api/example/query/rows",
+            json={
+                "sql": "SELECT status, count(*) AS n FROM data GROUP BY status ORDER BY status",
+                "start_row": 0,
+                "end_row": 10,
+            },
+        )
+        assert aggregate.status_code == 200
+        assert [column["name"] for column in aggregate.json()["columns"]] == ["status", "n"]
+        assert len(aggregate.json()["rows"]) == 4
+        assert aggregate.json()["end_of_result"] is True
+
+
+def test_sql_query_rejects_mutations_and_recovers(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        for sql in (
+            "DROP VIEW data",
+            "SELECT 1; DROP VIEW data",
+            "UPDATE data SET id = 1",
+            "SELECT FROM",
+            "SELECT id AS duplicate, amount AS duplicate FROM data",
+        ):
+            response = client.post("/api/example/query/rows", json={"sql": sql, "start_row": 0, "end_row": 1})
+            assert response.status_code == 422
+        okay = client.post(
+            "/api/example/query/rows",
+            json={
+                "sql": "WITH selected AS (SELECT id FROM data) SELECT * FROM selected LIMIT 1",
+                "start_row": 0,
+                "end_row": 1,
+            },
+        )
+        assert okay.status_code == 200
+        assert okay.json()["rows"] == [[1]]

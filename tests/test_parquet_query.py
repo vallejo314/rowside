@@ -7,13 +7,12 @@ import pytest
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import (
-    MAX_DISPLAY_COLUMNS,
     InvalidColumnError,
-    RowBlockTooLargeError,
     fetch_parquet_rows,
     fetch_parquet_schema,
     fetch_parquet_values,
 )
+from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS, RowBlockTooLargeError
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import MAX_PICKER_VALUE_CHARACTERS, ValueChoices, ValuesTooLong
 

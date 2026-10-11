@@ -8,7 +8,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data.parquet_query import MAX_DISPLAY_COLUMNS, InvalidColumnError
+from slack_parquet_viewer.data.parquet_query import InvalidColumnError
+from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueChoices, ValuesFilter, ValuesTooLong

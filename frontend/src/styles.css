@@ -145,7 +145,12 @@ body,
   color: var(--viewer-muted);
   background: var(--viewer-surface);
   font: inherit;
-  cursor: not-allowed;
+  cursor: pointer;
+}
+
+.viewer__query button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .viewer__query .cm-editor,

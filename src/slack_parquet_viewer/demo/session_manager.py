@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
@@ -33,6 +34,11 @@ class DemoSessionManager:
         """Read the demo fixture's columns from the reusable worker."""
         session = await self._get_session()
         return await session.fetch_schema()
+
+    async def fetch_query_rows(self, request: QueryRowRequest) -> RowBlock:
+        """Run SQL against the demo fixture through the reusable worker."""
+        session = await self._get_session()
+        return await session.fetch_query_rows(request)
 
     async def fetch_values(self, column: str) -> ValueOptionsResult:
         """Read picker choices or a fallback signal through the current session."""

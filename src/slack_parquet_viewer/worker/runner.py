@@ -14,6 +14,8 @@ from typing import Self
 from pydantic import BaseModel, ValidationError
 
 from slack_parquet_viewer.data.parquet_query import InvalidColumnError
+from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
@@ -23,6 +25,7 @@ from slack_parquet_viewer.worker.protocol import (
     RowWorkerSource,
     RowWorkerStart,
     WorkerErrorResponse,
+    WorkerQueryRowsRequest,
     WorkerRowsRequest,
     WorkerSchemaRequest,
     WorkerValuesRequest,
@@ -182,6 +185,10 @@ class RowWorkerSession:
         """
         return await self._request(WorkerSchemaRequest(), ResultSchema, timeout_seconds=timeout_seconds)
 
+    async def fetch_query_rows(self, request: QueryRowRequest, *, timeout_seconds: float | None = None) -> RowBlock:
+        """Fetch one SQL result block from the current worker session."""
+        return await self._request(WorkerQueryRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds)
+
     async def fetch_values(self, column: str, *, timeout_seconds: float | None = None) -> ValueOptionsResult:
         """Read complete picker choices or a fallback signal from the worker.
 
@@ -256,6 +263,8 @@ class RowWorkerSession:
                     raise WorkerProcessError("Row worker returned an invalid block") from error
                 if worker_error.code == "invalid_column":
                     raise InvalidColumnError("Unknown or incompatible requested column") from error
+                if worker_error.code == "invalid_sql":
+                    raise InvalidSqlError(worker_error.detail or "Could not run SQL") from error
                 raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from error
         finally:
             self._lock.release()

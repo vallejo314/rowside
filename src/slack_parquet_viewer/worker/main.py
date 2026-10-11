@@ -7,15 +7,17 @@ from pydantic import BaseModel, TypeAdapter
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import (
     InvalidColumnError,
-    RowBlockTooLargeError,
     fetch_parquet_rows,
     fetch_parquet_schema,
     fetch_parquet_values,
 )
+from slack_parquet_viewer.data.row_display import RowBlockTooLargeError
+from slack_parquet_viewer.data.sql_query import InvalidSqlError, fetch_sql_rows
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     RowWorkerStart,
     WorkerErrorResponse,
+    WorkerQueryRowsRequest,
     WorkerRequest,
     WorkerRowsRequest,
     WorkerSchemaRequest,
@@ -56,6 +58,8 @@ def main() -> None:
                         tie_break_column=source.tie_break_column,
                         connection=connection,
                     )
+                elif isinstance(command, WorkerQueryRowsRequest):
+                    result = fetch_sql_rows(command.request, source.path, connection=connection)
                 elif isinstance(command, WorkerSchemaRequest):
                     result = fetch_parquet_schema(source.path, connection=connection)
                 else:
@@ -64,6 +68,8 @@ def main() -> None:
                     )
             except InvalidColumnError:
                 response = WorkerErrorResponse(code="invalid_column").model_dump_json().encode("utf-8")
+            except InvalidSqlError as error:
+                response = WorkerErrorResponse(code="invalid_sql", detail=str(error)).model_dump_json().encode("utf-8")
             except RowBlockTooLargeError:
                 response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")
             else:

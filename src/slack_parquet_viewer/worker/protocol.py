@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -47,6 +48,15 @@ class WorkerSchemaRequest(BaseModel):
     kind: Literal["schema"] = "schema"
 
 
+class WorkerQueryRowsRequest(BaseModel):
+    """Ask the worker for a bounded block from one SQL SELECT."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["query_rows"] = "query_rows"
+    request: QueryRowRequest
+
+
 class WorkerValuesRequest(BaseModel):
     """Ask the assigned worker for choices in one string column."""
 
@@ -65,7 +75,7 @@ class WorkerValuesResponse(BaseModel):
 
 
 type WorkerRequest = Annotated[
-    WorkerRowsRequest | WorkerSchemaRequest | WorkerValuesRequest,
+    WorkerRowsRequest | WorkerQueryRowsRequest | WorkerSchemaRequest | WorkerValuesRequest,
     Field(discriminator="kind"),
 ]
 
@@ -76,4 +86,5 @@ class WorkerErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["error"] = "error"
-    code: Literal["response_too_large", "invalid_column"]
+    code: Literal["response_too_large", "invalid_column", "invalid_sql"]
+    detail: str | None = None

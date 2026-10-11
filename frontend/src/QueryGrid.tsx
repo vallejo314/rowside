@@ -1,0 +1,51 @@
+import { useMemo, useRef, useState } from "react";
+import { type ColDef, type GridOptions } from "ag-grid-community";
+import { AgGridReact } from "ag-grid-react";
+import { createQueryDatasource, type QueryRow, type QueryRowBlock } from "./queryDatasource";
+
+type QueryGridProps = {
+  sql: string;
+  firstBlock: QueryRowBlock;
+  theme: GridOptions<QueryRow>["theme"];
+};
+
+/** Display arbitrary SQL result columns with paged reads from the demo worker. */
+export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const gridRef = useRef<AgGridReact<QueryRow>>(null);
+  const columns = useMemo<ColDef<QueryRow>[]>(() => firstBlock.columns.map((column, index) => ({
+    field: `c${index}`,
+    headerName: column.name,
+    minWidth: 120,
+    flex: 1,
+  })), [firstBlock]);
+  const datasource = useMemo(
+    () => createQueryDatasource(sql, firstBlock, setError, setLoading),
+    [sql, firstBlock],
+  );
+
+  return (
+    <>
+      {error && (
+        <p className="viewer__error" role="alert">
+          {error}
+          <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
+        </p>
+      )}
+      <section className="viewer__grid" aria-label="SQL query result">
+        <AgGridReact<QueryRow>
+          ref={gridRef}
+          theme={theme}
+          rowModelType="infinite"
+          datasource={datasource}
+          loading={loading}
+          cacheBlockSize={50}
+          maxBlocksInCache={3}
+          columnDefs={columns}
+          defaultColDef={{ resizable: true, sortable: false, filter: false }}
+        />
+      </section>
+    </>
+  );
+}

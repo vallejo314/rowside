@@ -8,10 +8,12 @@ import {
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { SqlEditor } from "./SqlEditor";
+import { QueryGrid } from "./QueryGrid";
 import { StringFilter } from "./StringFilter";
 import { createApiDatasource } from "./apiDatasource";
 import { fetchExampleValues } from "./apiMetadata";
 import type { OrderRow } from "./orderTypes";
+import { fetchQueryRows, type QueryRowBlock } from "./queryDatasource";
 
 ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
 
@@ -28,41 +30,44 @@ const viewerTheme = themeQuartz.withParams({
 });
 
 const columns: ColDef<OrderRow>[] = [
-  { field: "id", headerName: "ID", width: 90 },
+  { field: "id", headerName: "ID" },
   {
     field: "status",
     headerName: "Status",
-    minWidth: 120,
     filter: { component: StringFilter },
     filterParams: { columnLabel: "Status", loadValues: () => fetchExampleValues("status") },
   },
-  { field: "amount", headerName: "Amount", minWidth: 120 },
-  { field: "createdAt", headerName: "Created at", minWidth: 175 },
+  { field: "amount", headerName: "Amount" },
+  { field: "createdAt", headerName: "Created at" },
   {
     field: "note",
     headerName: "Note",
-    minWidth: 240,
-    flex: 2,
     filter: { component: StringFilter },
     filterParams: { columnLabel: "Note", loadValues: () => fetchExampleValues("note") },
   },
 ];
-const DEFAULT_COLUMN: ColDef<OrderRow> = { resizable: true, sortable: true, filter: false };
+const DEFAULT_COLUMN: ColDef<OrderRow> = { resizable: true, sortable: true, filter: false, flex: 1, minWidth: 120 };
 
 /** Render the example Parquet viewer with API-backed row blocks. */
 export function App() {
   const [mode, setMode] = useState<ThemeMode>("dark");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [queryResult, setQueryResult] = useState<{ sql: string; firstBlock: QueryRowBlock; version: number } | null>(null);
   const gridRef = useRef<AgGridReact<OrderRow>>(null);
   const datasource = useMemo(() => createApiDatasource({ onError: setError, onLoading: setLoading }), []);
+
+  async function runQuery(sql: string) {
+    const firstBlock = await fetchQueryRows(sql, 0, 50);
+    setQueryResult((current) => ({ sql, firstBlock, version: (current?.version ?? 0) + 1 }));
+  }
 
   return (
     <main className={`viewer viewer--${mode} ag-theme-mode`} data-ag-theme-mode={mode}>
       <header className="viewer__header">
         <div className="viewer__heading">
           <p className="viewer__eyebrow">EXAMPLE DATA</p>
-          <h1>Orders</h1>
+          <h1>{queryResult ? "Query result" : "Orders"}</h1>
           <p className="viewer__description">400 example orders · This preview does not read Slack files.</p>
         </div>
         <label className="viewer__theme-control">
@@ -73,27 +78,33 @@ export function App() {
           </select>
         </label>
       </header>
-      <SqlEditor mode={mode} />
-      {error && (
-        <p className="viewer__error" role="alert">
-          {error}
-          <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
-        </p>
+      <SqlEditor mode={mode} onRun={runQuery} />
+      {queryResult ? (
+        <QueryGrid key={queryResult.version} sql={queryResult.sql} firstBlock={queryResult.firstBlock} theme={viewerTheme} />
+      ) : (
+        <>
+          {error && (
+            <p className="viewer__error" role="alert">
+              {error}
+              <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
+            </p>
+          )}
+          <section className="viewer__grid" aria-label="Example orders table">
+            <AgGridReact<OrderRow>
+              ref={gridRef}
+              theme={viewerTheme}
+              rowModelType="infinite"
+              datasource={datasource}
+              loading={loading}
+              cacheBlockSize={50}
+              maxBlocksInCache={3}
+              columnDefs={columns}
+              defaultColDef={DEFAULT_COLUMN}
+              enableFilterHandlers
+            />
+          </section>
+        </>
       )}
-      <section className="viewer__grid" aria-label="Example orders table">
-        <AgGridReact<OrderRow>
-          ref={gridRef}
-          theme={viewerTheme}
-          rowModelType="infinite"
-          datasource={datasource}
-          loading={loading}
-          cacheBlockSize={50}
-          maxBlocksInCache={3}
-          columnDefs={columns}
-          defaultColDef={DEFAULT_COLUMN}
-          enableFilterHandlers
-        />
-      </section>
     </main>
   );
 }

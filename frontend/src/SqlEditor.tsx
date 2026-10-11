@@ -1,7 +1,7 @@
 import { insertNewlineKeepIndent } from "@codemirror/commands";
 import { sql } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchExampleSchema, type ResultSchema } from "./apiMetadata";
 import { sqlConfigForSchema } from "./sqlCompletion";
 
@@ -13,14 +13,45 @@ const EDITOR_EXTENSIONS = [
 
 type SqlEditorProps = {
   mode: "light" | "dark";
+  onRun: (query: string) => Promise<void>;
 };
 
-/** Let users draft SQL with schema suggestions without changing the displayed rows. */
-export function SqlEditor({ mode }: SqlEditorProps) {
+/** Edit and run a SQL SELECT with completion from the example data schema. */
+export function SqlEditor({ mode, onRun }: SqlEditorProps) {
   const [query, setQuery] = useState("SELECT * FROM data");
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
   const [schema, setSchema] = useState<ResultSchema | null>(null);
   const [schemaError, setSchemaError] = useState(false);
-  const extensions = useMemo(() => [sql(schema ? sqlConfigForSchema(schema) : {}), ...EDITOR_EXTENSIONS], [schema]);
+  const runningRef = useRef(false);
+
+  /** Share the button's loading and error handling with the editor shortcut. */
+  const runQuery = useCallback(async (sqlText: string) => {
+    if (runningRef.current || !sqlText.trim()) return;
+    runningRef.current = true;
+    setRunning(true);
+    setRunError(null);
+    try {
+      await onRun(sqlText);
+    } catch (error) {
+      setRunError(error instanceof Error ? error.message : "Could not run SQL.");
+    } finally {
+      runningRef.current = false;
+      setRunning(false);
+    }
+  }, [onRun]);
+
+  const extensions = useMemo(() => [
+    sql(schema ? sqlConfigForSchema(schema) : {}),
+    Prec.high(keymap.of([{
+      key: "Ctrl-Enter",
+      run: (view) => {
+        void runQuery(view.state.doc.toString());
+        return true;
+      },
+    }])),
+    ...EDITOR_EXTENSIONS,
+  ], [schema, runQuery]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,7 +67,9 @@ export function SqlEditor({ mode }: SqlEditorProps) {
     <section className="viewer__query" aria-labelledby="query-heading">
       <div className="viewer__query-header">
         <h2 id="query-heading">Query</h2>
-        <button type="button" disabled>Run</button>
+        <button type="button" disabled={running || !query.trim()} title="Run SQL (Ctrl+Enter)" aria-keyshortcuts="Control+Enter" onClick={() => void runQuery(query)}>
+          {running ? "Running…" : "Run"}
+        </button>
       </div>
       <CodeMirror
         value={query}
@@ -44,8 +77,8 @@ export function SqlEditor({ mode }: SqlEditorProps) {
         extensions={extensions}
         theme={mode}
       />
-      <p>
-        This draft does not change the rows below yet.
+      <p role={runError ? "alert" : undefined}>
+        {runError ?? "Run a SELECT with Ctrl+Enter. Use ORDER BY for stable pages; result columns are not sortable yet."}
         {schemaError && <span role="status"> Column suggestions are unavailable.</span>}
       </p>
     </section>

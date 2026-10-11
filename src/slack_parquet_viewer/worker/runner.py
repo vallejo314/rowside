@@ -21,6 +21,7 @@ from slack_parquet_viewer.worker.protocol import (
     RowWorkerStart,
     WorkerErrorResponse,
 )
+from slack_parquet_viewer.worker.windows_job import WindowsWorkerJob
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 MAX_TIMEOUT_SECONDS = 600.0
@@ -68,6 +69,7 @@ class RowWorkerSession:
         self._closed = False
         self._scratch_root = Path(tempfile.gettempdir()).resolve()
         self._scratch_path: Path | None = None
+        self._job: WindowsWorkerJob | None = None
 
     @property
     def process_id(self) -> int | None:
@@ -102,6 +104,9 @@ class RowWorkerSession:
                     cwd=self._source.path.parent,
                     limit=MAX_RESPONSE_BYTES + 1,  # Include the newline delimiter.
                 )
+                if sys.platform == "win32":
+                    self._job = WindowsWorkerJob()
+                    self._job.attach(self._process.pid)
                 await self._write_line(start.model_dump_json())
                 if await self._read_line() != b"READY\n":
                     raise WorkerProcessError("Row worker did not accept its source")
@@ -212,7 +217,12 @@ class RowWorkerSession:
                 pass
             await process.wait()
         finally:
-            self._remove_scratch()
+            try:
+                if self._job is not None:
+                    self._job.close()
+                    self._job = None
+            finally:
+                self._remove_scratch()
 
     def _remove_scratch(self) -> None:
         """Remove only a session directory inside the expected temporary root.

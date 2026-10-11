@@ -1,6 +1,8 @@
 """Exercise a reusable child-process session over generated Parquet data."""
 
 import asyncio
+import subprocess
+import sys
 from pathlib import Path
 
 import duckdb
@@ -18,6 +20,7 @@ from slack_parquet_viewer.worker.runner import (
     WorkerProcessError,
     WorkerTimeoutError,
 )
+from slack_parquet_viewer.worker.windows_job import WindowsWorkerJob
 
 
 def test_session_reuses_a_child_for_multiple_blocks(tmp_path: Path) -> None:
@@ -35,6 +38,8 @@ def test_session_reuses_a_child_for_multiple_blocks(tmp_path: Path) -> None:
             child = session._process
             scratch = session._scratch_path
             assert scratch is not None and scratch.is_dir()
+            if sys.platform == "win32":
+                assert session._job is not None
             first, second = await asyncio.gather(
                 session.fetch_rows(filtered),
                 session.fetch_rows(RowRequest(start_row=2, end_row=4)),
@@ -93,6 +98,41 @@ def test_oversized_row_returns_an_error_without_closing_the_session(tmp_path: Pa
 def test_worker_environment_excludes_slack_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SLACK_BOT_TOKEN", "test-token")
     assert "SLACK_BOT_TOKEN" not in runner._worker_environment()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Objects require Windows")
+def test_windows_job_rejects_memory_above_its_limit() -> None:
+    code = (
+        "import sys\n"
+        "sys.stdin.readline()\n"
+        "try:\n"
+        "    bytearray(256 * 1024 * 1024)\n"
+        "except MemoryError:\n"
+        "    print('limited', flush=True)\n"
+        "else:\n"
+        "    print('unlimited', flush=True)\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    job: WindowsWorkerJob | None = None
+    try:
+        job = WindowsWorkerJob(memory_limit_bytes=128 * 1024 * 1024)  # 128 MiB for the test process.
+        job.attach(process.pid)
+        stdout, stderr = process.communicate(input=b"go\n", timeout=10)
+        assert process.returncode == 0, stderr.decode(errors="replace")
+        assert stdout.splitlines() == [b"limited"]
+    finally:
+        try:
+            if job is not None:
+                job.close()
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
 
 
 @pytest.mark.parametrize("timeout_seconds", [0.0, -1.0, float("nan"), float("inf"), MAX_TIMEOUT_SECONDS + 1])

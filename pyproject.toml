@@ -34,6 +34,7 @@ httpx2 = ">=2.9,<3"
 [tool.pixi.feature.dev.tasks]
 api-web-demo = "python scripts/web_demo.py api"
 fixture-parquet = "python -m slack_parquet_viewer.demo.fixture"
+post-example-parquet = "python scripts/post_example_parquet.py"
 frontend-install = "npm --prefix frontend ci"
 frontend-web-demo = "python scripts/web_demo.py frontend"
 web-demo = "python scripts/web_demo.py both"

@@ -8,7 +8,7 @@ DEFAULT_FIXTURE_PATH = Path("data/example-orders.parquet")
 
 
 def write_example_parquet(path: Path) -> Path:
-    """Write the browser demo's 400 example orders with typed Parquet columns.
+    """Write 400 synthetic orders for the web demo and Slack trials.
 
     Args:
         path: Destination for the generated fixture. Parent directories are created.

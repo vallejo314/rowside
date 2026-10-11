@@ -24,13 +24,20 @@ class InvalidColumnError(ValueError):
     """Report a requested column absent from or incompatible with the result."""
 
 
-def fetch_parquet_rows(request: RowRequest, path: Path, *, tie_break_column: str) -> RowBlock:
+def fetch_parquet_rows(
+    request: RowRequest,
+    path: Path,
+    *,
+    tie_break_column: str,
+    connection: duckdb.DuckDBPyConnection | None = None,
+) -> RowBlock:
     """Filter and sort a Parquet result before fetching a row block.
 
     Args:
         request: Dataset-independent range, sort, and string filters.
         path: Trusted Parquet file to query.
         tie_break_column: Column the caller knows to be unique; stabilizes tied sorts.
+        connection: Existing connection to reuse without closing it.
 
     Returns:
         Ordered columns, display rows, and an end-of-result marker.
@@ -38,7 +45,9 @@ def fetch_parquet_rows(request: RowRequest, path: Path, *, tie_break_column: str
     Raises:
         InvalidColumnError: If a requested or tie-break column is absent or incompatible.
     """
-    connection = duckdb.connect(":memory:")
+    owns_connection = connection is None
+    if connection is None:
+        connection = duckdb.connect(":memory:")
     try:
         relation = connection.read_parquet(str(path))
         columns = _columns(relation)
@@ -57,7 +66,8 @@ def fetch_parquet_rows(request: RowRequest, path: Path, *, tie_break_column: str
             [str(path), *filter_parameters, block_size + 1, request.start_row],
         ).fetchall()
     finally:
-        connection.close()
+        if owns_connection:
+            connection.close()
 
     return RowBlock(
         columns=columns,

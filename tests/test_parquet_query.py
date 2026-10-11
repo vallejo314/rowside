@@ -5,6 +5,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import (
     InvalidColumnError,
     fetch_parquet_rows,
@@ -36,3 +37,27 @@ def test_parquet_queries_accept_a_caller_chosen_tie_break_column(tmp_path: Path)
 
     with pytest.raises(InvalidColumnError, match="Unknown tie-break column"):
         fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="id")
+
+
+def test_restricted_connection_reads_only_its_selected_file(tmp_path: Path) -> None:
+    allowed = tmp_path / "allowed.parquet"
+    denied = tmp_path / "denied.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql("SELECT 1 AS id").write_parquet(str(allowed))
+        writer.sql("SELECT 2 AS id").write_parquet(str(denied))
+    finally:
+        writer.close()
+
+    connection = open_restricted_parquet_connection(allowed)
+    try:
+        block = fetch_parquet_rows(
+            RowRequest(start_row=0, end_row=1), allowed, tie_break_column="id", connection=connection
+        )
+        assert block.rows == ((1,),)
+        with pytest.raises(duckdb.PermissionException):
+            connection.execute("SELECT * FROM read_parquet(?)", [str(denied)])
+        with pytest.raises(duckdb.InvalidInputException):
+            connection.execute("SET allowed_paths = ?", [[str(denied)]])
+    finally:
+        connection.close()

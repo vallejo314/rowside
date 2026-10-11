@@ -2,6 +2,7 @@
 
 import sys
 
+from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import fetch_parquet_rows
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.worker.protocol import RowWorkerSource
@@ -10,13 +11,22 @@ from slack_parquet_viewer.worker.protocol import RowWorkerSource
 def main() -> None:
     """Read one source, then answer row requests until stdin closes."""
     source = RowWorkerSource.model_validate_json(sys.stdin.buffer.readline())
-    sys.stdout.buffer.write(b"READY\n")
-    sys.stdout.buffer.flush()
-    for line in sys.stdin.buffer:
-        request = RowRequest.model_validate_json(line)
-        block = fetch_parquet_rows(request, source.path, tie_break_column=source.tie_break_column)
-        sys.stdout.buffer.write(block.model_dump_json().encode("utf-8") + b"\n")
+    connection = open_restricted_parquet_connection(source.path)
+    try:
+        sys.stdout.buffer.write(b"READY\n")
         sys.stdout.buffer.flush()
+        for line in sys.stdin.buffer:
+            request = RowRequest.model_validate_json(line)
+            block = fetch_parquet_rows(
+                request,
+                source.path,
+                tie_break_column=source.tie_break_column,
+                connection=connection,
+            )
+            sys.stdout.buffer.write(block.model_dump_json().encode("utf-8") + b"\n")
+            sys.stdout.buffer.flush()
+    finally:
+        connection.close()
 
 
 if __name__ == "__main__":

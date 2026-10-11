@@ -5,7 +5,7 @@ import sys
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import fetch_parquet_rows
 from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.worker.protocol import RowWorkerSource
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, RowWorkerSource, WorkerErrorResponse
 
 
 def main() -> None:
@@ -23,7 +23,10 @@ def main() -> None:
                 tie_break_column=source.tie_break_column,
                 connection=connection,
             )
-            sys.stdout.buffer.write(block.model_dump_json().encode("utf-8") + b"\n")
+            response = block.model_dump_json().encode("utf-8")
+            if len(response) > MAX_RESPONSE_BYTES:
+                response = WorkerErrorResponse().model_dump_json().encode("utf-8")
+            sys.stdout.buffer.write(response + b"\n")
             sys.stdout.buffer.flush()
     finally:
         connection.close()

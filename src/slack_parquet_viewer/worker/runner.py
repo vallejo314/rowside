@@ -13,11 +13,10 @@ from pydantic import ValidationError
 
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.worker.protocol import RowWorkerSource
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, RowWorkerSource, WorkerErrorResponse
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 MAX_TIMEOUT_SECONDS = 600.0
-MAX_RESPONSE_LINE_BYTES = 8 * 1024 * 1024
 _SHUTDOWN_TIMEOUT_SECONDS = 1.0
 _WORKER_MODULE = "slack_parquet_viewer.worker.main"
 _ALLOWED_ENV_KEYS = frozenset({"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR"})
@@ -29,6 +28,10 @@ class WorkerTimeoutError(TimeoutError):
 
 class WorkerProcessError(RuntimeError):
     """Signal that the worker failed or returned an invalid response."""
+
+
+class WorkerOutputTooLargeError(WorkerProcessError):
+    """Signal that a row block cannot fit within the response-byte limit."""
 
 
 class RowWorkerSession:
@@ -84,7 +87,7 @@ class RowWorkerSession:
                     stderr=subprocess.DEVNULL,
                     env=_worker_environment(),
                     cwd=self._source.path.parent,
-                    limit=MAX_RESPONSE_LINE_BYTES,
+                    limit=MAX_RESPONSE_BYTES + 1,
                 )
                 await self._write_line(self._source.model_dump_json())
                 if await self._read_line() != b"READY\n":
@@ -119,6 +122,7 @@ class RowWorkerSession:
         Raises:
             ValueError: If an override deadline is outside the allowed range.
             WorkerTimeoutError: If the child exceeds the request deadline.
+            WorkerOutputTooLargeError: If the row block exceeds the response-byte limit.
             WorkerProcessError: If the child is unavailable or returns an invalid block.
         """
         deadline = self._timeout_seconds if timeout_seconds is None else _validate_timeout(timeout_seconds)
@@ -144,8 +148,12 @@ class RowWorkerSession:
             try:
                 return RowBlock.model_validate_json(response)
             except ValidationError as error:
-                await self._stop(force=True)
-                raise WorkerProcessError("Row worker returned an invalid block") from error
+                try:
+                    WorkerErrorResponse.model_validate_json(response)
+                except ValidationError:
+                    await self._stop(force=True)
+                    raise WorkerProcessError("Row worker returned an invalid block") from error
+                raise WorkerOutputTooLargeError("Row block exceeds the response-byte limit") from error
 
     async def close(self) -> None:
         """Close stdin, wait briefly for normal exit, then kill a stalled child."""

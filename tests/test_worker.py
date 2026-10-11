@@ -3,15 +3,18 @@
 import asyncio
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import ValuesFilter
 from slack_parquet_viewer.worker import runner
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
 from slack_parquet_viewer.worker.runner import (
     MAX_TIMEOUT_SECONDS,
     RowWorkerSession,
+    WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
 )
@@ -56,6 +59,25 @@ def test_session_timeout_reaps_its_child(tmp_path: Path) -> None:
             assert child is not None and child.returncode is not None
             with pytest.raises(WorkerProcessError, match="not running"):
                 await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+
+    asyncio.run(exercise())
+
+
+def test_oversized_row_returns_an_error_without_closing_the_session(tmp_path: Path) -> None:
+    path = tmp_path / "large-row.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(f"SELECT 1 AS id, repeat('x', {MAX_RESPONSE_BYTES}) AS note").write_parquet(str(path))
+    finally:
+        writer.close()
+
+    async def exercise() -> None:
+        async with RowWorkerSession(path, tie_break_column="id", timeout_seconds=30) as session:
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert session.is_running
+            empty = await session.fetch_rows(RowRequest(start_row=1, end_row=2))
+            assert empty.rows == ()
 
     asyncio.run(exercise())
 

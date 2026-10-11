@@ -1,11 +1,12 @@
-"""Define the trusted source assigned to a row worker."""
+"""Define the typed request protocol for a Parquet worker."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
+from slack_parquet_viewer.domain.row_request import RowRequest
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
 
@@ -28,8 +29,28 @@ class RowWorkerStart(BaseModel):
     scratch_directory: Path
 
 
+class WorkerRowsRequest(BaseModel):
+    """Ask the assigned worker for one bounded row block."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["rows"] = "rows"
+    request: RowRequest
+
+
+class WorkerSchemaRequest(BaseModel):
+    """Ask the assigned worker for its source schema."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["schema"] = "schema"
+
+
+type WorkerRequest = Annotated[WorkerRowsRequest | WorkerSchemaRequest, Field(discriminator="kind")]
+
+
 class WorkerErrorResponse(BaseModel):
-    """Report a recoverable row-request failure."""
+    """Report a recoverable worker request failure."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

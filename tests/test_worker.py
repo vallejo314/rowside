@@ -41,6 +41,8 @@ def test_session_reuses_a_child_for_multiple_blocks(tmp_path: Path) -> None:
             assert scratch is not None and scratch.is_dir()
             if sys.platform == "win32":
                 assert session._job is not None
+            schema = await session.fetch_schema()
+            assert [column.name for column in schema.columns] == ["id", "status", "amount", "created_at", "note"]
             first, second = await asyncio.gather(
                 session.fetch_rows(filtered),
                 session.fetch_rows(RowRequest(start_row=2, end_row=4)),
@@ -184,6 +186,8 @@ def test_worker_rejects_a_schema_too_wide_to_bound(tmp_path: Path) -> None:
 
     async def exercise() -> None:
         async with RowWorkerSession(path, tie_break_column="col_0") as session:
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_schema()
             with pytest.raises(WorkerOutputTooLargeError):
                 await session.fetch_rows(RowRequest(start_row=0, end_row=1))
             assert session.is_running

@@ -1,4 +1,4 @@
-"""Supervise one row worker across several block requests."""
+"""Supervise one Parquet worker across serialized requests."""
 
 import asyncio
 import math
@@ -11,16 +11,19 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     RowWorkerSource,
     RowWorkerStart,
     WorkerErrorResponse,
+    WorkerRowsRequest,
+    WorkerSchemaRequest,
 )
 from slack_parquet_viewer.worker.windows_job import WindowsWorkerJob
 
@@ -40,11 +43,11 @@ class WorkerProcessError(RuntimeError):
 
 
 class WorkerOutputTooLargeError(WorkerProcessError):
-    """Signal that a row block cannot fit within the response-byte limit."""
+    """Signal that a worker response cannot fit within the byte limit."""
 
 
 class RowWorkerSession:
-    """Use one child to fetch several row blocks from a caller-trusted Parquet file."""
+    """Use one child for row blocks and schema from a trusted Parquet file."""
 
     def __init__(
         self,
@@ -157,6 +160,38 @@ class RowWorkerSession:
             InvalidColumnError: If a requested sort or filter column is unavailable.
             WorkerProcessError: If the child is unavailable or returns an invalid block.
         """
+        return await self._request(WorkerRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds)
+
+    async def fetch_schema(self, *, timeout_seconds: float | None = None) -> ResultSchema:
+        """Read source columns through the same restricted worker connection.
+
+        Args:
+            timeout_seconds: Optional deadline capped at ten minutes; otherwise use the session default.
+
+        Returns:
+            The source columns in their original order.
+
+        Raises:
+            ValueError: If an override deadline is outside the allowed range.
+            WorkerTimeoutError: If the command exceeds its deadline.
+            WorkerOutputTooLargeError: If the schema exceeds the response limit.
+            WorkerProcessError: If the child is unavailable or returns an invalid response.
+        """
+        return await self._request(WorkerSchemaRequest(), ResultSchema, timeout_seconds=timeout_seconds)
+
+    async def close(self) -> None:
+        """Close the child and remove its scratch directory after it exits."""
+        async with self._lock:
+            await self._stop(force=False)
+
+    async def _request[ResponseModel: BaseModel](
+        self,
+        command: BaseModel,
+        response_model: type[ResponseModel],
+        *,
+        timeout_seconds: float | None,
+    ) -> ResponseModel:
+        """Serialize a worker request and include lock wait in its deadline."""
         deadline = self._timeout_seconds if timeout_seconds is None else _validate_timeout(timeout_seconds)
         deadline_at = asyncio.get_running_loop().time() + deadline
         acquired = False
@@ -172,7 +207,7 @@ class RowWorkerSession:
                 raise WorkerProcessError("Row worker is not running")
             try:
                 async with asyncio.timeout_at(deadline_at):
-                    await self._write_line(request.model_dump_json())
+                    await self._write_line(command.model_dump_json())
                     response = await self._read_line()
             except TimeoutError as error:
                 await self._stop(force=True)
@@ -187,7 +222,7 @@ class RowWorkerSession:
                 await self._stop(force=True)
                 raise WorkerProcessError("Row worker exited before responding")
             try:
-                return RowBlock.model_validate_json(response)
+                return response_model.model_validate_json(response)
             except ValidationError as error:
                 try:
                     worker_error = WorkerErrorResponse.model_validate_json(response)
@@ -199,11 +234,6 @@ class RowWorkerSession:
                 raise WorkerOutputTooLargeError("Row block exceeds the response-byte limit") from error
         finally:
             self._lock.release()
-
-    async def close(self) -> None:
-        """Close the child and remove its scratch directory after it exits."""
-        async with self._lock:
-            await self._stop(force=False)
 
     async def _write_line(self, payload: str) -> None:
         process = self._process

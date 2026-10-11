@@ -53,6 +53,7 @@ def test_restricted_connection_reads_only_its_selected_file(tmp_path: Path) -> N
 
     connection = open_restricted_parquet_connection(allowed)
     try:
+        assert [column.name for column in fetch_parquet_schema(allowed, connection=connection).columns] == ["id"]
         block = fetch_parquet_rows(
             RowRequest(start_row=0, end_row=1), allowed, tie_break_column="id", connection=connection
         )
@@ -149,3 +150,5 @@ def test_row_preview_rejects_schemas_too_wide_to_bound(tmp_path: Path) -> None:
 
     with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
         fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="col_0")
+    with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
+        fetch_parquet_schema(path)

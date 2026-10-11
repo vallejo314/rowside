@@ -1,4 +1,4 @@
-"""Serve bounded row blocks from the generated example Parquet file."""
+"""Serve the generated example Parquet file through the demo API."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,7 +8,6 @@ from fastapi import FastAPI, HTTPException
 
 from slack_parquet_viewer.data.parquet_query import (
     InvalidColumnError,
-    fetch_parquet_schema,
     fetch_parquet_values,
 )
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
@@ -68,18 +67,25 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.get("/api/example/schema")
-    def get_example_schema() -> ResultSchema:
+    async def get_example_schema() -> ResultSchema:
         """Return the generated Parquet columns in source order.
 
         Returns:
             Column names and DuckDB types for this example dataset.
 
         Raises:
-            HTTPException: If the local fixture has not been generated yet.
+            HTTPException: If the fixture is unavailable or the worker cannot read its schema.
         """
         if not fixture_path.is_file():
             raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
-        return fetch_parquet_schema(fixture_path)
+        try:
+            return await session_manager.fetch_schema()
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="Schema is too large to preview") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="Schema request timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.get("/api/example/values")
     def get_example_column_values(column: str) -> ValueOptionsResult:

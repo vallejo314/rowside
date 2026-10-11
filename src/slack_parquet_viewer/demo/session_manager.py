@@ -5,14 +5,15 @@ from pathlib import Path
 
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.worker.runner import RowWorkerSession, WorkerProcessError, WorkerTimeoutError
 
 
 class DemoSessionManager:
-    """Keep one reusable row-worker session for the demo fixture.
+    """Keep one reusable Parquet worker session for the demo fixture.
 
     The session owns the subprocess, limits, and cleanup. This manager starts
-    it on demand, reuses it across row requests, replaces it after process exit,
+    it on demand, reuses it across requests, replaces it after process exit,
     and closes it when the demo API shuts down.
     """
 
@@ -26,6 +27,11 @@ class DemoSessionManager:
         """Start a worker on demand and fetch one row block from it."""
         session = await self._get_session()
         return await session.fetch_rows(request)
+
+    async def fetch_schema(self) -> ResultSchema:
+        """Read the demo fixture's columns from the reusable worker."""
+        session = await self._get_session()
+        return await session.fetch_schema()
 
     async def close(self) -> None:
         """Close the current worker when the demo API shuts down."""

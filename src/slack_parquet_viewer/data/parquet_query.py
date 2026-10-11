@@ -111,20 +111,30 @@ def fetch_parquet_rows(
     )
 
 
-def fetch_parquet_schema(path: Path) -> ResultSchema:
+def fetch_parquet_schema(path: Path, *, connection: duckdb.DuckDBPyConnection | None = None) -> ResultSchema:
     """Read ordered column names and types from a Parquet file.
 
     Args:
         path: Trusted Parquet file to inspect.
+        connection: Existing connection to reuse without closing it.
 
     Returns:
         The file's ordered columns and DuckDB types.
+
+    Raises:
+        RowBlockTooLargeError: If the schema exceeds the preview column limit.
     """
-    connection = duckdb.connect(":memory:")
+    owns_connection = connection is None
+    if connection is None:
+        connection = duckdb.connect(":memory:")
     try:
-        return ResultSchema(columns=_columns(connection.read_parquet(str(path))))
+        columns = _columns(connection.read_parquet(str(path)))
+        if len(columns) > MAX_DISPLAY_COLUMNS:
+            raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
+        return ResultSchema(columns=columns)
     finally:
-        connection.close()
+        if owns_connection:
+            connection.close()
 
 
 def fetch_parquet_values(path: Path, column: str) -> ValueOptionsResult:

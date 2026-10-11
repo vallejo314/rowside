@@ -13,7 +13,7 @@ from slack_parquet_viewer.demo.server import create_app
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
-from slack_parquet_viewer.domain.schema import Column
+from slack_parquet_viewer.domain.schema import Column, ResultSchema
 from slack_parquet_viewer.worker.runner import (
     RowWorkerSession,
     WorkerOutputTooLargeError,
@@ -67,6 +67,7 @@ def test_http_rows_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(RowWorkerSession, "start", track_start)
     with TestClient(create_app(path)) as client:
+        assert client.get("/api/example/schema").status_code == 200
         assert client.post("/api/example/rows", json={"start_row": 0, "end_row": 1}).status_code == 200
         assert client.post("/api/example/rows", json={"start_row": 1, "end_row": 2}).status_code == 200
         assert len(sessions) == 1
@@ -218,6 +219,24 @@ def test_row_worker_failures_are_mapped_to_http(
     monkeypatch.setattr(DemoSessionManager, "fetch_rows", fail)
     response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1})
     assert response.status_code == status_code
+
+
+@pytest.mark.parametrize(
+    ("failure", "status_code"),
+    [
+        (WorkerOutputTooLargeError("too large"), 413),
+        (WorkerTimeoutError("too slow"), 504),
+        (WorkerProcessError("failed"), 503),
+    ],
+)
+def test_schema_worker_failures_are_mapped_to_http(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: Exception, status_code: int
+) -> None:
+    async def fail(_self: DemoSessionManager) -> ResultSchema:
+        raise failure
+
+    monkeypatch.setattr(DemoSessionManager, "fetch_schema", fail)
+    assert client.get("/api/example/schema").status_code == status_code
 
 
 def test_text_filters_apply_before_sorting_and_paging(client: TestClient) -> None:

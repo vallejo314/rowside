@@ -105,6 +105,39 @@ describe("API datasource", () => {
     }
   });
 
+  it("keeps loading and a failed range visible while another block succeeds", async () => {
+    const requests: Array<{
+      resolve: (block: ApiBlock) => void;
+      reject: (reason?: unknown) => void;
+    }> = [];
+    const onError = vi.fn();
+    const onLoading = vi.fn();
+    const datasource = createApiDatasource({
+      onError,
+      onLoading,
+      requestRows: () => new Promise<ApiBlock>((resolve, reject) => requests.push({ resolve, reject })),
+    });
+    const first = _load(datasource, { startRow: 0, endRow: 50, sortModel: [], filterModel: {} });
+    const second = _load(datasource, { startRow: 50, endRow: 100, sortModel: [], filterModel: {} });
+    await Promise.resolve();
+    expect(requests).toHaveLength(2);
+
+    requests[0]?.reject(new Error("First block failed"));
+    expect(await first).toEqual({ kind: "failed" });
+    expect(onLoading.mock.calls).toEqual([[true]]);
+
+    requests[1]?.resolve(_block(50, [51], false));
+    expect((await second).kind).toBe("success");
+    expect(onLoading.mock.calls).toEqual([[true], [false]]);
+    expect(onError).toHaveBeenLastCalledWith("First block failed");
+
+    const retry = _load(datasource, { startRow: 0, endRow: 50, sortModel: [], filterModel: {} });
+    await Promise.resolve();
+    requests[2]?.resolve(_block(0, [1], false));
+    expect((await retry).kind).toBe("success");
+    expect(onError).toHaveBeenLastCalledWith(null);
+  });
+
   it("reports a failed row request", async () => {
     const onError = vi.fn();
     const onLoading = vi.fn();

@@ -31,7 +31,9 @@ export function createApiDatasource({ onError, onLoading, requestRows = fetchRow
   let activeQuery: string | null = null;
   let revision = 0;
   let destroyed = false;
+  let activePending = 0;
   const pending = new Set<AbortController>();
+  const failedRanges = new Map<string, string>();
 
   return {
     getRows(params: IGetRowsParams<OrderRow>) {
@@ -44,14 +46,35 @@ export function createApiDatasource({ onError, onLoading, requestRows = fetchRow
       if (query !== activeQuery) {
         activeQuery = query;
         revision += 1;
+        activePending = 0;
+        failedRanges.clear();
         for (const controller of pending) {
           controller.abort();
         }
+        onError(null);
         onLoading(true);
       }
       const requestRevision = revision;
+      const rangeKey = `${request.start_row}:${request.end_row}`;
       const controller = new AbortController();
       pending.add(controller);
+      activePending += 1;
+
+      const finishCurrent = () => {
+        activePending -= 1;
+        if (activePending === 0) {
+          onLoading(false);
+        }
+      };
+      const fail = (error: unknown) => {
+        if (!destroyed && requestRevision === revision) {
+          const message = error instanceof Error ? error.message : "Could not load rows.";
+          failedRanges.set(rangeKey, message);
+          onError(message);
+          finishCurrent();
+        }
+        params.failCallback();
+      };
 
       void Promise.resolve()
         .then(() => requestRows(request, controller.signal))
@@ -60,21 +83,25 @@ export function createApiDatasource({ onError, onLoading, requestRows = fetchRow
             params.failCallback();
             return;
           }
-          if (block.start_row !== request.start_row) {
-            throw new Error("The row API returned the wrong range.");
+          let rows: OrderRow[];
+          try {
+            if (block.start_row !== request.start_row) {
+              throw new Error("The row API returned the wrong range.");
+            }
+            rows = _decodeRows(block);
+          } catch (error) {
+            fail(error);
+            return;
           }
-          const rows = _decodeRows(block);
           params.successCallback(rows, block.end_of_result ? request.start_row + rows.length : undefined);
-          onLoading(false);
-          onError(null);
-        })
-        .catch((error: unknown) => {
-          if (!destroyed && requestRevision === revision) {
-            onLoading(false);
-            onError(error instanceof Error ? error.message : "Could not load rows.");
+          if (destroyed || requestRevision !== revision) {
+            return;
           }
-          params.failCallback();
-        })
+          if (failedRanges.delete(rangeKey)) {
+            onError(failedRanges.values().next().value ?? null);
+          }
+          finishCurrent();
+        }, fail)
         .finally(() => pending.delete(controller));
     },
     destroy() {

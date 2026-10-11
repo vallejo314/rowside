@@ -8,10 +8,10 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from slack_parquet_viewer.demo.fixture import write_example_parquet
+from slack_parquet_viewer.demo.server import create_app
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column
-from slack_parquet_viewer.server import create_app
 
 
 @pytest.fixture

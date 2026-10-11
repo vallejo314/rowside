@@ -13,6 +13,7 @@ from slack_parquet_viewer.data.row_display import (
     display_value,
     quoted_identifier,
 )
+from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import Column
@@ -30,12 +31,12 @@ def fetch_sql_rows(
 ) -> RowBlock:
     """Return one display-bounded range from a SELECT over the source view.
 
-    The user query determines membership. Grid sorts reorder its complete
-    result before paging; without them, the query determines order. Page
-    requests rerun the query, so a changing source could move rows.
+    The user query determines initial membership. Grid filters and sorts apply
+    to that complete result before paging. Page requests rerun the query, so
+    a changing source could move rows.
 
     Args:
-        request: SQL and half-open row range for this preview.
+        request: SQL, half-open row range, and optional grid filters and sorts.
         path: Caller-trusted Parquet source to expose as ``data``.
         connection: Restricted connection owned by the worker session.
 
@@ -43,7 +44,7 @@ def fetch_sql_rows(
         The query's output columns and one bounded row block.
 
     Raises:
-        InvalidSqlError: If SQL is not one executable SELECT or a sort column is absent.
+        InvalidSqlError: If SQL is invalid or a requested output column is incompatible.
         RowBlockTooLargeError: If the output is too wide to preview.
     """
     try:
@@ -57,6 +58,16 @@ def fetch_sql_rows(
             raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
         if len({column.name.casefold() for column in columns}) != len(columns):
             raise InvalidSqlError("Query result columns need unique names; add AS aliases")
+        if request.filters:
+            try:
+                predicate, parameters = string_filter_sql(
+                    request.filters, {column.name: column.data_type for column in columns}, alias="result"
+                )
+            except InvalidColumnError as error:
+                raise InvalidSqlError(str(error)) from error
+            relation = connection.sql(
+                f"SELECT * FROM ({relation.sql_query()}) AS result WHERE {predicate}", params=parameters
+            )
         if request.sorts:
             relation = relation.order(_sort_sql(request, columns))
         block_size = request.end_row - request.start_row

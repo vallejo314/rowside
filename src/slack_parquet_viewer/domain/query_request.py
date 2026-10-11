@@ -2,10 +2,10 @@
 
 from pydantic import Field
 
-from slack_parquet_viewer.domain.row_request import SortableRowRange
+from slack_parquet_viewer.domain.row_request import RowRequest
 
 
-class QueryRowRequest(SortableRowRange):
-    """Read a bounded SQL result range with optional outer sorts."""
+class QueryRowRequest(RowRequest):
+    """Read a bounded SQL result range with optional outer sorts and filters."""
 
     sql: str = Field(min_length=1, max_length=32_768)

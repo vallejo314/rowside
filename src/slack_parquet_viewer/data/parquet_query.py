@@ -13,23 +13,19 @@ from slack_parquet_viewer.data.row_display import (
     display_column_sql,
     display_value,
 )
+from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError as InvalidColumnError
+from slack_parquet_viewer.data.string_filter_sql import string_filter_sql
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
     MAX_PICKER_VALUE_CHARACTERS,
-    StringFilter,
-    TextFilter,
     TooManyValues,
     ValueChoices,
     ValueOptionsResult,
     ValuesTooLong,
 )
-
-
-class InvalidColumnError(ValueError):
-    """Report a requested column absent from or incompatible with the result."""
 
 
 def fetch_parquet_rows(
@@ -69,7 +65,7 @@ def fetch_parquet_rows(
         display_limit = display_char_limit(block_size, len(columns))
         display_sql = ", ".join(display_column_sql(column, display_limit) for column in columns)
         order_sql = _order_sql(request.sorts, column_types, tie_break_column)
-        where_sql, filter_parameters = _filter_sql(request.filters, column_types)
+        where_sql, filter_parameters = string_filter_sql(request.filters, column_types, alias="data")
         rows = connection.execute(
             f"""SELECT {display_sql}
                 FROM read_parquet(?) AS data
@@ -185,41 +181,3 @@ def _order_sql(sorts: tuple[SortKey, ...], column_types: dict[str, str], tie_bre
     if not any(sort.column == tie_break_column for sort in sorts):
         expressions.append(f"{column_sql(tie_break_column)} ASC")
     return ", ".join(expressions)
-
-
-def _filter_sql(filters: dict[str, StringFilter], column_types: dict[str, str]) -> tuple[str, list[object]]:
-    """Build predicates from validated columns while binding every filter value.
-
-    Args:
-        filters: Active text or selected-value filters keyed by column name.
-        column_types: Types from the opened result schema.
-
-    Returns:
-        The combined SQL predicate and its positional parameter values.
-    """
-    predicates: list[str] = []
-    parameters: list[object] = []
-    for column, model in filters.items():
-        if column_types.get(column) != "VARCHAR":
-            raise InvalidColumnError(f"Unknown or non-string filter column: {column}")
-        expression = column_sql(column)
-        if isinstance(model, TextFilter):
-            predicate = (
-                f"contains(lower({expression}), lower(?))"
-                if model.operator == "contains"
-                else f"lower({expression}) = lower(?)"
-            )
-            predicates.append(predicate)
-            parameters.append(model.value)
-            continue
-
-        selected = [value for value in model.values if value is not None]
-        choices: list[str] = []
-        if selected:
-            placeholders = ", ".join("?" for _ in selected)
-            choices.append(f"{expression} IN ({placeholders})")
-            parameters.extend(selected)
-        if None in model.values:
-            choices.append(f"{expression} IS NULL")
-        predicates.append(f"({' OR '.join(choices)})" if choices else "FALSE")
-    return " AND ".join(predicates) if predicates else "TRUE", parameters

@@ -97,3 +97,66 @@ def test_sql_grid_sort_rejects_unknown_and_repeated_columns(tmp_path: Path) -> N
             json={**request, "sorts": [{"column": "id", "direction": "asc"}, {"column": "id", "direction": "desc"}]},
         )
         assert unknown.status_code == repeated.status_code == 422
+
+
+def test_sql_grid_filter_applies_after_query_limit_and_before_paging(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        request = {
+            "sql": "SELECT id, status FROM data ORDER BY id LIMIT 10",
+            "filters": {"status": {"kind": "values", "values": ["active"]}},
+            "sorts": [{"column": "id", "direction": "desc"}],
+        }
+        first = client.post("/api/example/query/rows", json={**request, "start_row": 0, "end_row": 2})
+        second = client.post("/api/example/query/rows", json={**request, "start_row": 2, "end_row": 4})
+        assert first.status_code == second.status_code == 200
+        assert [row[0] for row in first.json()["rows"]] == [10, 7]
+        assert [row[0] for row in second.json()["rows"]] == [4, 1]
+        assert second.json()["end_of_result"] is True
+
+
+def test_sql_grid_filter_uses_output_names_and_bound_values(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(path)) as client:
+        request = {"sql": 'SELECT id, status AS "State Label" FROM data WHERE id BETWEEN 16 AND 18 ORDER BY id'}
+        text = client.post(
+            "/api/example/query/rows",
+            json={
+                **request,
+                "start_row": 0,
+                "end_row": 2,
+                "filters": {"State Label": {"kind": "text", "operator": "contains", "value": "ACT"}},
+            },
+        )
+        null_choice = client.post(
+            "/api/example/query/rows",
+            json={
+                **request,
+                "start_row": 0,
+                "end_row": 2,
+                "filters": {"State Label": {"kind": "values", "values": [None]}},
+            },
+        )
+        injection = client.post(
+            "/api/example/query/rows",
+            json={
+                "sql": "SELECT id, note FROM data ORDER BY id LIMIT 10",
+                "start_row": 0,
+                "end_row": 2,
+                "filters": {"note": {"kind": "text", "operator": "contains", "value": "' OR TRUE --"}},
+            },
+        )
+        invalid = client.post(
+            "/api/example/query/rows",
+            json={
+                **request,
+                "start_row": 0,
+                "end_row": 2,
+                "filters": {"id": {"kind": "text", "operator": "equals", "value": "16"}},
+            },
+        )
+        assert text.status_code == null_choice.status_code == injection.status_code == 200
+        assert text.json()["rows"] == [[16, "active"]]
+        assert null_choice.json()["rows"] == [[17, None]]
+        assert injection.json()["rows"] == []
+        assert invalid.status_code == 422

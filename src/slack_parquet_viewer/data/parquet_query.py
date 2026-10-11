@@ -14,11 +14,13 @@ from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
+    MAX_PICKER_VALUE_CHARACTERS,
     StringFilter,
     TextFilter,
     TooManyValues,
     ValueChoices,
     ValueOptionsResult,
+    ValuesTooLong,
 )
 
 MAX_DISPLAY_COLUMNS = 1024
@@ -137,36 +139,50 @@ def fetch_parquet_schema(path: Path, *, connection: duckdb.DuckDBPyConnection | 
             connection.close()
 
 
-def fetch_parquet_values(path: Path, column: str) -> ValueOptionsResult:
-    """List a string column's distinct values up to the picker cap.
+def fetch_parquet_values(
+    path: Path,
+    column: str,
+    *,
+    connection: duckdb.DuckDBPyConnection | None = None,
+) -> ValueOptionsResult:
+    """Return complete string choices when the picker limits allow them.
+
+    The query compares prefixes one character past the picker limit. A prefix
+    that long signals a value the picker cannot list in full.
 
     Args:
         path: Trusted Parquet file to inspect.
         column: Name of a string column in that file.
+        connection: Existing connection to reuse without closing it.
 
     Returns:
-        Ordered choices, or a signal that there are too many to list.
+        Complete choices, or a reason to use the text filter.
 
     Raises:
         InvalidColumnError: If the requested column is absent or non-string.
     """
-    connection = duckdb.connect(":memory:")
+    owns_connection = connection is None
+    if connection is None:
+        connection = duckdb.connect(":memory:")
     try:
         columns = _columns(connection.read_parquet(str(path)))
         if not any(item.name == column and item.data_type == "VARCHAR" for item in columns):
             raise InvalidColumnError(f"Unknown or non-string filter column: {column}")
         rows = connection.execute(
-            f"""SELECT DISTINCT {_column_sql(column)} AS value
+            f"""SELECT DISTINCT left({_column_sql(column)}, ?) AS value
                 FROM read_parquet(?) AS data
                 ORDER BY value ASC NULLS LAST
                 LIMIT ?""",
-            [str(path), MAX_DISTINCT_VALUES + 1],
+            [MAX_PICKER_VALUE_CHARACTERS + 1, str(path), MAX_DISTINCT_VALUES + 1],
         ).fetchall()
     finally:
-        connection.close()
+        if owns_connection:
+            connection.close()
 
     if len(rows) > MAX_DISTINCT_VALUES:
         return TooManyValues()
+    if any(value is not None and len(value) > MAX_PICKER_VALUE_CHARACTERS for (value,) in rows):
+        return ValuesTooLong()
     return ValueChoices(values=tuple(row[0] for row in rows))
 
 

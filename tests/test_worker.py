@@ -11,7 +11,7 @@ import pytest
 from slack_parquet_viewer.data.parquet_query import MAX_DISPLAY_COLUMNS, InvalidColumnError
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
-from slack_parquet_viewer.domain.string_filter import ValuesFilter
+from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueChoices, ValuesFilter, ValuesTooLong
 from slack_parquet_viewer.worker import runner
 from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
 from slack_parquet_viewer.worker.runner import (
@@ -43,6 +43,8 @@ def test_session_reuses_a_child_for_multiple_blocks(tmp_path: Path) -> None:
                 assert session._job is not None
             schema = await session.fetch_schema()
             assert [column.name for column in schema.columns] == ["id", "status", "amount", "created_at", "note"]
+            assert await session.fetch_values("status") == ValueChoices(values=("active", "complete", "pending", None))
+            assert await session.fetch_values("note") == TooManyValues()
             first, second = await asyncio.gather(
                 session.fetch_rows(filtered),
                 session.fetch_rows(RowRequest(start_row=2, end_row=4)),
@@ -136,6 +138,7 @@ def test_large_text_is_truncated_before_the_worker_response(tmp_path: Path) -> N
         async with RowWorkerSession(path, tie_break_column="id", timeout_seconds=30) as session:
             block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))
             assert block.rows[0][1] == "x" * 1024 + "…"
+            assert await session.fetch_values("note") == ValuesTooLong()
             assert session.is_running
             empty = await session.fetch_rows(RowRequest(start_row=1, end_row=2))
             assert empty.rows == ()
@@ -210,6 +213,11 @@ def test_invalid_columns_do_not_close_the_session(tmp_path: Path) -> None:
             for request in (bad_sort, bad_filter):
                 with pytest.raises(InvalidColumnError, match="Unknown or incompatible requested column"):
                     await session.fetch_rows(request)
+                assert session.is_running
+                assert session.process_id == child_pid
+            for column in ("missing", "amount"):
+                with pytest.raises(InvalidColumnError, match="Unknown or incompatible requested column"):
+                    await session.fetch_values(column)
                 assert session.is_running
                 assert session.process_id == child_pid
             block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))

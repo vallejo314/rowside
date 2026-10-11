@@ -6,6 +6,7 @@ from pathlib import Path
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.runner import RowWorkerSession, WorkerProcessError, WorkerTimeoutError
 
 
@@ -32,6 +33,11 @@ class DemoSessionManager:
         """Read the demo fixture's columns from the reusable worker."""
         session = await self._get_session()
         return await session.fetch_schema()
+
+    async def fetch_values(self, column: str) -> ValueOptionsResult:
+        """Read picker choices or a fallback signal through the current session."""
+        session = await self._get_session()
+        return await session.fetch_values(column)
 
     async def close(self) -> None:
         """Close the current worker when the demo API shuts down."""

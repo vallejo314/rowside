@@ -4,12 +4,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 
-from slack_parquet_viewer.data.parquet_query import (
-    InvalidColumnError,
-    fetch_parquet_values,
-)
+from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.domain.row_block import RowBlock
@@ -88,24 +85,30 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.get("/api/example/values")
-    def get_example_column_values(column: str) -> ValueOptionsResult:
-        """Return bounded distinct choices for one string column.
+    async def get_example_column_values(column: str = Query(min_length=1)) -> ValueOptionsResult:
+        """Return complete choices or a text-filter fallback for one column.
 
         Args:
             column: Column to inspect in the generated Parquet file.
 
         Returns:
-            Distinct choices or a too-many-values signal.
+            Distinct choices or a reason to use the text filter.
 
         Raises:
-            HTTPException: If the fixture or requested string column is unavailable.
+            HTTPException: If the fixture, column, or worker is unavailable.
         """
         if not fixture_path.is_file():
             raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
         try:
-            return fetch_parquet_values(fixture_path, column)
+            return await session_manager.fetch_values(column)
         except InvalidColumnError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="Value choices are too large to preview") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="Value choices request timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     return viewer_app
 

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_DISTINCT_VALUES = 25
+MAX_PICKER_VALUE_CHARACTERS = 256
 
 
 class TextFilter(BaseModel):
@@ -46,4 +47,12 @@ class TooManyValues(BaseModel):
     kind: Literal["too_many"] = "too_many"
 
 
-type ValueOptionsResult = Annotated[ValueChoices | TooManyValues, Field(discriminator="kind")]
+class ValuesTooLong(BaseModel):
+    """Tell the picker to use text search when a value cannot be listed in full."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["too_long"] = "too_long"
+
+
+type ValueOptionsResult = Annotated[ValueChoices | TooManyValues | ValuesTooLong, Field(discriminator="kind")]

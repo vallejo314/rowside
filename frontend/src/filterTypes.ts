@@ -4,4 +4,5 @@ export type StringFilterModel =
 
 export type ValueOptionsResult =
   | { kind: "values"; values: Array<string | null> }
-  | { kind: "too_many" };
+  | { kind: "too_many" }
+  | { kind: "too_long" };

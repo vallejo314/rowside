@@ -17,6 +17,7 @@ from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     RowWorkerSource,
@@ -24,6 +25,8 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerRowsRequest,
     WorkerSchemaRequest,
+    WorkerValuesRequest,
+    WorkerValuesResponse,
 )
 from slack_parquet_viewer.worker.windows_job import WindowsWorkerJob
 
@@ -47,7 +50,7 @@ class WorkerOutputTooLargeError(WorkerProcessError):
 
 
 class RowWorkerSession:
-    """Use one child for row blocks and schema from a trusted Parquet file."""
+    """Use one child for rows and metadata from a trusted Parquet file."""
 
     def __init__(
         self,
@@ -179,6 +182,28 @@ class RowWorkerSession:
         """
         return await self._request(WorkerSchemaRequest(), ResultSchema, timeout_seconds=timeout_seconds)
 
+    async def fetch_values(self, column: str, *, timeout_seconds: float | None = None) -> ValueOptionsResult:
+        """Read complete picker choices or a fallback signal from the worker.
+
+        Args:
+            column: String column whose choices should be listed.
+            timeout_seconds: Optional deadline capped at ten minutes; otherwise use the session default.
+
+        Returns:
+            Complete distinct choices, or a reason to use the text filter.
+
+        Raises:
+            ValueError: If an override deadline is outside the allowed range.
+            InvalidColumnError: If the column is absent or not a string column.
+            WorkerTimeoutError: If the command exceeds its deadline.
+            WorkerOutputTooLargeError: If the response exceeds the byte limit.
+            WorkerProcessError: If the child is unavailable or returns an invalid response.
+        """
+        response = await self._request(
+            WorkerValuesRequest(column=column), WorkerValuesResponse, timeout_seconds=timeout_seconds
+        )
+        return response.result
+
     async def close(self) -> None:
         """Close the child and remove its scratch directory after it exits."""
         async with self._lock:
@@ -231,7 +256,7 @@ class RowWorkerSession:
                     raise WorkerProcessError("Row worker returned an invalid block") from error
                 if worker_error.code == "invalid_column":
                     raise InvalidColumnError("Unknown or incompatible requested column") from error
-                raise WorkerOutputTooLargeError("Row block exceeds the response-byte limit") from error
+                raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from error
         finally:
             self._lock.release()
 

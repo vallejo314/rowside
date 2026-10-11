@@ -15,7 +15,7 @@ from slack_parquet_viewer.data.parquet_query import (
     fetch_parquet_values,
 )
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
-from slack_parquet_viewer.domain.string_filter import ValueChoices
+from slack_parquet_viewer.domain.string_filter import MAX_PICKER_VALUE_CHARACTERS, ValueChoices, ValuesTooLong
 
 
 def test_parquet_queries_accept_a_caller_chosen_tie_break_column(tmp_path: Path) -> None:
@@ -39,6 +39,27 @@ def test_parquet_queries_accept_a_caller_chosen_tie_break_column(tmp_path: Path)
 
     with pytest.raises(InvalidColumnError, match="Unknown tie-break column"):
         fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="id")
+
+
+def test_value_picker_never_offers_a_truncated_choice(tmp_path: Path) -> None:
+    complete_path = tmp_path / "complete.parquet"
+    long_path = tmp_path / "long.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(
+            f"SELECT 1 AS id, repeat('x', {MAX_PICKER_VALUE_CHARACTERS}) AS label UNION ALL SELECT 2, NULL::VARCHAR"
+        ).write_parquet(str(complete_path))
+        writer.sql(
+            f"SELECT 1 AS id, repeat('x', {MAX_PICKER_VALUE_CHARACTERS + 1}) || 'A' AS label "
+            f"UNION ALL SELECT 2, repeat('x', {MAX_PICKER_VALUE_CHARACTERS + 1}) || 'B'"
+        ).write_parquet(str(long_path))
+    finally:
+        writer.close()
+
+    assert fetch_parquet_values(complete_path, "label") == ValueChoices(
+        values=("x" * MAX_PICKER_VALUE_CHARACTERS, None)
+    )
+    assert fetch_parquet_values(long_path, "label") == ValuesTooLong()
 
 
 def test_restricted_connection_reads_only_its_selected_file(tmp_path: Path) -> None:

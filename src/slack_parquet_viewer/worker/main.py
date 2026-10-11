@@ -1,4 +1,4 @@
-"""Serve bounded row and schema requests from one trusted Parquet source."""
+"""Serve bounded data and metadata requests from one trusted Parquet source."""
 
 import sys
 
@@ -10,6 +10,7 @@ from slack_parquet_viewer.data.parquet_query import (
     RowBlockTooLargeError,
     fetch_parquet_rows,
     fetch_parquet_schema,
+    fetch_parquet_values,
 )
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
@@ -17,6 +18,8 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerRequest,
     WorkerRowsRequest,
+    WorkerSchemaRequest,
+    WorkerValuesResponse,
 )
 
 _REQUEST_ADAPTER: TypeAdapter[WorkerRequest] = TypeAdapter(WorkerRequest)
@@ -43,8 +46,12 @@ def main() -> None:
                         tie_break_column=source.tie_break_column,
                         connection=connection,
                     )
-                else:
+                elif isinstance(command, WorkerSchemaRequest):
                     result = fetch_parquet_schema(source.path, connection=connection)
+                else:
+                    result = WorkerValuesResponse(
+                        result=fetch_parquet_values(source.path, command.column, connection=connection)
+                    )
             except InvalidColumnError:
                 response = WorkerErrorResponse(code="invalid_column").model_dump_json().encode("utf-8")
             except RowBlockTooLargeError:

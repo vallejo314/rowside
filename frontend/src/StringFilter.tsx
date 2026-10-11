@@ -25,9 +25,11 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
     setMessage(null);
     try {
       const result = await loadValues();
-      if (result.kind === "too_many") {
+      if (result.kind !== "values") {
         setOptions(null);
-        setMessage("Too many distinct values to list. Use the text filter.");
+        setMessage(result.kind === "too_many"
+          ? "Too many distinct values to list. Use the text filter."
+          : "Some values are too long to list. Use the text filter.");
         return;
       }
       setOptions(result.values);

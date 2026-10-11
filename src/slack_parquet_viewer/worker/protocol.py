@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
 
@@ -46,7 +47,27 @@ class WorkerSchemaRequest(BaseModel):
     kind: Literal["schema"] = "schema"
 
 
-type WorkerRequest = Annotated[WorkerRowsRequest | WorkerSchemaRequest, Field(discriminator="kind")]
+class WorkerValuesRequest(BaseModel):
+    """Ask the assigned worker for choices in one string column."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["values"] = "values"
+    column: str = Field(min_length=1)
+
+
+class WorkerValuesResponse(BaseModel):
+    """Carry complete choices or a text-filter fallback signal."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    result: ValueOptionsResult
+
+
+type WorkerRequest = Annotated[
+    WorkerRowsRequest | WorkerSchemaRequest | WorkerValuesRequest,
+    Field(discriminator="kind"),
+]
 
 
 class WorkerErrorResponse(BaseModel):

@@ -1,4 +1,5 @@
 import type { IDatasource, IGetRowsParams } from "ag-grid-community";
+import type { StringFilterModel } from "./filterTypes";
 
 export type CellValue = string | number | boolean | null;
 
@@ -16,6 +17,7 @@ export type QueryRowsRequest = {
   start_row: number;
   end_row: number;
   sorts: Array<{ column: string; direction: "asc" | "desc" }>;
+  filters: Record<string, StringFilterModel>;
 };
 
 /** Request one SQL result page from the local demo worker. */
@@ -44,7 +46,7 @@ export function createQueryDatasource(
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
 ): IDatasource {
-  let activeSort: string | null = null;
+  let activeQuery: string | null = null;
   let revision = 0;
   let destroyed = false;
   let activePending = 0;
@@ -57,9 +59,10 @@ export function createQueryDatasource(
         return;
       }
       const sorts = params.sortModel.map(({ colId, sort }) => ({ column: colId, direction: sort }));
-      const sortKey = JSON.stringify(sorts);
-      if (sortKey !== activeSort) {
-        activeSort = sortKey;
+      const filters = (params.filterModel ?? {}) as Record<string, StringFilterModel>;
+      const queryKey = JSON.stringify([sorts, filters]);
+      if (queryKey !== activeQuery) {
+        activeQuery = queryKey;
         revision += 1;
         activePending = 0;
         for (const controller of pending) controller.abort();
@@ -70,8 +73,10 @@ export function createQueryDatasource(
       pending.add(controller);
       activePending += 1;
       onLoading(true);
-      const request = { sql, start_row: params.startRow, end_row: params.endRow, sorts };
-      const blockPromise = sorts.length === 0 && params.startRow === 0 && params.endRow === 50
+      const request = { sql, start_row: params.startRow, end_row: params.endRow, sorts, filters };
+      const unchangedFirstPage = sorts.length === 0 && Object.keys(filters).length === 0
+        && params.startRow === 0 && params.endRow === 50;
+      const blockPromise = unchangedFirstPage
         ? Promise.resolve(firstBlock)
         : fetchQueryRows(request, controller.signal);
       void blockPromise.then((block) => {

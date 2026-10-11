@@ -1,5 +1,6 @@
 import type { GridApi, IGetRowsParams } from "ag-grid-community";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StringFilterModel } from "./filterTypes";
 import { createQueryDatasource, type QueryRow, type QueryRowBlock, type QueryRowsRequest } from "./queryDatasource";
 
 const firstBlock: QueryRowBlock = {
@@ -27,7 +28,7 @@ describe("SQL datasource", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await load(datasource, 50, 100)).toEqual({ rows: [{ c0: 9, c1: null }], lastRow: 51 });
     expect(fetchMock).toHaveBeenCalledWith("/api/example/query/rows", expect.objectContaining({
-      body: JSON.stringify({ sql: "SELECT * FROM data", start_row: 50, end_row: 100, sorts: [] }),
+      body: JSON.stringify({ sql: "SELECT * FROM data", start_row: 50, end_row: 100, sorts: [], filters: {} }),
     }));
     expect(onError).toHaveBeenCalledWith(null);
     await vi.waitFor(() => expect(onLoading).toHaveBeenLastCalledWith(false));
@@ -46,7 +47,20 @@ describe("SQL datasource", () => {
         start_row: 0,
         end_row: 50,
         sorts: [{ column: "status", direction: "asc" }, { column: "total", direction: "desc" }],
+        filters: {},
       }),
+    }));
+  });
+
+  it("sends filters and refetches the first page instead of using the unfiltered Run response", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ...firstBlock, rows: [[2, "active"]] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const datasource = createQueryDatasource("SELECT * FROM data", firstBlock, vi.fn(), vi.fn());
+    const filters: Record<string, StringFilterModel> = { status: { kind: "values", values: ["active"] } };
+
+    expect(await load(datasource, 0, 50, [], filters)).toEqual({ rows: [{ c0: 2, c1: "active" }], lastRow: undefined });
+    expect(fetchMock).toHaveBeenCalledWith("/api/example/query/rows", expect.objectContaining({
+      body: JSON.stringify({ sql: "SELECT * FROM data", start_row: 0, end_row: 50, sorts: [], filters }),
     }));
   });
 
@@ -73,6 +87,28 @@ describe("SQL datasource", () => {
     expect(onError).toHaveBeenLastCalledWith(null);
     await vi.waitFor(() => expect(onLoading).toHaveBeenLastCalledWith(false));
   });
+
+  it("discards a late page from an older filter", async () => {
+    let finishOld: (response: Response) => void = () => { throw new Error("Old request was not started"); };
+    const fetchMock = vi.fn((_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as QueryRowsRequest;
+      if (request.filters.status?.kind === "text" && request.filters.status.value === "old") {
+        return new Promise<Response>((resolve) => { finishOld = resolve; });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ...firstBlock, rows: [[2, "active"]] })));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const datasource = createQueryDatasource("SELECT * FROM data", firstBlock, vi.fn(), vi.fn());
+    const oldFilter: Record<string, StringFilterModel> = { status: { kind: "text", operator: "equals", value: "old" } };
+    const newFilter: Record<string, StringFilterModel> = { status: { kind: "text", operator: "equals", value: "active" } };
+
+    const oldPage = load(datasource, 0, 50, [], oldFilter);
+    const currentPage = load(datasource, 0, 50, [], newFilter);
+    finishOld(new Response(JSON.stringify(firstBlock)));
+
+    await expect(oldPage).rejects.toThrow("Grid request failed");
+    expect(await currentPage).toEqual({ rows: [{ c0: 2, c1: "active" }], lastRow: undefined });
+  });
 });
 
 function load(
@@ -80,13 +116,14 @@ function load(
   startRow: number,
   endRow: number,
   sortModel: IGetRowsParams<QueryRow>["sortModel"] = [],
+  filterModel: Record<string, StringFilterModel> = {},
 ) {
   return new Promise<{ rows: QueryRow[]; lastRow: number | undefined }>((resolve, reject) => {
     const params: IGetRowsParams<QueryRow> = {
       startRow,
       endRow,
       sortModel,
-      filterModel: {},
+      filterModel,
       api: {} as GridApi<QueryRow>,
       context: {},
       successCallback(rows, lastRow) { resolve({ rows, lastRow }); },

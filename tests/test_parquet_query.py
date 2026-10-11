@@ -7,7 +7,9 @@ import pytest
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import (
+    MAX_DISPLAY_COLUMNS,
     InvalidColumnError,
+    RowBlockTooLargeError,
     fetch_parquet_rows,
     fetch_parquet_schema,
     fetch_parquet_values,
@@ -88,3 +90,62 @@ def test_restricted_connection_uses_private_spill_directory(tmp_path: Path) -> N
             connection.execute("SET temp_directory = 'other'")
     finally:
         connection.close()
+
+
+def test_row_preview_formats_binary_uuid_float_and_large_integer_values(tmp_path: Path) -> None:
+    path = tmp_path / "special-values.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(
+            """SELECT 1 AS id,
+                      unhex('00FF') AS payload,
+                      '550e8400-e29b-41d4-a716-446655440000'::UUID AS token,
+                      'NaN'::DOUBLE AS reading,
+                      9007199254740993::BIGINT AS large_id,
+                      [1, 2] AS details,
+                      repeat('x', 2000) || 'A' AS note
+               UNION ALL
+               SELECT 2, unhex('AA'), '550e8400-e29b-41d4-a716-446655440001'::UUID,
+                      'Infinity'::DOUBLE, 9007199254740995::BIGINT, [3],
+                      repeat('x', 2000) || 'B'
+               UNION ALL
+               SELECT 3, NULL::BLOB, NULL::UUID, NULL::DOUBLE, NULL::BIGINT,
+                      NULL::INTEGER[], NULL::VARCHAR"""
+        ).write_parquet(str(path))
+    finally:
+        writer.close()
+
+    block = fetch_parquet_rows(RowRequest(start_row=0, end_row=3), path, tie_break_column="id")
+    assert block.rows[0][:6] == (
+        1,
+        "[binary: 2 bytes]",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "NaN",
+        "9007199254740993",
+        "[1, 2]",
+    )
+    assert block.rows[1][3:5] == ("Infinity", "9007199254740995")
+    assert block.rows[2][1:7] == (None, None, None, None, None, None)
+    assert block.rows[0][6] == "x" * 1024 + "…"
+    assert '"9007199254740993"' in block.model_dump_json()
+
+    descending = fetch_parquet_rows(
+        RowRequest(start_row=0, end_row=2, sorts=(SortKey(column="note", direction="desc"),)),
+        path,
+        tie_break_column="id",
+    )
+    assert [row[0] for row in descending.rows] == [2, 1]
+    assert descending.rows[0][6] == descending.rows[1][6]
+
+
+def test_row_preview_rejects_schemas_too_wide_to_bound(tmp_path: Path) -> None:
+    path = tmp_path / "wide.parquet"
+    columns = ", ".join(f"{index} AS col_{index}" for index in range(MAX_DISPLAY_COLUMNS + 1))
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(f"SELECT {columns}").write_parquet(str(path))
+    finally:
+        writer.close()
+
+    with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
+        fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="col_0")

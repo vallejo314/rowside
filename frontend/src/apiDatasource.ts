@@ -166,7 +166,7 @@ function _decodeRows(block: ApiRowBlock): OrderRow[] {
     const createdAt = cells[createdIndex];
     const note = cells[noteIndex];
     if (
-      typeof id !== "number" ||
+      !_isOrderId(id) ||
       (status !== null && typeof status !== "string") ||
       typeof amount !== "string" ||
       typeof createdAt !== "string" ||
@@ -176,4 +176,8 @@ function _decodeRows(block: ApiRowBlock): OrderRow[] {
     }
     return { id, status, amount, createdAt: createdAt.slice(0, 16), note };
   });
+}
+
+function _isOrderId(value: CellValue): value is number | string {
+  return typeof value === "number" ? Number.isSafeInteger(value) : typeof value === "string" && /^-?\d+$/.test(value);
 }

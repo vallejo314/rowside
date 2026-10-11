@@ -5,7 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # 8 MiB of serialized row data.
+from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
+
+MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
 
 
 class RowWorkerSource(BaseModel):
@@ -27,9 +29,9 @@ class RowWorkerStart(BaseModel):
 
 
 class WorkerErrorResponse(BaseModel):
-    """Report a row block that exceeds the worker response limit."""
+    """Report a recoverable row-request failure."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["error"] = "error"
-    code: Literal["response_too_large"] = "response_too_large"
+    code: Literal["response_too_large", "invalid_column"]

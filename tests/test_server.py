@@ -1,5 +1,6 @@
 """Exercise the example row API through HTTP and its response contract."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import duckdb
@@ -9,15 +10,23 @@ from pydantic import ValidationError
 
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.demo.server import create_app
+from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column
+from slack_parquet_viewer.worker.runner import (
+    RowWorkerSession,
+    WorkerOutputTooLargeError,
+    WorkerProcessError,
+    WorkerTimeoutError,
+)
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> TestClient:
+def client(tmp_path: Path) -> Iterator[TestClient]:
     path = write_example_parquet(tmp_path / "example-orders.parquet")
-    return TestClient(create_app(path))
+    with TestClient(create_app(path)) as example_client:
+        yield example_client
 
 
 def test_example_rows_are_sliced_with_ordered_schema_and_end_marker(client: TestClient) -> None:
@@ -44,6 +53,26 @@ def test_example_rows_are_sliced_with_ordered_schema_and_end_marker(client: Test
     assert beyond.status_code == 200
     assert beyond.json()["rows"] == []
     assert beyond.json()["end_of_result"] is True
+
+
+def test_http_rows_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    sessions: list[RowWorkerSession] = []
+    original_start = RowWorkerSession.start
+
+    async def track_start(session: RowWorkerSession) -> RowWorkerSession:
+        opened = await original_start(session)
+        sessions.append(opened)
+        return opened
+
+    monkeypatch.setattr(RowWorkerSession, "start", track_start)
+    with TestClient(create_app(path)) as client:
+        assert client.post("/api/example/rows", json={"start_row": 0, "end_row": 1}).status_code == 200
+        assert client.post("/api/example/rows", json={"start_row": 1, "end_row": 2}).status_code == 200
+        assert len(sessions) == 1
+        assert sessions[0].is_running
+    assert not sessions[0].is_running
+    assert sessions[0]._process is not None and sessions[0]._process.returncode is not None
 
 
 def test_invalid_ranges_are_rejected_at_the_http_boundary(client: TestClient) -> None:
@@ -76,24 +105,24 @@ def test_other_parquet_columns_use_the_same_request_type(tmp_path: Path) -> None
     finally:
         connection.close()
 
-    client = TestClient(create_app(path))
-    response = client.post(
-        "/api/example/rows",
-        json={
-            "start_row": 0,
-            "end_row": 1,
-            "sorts": [{"column": "name", "direction": "desc"}],
-            "filters": {"name": {"kind": "text", "operator": "contains", "value": "A"}},
-        },
-    )
-    assert response.status_code == 200
-    assert [column["name"] for column in response.json()["columns"]] == ["id", "name"]
-    assert response.json()["rows"] == [[3, "Charlie"]]
-    assert [column["name"] for column in client.get("/api/example/schema").json()["columns"]] == ["id", "name"]
-    assert client.get("/api/example/values", params={"column": "name"}).json() == {
-        "kind": "values",
-        "values": ["Alpha", "Bravo", "Charlie"],
-    }
+    with TestClient(create_app(path)) as client:
+        response = client.post(
+            "/api/example/rows",
+            json={
+                "start_row": 0,
+                "end_row": 1,
+                "sorts": [{"column": "name", "direction": "desc"}],
+                "filters": {"name": {"kind": "text", "operator": "contains", "value": "A"}},
+            },
+        )
+        assert response.status_code == 200
+        assert [column["name"] for column in response.json()["columns"]] == ["id", "name"]
+        assert response.json()["rows"] == [[3, "Charlie"]]
+        assert [column["name"] for column in client.get("/api/example/schema").json()["columns"]] == ["id", "name"]
+        assert client.get("/api/example/values", params={"column": "name"}).json() == {
+            "kind": "values",
+            "values": ["Alpha", "Bravo", "Charlie"],
+        }
 
 
 def test_schema_and_value_choices_read_the_fixture(client: TestClient) -> None:
@@ -169,6 +198,26 @@ def test_invalid_sort_is_rejected_at_the_http_boundary(client: TestClient) -> No
     ):
         response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1, **params})
         assert response.status_code == 422
+    assert client.post("/api/example/rows", json={"start_row": 0, "end_row": 1}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("failure", "status_code"),
+    [
+        (WorkerOutputTooLargeError("too large"), 413),
+        (WorkerTimeoutError("too slow"), 504),
+        (WorkerProcessError("failed"), 503),
+    ],
+)
+def test_row_worker_failures_are_mapped_to_http(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: Exception, status_code: int
+) -> None:
+    async def fail(_self: DemoSessionManager, _request: RowRequest) -> RowBlock:
+        raise failure
+
+    monkeypatch.setattr(DemoSessionManager, "fetch_rows", fail)
+    response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1})
+    assert response.status_code == status_code
 
 
 def test_text_filters_apply_before_sorting_and_paging(client: TestClient) -> None:
@@ -236,12 +285,12 @@ def test_invalid_filters_are_rejected_at_the_http_boundary(client: TestClient) -
 
 
 def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
-    client = TestClient(create_app(tmp_path / "missing.parquet"))
-    response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1})
-    assert response.status_code == 503
-    assert "fixture-parquet" in response.json()["detail"]
-    assert client.get("/api/example/schema").status_code == 503
-    assert client.get("/api/example/values", params={"column": "status"}).status_code == 503
+    with TestClient(create_app(tmp_path / "missing.parquet")) as client:
+        response = client.post("/api/example/rows", json={"start_row": 0, "end_row": 1})
+        assert response.status_code == 503
+        assert "fixture-parquet" in response.json()["detail"]
+        assert client.get("/api/example/schema").status_code == 503
+        assert client.get("/api/example/values", params={"column": "status"}).status_code == 503
 
 
 def test_row_block_keeps_duplicate_column_names_positionally() -> None:

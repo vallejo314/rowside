@@ -72,6 +72,19 @@ describe("API datasource", () => {
     }
   });
 
+  it("keeps an unsafe integer ID as its exact decimal string", async () => {
+    const datasource = createApiDatasource({
+      onError: () => {},
+      onLoading: () => {},
+      requestRows: async () => _block(0, ["9007199254740993"], true),
+    });
+    const result = await _load(datasource, { startRow: 0, endRow: 50, sortModel: [], filterModel: {} });
+    expect(result.kind).toBe("success");
+    if (result.kind === "success") {
+      expect(result.rows[0]?.id).toBe("9007199254740993");
+    }
+  });
+
   it("rejects a late block from an older sort state", async () => {
     const resolvers: Array<(block: ApiBlock) => void> = [];
     const signals: AbortSignal[] = [];
@@ -171,7 +184,7 @@ function _load(datasource: IDatasource, request: GridRequest): Promise<Completio
   });
 }
 
-function _block(startRow: number, ids: number[], endOfResult: boolean): ApiBlock {
+function _block(startRow: number, ids: Array<number | string>, endOfResult: boolean): ApiBlock {
   return {
     columns: [
       { name: "note", data_type: "VARCHAR" },

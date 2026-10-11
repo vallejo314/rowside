@@ -8,6 +8,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from slack_parquet_viewer.data.parquet_query import MAX_DISPLAY_COLUMNS, InvalidColumnError
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import ValuesFilter
@@ -76,7 +77,52 @@ def test_session_timeout_reaps_its_child(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
-def test_oversized_row_returns_an_error_without_closing_the_session(tmp_path: Path) -> None:
+def test_timeout_includes_waiting_for_the_session_lock(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with RowWorkerSession(path, tie_break_column="id") as session:
+            async with session._lock:
+                with pytest.raises(WorkerTimeoutError, match="waited too long"):
+                    await session.fetch_rows(RowRequest(start_row=0, end_row=1), timeout_seconds=0.01)
+            assert session.is_running
+            block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert block.rows[0][0] == 1
+
+    asyncio.run(exercise())
+
+
+def test_cancelled_close_kills_its_child() -> None:
+    async def exercise() -> None:
+        session = RowWorkerSession(Path("unused.parquet"), tie_break_column="id")
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            "import time; time.sleep(10)",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        session._process = process
+        try:
+            closing = asyncio.create_task(session.close())
+            await asyncio.sleep(0.02)
+            closing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await closing
+            assert process.returncode is not None
+            assert not session.is_running
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+    asyncio.run(exercise())
+
+
+def test_large_text_is_truncated_before_the_worker_response(tmp_path: Path) -> None:
     path = tmp_path / "large-row.parquet"
     writer = duckdb.connect(":memory:")
     try:
@@ -86,11 +132,84 @@ def test_oversized_row_returns_an_error_without_closing_the_session(tmp_path: Pa
 
     async def exercise() -> None:
         async with RowWorkerSession(path, tie_break_column="id", timeout_seconds=30) as session:
-            with pytest.raises(WorkerOutputTooLargeError):
-                await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert block.rows[0][1] == "x" * 1024 + "…"
             assert session.is_running
             empty = await session.fetch_rows(RowRequest(start_row=1, end_row=2))
             assert empty.rows == ()
+
+    asyncio.run(exercise())
+
+
+def test_worker_keeps_special_parquet_cells_serializable(tmp_path: Path) -> None:
+    path = tmp_path / "special-values.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(
+            """SELECT 1 AS id, unhex('00FF') AS payload,
+                      '550e8400-e29b-41d4-a716-446655440000'::UUID AS token,
+                      'NaN'::DOUBLE AS reading,
+                      9007199254740993::BIGINT AS large_id,
+                      [1, 2] AS details"""
+        ).write_parquet(str(path))
+    finally:
+        writer.close()
+
+    async def exercise() -> None:
+        async with RowWorkerSession(path, tie_break_column="id") as session:
+            block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert block.rows == (
+                (
+                    1,
+                    "[binary: 2 bytes]",
+                    "550e8400-e29b-41d4-a716-446655440000",
+                    "NaN",
+                    "9007199254740993",
+                    "[1, 2]",
+                ),
+            )
+            assert session.is_running
+
+    asyncio.run(exercise())
+
+
+def test_worker_rejects_a_schema_too_wide_to_bound(tmp_path: Path) -> None:
+    path = tmp_path / "wide.parquet"
+    columns = ", ".join(f"{index} AS col_{index}" for index in range(MAX_DISPLAY_COLUMNS + 1))
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(f"SELECT {columns}").write_parquet(str(path))
+    finally:
+        writer.close()
+
+    async def exercise() -> None:
+        async with RowWorkerSession(path, tie_break_column="col_0") as session:
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert session.is_running
+
+    asyncio.run(exercise())
+
+
+def test_invalid_columns_do_not_close_the_session(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    bad_sort = RowRequest(start_row=0, end_row=1, sorts=(SortKey(column="missing", direction="asc"),))
+    bad_filter = RowRequest(
+        start_row=0,
+        end_row=1,
+        filters={"missing": ValuesFilter(kind="values", values=("active",))},
+    )
+
+    async def exercise() -> None:
+        async with RowWorkerSession(path, tie_break_column="id") as session:
+            child_pid = session.process_id
+            for request in (bad_sort, bad_filter):
+                with pytest.raises(InvalidColumnError, match="Unknown or incompatible requested column"):
+                    await session.fetch_rows(request)
+                assert session.is_running
+                assert session.process_id == child_pid
+            block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert block.rows[0][0] == 1
 
     asyncio.run(exercise())
 

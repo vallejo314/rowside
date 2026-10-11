@@ -13,6 +13,7 @@ from typing import Self
 
 from pydantic import ValidationError
 
+from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.worker.protocol import (
@@ -81,8 +82,16 @@ class RowWorkerSession:
         """Report whether the session is open and its child process has not exited."""
         return not self._closed and self._process is not None and self._process.returncode is None
 
-    async def __aenter__(self) -> Self:
-        """Create scratch and wait up to five seconds for the child to accept its source."""
+    async def start(self) -> Self:
+        """Start the child and wait up to five seconds for it to accept its source.
+
+        Returns:
+            The running session.
+
+        Raises:
+            WorkerTimeoutError: If the child does not start within its deadline.
+            WorkerProcessError: If this session was already started or closed.
+        """
         if self._process is not None or self._closed:
             raise WorkerProcessError("Row worker session cannot be restarted")
         try:
@@ -118,6 +127,10 @@ class RowWorkerSession:
             raise
         return self
 
+    async def __aenter__(self) -> Self:
+        """Start the session when used as an async context manager."""
+        return await self.start()
+
     async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
@@ -141,14 +154,24 @@ class RowWorkerSession:
             ValueError: If an override deadline is outside the allowed range.
             WorkerTimeoutError: If the child exceeds the request deadline.
             WorkerOutputTooLargeError: If the row block exceeds the response-byte limit.
+            InvalidColumnError: If a requested sort or filter column is unavailable.
             WorkerProcessError: If the child is unavailable or returns an invalid block.
         """
         deadline = self._timeout_seconds if timeout_seconds is None else _validate_timeout(timeout_seconds)
-        async with self._lock:
+        deadline_at = asyncio.get_running_loop().time() + deadline
+        acquired = False
+        try:
+            async with asyncio.timeout_at(deadline_at):
+                acquired = await self._lock.acquire()
+        except TimeoutError as error:
+            if acquired:
+                self._lock.release()
+            raise WorkerTimeoutError("Row worker request waited too long for its session") from error
+        try:
             if not self.is_running:
                 raise WorkerProcessError("Row worker is not running")
             try:
-                async with asyncio.timeout(deadline):
+                async with asyncio.timeout_at(deadline_at):
                     await self._write_line(request.model_dump_json())
                     response = await self._read_line()
             except TimeoutError as error:
@@ -167,11 +190,15 @@ class RowWorkerSession:
                 return RowBlock.model_validate_json(response)
             except ValidationError as error:
                 try:
-                    WorkerErrorResponse.model_validate_json(response)
+                    worker_error = WorkerErrorResponse.model_validate_json(response)
                 except ValidationError:
                     await self._stop(force=True)
                     raise WorkerProcessError("Row worker returned an invalid block") from error
+                if worker_error.code == "invalid_column":
+                    raise InvalidColumnError("Unknown or incompatible requested column") from error
                 raise WorkerOutputTooLargeError("Row block exceeds the response-byte limit") from error
+        finally:
+            self._lock.release()
 
     async def close(self) -> None:
         """Close the child and remove its scratch directory after it exits."""
@@ -216,6 +243,14 @@ class RowWorkerSession:
             except ProcessLookupError:
                 pass
             await process.wait()
+        except asyncio.CancelledError:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await asyncio.shield(process.wait())
+            raise
         finally:
             try:
                 if self._job is not None:

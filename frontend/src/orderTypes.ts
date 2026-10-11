@@ -1,5 +1,5 @@
 export type OrderRow = {
-  id: number;
+  id: number | string;
   status: string | null;
   amount: string;
   createdAt: string;

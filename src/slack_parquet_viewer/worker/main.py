@@ -3,7 +3,7 @@
 import sys
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
-from slack_parquet_viewer.data.parquet_query import fetch_parquet_rows
+from slack_parquet_viewer.data.parquet_query import InvalidColumnError, RowBlockTooLargeError, fetch_parquet_rows
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, RowWorkerStart, WorkerErrorResponse
 
@@ -20,15 +20,21 @@ def main() -> None:
         sys.stdout.buffer.flush()
         for line in sys.stdin.buffer:
             request = RowRequest.model_validate_json(line)
-            block = fetch_parquet_rows(
-                request,
-                source.path,
-                tie_break_column=source.tie_break_column,
-                connection=connection,
-            )
-            response = block.model_dump_json().encode("utf-8")
-            if len(response) > MAX_RESPONSE_BYTES:
-                response = WorkerErrorResponse().model_dump_json().encode("utf-8")
+            try:
+                block = fetch_parquet_rows(
+                    request,
+                    source.path,
+                    tie_break_column=source.tie_break_column,
+                    connection=connection,
+                )
+            except InvalidColumnError:
+                response = WorkerErrorResponse(code="invalid_column").model_dump_json().encode("utf-8")
+            except RowBlockTooLargeError:
+                response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")
+            else:
+                response = block.model_dump_json().encode("utf-8")
+                if len(response) > MAX_RESPONSE_BYTES:
+                    response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")
             sys.stdout.buffer.write(response + b"\n")
             sys.stdout.buffer.flush()
     finally:

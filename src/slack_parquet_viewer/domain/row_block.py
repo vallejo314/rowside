@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from slack_parquet_viewer.domain.query_result import QueryResult
 
 MAX_BLOCK_ROWS = 200
+MAX_BLOCK_RESPONSE_BYTES = 8 * 1024 * 1024  # 8 MiB of serialized row data.
 
 
 class RowRange(BaseModel):

@@ -22,13 +22,23 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerValuesResponse,
 )
 
+if sys.platform == "linux":
+    from slack_parquet_viewer.worker.linux_filesystem import restrict_linux_filesystem
+    from slack_parquet_viewer.worker.linux_limits import apply_linux_worker_limits
+    from slack_parquet_viewer.worker.linux_network import isolate_linux_network
+
 _REQUEST_ADAPTER: TypeAdapter[WorkerRequest] = TypeAdapter(WorkerRequest)
 
 
 def main() -> None:
     """Read one source, then answer typed requests until stdin closes."""
+    if sys.platform == "linux":
+        apply_linux_worker_limits()
+        isolate_linux_network()
     start = RowWorkerStart.model_validate_json(sys.stdin.buffer.readline())
     source = start.source
+    if sys.platform == "linux":
+        restrict_linux_filesystem(source.path, start.scratch_directory)
     connection = open_restricted_parquet_connection(
         source.path, temp_directory=start.scratch_directory / "duckdb-spill"
     )

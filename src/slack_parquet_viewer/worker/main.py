@@ -5,13 +5,16 @@ import sys
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.parquet_query import fetch_parquet_rows
 from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, RowWorkerSource, WorkerErrorResponse
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, RowWorkerStart, WorkerErrorResponse
 
 
 def main() -> None:
     """Read one source, then answer row requests until stdin closes."""
-    source = RowWorkerSource.model_validate_json(sys.stdin.buffer.readline())
-    connection = open_restricted_parquet_connection(source.path)
+    start = RowWorkerStart.model_validate_json(sys.stdin.buffer.readline())
+    source = start.source
+    connection = open_restricted_parquet_connection(
+        source.path, temp_directory=start.scratch_directory / "duckdb-spill"
+    )
     try:
         sys.stdout.buffer.write(b"READY\n")
         sys.stdout.buffer.flush()

@@ -76,3 +76,15 @@ def test_restricted_connection_locks_resource_limits(tmp_path: Path) -> None:
             connection.execute("SET memory_limit = '2GiB'")
     finally:
         connection.close()
+
+
+def test_restricted_connection_uses_private_spill_directory(tmp_path: Path) -> None:
+    spill_directory = tmp_path / "scratch" / "duckdb-spill"
+    connection = open_restricted_parquet_connection(tmp_path / "allowed.parquet", temp_directory=spill_directory)
+    try:
+        setting = connection.execute("SELECT current_setting('temp_directory')").fetchone()
+        assert setting == (str(spill_directory.resolve()),)
+        with pytest.raises(duckdb.InvalidInputException):
+            connection.execute("SET temp_directory = 'other'")
+    finally:
+        connection.close()

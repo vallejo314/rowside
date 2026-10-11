@@ -17,6 +17,15 @@ class RowWorkerSource(BaseModel):
     tie_break_column: str = Field(min_length=1)
 
 
+class RowWorkerStart(BaseModel):
+    """Assign one data source and scratch directory to the child."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: RowWorkerSource
+    scratch_directory: Path
+
+
 class WorkerErrorResponse(BaseModel):
     """Report a row block that exceeds the worker response limit."""
 

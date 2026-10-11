@@ -3,8 +3,10 @@
 import asyncio
 import math
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -13,7 +15,12 @@ from pydantic import ValidationError
 
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, RowWorkerSource, WorkerErrorResponse
+from slack_parquet_viewer.worker.protocol import (
+    MAX_RESPONSE_BYTES,
+    RowWorkerSource,
+    RowWorkerStart,
+    WorkerErrorResponse,
+)
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 MAX_TIMEOUT_SECONDS = 600.0
@@ -59,6 +66,8 @@ class RowWorkerSession:
         self._process: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
         self._closed = False
+        self._scratch_root = Path(tempfile.gettempdir()).resolve()
+        self._scratch_path: Path | None = None
 
     @property
     def process_id(self) -> int | None:
@@ -71,10 +80,14 @@ class RowWorkerSession:
         return not self._closed and self._process is not None and self._process.returncode is None
 
     async def __aenter__(self) -> Self:
-        """Start the child and wait up to five seconds for its source acknowledgement."""
+        """Create scratch and wait up to five seconds for the child to accept its source."""
         if self._process is not None or self._closed:
             raise WorkerProcessError("Row worker session cannot be restarted")
         try:
+            self._scratch_path = Path(
+                tempfile.mkdtemp(prefix="slack-parquet-worker-", dir=self._scratch_root)
+            ).resolve()
+            start = RowWorkerStart(source=self._source, scratch_directory=self._scratch_path)
             async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS):
                 self._process = await asyncio.create_subprocess_exec(
                     sys.executable,
@@ -87,9 +100,9 @@ class RowWorkerSession:
                     stderr=subprocess.DEVNULL,
                     env=_worker_environment(),
                     cwd=self._source.path.parent,
-                    limit=MAX_RESPONSE_BYTES + 1,
+                    limit=MAX_RESPONSE_BYTES + 1,  # Include the newline delimiter.
                 )
-                await self._write_line(self._source.model_dump_json())
+                await self._write_line(start.model_dump_json())
                 if await self._read_line() != b"READY\n":
                     raise WorkerProcessError("Row worker did not accept its source")
         except TimeoutError as error:
@@ -156,7 +169,7 @@ class RowWorkerSession:
                 raise WorkerOutputTooLargeError("Row block exceeds the response-byte limit") from error
 
     async def close(self) -> None:
-        """Close stdin, wait briefly for normal exit, then kill a stalled child."""
+        """Close the child and remove its scratch directory after it exits."""
         async with self._lock:
             await self._stop(force=False)
 
@@ -174,24 +187,50 @@ class RowWorkerSession:
         return await process.stdout.readline()
 
     async def _stop(self, *, force: bool) -> None:
+        """Reap the child and remove scratch on every exit path.
+
+        Args:
+            force: Skip the graceful shutdown wait after a timeout or failure.
+        """
         process = self._process
         self._closed = True
-        if process is None or process.returncode is not None:
-            return
-        if process.stdin is not None:
-            process.stdin.close()
-        if not force:
-            try:
-                async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
-                    await process.wait()
-                return
-            except TimeoutError:
-                pass
         try:
-            process.kill()
-        except ProcessLookupError:
+            if process is None or process.returncode is not None:
+                return
+            if process.stdin is not None:
+                process.stdin.close()
+            if not force:
+                try:
+                    async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
+                        await process.wait()
+                    return
+                except TimeoutError:
+                    pass
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()
+        finally:
+            self._remove_scratch()
+
+    def _remove_scratch(self) -> None:
+        """Remove only a session directory inside the expected temporary root.
+
+        Raises:
+            WorkerProcessError: If the resolved directory escaped that root.
+        """
+        scratch = self._scratch_path
+        if scratch is None:
+            return
+        resolved = scratch.resolve()
+        if resolved.parent != self._scratch_root or not resolved.name.startswith("slack-parquet-worker-"):
+            raise WorkerProcessError("Refusing to remove worker scratch outside its temporary root")
+        try:
+            shutil.rmtree(resolved)
+        except FileNotFoundError:
             pass
-        await process.wait()
+        self._scratch_path = None
 
 
 def _validate_timeout(timeout_seconds: float) -> float:

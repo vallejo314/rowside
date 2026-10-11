@@ -33,6 +33,8 @@ def test_session_reuses_a_child_for_multiple_blocks(tmp_path: Path) -> None:
         async with RowWorkerSession(path, tie_break_column="id", timeout_seconds=MAX_TIMEOUT_SECONDS) as session:
             child_pid = session.process_id
             child = session._process
+            scratch = session._scratch_path
+            assert scratch is not None and scratch.is_dir()
             first, second = await asyncio.gather(
                 session.fetch_rows(filtered),
                 session.fetch_rows(RowRequest(start_row=2, end_row=4)),
@@ -41,8 +43,11 @@ def test_session_reuses_a_child_for_multiple_blocks(tmp_path: Path) -> None:
             assert session.process_id == child_pid
             assert [row[0] for row in first.rows] == [400, 397]
             assert [row[0] for row in second.rows] == [3, 4]
+            (scratch / "nested").mkdir()
+            (scratch / "nested" / "spill.tmp").write_text("temporary", encoding="utf-8")
         assert not session.is_running
         assert child is not None and child.returncode == 0
+        assert not scratch.exists()
 
     asyncio.run(exercise())
 
@@ -53,10 +58,13 @@ def test_session_timeout_reaps_its_child(tmp_path: Path) -> None:
     async def exercise() -> None:
         async with RowWorkerSession(path, tie_break_column="id") as session:
             child = session._process
+            scratch = session._scratch_path
+            assert scratch is not None and scratch.is_dir()
             with pytest.raises(WorkerTimeoutError):
                 await session.fetch_rows(RowRequest(start_row=0, end_row=1), timeout_seconds=1e-6)
             assert not session.is_running
             assert child is not None and child.returncode is not None
+            assert not scratch.exists()
             with pytest.raises(WorkerProcessError, match="not running"):
                 await session.fetch_rows(RowRequest(start_row=0, end_row=1))
 

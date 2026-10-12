@@ -18,13 +18,21 @@ describe("example metadata API", () => {
     const result = { kind: "values", values: ["active", "pending"] };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(result), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    const sql = 'SELECT status AS "State Label" FROM data';
+    const resultId = "a".repeat(32);
 
-    expect(await fetchQueryValues(sql, "State Label")).toEqual(result);
+    expect(await fetchQueryValues(resultId, "State Label")).toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith("/api/example/query/values", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sql, column: "State Label" }),
+      body: JSON.stringify({ result_id: resultId, column: "State Label" }),
     });
+  });
+
+  it("surfaces an expired result when loading choices", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ detail: "SQL result expired; run the query again" }), { status: 410 },
+    )));
+
+    await expect(fetchQueryValues("a".repeat(32), "status")).rejects.toThrow("SQL result expired; run the query again");
   });
 });

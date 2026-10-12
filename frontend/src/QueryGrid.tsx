@@ -3,16 +3,16 @@ import { type ColDef, type GridOptions } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { StringFilter } from "./StringFilter";
 import { fetchQueryValues } from "./apiMetadata";
-import { createQueryDatasource, type QueryRow, type QueryRowBlock } from "./queryDatasource";
+import { createQueryDatasource, EXPIRED_RESULT_MESSAGE, type QueryRow, type QueryRowBlock } from "./queryDatasource";
 
 type QueryGridProps = {
-  sql: string;
+  resultId: string;
   firstBlock: QueryRowBlock;
   theme: GridOptions<QueryRow>["theme"];
 };
 
 /** Display arbitrary SQL result columns with paged reads from the demo worker. */
-export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
+export function QueryGrid({ resultId, firstBlock, theme }: QueryGridProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const gridRef = useRef<AgGridReact<QueryRow>>(null);
@@ -24,12 +24,12 @@ export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
     flex: 1,
     filter: column.data_type === "VARCHAR" ? { component: StringFilter } : false,
     filterParams: column.data_type === "VARCHAR"
-      ? { columnLabel: column.name, loadValues: () => fetchQueryValues(sql, column.name) }
+      ? { columnLabel: column.name, loadValues: () => fetchQueryValues(resultId, column.name) }
       : undefined,
-  })), [firstBlock, sql]);
+  })), [firstBlock, resultId]);
   const datasource = useMemo(
-    () => createQueryDatasource(sql, firstBlock, setError, setLoading),
-    [sql, firstBlock],
+    () => createQueryDatasource(resultId, firstBlock, setError, setLoading),
+    [resultId, firstBlock],
   );
 
   return (
@@ -37,7 +37,9 @@ export function QueryGrid({ sql, firstBlock, theme }: QueryGridProps) {
       {error && (
         <p className="viewer__error" role="alert">
           {error}
-          <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
+          {error !== EXPIRED_RESULT_MESSAGE && (
+            <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
+          )}
         </p>
       )}
       <section className="viewer__grid" aria-label="SQL query result">

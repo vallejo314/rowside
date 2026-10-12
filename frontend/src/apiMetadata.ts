@@ -10,11 +10,11 @@ export async function fetchExampleSchema(signal?: AbortSignal): Promise<ResultSc
 }
 
 /** Load distinct choices from a string column in the current SQL result. */
-export async function fetchQueryValues(sql: string, column: string): Promise<ValueOptionsResult> {
+export async function fetchQueryValues(resultId: string, column: string): Promise<ValueOptionsResult> {
   return _readJson<ValueOptionsResult>(await fetch("/api/example/query/values", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sql, column }),
+    body: JSON.stringify({ result_id: resultId, column }),
   }));
 }
 

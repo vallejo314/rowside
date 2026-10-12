@@ -16,7 +16,7 @@ pixi run -e dev check
 pixi run -e dev web-demo
 ```
 
-`web-demo` starts the FastAPI and Vite development servers together. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter executes edited SQL. AG Grid loads 50-row blocks and sends its sort and string-filter state to DuckDB. The example fixture has 400 orders and is stored under ignored `data/`.
+`web-demo` starts the FastAPI and Vite development servers together. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter stores the result in a worker-local DuckDB temporary table. AG Grid loads 50-row blocks, applies sorting and filtering, and loads picker values from that stored result. The worker keeps at most two results; each expires after ten idle minutes or when LRU eviction removes it. Results above 100,000 rows need a narrower query. The example fixture has 400 orders and is stored under ignored `data/`.
 
 `pixi run -e dev check` builds the worker image, runs the Python checks, builds the frontend, and runs Vitest. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
 

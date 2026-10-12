@@ -16,16 +16,20 @@ from slack_parquet_viewer.data.parquet_query import (
     fetch_parquet_values,
 )
 from slack_parquet_viewer.data.row_display import RowBlockTooLargeError
-from slack_parquet_viewer.data.sql_query import InvalidSqlError, fetch_sql_rows, fetch_sql_values
+from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows, fetch_snapshot_values
+from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.query_session import QueryRunResult
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     RowWorkerStart,
     WorkerErrorResponse,
-    WorkerQueryRowsRequest,
-    WorkerQueryValuesRequest,
+    WorkerQueryRunRequest,
     WorkerRequest,
     WorkerRowsRequest,
     WorkerSchemaRequest,
+    WorkerSnapshotRowsRequest,
+    WorkerSnapshotValuesRequest,
     WorkerValuesResponse,
 )
 
@@ -52,6 +56,7 @@ def serve(
         memory_limit=memory_limit,
         temp_limit=temp_limit,
     )
+    snapshots = SqlSnapshotCache(connection, source.path)
     try:
         sys.stdout.buffer.write(b"READY\n")
         sys.stdout.buffer.flush()
@@ -66,11 +71,19 @@ def serve(
                         tie_break_column=source.tie_break_column,
                         connection=connection,
                     )
-                elif isinstance(command, WorkerQueryRowsRequest):
-                    result = fetch_sql_rows(command.request, source.path, connection=connection)
-                elif isinstance(command, WorkerQueryValuesRequest):
+                elif isinstance(command, WorkerQueryRunRequest):
+                    snapshot = snapshots.create(command.request.sql)
+                    result = QueryRunResult(
+                        result_id=snapshot.result_id,
+                        block=fetch_snapshot_rows(command.request, snapshot, connection=connection),
+                    )
+                elif isinstance(command, WorkerSnapshotRowsRequest):
+                    snapshot = snapshots.get(command.request.result_id)
+                    result = fetch_snapshot_rows(command.request, snapshot, connection=connection)
+                elif isinstance(command, WorkerSnapshotValuesRequest):
+                    snapshot = snapshots.get(command.request.result_id)
                     result = WorkerValuesResponse(
-                        result=fetch_sql_values(command.request, source.path, connection=connection)
+                        result=fetch_snapshot_values(command.request.column, snapshot, connection=connection)
                     )
                 elif isinstance(command, WorkerSchemaRequest):
                     result = fetch_parquet_schema(source.path, connection=connection)
@@ -82,6 +95,14 @@ def serve(
                 response = WorkerErrorResponse(code="invalid_column").model_dump_json().encode("utf-8")
             except InvalidSqlError as error:
                 response = WorkerErrorResponse(code="invalid_sql", detail=str(error)).model_dump_json().encode("utf-8")
+            except SqlSnapshotTooLargeError as error:
+                response = (
+                    WorkerErrorResponse(code="result_too_large", detail=str(error)).model_dump_json().encode("utf-8")
+                )
+            except UnknownSqlSnapshotError as error:
+                response = (
+                    WorkerErrorResponse(code="unknown_result", detail=str(error)).model_dump_json().encode("utf-8")
+                )
             except RowBlockTooLargeError:
                 response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")
             else:
@@ -91,4 +112,7 @@ def serve(
             sys.stdout.buffer.write(response + b"\n")
             sys.stdout.buffer.flush()
     finally:
-        connection.close()
+        try:
+            snapshots.close()
+        finally:
+            connection.close()

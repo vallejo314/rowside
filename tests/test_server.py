@@ -36,17 +36,23 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(ContainerWorkerSession, "start", track_start)
     with TestClient(create_app(path)) as client:
         assert client.get("/api/example/schema").status_code == 200
+        run = client.post("/api/example/query/run", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1})
+        assert run.status_code == 200
         for start_row in (0, 1):
             assert (
                 client.post(
                     "/api/example/query/rows",
-                    json={"sql": "SELECT * FROM data", "start_row": start_row, "end_row": start_row + 1},
+                    json={"result_id": run.json()["result_id"], "start_row": start_row, "end_row": start_row + 1},
                 ).status_code
                 == 200
             )
+        values_run = client.post(
+            "/api/example/query/run", json={"sql": "SELECT status FROM data", "start_row": 0, "end_row": 1}
+        )
+        assert values_run.status_code == 200
         assert (
             client.post(
-                "/api/example/query/values", json={"sql": "SELECT status FROM data", "column": "status"}
+                "/api/example/query/values", json={"result_id": values_run.json()["result_id"], "column": "status"}
             ).status_code
             == 200
         )
@@ -109,14 +115,12 @@ def test_schema_worker_failures_are_mapped_to_http(
 def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
     with TestClient(create_app(tmp_path / "missing.parquet")) as client:
         response = client.post(
-            "/api/example/query/rows", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1}
+            "/api/example/query/run", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1}
         )
         assert response.status_code == 503
         assert "fixture-parquet" in response.json()["detail"]
         assert client.get("/api/example/schema").status_code == 503
         assert (
-            client.post(
-                "/api/example/query/values", json={"sql": "SELECT status FROM data", "column": "status"}
-            ).status_code
+            client.post("/api/example/query/values", json={"result_id": "0" * 32, "column": "status"}).status_code
             == 503
         )

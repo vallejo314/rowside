@@ -7,9 +7,11 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
-from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -58,13 +60,33 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
+    @viewer_app.post("/api/example/query/run")
+    async def run_example_sql(request: QueryRowRequest) -> QueryRunResult:
+        """Store one SQL SELECT over the fixture and return its first block."""
+        if not fixture_path.is_file():
+            raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
+        try:
+            return await session_manager.run_query(request)
+        except InvalidSqlError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except SqlSnapshotTooLargeError as error:
+            raise HTTPException(status_code=413, detail=str(error)) from error
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="Query block is too large to preview") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="SQL query timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+
     @viewer_app.post("/api/example/query/rows")
-    async def query_example_sql(request: QueryRowRequest) -> RowBlock:
-        """Run one SQL SELECT over the generated fixture and return a row block."""
+    async def get_example_query_rows(request: SnapshotRowRequest) -> RowBlock:
+        """Page one stored SQL result with the current grid state."""
         if not fixture_path.is_file():
             raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
         try:
             return await session_manager.fetch_query_rows(request)
+        except UnknownSqlSnapshotError as error:
+            raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except WorkerOutputTooLargeError as error:
@@ -75,12 +97,14 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.post("/api/example/query/values")
-    async def get_example_query_values(request: QueryValuesRequest) -> ValueOptionsResult:
-        """Return bounded choices from one string column in the SQL result."""
+    async def get_example_query_values(request: SnapshotValuesRequest) -> ValueOptionsResult:
+        """Return bounded choices from one stored SQL result column."""
         if not fixture_path.is_file():
             raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
         try:
             return await session_manager.fetch_query_values(request)
+        except UnknownSqlSnapshotError as error:
+            raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except WorkerOutputTooLargeError as error:

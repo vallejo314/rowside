@@ -18,7 +18,8 @@ from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.demo.fixture import write_example_parquet
-from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
 from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
@@ -70,15 +71,18 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
             name = session.container_name
             _assert_docker_policy(name)
             _assert_container_isolation(name)
-            rows = await session.fetch_query_rows(
+            rows = await session.run_query(
                 QueryRowRequest(sql="SELECT count(*) AS n FROM data", start_row=0, end_row=1)
             )
-            values = await session.fetch_query_values(
-                QueryValuesRequest(sql="SELECT status FROM data", column="status")
+            choices_run = await session.run_query(
+                QueryRowRequest(sql="SELECT status FROM data", start_row=0, end_row=1)
             )
-            assert rows.rows == ((400,),)
+            values = await session.fetch_query_values(
+                SnapshotValuesRequest(result_id=choices_run.result_id, column="status")
+            )
+            assert rows.block.rows == ((400,),)
             assert values.kind == "values"
-            sorted_first = await session.fetch_query_rows(
+            sorted_first = await session.run_query(
                 QueryRowRequest(
                     sql="SELECT id FROM data ORDER BY id LIMIT 10",
                     start_row=0,
@@ -87,25 +91,25 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
                 )
             )
             sorted_second = await session.fetch_query_rows(
-                QueryRowRequest(
-                    sql="SELECT id FROM data ORDER BY id LIMIT 10",
+                SnapshotRowRequest(
+                    result_id=sorted_first.result_id,
                     start_row=2,
                     end_row=4,
                     sorts=(SortKey(column="id", direction="desc"),),
                 )
             )
-            assert sorted_first.rows == ((10,), (9,))
+            assert sorted_first.block.rows == ((10,), (9,))
             assert sorted_second.rows == ((8,), (7,))
-            limits = await session.fetch_query_rows(
+            limits = await session.run_query(
                 QueryRowRequest(
                     sql="SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')",
                     start_row=0,
                     end_row=1,
                 )
             )
-            assert limits.rows == (("512.0 MiB", "192.0 MiB"),)
+            assert limits.block.rows == (("512.0 MiB", "192.0 MiB"),)
             with pytest.raises(InvalidSqlError):
-                await session.fetch_query_rows(QueryRowRequest(sql="SELECT * FROM missing", start_row=0, end_row=1))
+                await session.run_query(QueryRowRequest(sql="SELECT * FROM missing", start_row=0, end_row=1))
             assert session.is_running
         _assert_removed(name)
 
@@ -232,7 +236,7 @@ def test_container_timeout_removes_worker(tmp_path: Path, container_image: str) 
         async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
             name = session.container_name
             with pytest.raises(WorkerTimeoutError):
-                await session.fetch_query_rows(_SLOW_QUERY, timeout_seconds=0.05)
+                await session.run_query(_SLOW_QUERY, timeout_seconds=0.05)
         _assert_removed(name)
 
     asyncio.run(exercise())
@@ -244,7 +248,7 @@ def test_container_cancellation_removes_worker(tmp_path: Path, container_image: 
     async def exercise() -> None:
         async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
             name = session.container_name
-            pending = asyncio.create_task(session.fetch_query_rows(_SLOW_QUERY, timeout_seconds=30))
+            pending = asyncio.create_task(session.run_query(_SLOW_QUERY, timeout_seconds=30))
             await asyncio.sleep(0.1)
             assert not pending.done()
             pending.cancel()

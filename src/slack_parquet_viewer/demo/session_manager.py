@@ -4,7 +4,8 @@ import asyncio
 import os
 from pathlib import Path
 
-from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -32,13 +33,18 @@ class DemoSessionManager:
         session = await self._get_session()
         return await session.fetch_schema()
 
-    async def fetch_query_rows(self, request: QueryRowRequest) -> RowBlock:
-        """Run SQL against the demo fixture through the reusable worker."""
+    async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
+        """Store one SQL result and return its first block."""
+        session = await self._get_session()
+        return await session.run_query(request)
+
+    async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
+        """Read a row block from a stored demo query result."""
         session = await self._get_session()
         return await session.fetch_query_rows(request)
 
-    async def fetch_query_values(self, request: QueryValuesRequest) -> ValueOptionsResult:
-        """Read picker choices from a SQL result through the reusable worker."""
+    async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
+        """Read picker choices from a stored demo query result."""
         session = await self._get_session()
         return await session.fetch_query_values(request)
 

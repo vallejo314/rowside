@@ -7,7 +7,7 @@ import {
 } from "ag-grid-community";
 import { SqlEditor } from "./SqlEditor";
 import { QueryGrid } from "./QueryGrid";
-import { fetchQueryRows, type QueryRowBlock } from "./queryDatasource";
+import { fetchQueryRun, type QueryRowBlock } from "./queryDatasource";
 
 ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
 
@@ -29,16 +29,16 @@ export function App() {
   const [mode, setMode] = useState<ThemeMode>("dark");
   const [startupError, setStartupError] = useState<string | null>(null);
   const [startupLoading, setStartupLoading] = useState(true);
-  const [queryResult, setQueryResult] = useState<{ sql: string; firstBlock: QueryRowBlock; version: number } | null>(null);
+  const [queryResult, setQueryResult] = useState<{ resultId: string; firstBlock: QueryRowBlock; version: number } | null>(null);
   const startupRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     startupRequest.current = controller;
-    void fetchQueryRows({ sql: DEFAULT_SQL, start_row: 0, end_row: 50, sorts: [], filters: {} }, controller.signal)
-      .then((firstBlock) => {
+    void fetchQueryRun(DEFAULT_SQL, controller.signal)
+      .then(({ result_id: resultId, block: firstBlock }) => {
         if (!controller.signal.aborted) {
-          setQueryResult({ sql: DEFAULT_SQL, firstBlock, version: 1 });
+          setQueryResult({ resultId, firstBlock, version: 1 });
         }
       })
       .catch((error: unknown) => {
@@ -58,8 +58,8 @@ export function App() {
     startupRequest.current = null;
     setStartupLoading(false);
     setStartupError(null);
-    const firstBlock = await fetchQueryRows({ sql, start_row: 0, end_row: 50, sorts: [], filters: {} });
-    setQueryResult((current) => ({ sql, firstBlock, version: (current?.version ?? 0) + 1 }));
+    const { result_id: resultId, block: firstBlock } = await fetchQueryRun(sql);
+    setQueryResult((current) => ({ resultId, firstBlock, version: (current?.version ?? 0) + 1 }));
   }
 
   return (
@@ -81,7 +81,7 @@ export function App() {
       <SqlEditor mode={mode} initialSql={DEFAULT_SQL} onRun={runQuery} />
       {startupLoading && <p role="status">Loading example data…</p>}
       {startupError && <p className="viewer__error" role="alert">{startupError} Run the query to retry.</p>}
-      {queryResult && <QueryGrid key={queryResult.version} sql={queryResult.sql} firstBlock={queryResult.firstBlock} theme={viewerTheme} />}
+      {queryResult && <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} />}
     </main>
   );
 }

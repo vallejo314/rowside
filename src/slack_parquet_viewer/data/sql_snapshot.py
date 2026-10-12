@@ -21,6 +21,11 @@ from slack_parquet_viewer.domain.schema import Column
 
 DEFAULT_MAX_SNAPSHOTS = 2
 DEFAULT_IDLE_SECONDS = 600.0
+MAX_SNAPSHOT_ROWS = 100_000
+
+
+class SqlSnapshotTooLargeError(ValueError):
+    """Report a SELECT result too large for a cached grid preview."""
 
 
 class UnknownSqlSnapshotError(LookupError):
@@ -46,6 +51,7 @@ class SqlSnapshotCache:
         path: Path,
         *,
         max_snapshots: int = DEFAULT_MAX_SNAPSHOTS,
+        max_rows: int = MAX_SNAPSHOT_ROWS,
         idle_seconds: float = DEFAULT_IDLE_SECONDS,
         clock: Callable[[], float] = monotonic,
     ) -> None:
@@ -55,23 +61,25 @@ class SqlSnapshotCache:
             connection: Worker-owned connection with its resource limits set.
             path: Caller-trusted Parquet source exposed as ``data``.
             max_snapshots: Maximum number of stored results in this worker.
+            max_rows: Maximum number of rows in one stored result.
             idle_seconds: Time after the last access before a result expires.
             clock: Monotonic clock used for expiry.
 
         Raises:
             ValueError: If a cache limit is not positive and finite.
         """
-        if max_snapshots < 1 or not math.isfinite(idle_seconds) or idle_seconds <= 0:
+        if max_snapshots < 1 or max_rows < 1 or not math.isfinite(idle_seconds) or idle_seconds <= 0:
             raise ValueError("Snapshot limits must be positive and finite")
         self._connection = connection
         self._path = path
+        self._max_rows = max_rows
         self._idle_seconds = idle_seconds
         self._clock = clock
         self._entries: LRUCache[str, SqlSnapshot] = LRUCache(maxsize=max_snapshots)
         self._last_access: dict[str, float] = {}
 
     def create(self, sql: str) -> SqlSnapshot:
-        """Run a SELECT once and store its rows with their original positions.
+        """Materialize one SELECT with its original row order in a temporary table.
 
         Args:
             sql: One SELECT against the assigned ``data`` view.
@@ -82,6 +90,7 @@ class SqlSnapshotCache:
         Raises:
             InvalidSqlError: If the SELECT is invalid or its columns are ambiguous.
             RowBlockTooLargeError: If the result exceeds the preview column limit.
+            SqlSnapshotTooLargeError: If the result exceeds the preview row limit.
         """
         try:
             relation = query_relation(sql, self._path, self._connection)
@@ -102,16 +111,23 @@ class SqlSnapshotCache:
         )
         now = self._clock()
         self._expire(now)
-        if len(self._entries) >= self._entries.maxsize:
-            self._evict_oldest()
         try:
             self._connection.execute(
                 f"CREATE TEMP TABLE {quoted_identifier(snapshot.table_name)} AS "
                 f"SELECT row_number() OVER () AS {quoted_identifier(order_column)}, result.* "
-                f"FROM ({relation.sql_query()}) AS result"
+                f"FROM ({relation.sql_query()}) AS result LIMIT {self._max_rows + 1}"
             )
         except duckdb.Error as error:
             raise InvalidSqlError(str(error)[:1024]) from error
+        row_count = self._connection.execute(
+            f"SELECT count(*) FROM {quoted_identifier(snapshot.table_name)}"
+        ).fetchone()
+        assert row_count is not None
+        if row_count[0] > self._max_rows:
+            self._connection.execute(f"DROP TABLE {quoted_identifier(snapshot.table_name)}")
+            raise SqlSnapshotTooLargeError(f"Result exceeds {self._max_rows:,} rows; add WHERE or LIMIT")
+        if len(self._entries) >= self._entries.maxsize:
+            self._evict_oldest()
         self._entries[result_id] = snapshot
         self._last_access[result_id] = self._clock()
         return snapshot

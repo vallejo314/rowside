@@ -13,12 +13,30 @@ export type QueryRowBlock = {
 export type QueryRow = Record<string, CellValue>;
 
 export type QueryRowsRequest = {
-  sql: string;
+  result_id: string;
   start_row: number;
   end_row: number;
   sorts: Array<{ column: string; direction: "asc" | "desc" }>;
   filters: Record<string, StringFilterModel>;
 };
+
+export type QueryRunResponse = {
+  result_id: string;
+  block: QueryRowBlock;
+};
+
+export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
+
+/** Store one SQL result and return its first grid block. */
+export async function fetchQueryRun(sql: string, signal?: AbortSignal): Promise<QueryRunResponse> {
+  const response = await fetch("/api/example/query/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql, start_row: 0, end_row: 50, sorts: [], filters: {} }),
+    signal,
+  });
+  return _readQueryResponse<QueryRunResponse>(response);
+}
 
 /** Request one SQL result page from the local demo worker. */
 export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
@@ -28,20 +46,12 @@ export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSi
     body: JSON.stringify(request),
     signal,
   });
-  if (!response.ok) {
-    if (response.status === 404) {
-      throw new Error("The SQL API is unavailable. Restart the demo API with the current code.");
-    }
-    const payload: unknown = await response.json().catch(() => null);
-    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
-    throw new Error(typeof detail === "string" ? detail : `SQL request failed (${response.status}).`);
-  }
-  return response.json() as Promise<QueryRowBlock>;
+  return _readQueryResponse<QueryRowBlock>(response);
 }
 
 /** Feed positional SQL results into an infinite grid with stable column keys. */
 export function createQueryDatasource(
-  sql: string,
+  resultId: string,
   firstBlock: QueryRowBlock,
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
@@ -49,12 +59,13 @@ export function createQueryDatasource(
   let activeQuery: string | null = null;
   let revision = 0;
   let destroyed = false;
+  let expired = false;
   let activePending = 0;
   const pending = new Set<AbortController>();
 
   return {
     getRows(params: IGetRowsParams<QueryRow>) {
-      if (destroyed) {
+      if (destroyed || expired) {
         params.failCallback();
         return;
       }
@@ -73,14 +84,14 @@ export function createQueryDatasource(
       pending.add(controller);
       activePending += 1;
       onLoading(true);
-      const request = { sql, start_row: params.startRow, end_row: params.endRow, sorts, filters };
+      const request = { result_id: resultId, start_row: params.startRow, end_row: params.endRow, sorts, filters };
       const unchangedFirstPage = sorts.length === 0 && Object.keys(filters).length === 0
         && params.startRow === 0 && params.endRow === 50;
       const blockPromise = unchangedFirstPage
         ? Promise.resolve(firstBlock)
         : fetchQueryRows(request, controller.signal);
       void blockPromise.then((block) => {
-        if (destroyed || requestRevision !== revision) {
+        if (destroyed || expired || requestRevision !== revision) {
           params.failCallback();
           return;
         }
@@ -96,9 +107,16 @@ export function createQueryDatasource(
         params.successCallback(rows, block.end_of_result ? params.startRow + rows.length : undefined);
         onError(null);
       }).catch((error: unknown) => {
+        if (error instanceof _ExpiredResultError) {
+          expired = true;
+          for (const pendingController of pending) pendingController.abort();
+        }
         params.failCallback();
-        if (!destroyed && requestRevision === revision) {
-          onError(error instanceof Error ? error.message : "Could not load SQL rows.");
+        if (!destroyed) {
+          if (expired) onError(EXPIRED_RESULT_MESSAGE);
+          else if (requestRevision === revision) {
+            onError(error instanceof Error ? error.message : "Could not load SQL rows.");
+          }
         }
       }).finally(() => {
         pending.delete(controller);
@@ -115,3 +133,19 @@ export function createQueryDatasource(
     },
   };
 }
+
+/** Decode an API response and surface a useful expired-result message. */
+async function _readQueryResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    if (response.status === 410) throw new _ExpiredResultError(EXPIRED_RESULT_MESSAGE);
+    if (response.status === 404) {
+      throw new Error("The SQL API is unavailable. Restart the demo API with the current code.");
+    }
+    const payload: unknown = await response.json().catch(() => null);
+    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
+    throw new Error(typeof detail === "string" ? detail : `SQL request failed (${response.status}).`);
+  }
+  return response.json() as Promise<T>;
+}
+
+class _ExpiredResultError extends Error {}

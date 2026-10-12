@@ -10,17 +10,20 @@ from pydantic import BaseModel, ValidationError
 
 from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
-    WorkerQueryRowsRequest,
-    WorkerQueryValuesRequest,
+    WorkerQueryRunRequest,
     WorkerRowsRequest,
     WorkerSchemaRequest,
+    WorkerSnapshotRowsRequest,
+    WorkerSnapshotValuesRequest,
     WorkerValuesRequest,
     WorkerValuesResponse,
 )
@@ -80,16 +83,24 @@ class WorkerSession(ABC):
         """Read the assigned source's columns through the worker."""
         return await self._request(WorkerSchemaRequest(), ResultSchema, timeout_seconds=timeout_seconds)
 
-    async def fetch_query_rows(self, request: QueryRowRequest, *, timeout_seconds: float | None = None) -> RowBlock:
-        """Fetch one SQL result block from the current worker session."""
-        return await self._request(WorkerQueryRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds)
+    async def run_query(self, request: QueryRowRequest, *, timeout_seconds: float | None = None) -> QueryRunResult:
+        """Run a SELECT once and return its result ID with the first block."""
+        return await self._request(
+            WorkerQueryRunRequest(request=request), QueryRunResult, timeout_seconds=timeout_seconds
+        )
+
+    async def fetch_query_rows(self, request: SnapshotRowRequest, *, timeout_seconds: float | None = None) -> RowBlock:
+        """Fetch one block from a stored SQL result."""
+        return await self._request(
+            WorkerSnapshotRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds
+        )
 
     async def fetch_query_values(
-        self, request: QueryValuesRequest, *, timeout_seconds: float | None = None
+        self, request: SnapshotValuesRequest, *, timeout_seconds: float | None = None
     ) -> ValueOptionsResult:
-        """Read string choices from a SQL result through the worker."""
+        """Read string choices from a stored SQL result."""
         response = await self._request(
-            WorkerQueryValuesRequest(request=request), WorkerValuesResponse, timeout_seconds=timeout_seconds
+            WorkerSnapshotValuesRequest(request=request), WorkerValuesResponse, timeout_seconds=timeout_seconds
         )
         return response.result
 
@@ -157,6 +168,14 @@ class WorkerSession(ABC):
                     raise InvalidColumnError("Unknown or incompatible requested column") from error
                 if worker_error.code == "invalid_sql":
                     raise InvalidSqlError(worker_error.detail or "Could not run SQL") from error
+                if worker_error.code == "result_too_large":
+                    raise SqlSnapshotTooLargeError(
+                        worker_error.detail or "SQL result is too large to preview"
+                    ) from error
+                if worker_error.code == "unknown_result":
+                    raise UnknownSqlSnapshotError(
+                        worker_error.detail or "SQL result expired; run the query again"
+                    ) from error
                 raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from error
         finally:
             self._lock.release()

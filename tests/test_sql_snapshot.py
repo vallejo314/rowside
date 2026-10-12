@@ -7,7 +7,12 @@ import pytest
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot, SqlSnapshotCache, UnknownSqlSnapshotError
+from slack_parquet_viewer.data.sql_snapshot import (
+    SqlSnapshot,
+    SqlSnapshotCache,
+    SqlSnapshotTooLargeError,
+    UnknownSqlSnapshotError,
+)
 
 
 def test_snapshot_freezes_volatile_sql_across_pages(tmp_path: Path) -> None:
@@ -63,6 +68,50 @@ def test_snapshot_cache_evicts_lru_and_idle_results(tmp_path: Path) -> None:
             cache.get(third.result_id)
         with pytest.raises(duckdb.CatalogException):
             connection.table(third.table_name)
+        cache.close()
+
+
+def test_snapshot_rejects_large_results_and_recovers(tmp_path: Path) -> None:
+    path = tmp_path / "rows.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql("SELECT range AS id FROM range(5)").write_parquet(str(path))
+    finally:
+        writer.close()
+
+    with open_restricted_parquet_connection(path) as connection:
+        cache = SqlSnapshotCache(connection, path, max_rows=3)
+        with pytest.raises(SqlSnapshotTooLargeError, match="exceeds 3 rows"):
+            cache.create("SELECT id FROM data")
+        remaining = connection.execute(
+            "SELECT table_name FROM duckdb_tables() WHERE table_name LIKE 'spv_result_%'"
+        ).fetchall()
+        assert remaining == []
+        snapshot = cache.create("SELECT id FROM data ORDER BY id LIMIT 3")
+        assert _page_ids(connection, snapshot, 0, 3) == [0, 1, 2]
+        cache.close()
+
+
+def test_rejected_run_keeps_existing_snapshots(tmp_path: Path) -> None:
+    path = tmp_path / "rows.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql("SELECT range AS id FROM range(5)").write_parquet(str(path))
+    finally:
+        writer.close()
+
+    with open_restricted_parquet_connection(path) as connection:
+        cache = SqlSnapshotCache(connection, path, max_snapshots=2, max_rows=3)
+        first = cache.create("SELECT id FROM data ORDER BY id LIMIT 1")
+        second = cache.create("SELECT id FROM data ORDER BY id DESC LIMIT 1")
+
+        with pytest.raises(SqlSnapshotTooLargeError, match="exceeds 3 rows"):
+            cache.create("SELECT id FROM data")
+
+        assert cache.get(first.result_id) == first
+        assert cache.get(second.result_id) == second
+        assert _page_ids(connection, first, 0, 1) == [0]
+        assert _page_ids(connection, second, 0, 1) == [4]
         cache.close()
 
 

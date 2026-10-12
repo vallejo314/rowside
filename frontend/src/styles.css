@@ -212,7 +212,23 @@ body,
 }
 
 .string-filter__load {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   margin-top: 0.75rem;
+}
+
+.string-filter__load::before {
+  content: "";
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  border-inline-end: 0.1rem solid currentColor;
+  border-block-end: 0.1rem solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.string-filter__load[aria-expanded="true"]::before {
+  transform: rotate(45deg);
 }
 
 .string-filter__message,

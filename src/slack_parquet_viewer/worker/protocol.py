@@ -5,7 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -48,22 +49,31 @@ class WorkerSchemaRequest(BaseModel):
     kind: Literal["schema"] = "schema"
 
 
-class WorkerQueryRowsRequest(BaseModel):
-    """Ask the worker for a bounded block from one SQL SELECT."""
+class WorkerQueryRunRequest(BaseModel):
+    """Materialize one SQL SELECT and return its first row block."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["query_rows"] = "query_rows"
+    kind: Literal["query_run"] = "query_run"
     request: QueryRowRequest
 
 
-class WorkerQueryValuesRequest(BaseModel):
-    """Ask the worker for choices in one SQL result column."""
+class WorkerSnapshotRowsRequest(BaseModel):
+    """Ask the worker for a block from a stored SQL result."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["query_values"] = "query_values"
-    request: QueryValuesRequest
+    kind: Literal["snapshot_rows"] = "snapshot_rows"
+    request: SnapshotRowRequest
+
+
+class WorkerSnapshotValuesRequest(BaseModel):
+    """Ask the worker for choices in one stored SQL result column."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["snapshot_values"] = "snapshot_values"
+    request: SnapshotValuesRequest
 
 
 class WorkerValuesRequest(BaseModel):
@@ -84,7 +94,12 @@ class WorkerValuesResponse(BaseModel):
 
 
 type WorkerRequest = Annotated[
-    WorkerRowsRequest | WorkerQueryRowsRequest | WorkerQueryValuesRequest | WorkerSchemaRequest | WorkerValuesRequest,
+    WorkerRowsRequest
+    | WorkerQueryRunRequest
+    | WorkerSnapshotRowsRequest
+    | WorkerSnapshotValuesRequest
+    | WorkerSchemaRequest
+    | WorkerValuesRequest,
     Field(discriminator="kind"),
 ]
 
@@ -95,5 +110,5 @@ class WorkerErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["error"] = "error"
-    code: Literal["response_too_large", "invalid_column", "invalid_sql"]
+    code: Literal["response_too_large", "result_too_large", "unknown_result", "invalid_column", "invalid_sql"]
     detail: str | None = None

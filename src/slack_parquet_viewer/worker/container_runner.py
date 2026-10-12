@@ -1,36 +1,40 @@
-"""Supervise a reusable worker container on a Docker-enabled host."""
+"""Supervise a reusable worker container through the async Docker API."""
 
 import asyncio
 import json
 import logging
-import subprocess
 from pathlib import Path
 from typing import Self
 from uuid import uuid4
 
+import aiodocker
+from aiodocker.containers import DockerContainer
+from aiodocker.exceptions import DockerError
+from aiodocker.stream import Stream
+
 from slack_parquet_viewer.worker.container_runtime import (
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
-    docker_worker_command,
+    docker_worker_config,
 )
 from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
 from slack_parquet_viewer.worker.session import (
     DEFAULT_TIMEOUT_SECONDS,
+    WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerSession,
     WorkerTimeoutError,
 )
 
 _STARTUP_TIMEOUT_SECONDS = 20.0
-_SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _DOCKER_CONTROL_TIMEOUT_SECONDS = 5.0
-_SPAWN_SETTLE_TIMEOUT_SECONDS = 5.0
+_CREATE_SETTLE_TIMEOUT_SECONDS = 5.0
 _LATE_REMOVAL_ATTEMPTS = 3
 _LOGGER = logging.getLogger(__name__)
 
 
 class ContainerWorkerSession(WorkerSession):
-    """Keep one Docker-isolated worker alive across nearby requests."""
+    """Keep one Docker-isolated worker attached across nearby requests."""
 
     def __init__(
         self,
@@ -45,7 +49,7 @@ class ContainerWorkerSession(WorkerSession):
         Args:
             path: Local Parquet file that Docker can mount read-only.
             tie_break_column: Unique source column for stable unsorted pages.
-            image: Prebuilt worker image selected by the host supervisor.
+            image: Prebuilt worker image supplied by the caller.
             timeout_seconds: Default request deadline, capped at ten minutes.
 
         Raises:
@@ -56,20 +60,30 @@ class ContainerWorkerSession(WorkerSession):
         if not tie_break_column:
             raise ValueError("Container tie-break column must not be empty")
         self._name = f"spv-worker-{uuid4().hex}"
-        self._command = docker_worker_command(path, image=image, name=self._name)
+        self._config = docker_worker_config(path, image=image)
         self._tie_break_column = tie_break_column
-        self._spawn_task: asyncio.Task[asyncio.subprocess.Process] | None = None
+        self._docker: aiodocker.Docker | None = None
+        self._container: DockerContainer | None = None
+        self._stream: Stream | None = None
+        self._create_task: asyncio.Task[DockerContainer] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
         self._late_cleanup_task: asyncio.Task[None] | None = None
+        self._read_buffer = bytearray()
+        self._ready = False
 
     @property
     def container_name(self) -> str:
         """Return the name used for forced removal and diagnostics."""
         return self._name
 
+    @property
+    def is_running(self) -> bool:
+        """Report whether the worker attachment is ready for requests."""
+        return not self._closed and self._ready
+
     async def start(self) -> Self:
-        """Launch the container and wait for its protocol handshake."""
-        if self._process is not None or self._closed:
+        """Create, attach, and start the worker before its protocol handshake."""
+        if self._docker is not None or self._closed:
             raise WorkerProcessError("Container worker session cannot be restarted")
         start_payload = json.dumps(
             {
@@ -79,112 +93,132 @@ class ContainerWorkerSession(WorkerSession):
         )
         try:
             async with asyncio.timeout(_STARTUP_TIMEOUT_SECONDS):
-                self._spawn_task = asyncio.create_task(
-                    asyncio.create_subprocess_exec(
-                        *self._command,
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                        limit=MAX_RESPONSE_BYTES + 1,  # Include the newline delimiter.
-                    )
-                )
-                self._process = await asyncio.shield(self._spawn_task)
+                self._docker = aiodocker.Docker()
+                self._create_task = asyncio.create_task(self._docker.containers.create(self._config, name=self._name))
+                self._container = await asyncio.shield(self._create_task)
+                self._stream = self._container.attach(stdin=True, stdout=True, stderr=False)
+                await self._stream.__aenter__()
+                await self._container.start()
                 await self._write_line(start_payload)
                 if await self._read_line() != b"READY\n":
                     raise WorkerProcessError("Container worker did not accept its source")
+            self._ready = True
         except TimeoutError as error:
-            await self._stop(force=True)
+            await self._stop()
             raise WorkerTimeoutError("Container worker did not start within its deadline") from error
+        except WorkerProcessError:
+            await self._stop()
+            raise
+        except Exception as error:
+            await self._stop()
+            raise WorkerProcessError("Could not start container worker") from error
         except BaseException:
-            await self._stop(force=True)
+            await self._stop()
             raise
         return self
 
-    async def _stop(self, *, force: bool) -> None:
+    async def _stop(self) -> None:
         """Finish Docker cleanup even if the caller is cancelled."""
         self._closed = True
+        self._ready = False
         if self._cleanup_task is None or (self._cleanup_task.done() and self._cleanup_task.exception() is not None):
-            self._cleanup_task = asyncio.create_task(self._cleanup(force=force))
+            self._cleanup_task = asyncio.create_task(self._cleanup())
         try:
             await asyncio.shield(self._cleanup_task)
         except asyncio.CancelledError:
             await self._cleanup_task
             raise
 
-    async def _cleanup(self, *, force: bool) -> None:
-        """Stop the attached CLI and remove the named container."""
-        process = self._process
-        if process is None and self._spawn_task is not None:
-            try:
-                async with asyncio.timeout(_SPAWN_SETTLE_TIMEOUT_SECONDS):
-                    process = await asyncio.shield(self._spawn_task)
-            except TimeoutError:
-                self._spawn_task.add_done_callback(self._schedule_late_cleanup)
-                self._spawn_task.cancel()
-                await self._remove_container()
-                return
-            except OSError:
-                return
-            self._process = process
-        if process is None:
-            return
-        if process.stdin is not None:
-            process.stdin.close()
-        if process.returncode is None and not force:
-            try:
-                async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
-                    await process.wait()
-            except TimeoutError:
-                pass
-        if process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            await process.wait()
-        await self._remove_container()
-
-    def _schedule_late_cleanup(self, spawn_task: asyncio.Task[asyncio.subprocess.Process]) -> None:
-        """Reconcile a Docker launch that finished after startup returned."""
-        self._late_cleanup_task = asyncio.create_task(self._finish_late_spawn(spawn_task))
-
-    async def _finish_late_spawn(self, spawn_task: asyncio.Task[asyncio.subprocess.Process]) -> None:
-        """Remove a container whose Docker CLI arrived after the cleanup deadline."""
+    async def _cleanup(self) -> None:
+        """Close the attachment and remove the worker by its unique name."""
         try:
-            self._process = await spawn_task
-        except (asyncio.CancelledError, OSError):
-            return
+            if self._container is None and self._create_task is not None:
+                try:
+                    async with asyncio.timeout(_CREATE_SETTLE_TIMEOUT_SECONDS):
+                        self._container = await asyncio.shield(self._create_task)
+                except TimeoutError:
+                    self._create_task.add_done_callback(self._schedule_late_cleanup)
+                    self._create_task.cancel()
+                    await self._remove_container()
+                    return
+                except Exception:
+                    pass
+            try:
+                if self._stream is not None:
+                    await self._stream.close()
+            finally:
+                if self._docker is not None:
+                    await self._remove_container()
+        finally:
+            if self._docker is not None:
+                await self._docker.close()
+
+    def _schedule_late_cleanup(self, create_task: asyncio.Task[DockerContainer]) -> None:
+        """Reconcile a Docker create call that finished after startup returned."""
+        self._late_cleanup_task = asyncio.create_task(self._finish_late_create(create_task))
+
+    async def _finish_late_create(self, create_task: asyncio.Task[DockerContainer]) -> None:
+        """Remove a container that may have appeared after the cleanup deadline."""
+        try:
+            await create_task
+        except (asyncio.CancelledError, Exception):
+            pass
         for attempt in range(_LATE_REMOVAL_ATTEMPTS):
             try:
-                await self._cleanup(force=True)
-                return
-            except (OSError, WorkerProcessError):
+                if await self._remove_container():
+                    return
+            except WorkerProcessError:
                 if attempt + 1 == _LATE_REMOVAL_ATTEMPTS:
                     _LOGGER.exception("Could not remove late worker container %s", self._name)
-                else:
-                    await asyncio.sleep(0.2 * (attempt + 1))
+                    return
+            await asyncio.sleep(0.2 * (attempt + 1))
 
-    async def _remove_container(self) -> None:
-        """Force-remove this session's container, tolerating an earlier `--rm`."""
-        command: asyncio.subprocess.Process | None = None
+    async def _remove_container(self) -> bool:
+        """Force-remove this session's container, tolerating Docker auto-removal."""
         try:
-            async with asyncio.timeout(_DOCKER_CONTROL_TIMEOUT_SECONDS):
-                command = await asyncio.create_subprocess_exec(
-                    "docker",
-                    "container",
-                    "rm",
-                    "-f",
-                    self._name,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-                _stdout, stderr = await command.communicate()
-        except TimeoutError as error:
-            if command is not None and command.returncode is None:
-                command.kill()
-                await command.wait()
-            raise WorkerProcessError("Timed out removing worker container") from error
-        assert command is not None
-        if command.returncode != 0 and b"No such container" not in stderr:
-            raise WorkerProcessError("Could not remove worker container")
+            docker = aiodocker.Docker()
+        except Exception as error:
+            raise WorkerProcessError("Could not contact Docker to remove worker container") from error
+        try:
+            try:
+                async with asyncio.timeout(_DOCKER_CONTROL_TIMEOUT_SECONDS):
+                    await docker.containers.container(self._name).delete(force=True)
+            except DockerError as error:
+                if error.status == 404:
+                    return False
+                raise WorkerProcessError("Could not remove worker container") from error
+            except TimeoutError as error:
+                raise WorkerProcessError("Timed out removing worker container") from error
+            except Exception as error:
+                raise WorkerProcessError("Could not contact Docker to remove worker container") from error
+            return True
+        finally:
+            await docker.close()
+
+    async def _write_line(self, payload: str) -> None:
+        stream = self._stream
+        if stream is None:
+            raise WorkerProcessError("Row worker has no input stream")
+        try:
+            await stream.write_in(payload.encode("utf-8") + b"\n")
+        except Exception as error:
+            raise WorkerProcessError("Row worker communication failed") from error
+
+    async def _read_line(self) -> bytes:
+        stream = self._stream
+        if stream is None:
+            raise WorkerProcessError("Row worker has no output stream")
+        while b"\n" not in self._read_buffer:
+            try:
+                message = await stream.read_out()
+            except Exception as error:
+                raise WorkerProcessError("Row worker communication failed") from error
+            if message is None:
+                return b""
+            if message.stream == 1:
+                self._read_buffer.extend(message.data)
+            if len(self._read_buffer) > MAX_RESPONSE_BYTES + 1:
+                raise WorkerOutputTooLargeError("Worker response exceeds the byte limit")
+        line, _, rest = self._read_buffer.partition(b"\n")
+        self._read_buffer = bytearray(rest)
+        return bytes(line) + b"\n"

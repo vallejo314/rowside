@@ -1,68 +1,60 @@
-"""Build a constrained Docker command for an external worker supervisor."""
+"""Build a constrained Docker Engine configuration for a worker container."""
 
-import re
 from pathlib import Path
+from typing import Any
 
 CONTAINER_SOURCE_PATH = "/input/source.parquet"
 CONTAINER_SCRATCH_PATH = "/scratch"
 DEFAULT_WORKER_IMAGE = "slack-parquet-worker:local"
 WORKER_UID = 65532
-WORKER_MEMORY = "1g"  # 1 GiB for the whole container, including tmpfs scratch.
+WORKER_MEMORY_BYTES = 1024 * 1024 * 1024  # 1 GiB for the container, including tmpfs scratch.
 WORKER_SCRATCH = "256m"  # 256 MiB of memory-backed private scratch.
 CONTAINER_DUCKDB_MEMORY = "512MiB"  # Leave room for Python, DuckDB overhead, and scratch.
 CONTAINER_DUCKDB_TEMP = "192MiB"  # Keep DuckDB spill below the 256 MiB scratch ceiling.
 
 
-def docker_worker_command(source: Path, *, image: str, name: str) -> tuple[str, ...]:
+def docker_worker_config(source: Path, *, image: str) -> dict[str, Any]:
     """Mount one trusted file and constrain a worker container's resources.
-
-    The caller owns the Docker process, its deadline, and forced cleanup.
 
     Args:
         source: Trusted local Parquet file to mount read-only.
-        image: Prebuilt worker image reference selected by the supervisor.
-        name: Unique container name used for cancellation and cleanup.
+        image: Prebuilt worker image to run.
 
     Returns:
-        An argument vector for ``docker run`` without a shell.
+        A Docker Engine create-container payload with no published ports.
 
     Raises:
         FileNotFoundError: If the source path does not exist.
-        ValueError: If the source is not a file or an argument cannot be mounted safely.
+        ValueError: If the source is not a file or the image reference is invalid.
     """
     path = source.resolve(strict=True)
     if not path.is_file():
         raise ValueError("Container source must be a file")
-    if "," in str(path) or "\n" in str(path):
-        raise ValueError("Container source path cannot contain commas or newlines")
     if not image or image.startswith("-"):
         raise ValueError("Container image reference is invalid")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", name):
-        raise ValueError("Container name is invalid")
+    scratch_options = f"rw,nosuid,noexec,size={WORKER_SCRATCH},uid={WORKER_UID},gid={WORKER_UID}"
 
-    return (
-        "docker",
-        "run",
-        "--rm",
-        "-i",
-        f"--name={name}",
-        "--pull=never",
-        "--platform=linux/amd64",
-        "--network=none",
-        f"--memory={WORKER_MEMORY}",
-        f"--memory-swap={WORKER_MEMORY}",
-        "--cpus=2",
-        "--pids-limit=64",
-        "--read-only",
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--log-driver=none",
-        f"--user={WORKER_UID}:{WORKER_UID}",
-        f"--env=HOME={CONTAINER_SCRATCH_PATH}",
-        f"--env=TMPDIR={CONTAINER_SCRATCH_PATH}",
-        "--mount",
-        f"type=bind,src={path},dst={CONTAINER_SOURCE_PATH},readonly",
-        "--tmpfs",
-        f"{CONTAINER_SCRATCH_PATH}:rw,nosuid,noexec,size={WORKER_SCRATCH},uid={WORKER_UID},gid={WORKER_UID}",
-        image,
-    )
+    return {
+        "Image": image,
+        "AttachStdin": True,
+        "AttachStdout": True,
+        "AttachStderr": False,
+        "OpenStdin": True,
+        "Tty": False,
+        "User": f"{WORKER_UID}:{WORKER_UID}",
+        "Env": [f"HOME={CONTAINER_SCRATCH_PATH}", f"TMPDIR={CONTAINER_SCRATCH_PATH}"],
+        "HostConfig": {
+            "AutoRemove": True,
+            "NetworkMode": "none",
+            "Memory": WORKER_MEMORY_BYTES,
+            "MemorySwap": WORKER_MEMORY_BYTES,
+            "NanoCpus": 2_000_000_000,  # Two CPUs.
+            "PidsLimit": 64,
+            "ReadonlyRootfs": True,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges"],
+            "LogConfig": {"Type": "none"},
+            "Tmpfs": {CONTAINER_SCRATCH_PATH: scratch_options},
+            "Mounts": [{"Type": "bind", "Source": str(path), "Target": CONTAINER_SOURCE_PATH, "ReadOnly": True}],
+        },
+    }

@@ -1,5 +1,6 @@
 """Exercise demo API schema reads and worker reuse."""
 
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -52,7 +53,13 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         assert len(sessions) == 1
         assert sessions[0].is_running
     assert not sessions[0].is_running
-    assert sessions[0]._process is not None and sessions[0]._process.returncode is not None
+    result = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"name=^{sessions[0].container_name}$", "--format", "{{.Names}}"],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert not result.stdout.strip()
 
 
 def test_schema_accepts_other_parquet_columns(tmp_path: Path) -> None:

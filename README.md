@@ -2,7 +2,7 @@
 
 This repository contains a local prototype of a viewer for tabular files shared in Slack. Its web demo runs SQL against a generated Parquet file using CodeMirror, AG Grid Community, FastAPI, and DuckDB. FastAPI starts a reusable Docker worker for the local fixture. The prototype does not yet access Slack files or provide the Work Object entry point.
 
-The worker image uses the locked Pixi environment and Debian trixie-slim. Each local-demo container gets one read-only Parquet file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo runs Docker commands from the fixture host. A hosted API will need a separate worker supervisor.
+The worker image uses the locked Pixi environment and Debian trixie-slim. Each local-demo container gets one read-only Parquet file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The fixture-only demo uses aiodocker to create, attach to, and remove its worker container on the fixture host. A hosted API will need a separate worker supervisor.
 
 ## Local web demo
 

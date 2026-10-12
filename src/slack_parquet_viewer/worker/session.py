@@ -1,4 +1,4 @@
-"""Exchange bounded requests with one isolated worker process."""
+"""Exchange bounded requests with one isolated worker."""
 
 import asyncio
 import math
@@ -42,24 +42,18 @@ class WorkerOutputTooLargeError(WorkerProcessError):
 
 
 class WorkerSession(ABC):
-    """Serialize typed requests through a reusable isolated child process."""
+    """Serialize typed requests through one reusable worker connection."""
 
     def __init__(self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS) -> None:
         """Validate the default request deadline without starting a child."""
         self._timeout_seconds = _validate_timeout(timeout_seconds)
-        self._process: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
         self._closed = False
 
     @property
-    def process_id(self) -> int | None:
-        """Return the child PID when a worker is running."""
-        return self._process.pid if self.is_running and self._process is not None else None
-
-    @property
+    @abstractmethod
     def is_running(self) -> bool:
-        """Report whether the session has a live child."""
-        return not self._closed and self._process is not None and self._process.returncode is None
+        """Report whether the session has an attached worker."""
 
     @abstractmethod
     async def start(self) -> Self:
@@ -109,7 +103,7 @@ class WorkerSession(ABC):
     async def close(self) -> None:
         """Stop the child and release its resources."""
         async with self._lock:
-            await self._stop(force=False)
+            await self._stop()
 
     async def _request[ResponseModel: BaseModel](
         self,
@@ -137,16 +131,19 @@ class WorkerSession(ABC):
                     await self._write_line(command.model_dump_json())
                     response = await self._read_line()
             except TimeoutError as error:
-                await self._stop(force=True)
+                await self._stop()
                 raise WorkerTimeoutError("Row worker exceeded its deadline") from error
             except asyncio.CancelledError:
-                await self._stop(force=True)
+                await self._stop()
                 raise
             except (BrokenPipeError, ConnectionResetError, ValueError) as error:
-                await self._stop(force=True)
+                await self._stop()
                 raise WorkerProcessError("Row worker communication failed") from error
+            except WorkerProcessError:
+                await self._stop()
+                raise
             if not response:
-                await self._stop(force=True)
+                await self._stop()
                 raise WorkerProcessError("Row worker exited before responding")
             try:
                 return response_model.model_validate_json(response)
@@ -154,7 +151,7 @@ class WorkerSession(ABC):
                 try:
                     worker_error = WorkerErrorResponse.model_validate_json(response)
                 except ValidationError:
-                    await self._stop(force=True)
+                    await self._stop()
                     raise WorkerProcessError("Row worker returned an invalid block") from error
                 if worker_error.code == "invalid_column":
                     raise InvalidColumnError("Unknown or incompatible requested column") from error
@@ -164,22 +161,17 @@ class WorkerSession(ABC):
         finally:
             self._lock.release()
 
+    @abstractmethod
     async def _write_line(self, payload: str) -> None:
-        process = self._process
-        if process is None or process.stdin is None:
-            raise WorkerProcessError("Row worker has no input pipe")
-        process.stdin.write(payload.encode("utf-8") + b"\n")
-        await process.stdin.drain()
-
-    async def _read_line(self) -> bytes:
-        process = self._process
-        if process is None or process.stdout is None:
-            raise WorkerProcessError("Row worker has no output pipe")
-        return await process.stdout.readline()
+        """Send one complete request to the attached worker."""
 
     @abstractmethod
-    async def _stop(self, *, force: bool) -> None:
-        """Stop the process and remove resources owned by this session."""
+    async def _read_line(self) -> bytes:
+        """Read one bounded response from the attached worker."""
+
+    @abstractmethod
+    async def _stop(self) -> None:
+        """Stop the worker and remove resources owned by this session."""
 
 
 def _validate_timeout(timeout_seconds: float) -> float:

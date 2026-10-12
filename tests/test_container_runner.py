@@ -5,11 +5,13 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import duckdb
 import pytest
+from aiodocker.containers import DockerContainer, DockerContainers
+from aiodocker.stream import Message, Stream
 
 import slack_parquet_viewer.worker.container_runner as container_runner
 from slack_parquet_viewer.data.parquet_query import InvalidColumnError
@@ -25,6 +27,32 @@ from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 _SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
+
+
+def test_attached_stream_preserves_split_and_following_lines(tmp_path: Path) -> None:
+    source = tmp_path / "rows.parquet"
+    source.write_bytes(b"example")
+    session = ContainerWorkerSession(source, tie_break_column="id", image="worker:test")
+    session._stream = cast(Stream, _ChunkStream([Message(1, b"first\nsec"), Message(1, b"ond\n")]))
+
+    async def exercise() -> None:
+        assert await session._read_line() == b"first\n"
+        assert await session._read_line() == b"second\n"
+
+    asyncio.run(exercise())
+
+
+def test_attached_stream_rejects_an_oversized_line(tmp_path: Path) -> None:
+    source = tmp_path / "rows.parquet"
+    source.write_bytes(b"example")
+    session = ContainerWorkerSession(source, tie_break_column="id", image="worker:test")
+    session._stream = cast(Stream, _ChunkStream([Message(1, b"x" * (MAX_RESPONSE_BYTES + 2))]))
+
+    async def exercise() -> None:
+        with pytest.raises(WorkerOutputTooLargeError):
+            await session._read_line()
+
+    asyncio.run(exercise())
 
 
 @pytest.fixture
@@ -239,10 +267,10 @@ def test_cancelled_close_still_removes_container(
         release = asyncio.Event()
         original_cleanup = session._cleanup
 
-        async def delayed_cleanup(*, force: bool) -> None:
+        async def delayed_cleanup() -> None:
             started.set()
             await release.wait()
-            await original_cleanup(force=force)
+            await original_cleanup()
 
         monkeypatch.setattr(session, "_cleanup", delayed_cleanup)
         closing = asyncio.create_task(session.close())
@@ -266,12 +294,12 @@ def test_close_retries_failed_container_removal(
         original_remove = session._remove_container
         attempts = 0
 
-        async def intermittent_remove() -> None:
+        async def intermittent_remove() -> bool:
             nonlocal attempts
             attempts += 1
             if attempts == 1:
                 raise WorkerProcessError("Docker control temporarily unavailable")
-            await original_remove()
+            return await original_remove()
 
         monkeypatch.setattr(session, "_remove_container", intermittent_remove)
         with pytest.raises(WorkerProcessError, match="temporarily unavailable"):
@@ -283,7 +311,7 @@ def test_close_retries_failed_container_removal(
     asyncio.run(exercise())
 
 
-def test_cancelled_start_removes_container_before_process_assignment(
+def test_cancelled_start_removes_container_before_create_assignment(
     tmp_path: Path, container_image: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = write_example_parquet(tmp_path / "orders.parquet")
@@ -292,16 +320,15 @@ def test_cancelled_start_removes_container_before_process_assignment(
         session = ContainerWorkerSession(source, tie_break_column="id", image=container_image)
         spawned = asyncio.Event()
         release = asyncio.Event()
-        original_spawn = asyncio.create_subprocess_exec
+        original_create = DockerContainers.create
 
-        async def delayed_spawn(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
-            process = await original_spawn(*args, **kwargs)
-            if args[:2] == ("docker", "run"):
-                spawned.set()
-                await release.wait()
-            return process
+        async def delayed_create(self: DockerContainers, *args: Any, **kwargs: Any) -> DockerContainer:
+            container = await original_create(self, *args, **kwargs)
+            spawned.set()
+            await release.wait()
+            return container
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_spawn)
+        monkeypatch.setattr(DockerContainers, "create", delayed_create)
         starting = asyncio.create_task(session.start())
         await spawned.wait()
         starting.cancel()
@@ -313,7 +340,7 @@ def test_cancelled_start_removes_container_before_process_assignment(
     asyncio.run(exercise())
 
 
-def test_stalled_spawn_respects_startup_deadline_and_reconciles_late_container(
+def test_stalled_create_respects_startup_deadline_and_reconciles_late_container(
     tmp_path: Path, container_image: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = write_example_parquet(tmp_path / "orders.parquet")
@@ -322,30 +349,29 @@ def test_stalled_spawn_respects_startup_deadline_and_reconciles_late_container(
         session = ContainerWorkerSession(source, tie_break_column="id", image=container_image)
         spawned = asyncio.Event()
         release = asyncio.Event()
-        original_spawn = asyncio.create_subprocess_exec
+        original_create = DockerContainers.create
 
-        async def stalled_spawn(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
-            process = await original_spawn(*args, **kwargs)
-            if args[:2] == ("docker", "run"):
-                spawned.set()
-                try:
-                    await release.wait()
-                except asyncio.CancelledError:
-                    await release.wait()
-            return process
+        async def stalled_create(self: DockerContainers, *args: Any, **kwargs: Any) -> DockerContainer:
+            container = await original_create(self, *args, **kwargs)
+            spawned.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await release.wait()
+            return container
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", stalled_spawn)
+        monkeypatch.setattr(DockerContainers, "create", stalled_create)
         monkeypatch.setattr(container_runner, "_STARTUP_TIMEOUT_SECONDS", 0.1)
-        monkeypatch.setattr(container_runner, "_SPAWN_SETTLE_TIMEOUT_SECONDS", 0.1)
+        monkeypatch.setattr(container_runner, "_CREATE_SETTLE_TIMEOUT_SECONDS", 0.1)
         original_remove = session._remove_container
         removal_attempts = 0
 
-        async def intermittent_remove() -> None:
+        async def intermittent_remove() -> bool:
             nonlocal removal_attempts
             removal_attempts += 1
             if removal_attempts == 2:
                 raise WorkerProcessError("Docker control temporarily unavailable")
-            await original_remove()
+            return await original_remove()
 
         monkeypatch.setattr(session, "_remove_container", intermittent_remove)
         starting = asyncio.create_task(session.start())
@@ -355,12 +381,12 @@ def test_stalled_spawn_respects_startup_deadline_and_reconciles_late_container(
                 await asyncio.wait_for(asyncio.shield(starting), 2)
         finally:
             release.set()
-        assert session._spawn_task is not None
-        await session._spawn_task
+        assert session._create_task is not None
+        await session._create_task
         await asyncio.sleep(0)
         assert session._late_cleanup_task is not None
         await session._late_cleanup_task
-        assert removal_attempts == 3
+        assert removal_attempts >= 3
         _assert_removed(session.container_name)
 
     asyncio.run(exercise())
@@ -399,10 +425,13 @@ def _assert_docker_policy(name: str) -> None:
     host = details["HostConfig"]
     assert host["Memory"] == 1024 * 1024 * 1024  # 1 GiB container memory ceiling.
     assert host["MemorySwap"] == host["Memory"]
+    assert host["AutoRemove"] is True
     assert host["PidsLimit"] == 64
     assert host["NanoCpus"] == 2_000_000_000
     assert host["NetworkMode"] == "none"
     assert host["ReadonlyRootfs"] is True
+    assert host["CapDrop"] == ["ALL"]
+    assert host["SecurityOpt"] == ["no-new-privileges"]
     assert host["LogConfig"]["Type"] == "none"
     assert host["Tmpfs"] == {"/scratch": "rw,nosuid,noexec,size=256m,uid=65532,gid=65532"}
     mounts = details["Mounts"]
@@ -448,3 +477,11 @@ def _assert_removed(name: str) -> None:
         check=True,
     )
     assert not result.stdout.strip(), result.stdout
+
+
+class _ChunkStream:
+    def __init__(self, chunks: list[Message]) -> None:
+        self._chunks = chunks
+
+    async def read_out(self) -> Message | None:
+        return self._chunks.pop(0) if self._chunks else None

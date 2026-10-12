@@ -3,11 +3,12 @@
 import sys
 from pathlib import Path
 
+from slack_parquet_viewer.worker.container_runtime import CONTAINER_SCRATCH_PATH, CONTAINER_SOURCE_PATH
 from slack_parquet_viewer.worker.protocol import RowWorkerStart
 from slack_parquet_viewer.worker.serve import serve
 
-CONTAINER_SOURCE = Path("/input/source.parquet")
-CONTAINER_SCRATCH = Path("/scratch")
+CONTAINER_SOURCE = Path(CONTAINER_SOURCE_PATH)
+CONTAINER_SCRATCH = Path(CONTAINER_SCRATCH_PATH)
 
 
 def main() -> None:

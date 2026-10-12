@@ -109,6 +109,21 @@ describe("SQL datasource", () => {
     await expect(oldPage).rejects.toThrow("Grid request failed");
     expect(await currentPage).toEqual({ rows: [{ c0: 2, c1: "active" }], lastRow: undefined });
   });
+
+  it("rejects a later page whose same-width schema changed", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      ...firstBlock,
+      columns: [{ name: "status", data_type: "VARCHAR" }, { name: "total", data_type: "BIGINT" }],
+      rows: [["active", 9]],
+      start_row: 50,
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const onError = vi.fn();
+    const datasource = createQueryDatasource("SELECT * FROM data", firstBlock, onError, vi.fn());
+
+    await expect(load(datasource, 50, 100)).rejects.toThrow("Grid request failed");
+    expect(onError).toHaveBeenLastCalledWith("The SQL result changed while loading rows. Run the query again.");
+  });
 });
 
 function load(

@@ -5,9 +5,12 @@ from pathlib import Path
 
 CONTAINER_SOURCE_PATH = "/input/source.parquet"
 CONTAINER_SCRATCH_PATH = "/scratch"
+DEFAULT_WORKER_IMAGE = "slack-parquet-worker:local"
 WORKER_UID = 65532
 WORKER_MEMORY = "1g"  # 1 GiB for the whole container, including tmpfs scratch.
 WORKER_SCRATCH = "256m"  # 256 MiB of memory-backed private scratch.
+CONTAINER_DUCKDB_MEMORY = "512MiB"  # Leave room for Python, DuckDB overhead, and scratch.
+CONTAINER_DUCKDB_TEMP = "192MiB"  # Keep DuckDB spill below the 256 MiB scratch ceiling.
 
 
 def docker_worker_command(source: Path, *, image: str, name: str) -> tuple[str, ...]:
@@ -44,6 +47,7 @@ def docker_worker_command(source: Path, *, image: str, name: str) -> tuple[str, 
         "-i",
         f"--name={name}",
         "--pull=never",
+        "--platform=linux/amd64",
         "--network=none",
         f"--memory={WORKER_MEMORY}",
         f"--memory-swap={WORKER_MEMORY}",

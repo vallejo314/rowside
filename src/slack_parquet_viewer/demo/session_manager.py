@@ -1,28 +1,31 @@
 """Manage the row-worker session used by the generated demo fixture."""
 
 import asyncio
+import os
 from pathlib import Path
 
 from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.runner import RowWorkerSession, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.worker.session import WorkerProcessError, WorkerTimeoutError
 
 
 class DemoSessionManager:
-    """Keep one reusable Parquet worker session for the demo fixture.
+    """Keep one reusable container worker for the local demo fixture.
 
-    The session owns the subprocess, limits, and cleanup. This manager starts
-    it on demand, reuses it across requests, replaces it after process exit,
-    and closes it when the demo API shuts down.
+    This fixture-only process runs on the Docker host. The hosted public API
+    must use a separate supervisor rather than Docker credentials.
     """
 
-    def __init__(self, path: Path) -> None:
-        """Record the fixed example source without starting a process."""
+    def __init__(self, path: Path, *, image: str | None = None) -> None:
+        """Record the fixed example source and prebuilt image."""
         self._path = path
+        self._image = image if image is not None else os.environ.get("SPV_DEMO_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)
         self._start_lock = asyncio.Lock()
-        self._session: RowWorkerSession | None = None
+        self._session: ContainerWorkerSession | None = None
 
     async def fetch_schema(self) -> ResultSchema:
         """Read the demo fixture's columns from the reusable worker."""
@@ -46,14 +49,14 @@ class DemoSessionManager:
             if session is not None:
                 await session.close()
 
-    async def _get_session(self) -> RowWorkerSession:
-        """Reuse a live child or replace one stopped by a previous request."""
+    async def _get_session(self) -> ContainerWorkerSession:
+        """Reuse a live container or replace one stopped by a previous request."""
         async with self._start_lock:
             if self._session is not None and self._session.is_running:
                 return self._session
             if self._session is not None:
                 await self._session.close()
-            session = RowWorkerSession(self._path, tie_break_column="id")
+            session = ContainerWorkerSession(self._path, tie_break_column="id", image=self._image)
             try:
                 await session.start()
             except (WorkerProcessError, WorkerTimeoutError):

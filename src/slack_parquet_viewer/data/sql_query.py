@@ -57,7 +57,7 @@ def fetch_sql_rows(
         RowBlockTooLargeError: If the output is too wide to preview.
     """
     try:
-        relation = _query_relation(request.sql, path, connection)
+        relation = query_relation(request.sql, path, connection)
         columns = columns_for_relation(relation)
         if len(columns) > MAX_DISPLAY_COLUMNS:
             raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
@@ -110,7 +110,7 @@ def fetch_sql_values(
         InvalidSqlError: If SQL is invalid or the result column is not a string.
     """
     try:
-        relation = _query_relation(request.sql, path, connection)
+        relation = query_relation(request.sql, path, connection)
         columns = columns_for_relation(relation)
         if len({column.name.casefold() for column in columns}) != len(columns):
             raise InvalidSqlError("Query result columns need unique names; add AS aliases")
@@ -134,8 +134,20 @@ def fetch_sql_values(
     return ValueChoices(values=tuple(row[0] for row in rows))
 
 
-def _query_relation(sql: str, path: Path, connection: duckdb.DuckDBPyConnection) -> duckdb.DuckDBPyRelation:
-    """Expose the selected Parquet file and parse one user SELECT."""
+def query_relation(sql: str, path: Path, connection: duckdb.DuckDBPyConnection) -> duckdb.DuckDBPyRelation:
+    """Bind the source file as ``data`` and return a relation for one SELECT.
+
+    Args:
+        sql: User query to validate and bind to the source view.
+        path: Caller-trusted Parquet source exposed as ``data``.
+        connection: Restricted worker connection.
+
+    Returns:
+        A lazy relation for the validated SELECT.
+
+    Raises:
+        InvalidSqlError: If the input is not exactly one SELECT statement.
+    """
     statements = connection.extract_statements(sql)
     if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
         raise InvalidSqlError("Run one SELECT statement at a time")

@@ -11,12 +11,8 @@ from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.demo.server import create_app
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.domain.schema import ResultSchema
-from slack_parquet_viewer.worker.runner import (
-    RowWorkerSession,
-    WorkerOutputTooLargeError,
-    WorkerProcessError,
-    WorkerTimeoutError,
-)
+from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 @pytest.fixture
@@ -28,15 +24,15 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 
 def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = write_example_parquet(tmp_path / "orders.parquet")
-    sessions: list[RowWorkerSession] = []
-    original_start = RowWorkerSession.start
+    sessions: list[ContainerWorkerSession] = []
+    original_start = ContainerWorkerSession.start
 
-    async def track_start(session: RowWorkerSession) -> RowWorkerSession:
+    async def track_start(session: ContainerWorkerSession) -> ContainerWorkerSession:
         opened = await original_start(session)
         sessions.append(opened)
         return opened
 
-    monkeypatch.setattr(RowWorkerSession, "start", track_start)
+    monkeypatch.setattr(ContainerWorkerSession, "start", track_start)
     with TestClient(create_app(path)) as client:
         assert client.get("/api/example/schema").status_code == 200
         for start_row in (0, 1):

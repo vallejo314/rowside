@@ -33,7 +33,7 @@ def fetch_parquet_rows(
     path: Path,
     *,
     tie_break_column: str,
-    connection: duckdb.DuckDBPyConnection | None = None,
+    connection: duckdb.DuckDBPyConnection,
 ) -> RowBlock:
     """Filter and sort a Parquet result before fetching a row block.
 
@@ -41,7 +41,7 @@ def fetch_parquet_rows(
         request: Dataset-independent range, sort, and string filters.
         path: Trusted Parquet file to query.
         tie_break_column: Column the caller knows to be unique; stabilizes tied sorts.
-        connection: Existing connection to reuse without closing it.
+        connection: Worker-owned connection with the source and resource limits set.
 
     Returns:
         Ordered columns, display rows, and an end-of-result marker.
@@ -50,33 +50,26 @@ def fetch_parquet_rows(
         InvalidColumnError: If a requested or tie-break column is absent or incompatible.
         RowBlockTooLargeError: If the result has too many columns for a bounded preview.
     """
-    owns_connection = connection is None
-    if connection is None:
-        connection = duckdb.connect(":memory:")
-    try:
-        relation = connection.read_parquet(str(path))
-        columns = columns_for_relation(relation)
-        if len(columns) > MAX_DISPLAY_COLUMNS:
-            raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
-        column_types = {column.name: column.data_type for column in columns}
-        if tie_break_column not in column_types:
-            raise InvalidColumnError(f"Unknown tie-break column: {tie_break_column}")
-        block_size = request.end_row - request.start_row
-        display_limit = display_char_limit(block_size, len(columns))
-        display_sql = ", ".join(display_column_sql(column, display_limit) for column in columns)
-        order_sql = _order_sql(request.sorts, column_types, tie_break_column)
-        where_sql, filter_parameters = string_filter_sql(request.filters, column_types, alias="data")
-        rows = connection.execute(
-            f"""SELECT {display_sql}
+    relation = connection.read_parquet(str(path))
+    columns = columns_for_relation(relation)
+    if len(columns) > MAX_DISPLAY_COLUMNS:
+        raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
+    column_types = {column.name: column.data_type for column in columns}
+    if tie_break_column not in column_types:
+        raise InvalidColumnError(f"Unknown tie-break column: {tie_break_column}")
+    block_size = request.end_row - request.start_row
+    display_limit = display_char_limit(block_size, len(columns))
+    display_sql = ", ".join(display_column_sql(column, display_limit) for column in columns)
+    order_sql = _order_sql(request.sorts, column_types, tie_break_column)
+    where_sql, filter_parameters = string_filter_sql(request.filters, column_types, alias="data")
+    rows = connection.execute(
+        f"""SELECT {display_sql}
                 FROM read_parquet(?) AS data
                 WHERE {where_sql}
                 ORDER BY {order_sql}
                 LIMIT ? OFFSET ?""",
-            [str(path), *filter_parameters, block_size + 1, request.start_row],
-        ).fetchall()
-    finally:
-        if owns_connection:
-            connection.close()
+        [str(path), *filter_parameters, block_size + 1, request.start_row],
+    ).fetchall()
 
     return RowBlock(
         columns=columns,
@@ -86,12 +79,12 @@ def fetch_parquet_rows(
     )
 
 
-def fetch_parquet_schema(path: Path, *, connection: duckdb.DuckDBPyConnection | None = None) -> ResultSchema:
+def fetch_parquet_schema(path: Path, *, connection: duckdb.DuckDBPyConnection) -> ResultSchema:
     """Read ordered column names and types from a Parquet file.
 
     Args:
         path: Trusted Parquet file to inspect.
-        connection: Existing connection to reuse without closing it.
+        connection: Worker-owned connection with the source and resource limits set.
 
     Returns:
         The file's ordered columns and DuckDB types.
@@ -99,24 +92,17 @@ def fetch_parquet_schema(path: Path, *, connection: duckdb.DuckDBPyConnection | 
     Raises:
         RowBlockTooLargeError: If the schema exceeds the preview column limit.
     """
-    owns_connection = connection is None
-    if connection is None:
-        connection = duckdb.connect(":memory:")
-    try:
-        columns = columns_for_relation(connection.read_parquet(str(path)))
-        if len(columns) > MAX_DISPLAY_COLUMNS:
-            raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
-        return ResultSchema(columns=columns)
-    finally:
-        if owns_connection:
-            connection.close()
+    columns = columns_for_relation(connection.read_parquet(str(path)))
+    if len(columns) > MAX_DISPLAY_COLUMNS:
+        raise RowBlockTooLargeError(f"Preview supports at most {MAX_DISPLAY_COLUMNS} columns")
+    return ResultSchema(columns=columns)
 
 
 def fetch_parquet_values(
     path: Path,
     column: str,
     *,
-    connection: duckdb.DuckDBPyConnection | None = None,
+    connection: duckdb.DuckDBPyConnection,
 ) -> ValueOptionsResult:
     """Return complete string choices when the picker limits allow them.
 
@@ -126,7 +112,7 @@ def fetch_parquet_values(
     Args:
         path: Trusted Parquet file to inspect.
         column: Name of a string column in that file.
-        connection: Existing connection to reuse without closing it.
+        connection: Worker-owned connection with the source and resource limits set.
 
     Returns:
         Complete choices, or a reason to use the text filter.
@@ -134,23 +120,16 @@ def fetch_parquet_values(
     Raises:
         InvalidColumnError: If the requested column is absent or non-string.
     """
-    owns_connection = connection is None
-    if connection is None:
-        connection = duckdb.connect(":memory:")
-    try:
-        columns = columns_for_relation(connection.read_parquet(str(path)))
-        if not any(item.name == column and item.data_type == "VARCHAR" for item in columns):
-            raise InvalidColumnError(f"Unknown or non-string filter column: {column}")
-        rows = connection.execute(
-            f"""SELECT DISTINCT left({column_sql(column)}, ?) AS value
+    columns = columns_for_relation(connection.read_parquet(str(path)))
+    if not any(item.name == column and item.data_type == "VARCHAR" for item in columns):
+        raise InvalidColumnError(f"Unknown or non-string filter column: {column}")
+    rows = connection.execute(
+        f"""SELECT DISTINCT left({column_sql(column)}, ?) AS value
                 FROM read_parquet(?) AS data
                 ORDER BY value ASC NULLS LAST
                 LIMIT ?""",
-            [MAX_PICKER_VALUE_CHARACTERS + 1, str(path), MAX_DISTINCT_VALUES + 1],
-        ).fetchall()
-    finally:
-        if owns_connection:
-            connection.close()
+        [MAX_PICKER_VALUE_CHARACTERS + 1, str(path), MAX_DISTINCT_VALUES + 1],
+    ).fetchall()
 
     if len(rows) > MAX_DISTINCT_VALUES:
         return TooManyValues()

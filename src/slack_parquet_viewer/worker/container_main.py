@@ -3,7 +3,12 @@
 import sys
 from pathlib import Path
 
-from slack_parquet_viewer.worker.container_runtime import CONTAINER_SCRATCH_PATH, CONTAINER_SOURCE_PATH
+from slack_parquet_viewer.worker.container_runtime import (
+    CONTAINER_DUCKDB_MEMORY,
+    CONTAINER_DUCKDB_TEMP,
+    CONTAINER_SCRATCH_PATH,
+    CONTAINER_SOURCE_PATH,
+)
 from slack_parquet_viewer.worker.protocol import RowWorkerStart
 from slack_parquet_viewer.worker.serve import serve
 
@@ -23,7 +28,7 @@ def main() -> None:
         raise ValueError("Container worker paths must match its source and scratch mounts")
     if not CONTAINER_SOURCE.is_file() or not CONTAINER_SCRATCH.is_dir():
         raise FileNotFoundError("Container worker source or scratch mount is missing")
-    serve(start)
+    serve(start, memory_limit=CONTAINER_DUCKDB_MEMORY, temp_limit=CONTAINER_DUCKDB_TEMP)
 
 
 if __name__ == "__main__":

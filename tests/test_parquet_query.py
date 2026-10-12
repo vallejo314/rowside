@@ -28,16 +28,24 @@ def test_parquet_queries_accept_a_caller_chosen_tie_break_column(tmp_path: Path)
     finally:
         connection.close()
 
-    assert [column.name for column in fetch_parquet_schema(path).columns] == ["row_key", "category"]
-    assert fetch_parquet_values(path, "category") == ValueChoices(values=("A", "B"))
+    with open_restricted_parquet_connection(path) as connection:
+        assert [column.name for column in fetch_parquet_schema(path, connection=connection).columns] == [
+            "row_key",
+            "category",
+        ]
+        assert fetch_parquet_values(path, "category", connection=connection) == ValueChoices(values=("A", "B"))
 
-    sorts = (SortKey(column="category", direction="asc"),)
-    first = fetch_parquet_rows(RowRequest(start_row=0, end_row=2, sorts=sorts), path, tie_break_column="row_key")
-    second = fetch_parquet_rows(RowRequest(start_row=2, end_row=4, sorts=sorts), path, tie_break_column="row_key")
-    assert [row[0] for row in first.rows + second.rows] == [1, 2, 3, 4]
+        sorts = (SortKey(column="category", direction="asc"),)
+        first = fetch_parquet_rows(
+            RowRequest(start_row=0, end_row=2, sorts=sorts), path, tie_break_column="row_key", connection=connection
+        )
+        second = fetch_parquet_rows(
+            RowRequest(start_row=2, end_row=4, sorts=sorts), path, tie_break_column="row_key", connection=connection
+        )
+        assert [row[0] for row in first.rows + second.rows] == [1, 2, 3, 4]
 
-    with pytest.raises(InvalidColumnError, match="Unknown tie-break column"):
-        fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="id")
+        with pytest.raises(InvalidColumnError, match="Unknown tie-break column"):
+            fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="id", connection=connection)
 
 
 def test_value_picker_never_offers_a_truncated_choice(tmp_path: Path) -> None:
@@ -55,10 +63,12 @@ def test_value_picker_never_offers_a_truncated_choice(tmp_path: Path) -> None:
     finally:
         writer.close()
 
-    assert fetch_parquet_values(complete_path, "label") == ValueChoices(
-        values=("x" * MAX_PICKER_VALUE_CHARACTERS, None)
-    )
-    assert fetch_parquet_values(long_path, "label") == ValuesTooLong()
+    with open_restricted_parquet_connection(complete_path) as connection:
+        assert fetch_parquet_values(complete_path, "label", connection=connection) == ValueChoices(
+            values=("x" * MAX_PICKER_VALUE_CHARACTERS, None)
+        )
+    with open_restricted_parquet_connection(long_path) as connection:
+        assert fetch_parquet_values(long_path, "label", connection=connection) == ValuesTooLong()
 
 
 def test_restricted_connection_reads_only_its_selected_file(tmp_path: Path) -> None:
@@ -100,6 +110,19 @@ def test_restricted_connection_locks_resource_limits(tmp_path: Path) -> None:
     finally:
         connection.close()
 
+    container_connection = open_restricted_parquet_connection(
+        tmp_path / "allowed.parquet", memory_limit="512MiB", temp_limit="192MiB"
+    )
+    try:
+        settings = container_connection.execute(
+            "SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')"
+        ).fetchone()
+        assert settings == ("512.0 MiB", "192.0 MiB")
+        with pytest.raises(duckdb.InvalidInputException):
+            container_connection.execute("SET memory_limit = '1GiB'")
+    finally:
+        container_connection.close()
+
 
 def test_restricted_connection_uses_private_spill_directory(tmp_path: Path) -> None:
     spill_directory = tmp_path / "scratch" / "duckdb-spill"
@@ -136,7 +159,19 @@ def test_row_preview_formats_binary_uuid_float_and_large_integer_values(tmp_path
     finally:
         writer.close()
 
-    block = fetch_parquet_rows(RowRequest(start_row=0, end_row=3), path, tie_break_column="id")
+    connection = open_restricted_parquet_connection(path)
+    try:
+        block = fetch_parquet_rows(
+            RowRequest(start_row=0, end_row=3), path, tie_break_column="id", connection=connection
+        )
+        descending = fetch_parquet_rows(
+            RowRequest(start_row=0, end_row=2, sorts=(SortKey(column="note", direction="desc"),)),
+            path,
+            tie_break_column="id",
+            connection=connection,
+        )
+    finally:
+        connection.close()
     assert block.rows[0][:6] == (
         1,
         "[binary: 2 bytes]",
@@ -150,11 +185,6 @@ def test_row_preview_formats_binary_uuid_float_and_large_integer_values(tmp_path
     assert block.rows[0][6] == "x" * 1024 + "…"
     assert '"9007199254740993"' in block.model_dump_json()
 
-    descending = fetch_parquet_rows(
-        RowRequest(start_row=0, end_row=2, sorts=(SortKey(column="note", direction="desc"),)),
-        path,
-        tie_break_column="id",
-    )
     assert [row[0] for row in descending.rows] == [2, 1]
     assert descending.rows[0][6] == descending.rows[1][6]
 
@@ -168,7 +198,10 @@ def test_row_preview_rejects_schemas_too_wide_to_bound(tmp_path: Path) -> None:
     finally:
         writer.close()
 
-    with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
-        fetch_parquet_rows(RowRequest(start_row=0, end_row=1), path, tie_break_column="col_0")
-    with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
-        fetch_parquet_schema(path)
+    with open_restricted_parquet_connection(path) as connection:
+        with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
+            fetch_parquet_rows(
+                RowRequest(start_row=0, end_row=1), path, tie_break_column="col_0", connection=connection
+            )
+        with pytest.raises(RowBlockTooLargeError, match="at most 1024 columns"):
+            fetch_parquet_schema(path, connection=connection)

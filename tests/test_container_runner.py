@@ -1,0 +1,450 @@
+"""Exercise container worker lifecycle and applied Docker limits."""
+
+import asyncio
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import duckdb
+import pytest
+
+import slack_parquet_viewer.worker.container_runner as container_runner
+from slack_parquet_viewer.data.parquet_query import InvalidColumnError
+from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
+from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.demo.fixture import write_example_parquet
+from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
+from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
+from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
+from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
+from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+
+_SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
+
+
+@pytest.fixture
+def container_image() -> str:
+    return os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+
+
+def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+    sibling = tmp_path / "private.txt"
+    sibling.write_text("private", encoding="utf-8")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            name = session.container_name
+            _assert_docker_policy(name)
+            _assert_container_isolation(name)
+            rows = await session.fetch_query_rows(
+                QueryRowRequest(sql="SELECT count(*) AS n FROM data", start_row=0, end_row=1)
+            )
+            values = await session.fetch_query_values(
+                QueryValuesRequest(sql="SELECT status FROM data", column="status")
+            )
+            assert rows.rows == ((400,),)
+            assert values.kind == "values"
+            sorted_first = await session.fetch_query_rows(
+                QueryRowRequest(
+                    sql="SELECT id FROM data ORDER BY id LIMIT 10",
+                    start_row=0,
+                    end_row=2,
+                    sorts=(SortKey(column="id", direction="desc"),),
+                )
+            )
+            sorted_second = await session.fetch_query_rows(
+                QueryRowRequest(
+                    sql="SELECT id FROM data ORDER BY id LIMIT 10",
+                    start_row=2,
+                    end_row=4,
+                    sorts=(SortKey(column="id", direction="desc"),),
+                )
+            )
+            assert sorted_first.rows == ((10,), (9,))
+            assert sorted_second.rows == ((8,), (7,))
+            limits = await session.fetch_query_rows(
+                QueryRowRequest(
+                    sql="SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')",
+                    start_row=0,
+                    end_row=1,
+                )
+            )
+            assert limits.rows == (("512.0 MiB", "192.0 MiB"),)
+            with pytest.raises(InvalidSqlError):
+                await session.fetch_query_rows(QueryRowRequest(sql="SELECT * FROM missing", start_row=0, end_row=1))
+            assert session.is_running
+        _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_container_scratch_quota_stops_writes(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            name = session.container_name
+            probe = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    name,
+                    "python",
+                    "-B",
+                    "-c",
+                    """import errno
+from pathlib import Path
+try:
+    with Path('/scratch/quota-test').open('wb') as output:
+        for _ in range(300):  # 300 MiB must exceed the scratch quota.
+            output.write(b'x' * (1024 * 1024))  # 1 MiB per write.
+except OSError as error:
+    assert error.errno == errno.ENOSPC
+else:
+    raise AssertionError('Scratch exceeded 256 MiB')
+""",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=20,
+            )
+            assert probe.returncode == 0, probe.stdout + probe.stderr
+        _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_container_truncates_large_cells_and_remains_usable(tmp_path: Path, container_image: str) -> None:
+    source = tmp_path / "large-row.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(f"SELECT 1 AS id, repeat('x', {MAX_RESPONSE_BYTES}) AS note").write_parquet(str(source))
+    finally:
+        writer.close()
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            block = await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert block.rows[0][1] == "x" * 1024 + "…"
+            assert await session.fetch_values("note") == ValuesTooLong()
+            assert (await session.fetch_rows(RowRequest(start_row=1, end_row=2))).rows == ()
+            assert session.is_running
+
+    asyncio.run(exercise())
+
+
+def test_container_rejects_wide_schema_without_exiting(tmp_path: Path, container_image: str) -> None:
+    source = tmp_path / "wide.parquet"
+    columns = ", ".join(f"{index} AS col_{index}" for index in range(MAX_DISPLAY_COLUMNS + 1))
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.sql(f"SELECT {columns}").write_parquet(str(source))
+    finally:
+        writer.close()
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="col_0", image=container_image) as session:
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_schema()
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_rows(RowRequest(start_row=0, end_row=1))
+            assert session.is_running
+
+    asyncio.run(exercise())
+
+
+def test_container_invalid_columns_do_not_close_session(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+    bad_sort = RowRequest(start_row=0, end_row=1, sorts=(SortKey(column="missing", direction="asc"),))
+    bad_filter = RowRequest(
+        start_row=0,
+        end_row=1,
+        filters={"missing": ValuesFilter(kind="values", values=("active",))},
+    )
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            for request in (bad_sort, bad_filter):
+                with pytest.raises(InvalidColumnError):
+                    await session.fetch_rows(request)
+                assert session.is_running
+            for column in ("missing", "amount"):
+                with pytest.raises(InvalidColumnError):
+                    await session.fetch_values(column)
+                assert session.is_running
+            assert (await session.fetch_rows(RowRequest(start_row=0, end_row=1))).rows[0][0] == 1
+
+    asyncio.run(exercise())
+
+
+def test_container_lock_wait_counts_toward_deadline(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            async with session._lock:
+                with pytest.raises(WorkerTimeoutError, match="waited too long"):
+                    await session.fetch_schema(timeout_seconds=0.01)
+            assert (await session.fetch_schema()).columns[0].name == "id"
+
+    asyncio.run(exercise())
+
+
+def test_container_timeout_removes_worker(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            name = session.container_name
+            with pytest.raises(WorkerTimeoutError):
+                await session.fetch_query_rows(_SLOW_QUERY, timeout_seconds=0.05)
+        _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_container_cancellation_removes_worker(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            name = session.container_name
+            pending = asyncio.create_task(session.fetch_query_rows(_SLOW_QUERY, timeout_seconds=30))
+            await asyncio.sleep(0.1)
+            assert not pending.done()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_cancelled_close_still_removes_container(
+    tmp_path: Path, container_image: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        session = await ContainerWorkerSession(source, tie_break_column="id", image=container_image).start()
+        name = session.container_name
+        started = asyncio.Event()
+        release = asyncio.Event()
+        original_cleanup = session._cleanup
+
+        async def delayed_cleanup(*, force: bool) -> None:
+            started.set()
+            await release.wait()
+            await original_cleanup(force=force)
+
+        monkeypatch.setattr(session, "_cleanup", delayed_cleanup)
+        closing = asyncio.create_task(session.close())
+        await started.wait()
+        closing.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_close_retries_failed_container_removal(
+    tmp_path: Path, container_image: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        session = await ContainerWorkerSession(source, tie_break_column="id", image=container_image).start()
+        original_remove = session._remove_container
+        attempts = 0
+
+        async def intermittent_remove() -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise WorkerProcessError("Docker control temporarily unavailable")
+            await original_remove()
+
+        monkeypatch.setattr(session, "_remove_container", intermittent_remove)
+        with pytest.raises(WorkerProcessError, match="temporarily unavailable"):
+            await session.close()
+        await session.close()
+        assert attempts == 2
+        _assert_removed(session.container_name)
+
+    asyncio.run(exercise())
+
+
+def test_cancelled_start_removes_container_before_process_assignment(
+    tmp_path: Path, container_image: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        session = ContainerWorkerSession(source, tie_break_column="id", image=container_image)
+        spawned = asyncio.Event()
+        release = asyncio.Event()
+        original_spawn = asyncio.create_subprocess_exec
+
+        async def delayed_spawn(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+            process = await original_spawn(*args, **kwargs)
+            if args[:2] == ("docker", "run"):
+                spawned.set()
+                await release.wait()
+            return process
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_spawn)
+        starting = asyncio.create_task(session.start())
+        await spawned.wait()
+        starting.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        _assert_removed(session.container_name)
+
+    asyncio.run(exercise())
+
+
+def test_stalled_spawn_respects_startup_deadline_and_reconciles_late_container(
+    tmp_path: Path, container_image: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        session = ContainerWorkerSession(source, tie_break_column="id", image=container_image)
+        spawned = asyncio.Event()
+        release = asyncio.Event()
+        original_spawn = asyncio.create_subprocess_exec
+
+        async def stalled_spawn(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+            process = await original_spawn(*args, **kwargs)
+            if args[:2] == ("docker", "run"):
+                spawned.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    await release.wait()
+            return process
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", stalled_spawn)
+        monkeypatch.setattr(container_runner, "_STARTUP_TIMEOUT_SECONDS", 0.1)
+        monkeypatch.setattr(container_runner, "_SPAWN_SETTLE_TIMEOUT_SECONDS", 0.1)
+        original_remove = session._remove_container
+        removal_attempts = 0
+
+        async def intermittent_remove() -> None:
+            nonlocal removal_attempts
+            removal_attempts += 1
+            if removal_attempts == 2:
+                raise WorkerProcessError("Docker control temporarily unavailable")
+            await original_remove()
+
+        monkeypatch.setattr(session, "_remove_container", intermittent_remove)
+        starting = asyncio.create_task(session.start())
+        await spawned.wait()
+        try:
+            with pytest.raises(WorkerTimeoutError, match="did not start"):
+                await asyncio.wait_for(asyncio.shield(starting), 2)
+        finally:
+            release.set()
+        assert session._spawn_task is not None
+        await session._spawn_task
+        await asyncio.sleep(0)
+        assert session._late_cleanup_task is not None
+        await session._late_cleanup_task
+        assert removal_attempts == 3
+        _assert_removed(session.container_name)
+
+    asyncio.run(exercise())
+
+
+def test_container_forced_exit_is_reported_and_removed(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(source, tie_break_column="id", image=container_image) as session:
+            name = session.container_name
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=True)
+            with pytest.raises(WorkerProcessError):
+                await session.fetch_schema()
+        _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_missing_container_image_does_not_leave_a_worker(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+    missing_image = f"spv-missing:{uuid4().hex}"
+
+    async def exercise() -> None:
+        session = ContainerWorkerSession(source, tie_break_column="id", image=missing_image)
+        with pytest.raises(WorkerProcessError):
+            await session.start()
+        _assert_removed(session.container_name)
+
+    asyncio.run(exercise())
+
+
+def _assert_docker_policy(name: str) -> None:
+    result = subprocess.run(["docker", "inspect", name], text=True, capture_output=True, check=True)
+    details = json.loads(result.stdout)[0]
+    host = details["HostConfig"]
+    assert host["Memory"] == 1024 * 1024 * 1024  # 1 GiB container memory ceiling.
+    assert host["MemorySwap"] == host["Memory"]
+    assert host["PidsLimit"] == 64
+    assert host["NanoCpus"] == 2_000_000_000
+    assert host["NetworkMode"] == "none"
+    assert host["ReadonlyRootfs"] is True
+    assert host["LogConfig"]["Type"] == "none"
+    assert host["Tmpfs"] == {"/scratch": "rw,nosuid,noexec,size=256m,uid=65532,gid=65532"}
+    mounts = details["Mounts"]
+    assert [(mount["Type"], mount["Destination"], mount["RW"]) for mount in mounts] == [
+        ("bind", "/input/source.parquet", False),
+    ]
+
+
+def _assert_container_isolation(name: str) -> None:
+    script = """import errno
+import os
+import socket
+from pathlib import Path
+assert os.getuid() == 65532
+assert Path('/input/source.parquet').is_file()
+assert not Path('/input/private.txt').exists()
+assert Path('/sys/fs/cgroup/memory.max').read_text().strip() == '1073741824'
+assert Path('/sys/fs/cgroup/memory.swap.max').read_text().strip() == '0'
+assert Path('/sys/fs/cgroup/pids.max').read_text().strip() == '64'
+assert 'NoNewPrivs:\\t1' in Path('/proc/self/status').read_text()
+try:
+    socket.create_connection(('1.1.1.1', 53), timeout=0.2)
+except OSError as error:
+    assert error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH)
+else:
+    raise AssertionError('External network was reachable')
+"""
+    probe = subprocess.run(
+        ["docker", "exec", name, "python", "-B", "-c", script],
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert probe.returncode == 0, probe.stdout + probe.stderr
+
+
+def _assert_removed(name: str) -> None:
+    result = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"name=^{name}$", "--format", "{{.Names}}"],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert not result.stdout.strip(), result.stdout

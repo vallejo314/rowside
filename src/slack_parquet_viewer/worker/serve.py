@@ -4,7 +4,11 @@ import sys
 
 from pydantic import BaseModel, TypeAdapter
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
+from slack_parquet_viewer.data.duckdb_connection import (
+    WORKER_MEMORY_LIMIT,
+    WORKER_TEMP_LIMIT,
+    open_restricted_parquet_connection,
+)
 from slack_parquet_viewer.data.parquet_query import (
     InvalidColumnError,
     fetch_parquet_rows,
@@ -28,15 +32,25 @@ from slack_parquet_viewer.worker.protocol import (
 _REQUEST_ADAPTER: TypeAdapter[WorkerRequest] = TypeAdapter(WorkerRequest)
 
 
-def serve(start: RowWorkerStart) -> None:
+def serve(
+    start: RowWorkerStart,
+    *,
+    memory_limit: str = WORKER_MEMORY_LIMIT,
+    temp_limit: str = WORKER_TEMP_LIMIT,
+) -> None:
     """Answer requests after the caller has applied its isolation policy.
 
     Args:
         start: Assigned source and private scratch directory.
+        memory_limit: DuckDB's allocation ceiling for this worker.
+        temp_limit: DuckDB's spill quota within private scratch.
     """
     source = start.source
     connection = open_restricted_parquet_connection(
-        source.path, temp_directory=start.scratch_directory / "duckdb-spill"
+        source.path,
+        temp_directory=start.scratch_directory / "duckdb-spill",
+        memory_limit=memory_limit,
+        temp_limit=temp_limit,
     )
     try:
         sys.stdout.buffer.write(b"READY\n")

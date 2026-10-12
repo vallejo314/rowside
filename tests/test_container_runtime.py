@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
 from slack_parquet_viewer.worker.container_runtime import docker_worker_command
+from slack_parquet_viewer.worker.session import MAX_TIMEOUT_SECONDS
 
 
 def test_docker_command_constrains_one_file_and_private_scratch(tmp_path: Path) -> None:
@@ -25,6 +27,7 @@ def test_docker_command_constrains_one_file_and_private_scratch(tmp_path: Path) 
     for required in (
         "--name=spv-test-1",
         "--pull=never",
+        "--platform=linux/amd64",
         "--network=none",
         "--memory=1g",
         "--memory-swap=1g",
@@ -47,3 +50,11 @@ def test_docker_command_rejects_a_directory_or_ambiguous_path(tmp_path: Path) ->
     ambiguous.write_bytes(b"example")
     with pytest.raises(ValueError, match="commas"):
         docker_worker_command(ambiguous, image="worker:test", name="spv-test-1")
+
+
+@pytest.mark.parametrize("timeout_seconds", [0.0, -1.0, float("nan"), float("inf"), MAX_TIMEOUT_SECONDS + 1])
+def test_container_session_rejects_invalid_deadlines(timeout_seconds: float) -> None:
+    with pytest.raises(ValueError, match="at most 600 seconds"):
+        ContainerWorkerSession(
+            Path("unused.parquet"), tie_break_column="id", image="worker:test", timeout_seconds=timeout_seconds
+        )

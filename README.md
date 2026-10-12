@@ -1,51 +1,44 @@
 # Slack Parquet Viewer
 
-Preview Parquet files in the Slack conversations where people share them.
+This repository contains a local prototype of a viewer for tabular files shared in Slack. Its web demo runs SQL against a generated Parquet file using CodeMirror, AG Grid Community, FastAPI, and DuckDB. FastAPI starts a reusable Docker worker for the local fixture. The prototype does not yet access Slack files or provide the Work Object entry point.
 
-The Slack message prototype displays a fixed example table and schema. It does not read Slack files. `pixi run demo` prints the Slack message payload locally. With `pixi run socket` running, the **Preview Parquet** shortcut asks for confirmation before **Post demo** shares the example in the message thread. People in the conversation can see the post.
+The worker image uses the locked Pixi environment and Debian trixie-slim. Each local-demo container gets one read-only Parquet file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo runs Docker commands from the fixture host. A hosted API will need a separate worker supervisor.
 
-CSV support is planned after the Parquet preview works with real files.
+## Local web demo
 
-The local web viewer in `frontend/` displays 400 generated orders from a Parquet fixture. AG Grid Community's Infinite Row Model loads rows as you scroll and supports sorting, string filters, and light and dark themes. A demo-only FastAPI app uses DuckDB to apply sorts and string filters before returning row blocks. The SQL editor runs queries against the generated fixture. The viewer does not read Slack files, and the Work Object embed is not implemented yet.
-
-`ui` contains shared Slack rendering and source-context types. `demo` owns the example data, fixture writer, confirmation modal, posting handlers, local Socket Mode entry point, and HTTP app in `demo/server.py`.
-
-Install [Pixi](https://pixi.sh), then run:
+Install [Pixi](https://pixi.sh) and Docker with Linux containers. Docker Desktop works on Windows with its WSL 2 engine. Then run:
 
 ```bash
 pixi install --locked -e dev
 pixi run -e dev frontend-install
-pixi run -e dev check
-pixi run demo
-```
-
-Generate the ignored Parquet fixture, then run the API and frontend in separate terminals:
-
-```bash
 pixi run -e dev fixture-parquet
-pixi run -e dev api-web-demo
+pixi run -e dev check
+pixi run -e dev web-demo
 ```
 
-```bash
-pixi run -e dev frontend-web-demo
-```
+`web-demo` starts the FastAPI and Vite development servers together. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter executes edited SQL. AG Grid loads 50-row blocks and sends its sort and string-filter state to DuckDB. The example fixture has 400 orders and is stored under ignored `data/`.
 
-Open the local URL printed by Vite, which proxies `/api` to the demo app. `pixi run -e dev check` runs the Python checks, frontend build, and Vitest suite. Node.js is installed in the ignored Pixi `dev` environment; frontend packages are locked separately in `frontend/package-lock.json` and installed to the ignored `frontend/node_modules/` directory.
-On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
+`pixi run -e dev check` builds the worker image, runs the Python checks, builds the frontend, and runs Vitest. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
 
-To post the synthetic fixture in a development channel, set `SLACK_BOT_TOKEN` for a bot with `files:write` access and pass the encoded channel ID:
+`API_WEB_DEMO_PORT` and `FRONTEND_WEB_DEMO_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
+
+## Slack message demo
+
+The older Slack message prototype renders a fixed example table and schema. It does not read Slack files. `pixi run demo` prints its message payload locally. With `pixi run socket` running, the **Preview Parquet** shortcut asks for confirmation before **Post demo** shares the example in the message thread. This path will be retired after the real-file Work Object flow works.
+
+To try it in Slack, copy `.env.example` to `.env` and add development bot and app tokens. Keep `.env` local. The listener does not start with `pixi run demo` or the web demo.
+
+To upload the synthetic Parquet fixture to a development channel, give the bot `files:write` access and pass the encoded channel ID:
 
 ```bash
 pixi run -e dev post-example-parquet C0123456789 --dry-run
 pixi run -e dev post-example-parquet C0123456789
 ```
 
-The upload task records the file ID in ignored `.tools/example-parquet-upload.json` and refuses a repeat post while that record exists.
+The task records the Slack file ID in ignored `.tools/example-parquet-upload.json` and refuses a repeat post while that record exists.
 
-To test in Slack, copy `.env.example` to `.env`, add the development app's bot and app tokens, then run `pixi run socket`. Choose **Preview Parquet** on a message. The listener does not start with `pixi run demo` or `pixi run -e dev check`.
+## Project layout
 
-`pyproject.toml` contains the package, environment, task, and tool configuration. The default environment contains the application and its runtime dependencies. The `dev` environment adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. Both environments share dependency versions through one solve group, with resolved dependencies in `pixi.lock`.
+`src/slack_parquet_viewer/data` contains DuckDB query and display logic. `worker` contains the typed row protocol, Docker launch and session code. `demo` owns the fixture, local HTTP app, and older Slack message handlers. `frontend` contains the React viewer.
 
-The Pixi environment targets Windows (`win-64`), x86-64 Ubuntu (`linux-64`), and Apple silicon macOS (`osx-arm64`). Keep `.env` local; never commit it.
-
-Use Google-style Python docstrings. Describe behavior and constraints; add `Args:`, `Returns:`, or `Raises:` when useful.
+`pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.

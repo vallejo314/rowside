@@ -84,7 +84,9 @@ export function createQueryDatasource(
           params.failCallback();
           return;
         }
-        if (block.start_row !== params.startRow || block.columns.length !== firstBlock.columns.length) {
+        if (block.start_row !== params.startRow || block.columns.length !== firstBlock.columns.length
+          || block.columns.some((column, index) => column.name !== firstBlock.columns[index].name
+            || column.data_type !== firstBlock.columns[index].data_type)) {
           throw new Error("The SQL result changed while loading rows. Run the query again.");
         }
         const rows = block.rows.map((cells) => {

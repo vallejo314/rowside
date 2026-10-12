@@ -13,7 +13,7 @@ from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueChoices, ValueOptionsResult, ValuesTooLong
-from slack_parquet_viewer.worker.runner import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 def test_sql_query_projects_filters_aggregates_and_pages(tmp_path: Path) -> None:

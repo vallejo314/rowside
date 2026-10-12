@@ -13,7 +13,7 @@ from slack_parquet_viewer.domain.query_request import QueryRowRequest, QueryValu
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.runner import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:

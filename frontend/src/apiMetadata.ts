@@ -4,6 +4,16 @@ export type ResultSchema = {
   columns: Array<{ name: string; data_type: string }>;
 };
 
+export type DemoSourceInfo = {
+  kind: "generated" | "slack_file";
+  filename: string;
+};
+
+/** Identify which fixed local Parquet source the demo API selected. */
+export async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
+  return _readJson<DemoSourceInfo>(await fetch("/api/example/source", { signal }));
+}
+
 /** Read ordered Parquet columns for SQL completion, allowing stale requests to be canceled. */
 export async function fetchExampleSchema(signal?: AbortSignal): Promise<ResultSchema> {
   return _readJson<ResultSchema>(await fetch("/api/example/schema", { signal }));

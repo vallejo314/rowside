@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CustomFilterModule,
   InfiniteRowModelModule,
   ModuleRegistry,
   themeQuartz,
 } from "ag-grid-community";
+import { fetchDemoSource, type DemoSourceInfo } from "./apiMetadata";
 import { SqlEditor } from "./SqlEditor";
 import { QueryGrid } from "./QueryGrid";
 import { fetchQueryRun, type QueryRowBlock } from "./queryDatasource";
@@ -24,13 +25,41 @@ const viewerTheme = themeQuartz.withParams({
   spacing: "var(--viewer-space)",
 });
 
-/** Render example Parquet results through the SQL editor and column-driven grid. */
+/** Render the selected local Parquet source through the SQL editor and grid. */
 export function App() {
   const [mode, setMode] = useState<ThemeMode>("dark");
+  const [sourceInfo, setSourceInfo] = useState<DemoSourceInfo | null>(null);
+  const [sourceError, setSourceError] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [startupLoading, setStartupLoading] = useState(true);
   const [queryResult, setQueryResult] = useState<{ resultId: string; firstBlock: QueryRowBlock; version: number } | null>(null);
+  const sourceRequest = useRef<AbortController | null>(null);
   const startupRequest = useRef<AbortController | null>(null);
+
+  /** Retry source identification without interrupting a working SQL result. */
+  const refreshSource = useCallback(() => {
+    sourceRequest.current?.abort();
+    const controller = new AbortController();
+    sourceRequest.current = controller;
+    setSourceError(null);
+    void fetchDemoSource(controller.signal)
+      .then((source) => {
+        if (!controller.signal.aborted) setSourceInfo(source);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setSourceError(error instanceof Error ? error.message : "Could not identify the local source.");
+        }
+      })
+      .finally(() => {
+        if (sourceRequest.current === controller) sourceRequest.current = null;
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshSource();
+    return () => sourceRequest.current?.abort();
+  }, [refreshSource]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -54,6 +83,7 @@ export function App() {
   }, []);
 
   async function runQuery(sql: string) {
+    if (!sourceInfo) refreshSource();
     startupRequest.current?.abort();
     startupRequest.current = null;
     setStartupLoading(false);
@@ -62,13 +92,25 @@ export function App() {
     setQueryResult((current) => ({ resultId, firstBlock, version: (current?.version ?? 0) + 1 }));
   }
 
+  let sourceLabel = "LOCAL PARQUET DEMO";
+  let sourceDescription = sourceError
+    ? `${sourceError} Run the query to retry source details.`
+    : "Loading local source…";
+  if (sourceInfo?.kind === "slack_file") {
+    sourceLabel = "SLACK FILE TEST";
+    sourceDescription = `${sourceInfo.filename} · Downloaded from Slack for this local demo.`;
+  } else if (sourceInfo) {
+    sourceLabel = "EXAMPLE DATA";
+    sourceDescription = "400 generated orders · This preview does not read Slack files.";
+  }
+
   return (
     <main className={`viewer viewer--${mode} ag-theme-mode`} data-ag-theme-mode={mode}>
       <header className="viewer__header">
         <div className="viewer__heading">
-          <p className="viewer__eyebrow">EXAMPLE DATA</p>
+          <p className="viewer__eyebrow">{sourceLabel}</p>
           <h1>Query result</h1>
-          <p className="viewer__description">400 example orders · This preview does not read Slack files.</p>
+          <p className="viewer__description">{sourceDescription}</p>
         </div>
         <label className="viewer__theme-control">
           Theme

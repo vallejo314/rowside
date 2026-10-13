@@ -94,6 +94,20 @@ def test_schema_reads_the_fixture(client: TestClient) -> None:
     ]
 
 
+def test_slack_file_demo_identifies_and_queries_selected_copy(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "slack-example-orders.parquet")
+    with TestClient(create_app(path, source_kind="slack_file")) as client:
+        assert client.get("/api/example/source").json() == {
+            "kind": "slack_file",
+            "filename": "example-orders.parquet",
+        }
+        response = client.post(
+            "/api/example/query/run", json={"sql": "SELECT count(*) AS total FROM data", "start_row": 0, "end_row": 1}
+        )
+        assert response.status_code == 200
+        assert response.json()["block"]["rows"] == [[400]]
+
+
 @pytest.mark.parametrize(
     ("failure", "status_code"),
     [
@@ -124,3 +138,10 @@ def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
             client.post("/api/example/query/values", json={"result_id": "0" * 32, "column": "status"}).status_code
             == 503
         )
+
+
+def test_missing_slack_copy_names_its_download_task(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path / "missing.parquet", source_kind="slack_file")) as client:
+        response = client.get("/api/example/schema")
+        assert response.status_code == 503
+        assert "download-example-slack-file" in response.json()["detail"]

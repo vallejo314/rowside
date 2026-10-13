@@ -1,4 +1,4 @@
-"""Manage the row-worker session used by the generated demo fixture."""
+"""Manage the row-worker session used by the local demo."""
 
 import asyncio
 import os
@@ -15,10 +15,10 @@ from slack_parquet_viewer.worker.session import WorkerProcessError, WorkerTimeou
 
 
 class DemoSessionManager:
-    """Keep one reusable container worker for the local demo fixture.
+    """Keep one reusable container worker for the selected local demo file.
 
-    This fixture-only process runs on the Docker host. The hosted public API
-    must use a separate supervisor rather than Docker credentials.
+    This local-demo process runs on the Docker host and uses its Docker access.
+    A hosted API needs a separate worker supervisor and credential boundary.
     """
 
     def __init__(self, path: Path, *, image: str | None = None) -> None:
@@ -29,12 +29,12 @@ class DemoSessionManager:
         self._session: ContainerWorkerSession | None = None
 
     async def fetch_schema(self) -> ResultSchema:
-        """Read the demo fixture's columns from the reusable worker."""
+        """Read the selected source's columns from the reusable worker."""
         session = await self._get_session()
         return await session.fetch_schema()
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
-        """Store one SQL result and return its first block."""
+        """Store one SQL result over the selected source and return its first block."""
         session = await self._get_session()
         return await session.run_query(request)
 
@@ -56,7 +56,7 @@ class DemoSessionManager:
                 await session.close()
 
     async def _get_session(self) -> ContainerWorkerSession:
-        """Reuse a live container or replace one stopped by a previous request."""
+        """Reuse a running container or replace one that has stopped."""
         async with self._start_lock:
             if self._session is not None and self._session.is_running:
                 return self._session

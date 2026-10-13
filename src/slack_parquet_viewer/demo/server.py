@@ -1,4 +1,4 @@
-"""Serve the generated example Parquet file through the demo API."""
+"""Serve the selected local Parquet file through the demo API."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -10,6 +10,7 @@ from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
+from slack_parquet_viewer.demo.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
@@ -18,16 +19,26 @@ from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
-def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
-    """Build an example API bound to one generated Parquet fixture.
+def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSourceKind = "generated") -> FastAPI:
+    """Build a local demo API for one fixed Parquet source.
 
     Args:
-        fixture_path: Trusted local fixture path; never taken from a request.
+        source_path: Local Parquet path selected at startup, never from a request.
+        source_kind: Whether the source is generated locally or downloaded from Slack.
 
     Returns:
-        A FastAPI app that serves blocks from that fixture.
+        A FastAPI app that serves schema and query results from the source.
     """
-    session_manager = DemoSessionManager(fixture_path)
+    session_manager = DemoSessionManager(source_path)
+    source_info = DemoSourceInfo(
+        kind=source_kind,
+        filename="example-orders.parquet" if source_kind == "slack_file" else source_path.name,
+    )
+    missing_source_message = (
+        "Run 'pixi run -e dev download-example-slack-file' to download the posted fixture"
+        if source_kind == "slack_file"
+        else "Run 'pixi run -e dev fixture-parquet' to create example data"
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -39,18 +50,23 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
 
     viewer_app = FastAPI(title="Slack Parquet Viewer example API", lifespan=lifespan)
 
+    @viewer_app.get("/api/example/source")
+    async def get_example_source() -> DemoSourceInfo:
+        """Identify the selected local source without exposing its host path."""
+        return source_info
+
     @viewer_app.get("/api/example/schema")
     async def get_example_schema() -> ResultSchema:
-        """Return the generated Parquet columns in source order.
+        """Return columns from the selected Parquet file in source order.
 
         Returns:
             Column names and DuckDB types for this example dataset.
 
         Raises:
-            HTTPException: If the fixture is unavailable or the worker cannot read its schema.
+            HTTPException: If the source is missing or the worker cannot read its schema.
         """
-        if not fixture_path.is_file():
-            raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
         try:
             return await session_manager.fetch_schema()
         except WorkerOutputTooLargeError as error:
@@ -62,9 +78,9 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
 
     @viewer_app.post("/api/example/query/run")
     async def run_example_sql(request: QueryRowRequest) -> QueryRunResult:
-        """Store one SQL SELECT over the fixture and return its first block."""
-        if not fixture_path.is_file():
-            raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
+        """Store one SQL SELECT over the source and return its first block."""
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
         try:
             return await session_manager.run_query(request)
         except InvalidSqlError as error:
@@ -81,8 +97,8 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
     @viewer_app.post("/api/example/query/rows")
     async def get_example_query_rows(request: SnapshotRowRequest) -> RowBlock:
         """Page one stored SQL result with the current grid state."""
-        if not fixture_path.is_file():
-            raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
         try:
             return await session_manager.fetch_query_rows(request)
         except UnknownSqlSnapshotError as error:
@@ -99,8 +115,8 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
     @viewer_app.post("/api/example/query/values")
     async def get_example_query_values(request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Return bounded choices from one stored SQL result column."""
-        if not fixture_path.is_file():
-            raise HTTPException(status_code=503, detail="Run 'pixi run -e dev fixture-parquet' to create example data")
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
         try:
             return await session_manager.fetch_query_values(request)
         except UnknownSqlSnapshotError as error:
@@ -117,4 +133,5 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE_PATH) -> FastAPI:
     return viewer_app
 
 
-app = create_app()
+_source_path, _source_kind = selected_demo_source()
+app = create_app(_source_path, source_kind=_source_kind)

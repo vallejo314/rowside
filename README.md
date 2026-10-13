@@ -1,8 +1,8 @@
 # Slack Parquet Viewer
 
-This repository contains a local prototype of a viewer for tabular files shared in Slack. Its web demo runs SQL against a generated Parquet file using CodeMirror, AG Grid Community, FastAPI, and DuckDB. FastAPI starts a reusable Docker worker for the local fixture. The prototype does not yet access Slack files or provide the Work Object entry point.
+This repository contains a local prototype for viewing tabular files shared in Slack. The browser demo runs SQL against a local Parquet file with CodeMirror, AG Grid Community, FastAPI, and DuckDB. FastAPI starts a reusable Docker worker for that file. A development task can download the posted synthetic fixture for a local test. There is no Work Object entry point or per-user file authorization yet.
 
-The worker image uses the locked Pixi environment and Debian trixie-slim. Each local-demo container gets one read-only Parquet file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The fixture-only demo uses aiodocker to create, attach to, and remove its worker container on the fixture host. A hosted API will need a separate worker supervisor.
+The worker image uses the locked Pixi environment and Debian trixie-slim. Each local-demo container gets one read-only Parquet file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo uses aiodocker to create, attach to, and remove its worker container on the fixture host. A hosted API will need a separate worker supervisor.
 
 ## Local web demo
 
@@ -21,6 +21,19 @@ pixi run -e dev web-demo
 `pixi run -e dev check` builds the worker image, runs the Python checks, builds the frontend, and runs Vitest. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
 
 `API_WEB_DEMO_PORT` and `FRONTEND_WEB_DEMO_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
+
+## Local Slack-file test
+
+If `post-example-parquet` has already posted the synthetic fixture, put a development bot token with `files:read` in ignored `.env`. The task uses the file ID in `.tools/example-parquet-upload.json` to select that upload. Run:
+
+```bash
+pixi run -e dev download-example-slack-file
+SPV_DEMO_USE_SLACK_FILE=1 pixi run -e dev web-demo
+```
+
+The download task accepts only the recorded `example-orders.parquet`, enforces a 25 MiB file-size cap, and downloads only from `files.slack.com`; it rejects redirects. It saves a complete Parquet copy under ignored `data/`, which the Docker worker mounts read-only. The browser labels this source **Slack file test** while SQL, sorting, filtering, and paging use it in the local worker. The demo API binds to loopback and does not authenticate Slack viewers or grant access to other Slack files. The Work Object parser verifies and decodes a signed Slack event, but that does not authorize file access or later browser requests. There is no Work Object entry point yet. Stop the demo before refreshing the downloaded copy on Windows.
+
+Open the URL printed by `web-demo` in a browser. Slack's **Preview Parquet** message shortcut belongs to the older Socket Mode demo, which runs separately with `pixi run socket` and posts a synthetic table after confirmation; it does not open the web viewer.
 
 ## Slack message demo
 

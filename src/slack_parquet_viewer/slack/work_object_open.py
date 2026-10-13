@@ -1,0 +1,77 @@
+"""Verify and parse a Slack Work Object open event."""
+
+from collections.abc import Mapping
+from typing import Literal
+
+from pydantic import BaseModel, ValidationError
+from slack_sdk.signature import SignatureVerifier
+
+from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
+
+
+class UntrustedSlackRequest(ValueError):
+    """Report a request with an invalid Slack signature or timestamp."""
+
+
+class InvalidWorkObjectEvent(ValueError):
+    """Report a signed request that lacks the required Work Object fields."""
+
+
+def parse_verified_work_object_open(
+    body: bytes, headers: Mapping[str, str], verifier: SignatureVerifier
+) -> WorkObjectOpen:
+    """Verify Slack's raw request before reading the Work Object fields.
+
+    Args:
+        body: Unmodified HTTP request bytes.
+        headers: HTTP headers containing Slack's signature and timestamp.
+        verifier: SDK verifier configured with this app's signing secret.
+
+    Returns:
+        The actor, entity reference, and callback context. This does not
+        authorize file access or later iframe and browser requests.
+
+    Raises:
+        UntrustedSlackRequest: If the signature or timestamp is invalid.
+        InvalidWorkObjectEvent: If a signed request lacks required event fields.
+    """
+    try:
+        valid = verifier.is_valid_request(body, headers)
+    except (ValueError, UnicodeError) as error:
+        raise UntrustedSlackRequest("Invalid Slack request signature") from error
+    if not valid:
+        raise UntrustedSlackRequest("Invalid Slack request signature")
+
+    try:
+        envelope = _EventEnvelope.model_validate_json(body)
+        return WorkObjectOpen(
+            team_id=envelope.team_id,
+            user_id=envelope.event.user,
+            entity_id=envelope.event.external_ref.id,
+            entity_type=envelope.event.external_ref.type,
+            channel_id=envelope.event.channel,
+            message_ts=envelope.event.message_ts,
+            trigger_id=envelope.event.trigger_id,
+        )
+    except ValidationError as error:
+        raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+
+
+class _ExternalRef(BaseModel):
+    id: str
+    type: str
+
+
+class _DetailsEvent(BaseModel):
+    type: Literal["entity_details_requested"]
+    user: str
+    external_ref: _ExternalRef
+    channel: str
+    message_ts: str
+    trigger_id: str
+
+
+class _EventEnvelope(BaseModel):
+    type: Literal["event_callback"]
+    team_id: str
+    event: _DetailsEvent

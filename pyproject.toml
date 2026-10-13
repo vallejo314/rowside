@@ -36,6 +36,7 @@ worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -
 api-web-demo = { cmd = "python scripts/web_demo.py api", depends-on = ["worker-image-build"] }
 fixture-parquet = "python -m slack_parquet_viewer.demo.fixture"
 post-example-parquet = "python scripts/post_example_parquet.py"
+download-example-slack-file = "python -m slack_parquet_viewer.demo.slack_fixture"
 frontend-install = "npm --prefix frontend ci"
 frontend-web-demo = "python scripts/web_demo.py frontend"
 web-demo = { cmd = "python scripts/web_demo.py both", depends-on = ["worker-image-build"] }

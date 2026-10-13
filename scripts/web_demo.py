@@ -42,6 +42,7 @@ def main() -> int:
             processes.append(_start_frontend())
         if server == "both":
             print(f"Demo: http://127.0.0.1:{frontend_port}/ (Ctrl+C stops both servers)", flush=True)
+            print("Open that URL in a browser. The Slack shortcut uses a separate Socket Mode demo.", flush=True)
         while True:
             for process in processes:
                 status = process.poll()

@@ -1,0 +1,86 @@
+"""Check the bounded local download of the already posted Slack fixture."""
+
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from slack_parquet_viewer.demo import slack_fixture
+
+
+def test_downloads_only_the_recorded_parquet_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record_path = _record(tmp_path)
+    destination = tmp_path / "data" / "slack-example-orders.parquet"
+    body = b"PAR1examplePAR1"
+    connection = _fake_slack(monkeypatch, body=body)
+
+    assert slack_fixture.download_example_slack_file(record_path, destination, token="xoxb-test") == destination
+    assert destination.read_bytes() == body
+    connection.request.assert_called_once_with(
+        "GET", "/files-pri/T123-F123/download/example-orders.parquet", headers={"Authorization": "Bearer xoxb-test"}
+    )
+    connection.close.assert_called_once()
+
+
+def test_rejects_unexpected_download_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record_path = _record(tmp_path)
+    destination = tmp_path / "data" / "slack-example-orders.parquet"
+    connection = _fake_slack(monkeypatch, url="https://other.example/file")
+
+    with pytest.raises(RuntimeError, match="unexpected private file URL"):
+        slack_fixture.download_example_slack_file(record_path, destination, token="xoxb-test")
+
+    assert not destination.exists()
+    connection.request.assert_not_called()
+
+
+@pytest.mark.parametrize("status,body", [(302, b""), (200, b"PAR1shortPAR1")])
+def test_failed_download_preserves_previous_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, body: bytes
+) -> None:
+    record_path = _record(tmp_path)
+    destination = tmp_path / "data" / "slack-example-orders.parquet"
+    destination.parent.mkdir()
+    destination.write_bytes(b"previous complete file")
+    _fake_slack(monkeypatch, body=body, status=status, reported_size=len(body) + 1)
+
+    with pytest.raises(RuntimeError):
+        slack_fixture.download_example_slack_file(record_path, destination, token="xoxb-test")
+
+    assert destination.read_bytes() == b"previous complete file"
+    assert list(destination.parent.glob(".slack-file-*")) == []
+
+
+def _record(tmp_path: Path) -> Path:
+    path = tmp_path / "example-parquet-upload.json"
+    path.write_text(json.dumps({"file_id": "F123"}), encoding="utf-8")
+    return path
+
+
+def _fake_slack(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    url: str = "https://files.slack.com/files-pri/T123-F123/download/example-orders.parquet",
+    body: bytes = b"PAR1examplePAR1",
+    status: int = 200,
+    reported_size: int | None = None,
+) -> Mock:
+    client = Mock()
+    client.files_info.return_value = {
+        "file": {
+            "id": "F123",
+            "name": "example-orders.parquet",
+            "size": len(body) if reported_size is None else reported_size,
+            "file_access": "visible",
+            "is_external": False,
+            "url_private_download": url,
+        }
+    }
+    monkeypatch.setattr(slack_fixture, "WebClient", lambda token: client)
+    response = Mock(status=status)
+    response.read.side_effect = [body, b""]
+    connection = Mock()
+    connection.getresponse.return_value = response
+    monkeypatch.setattr(slack_fixture, "HTTPSConnection", lambda host, timeout: connection)
+    return connection

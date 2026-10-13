@@ -13,25 +13,25 @@ from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_url import private_slack_file_target
 
 APP_FILE_REF_TYPE = "slack-file"
+_REAUTH_ERRORS = {"invalid_auth", "missing_scope", "not_authed", "token_expired", "token_revoked"}
 _ACCESS_DENIED_ERRORS = {
     "account_inactive",
     "access_denied",
     "file_deleted",
     "file_not_found",
-    "invalid_auth",
-    "missing_scope",
     "no_permission",
-    "not_authed",
     "not_in_channel",
     "not_visible",
     "team_access_not_granted",
-    "token_expired",
-    "token_revoked",
 }
 
 
 class SlackFileAccessDenied(PermissionError):
     """Report a file that this Slack user could not access."""
+
+
+class SlackUserReauthorizationRequired(PermissionError):
+    """Report a user token that needs a fresh Slack authorization."""
 
 
 class UnsupportedSlackFile(ValueError):
@@ -54,6 +54,7 @@ async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebCli
 
     Raises:
         SlackFileAccessDenied: If the token's user differs or Slack denies the file.
+        SlackUserReauthorizationRequired: If the user's token is invalid or lacks scope.
         UnsupportedSlackFile: If the file cannot be previewed as bounded Parquet.
         SlackFileLookupUnavailable: If Slack is rate-limited or unavailable.
     """
@@ -93,9 +94,11 @@ async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebCli
 
 
 def _raise_slack_lookup_error(error: SlackApiError) -> NoReturn:
-    """Separate known access denials from other Slack API failures."""
+    """Separate user-token repair, file denials, and Slack failures."""
     code = error.response.get("error")
     status = error.response.status_code
+    if code in _REAUTH_ERRORS:
+        raise SlackUserReauthorizationRequired("Slack user authorization is required") from error
     if status in (401, 403) or code in _ACCESS_DENIED_ERRORS:
         raise SlackFileAccessDenied("Slack file access denied") from error
     raise SlackFileLookupUnavailable("Could not check Slack file access") from error

@@ -13,6 +13,7 @@ from slack_parquet_viewer.slack.file_access import (
     APP_FILE_REF_TYPE,
     SlackFileAccessDenied,
     SlackFileLookupUnavailable,
+    SlackUserReauthorizationRequired,
     UnsupportedSlackFile,
     authorize_work_object_file,
 )
@@ -81,7 +82,7 @@ def test_slack_outage_is_not_reported_as_permission_denial(status: int, code: st
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
-@pytest.mark.parametrize("code", ["file_not_found", "access_denied", "not_visible", "file_deleted", "token_expired"])
+@pytest.mark.parametrize("code", ["file_not_found", "access_denied", "not_visible", "file_deleted"])
 def test_explicit_slack_file_denials_fail_closed(code: str) -> None:
     client = _client()
     response = Mock(status_code=200)
@@ -89,6 +90,18 @@ def test_explicit_slack_file_denials_fail_closed(code: str) -> None:
     client.files_info.side_effect = SlackApiError("Slack denial", response)  # type: ignore[no-untyped-call]
 
     with pytest.raises(SlackFileAccessDenied):
+        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+
+@pytest.mark.parametrize("method", ["auth_test", "files_info"])
+@pytest.mark.parametrize("code", ["invalid_auth", "missing_scope", "token_expired", "token_revoked"])
+def test_invalid_user_token_requires_reauthorization(method: str, code: str) -> None:
+    client = _client()
+    response = Mock(status_code=200)
+    response.get.return_value = code
+    getattr(client, method).side_effect = SlackApiError("User token error", response)  # type: ignore[no-untyped-call]
+
+    with pytest.raises(SlackUserReauthorizationRequired):
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
@@ -137,6 +150,7 @@ def _opened() -> WorkObjectOpen:
         user_id="U123",
         entity_id="F123",
         entity_type=APP_FILE_REF_TYPE,
+        entity_url="https://viewer.example.com/files/F123",
         channel_id="C123",
         message_ts="123.456",
         trigger_id="trigger-123",

@@ -12,6 +12,7 @@ class WorkObjectOpen(BaseModel):
     user_id: str = Field(min_length=1)
     entity_id: str = Field(min_length=1)
     entity_type: str = Field(min_length=1)
+    entity_url: str = Field(min_length=1)
     channel_id: str = Field(min_length=1)
     message_ts: str = Field(min_length=1)
     trigger_id: str = Field(min_length=1)

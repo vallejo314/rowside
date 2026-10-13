@@ -13,6 +13,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE, SlackFileAccessDenied
 from slack_parquet_viewer.slack.file_launch import issue_verified_file_launch
+from slack_parquet_viewer.slack.present_file_details import present_file_details
 from slack_parquet_viewer.slack.work_object_open import UntrustedSlackRequest
 
 
@@ -22,7 +23,7 @@ def test_verified_slack_user_receives_one_file_scoped_launch() -> None:
     client = _client()
     sessions = ViewerSessions(b"v" * 32)
 
-    ticket, file = asyncio.run(
+    launch = asyncio.run(
         issue_verified_file_launch(
             body,
             _signed_headers(verifier, body),
@@ -32,8 +33,8 @@ def test_verified_slack_user_receives_one_file_scoped_launch() -> None:
         )
     )
 
-    assert file.filename == "orders.parquet"
-    assert sessions.authenticate(sessions.exchange(ticket).token) == file.scope
+    assert launch.file.filename == "orders.parquet"
+    assert sessions.authenticate(sessions.exchange(launch.ticket).token) == launch.file.scope
     client.auth_test.assert_awaited_once()
     client.files_info.assert_awaited_once_with(file="F123")
 
@@ -81,6 +82,59 @@ def test_wrong_user_token_cannot_issue_a_launch() -> None:
     client.files_info.assert_not_awaited()
 
 
+def test_present_details_puts_ticket_only_in_the_per_click_embed_url() -> None:
+    verifier = SignatureVerifier("test signing secret")
+    body = _event_body()
+    user_client = _client()
+    bot_client = AsyncMock(spec=AsyncWebClient)
+    sessions = ViewerSessions(b"v" * 32)
+
+    launch = asyncio.run(
+        present_file_details(
+            body,
+            _signed_headers(verifier, body),
+            verifier=verifier,
+            user_client=cast(AsyncWebClient, user_client),
+            bot_client=cast(AsyncWebClient, bot_client),
+            sessions=sessions,
+            viewer_origin="https://viewer.example.com",
+        )
+    )
+
+    bot_client.api_call.assert_awaited_once()
+    args, kwargs = bot_client.api_call.await_args
+    assert args == ("entity.presentDetails",)
+    assert kwargs["json"]["trigger_id"] == "trigger-123"
+    metadata = kwargs["json"]["metadata"]
+    preview_url = metadata["entity_payload"]["attributes"]["full_size_preview"]["preview_url"]
+    assert launch.ticket in preview_url
+    assert launch.ticket not in metadata["url"]
+    assert sessions.authenticate(sessions.exchange(launch.ticket).token) == launch.file.scope
+
+
+def test_file_denial_never_presents_an_embed() -> None:
+    verifier = SignatureVerifier("test signing secret")
+    body = _event_body()
+    user_client = _client()
+    user_client.auth_test.return_value = {"team_id": "T123", "user_id": "U999"}
+    bot_client = AsyncMock(spec=AsyncWebClient)
+
+    with pytest.raises(SlackFileAccessDenied):
+        asyncio.run(
+            present_file_details(
+                body,
+                _signed_headers(verifier, body),
+                verifier=verifier,
+                user_client=cast(AsyncWebClient, user_client),
+                bot_client=cast(AsyncWebClient, bot_client),
+                sessions=ViewerSessions(b"v" * 32),
+                viewer_origin="https://viewer.example.com",
+            )
+        )
+
+    bot_client.api_call.assert_not_awaited()
+
+
 def _event_body() -> bytes:
     return json.dumps(
         {
@@ -90,6 +144,7 @@ def _event_body() -> bytes:
                 "type": "entity_details_requested",
                 "user": "U123",
                 "external_ref": {"id": "F123", "type": APP_FILE_REF_TYPE},
+                "entity_url": "https://viewer.example.com/files/F123",
                 "channel": "C123",
                 "message_ts": "123.456",
                 "trigger_id": "trigger-123",

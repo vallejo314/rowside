@@ -35,12 +35,7 @@ def parse_verified_work_object_open(
         UntrustedSlackRequest: If the signature or timestamp is invalid.
         InvalidWorkObjectEvent: If a signed request lacks required event fields.
     """
-    try:
-        valid = verifier.is_valid_request(body, headers)
-    except (ValueError, UnicodeError) as error:
-        raise UntrustedSlackRequest("Invalid Slack request signature") from error
-    if not valid:
-        raise UntrustedSlackRequest("Invalid Slack request signature")
+    verify_slack_request(body, headers, verifier)
 
     try:
         envelope = _EventEnvelope.model_validate_json(body)
@@ -49,12 +44,23 @@ def parse_verified_work_object_open(
             user_id=envelope.event.user,
             entity_id=envelope.event.external_ref.id,
             entity_type=envelope.event.external_ref.type,
+            entity_url=envelope.event.entity_url,
             channel_id=envelope.event.channel,
             message_ts=envelope.event.message_ts,
             trigger_id=envelope.event.trigger_id,
         )
     except ValidationError as error:
         raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+
+
+def verify_slack_request(body: bytes, headers: Mapping[str, str], verifier: SignatureVerifier) -> None:
+    """Reject an HTTP request whose raw bytes or timestamp Slack did not sign."""
+    try:
+        valid = verifier.is_valid_request(body, headers)
+    except (ValueError, UnicodeError) as error:
+        raise UntrustedSlackRequest("Invalid Slack request signature") from error
+    if not valid:
+        raise UntrustedSlackRequest("Invalid Slack request signature")
 
 
 class _ExternalRef(BaseModel):
@@ -66,6 +72,7 @@ class _DetailsEvent(BaseModel):
     type: Literal["entity_details_requested"]
     user: str
     external_ref: _ExternalRef
+    entity_url: str
     channel: str
     message_ts: str
     trigger_id: str

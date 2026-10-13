@@ -1,0 +1,116 @@
+"""Check access to a Work Object's file with the requesting user's token."""
+
+from typing import NoReturn
+
+from pydantic import BaseModel, Field, ValidationError
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web.async_client import AsyncWebClient
+
+from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
+from slack_parquet_viewer.domain.file_info import MAX_PREVIEW_FILE_BYTES
+from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
+from slack_parquet_viewer.slack.file_url import private_slack_file_target
+
+APP_FILE_REF_TYPE = "slack-file"
+_ACCESS_DENIED_ERRORS = {
+    "account_inactive",
+    "access_denied",
+    "file_deleted",
+    "file_not_found",
+    "invalid_auth",
+    "missing_scope",
+    "no_permission",
+    "not_authed",
+    "not_in_channel",
+    "not_visible",
+    "team_access_not_granted",
+    "token_expired",
+    "token_revoked",
+}
+
+
+class SlackFileAccessDenied(PermissionError):
+    """Report a file that this Slack user could not access."""
+
+
+class UnsupportedSlackFile(ValueError):
+    """Report a visible Slack file outside the Parquet preview limits."""
+
+
+class SlackFileLookupUnavailable(RuntimeError):
+    """Report that Slack could not complete a file access check."""
+
+
+async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebClient) -> AuthorizedSlackFile:
+    """Check the clicked file using a client configured with the requesting user's token.
+
+    Args:
+        opened: Context parsed from a signed Slack Work Object event.
+        client: Slack SDK client configured with the requesting user's token on the API host.
+
+    Returns:
+        The user's workspace and file scope with bounded file metadata.
+
+    Raises:
+        SlackFileAccessDenied: If the token's user differs or Slack denies the file.
+        UnsupportedSlackFile: If the file cannot be previewed as bounded Parquet.
+        SlackFileLookupUnavailable: If Slack is rate-limited or unavailable.
+    """
+    if opened.entity_type != APP_FILE_REF_TYPE:
+        raise SlackFileAccessDenied("Slack file access denied")
+    try:
+        identity = _SlackIdentity.model_validate(await client.auth_test())
+    except SlackApiError as error:
+        _raise_slack_lookup_error(error)
+    except ValidationError as error:
+        raise SlackFileAccessDenied("Slack file access denied") from error
+    if identity.bot_id is not None or identity.team_id != opened.team_id or identity.user_id != opened.user_id:
+        raise SlackFileAccessDenied("Slack file access denied")
+    try:
+        file_response = await client.files_info(file=opened.entity_id)
+    except SlackApiError as error:
+        _raise_slack_lookup_error(error)
+    try:
+        file = _SlackFile.model_validate(file_response.get("file"))
+    except ValidationError as error:
+        raise UnsupportedSlackFile("Slack returned invalid file metadata") from error
+    if file.id != opened.entity_id or file.file_access not in (None, "visible"):
+        raise SlackFileAccessDenied("Slack file access denied")
+    if file.is_external or file.size > MAX_PREVIEW_FILE_BYTES:
+        raise UnsupportedSlackFile("Slack file exceeds the preview limits")
+    if not file.name.lower().endswith(".parquet"):
+        raise UnsupportedSlackFile("Only Parquet files can be previewed")
+    try:
+        private_slack_file_target(file.url_private_download)
+    except ValueError as error:
+        raise UnsupportedSlackFile("Slack returned an invalid private file URL") from error
+    return AuthorizedSlackFile(
+        scope=ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=file.id),
+        filename=file.name,
+        size_bytes=file.size,
+    )
+
+
+def _raise_slack_lookup_error(error: SlackApiError) -> NoReturn:
+    """Separate known access denials from other Slack API failures."""
+    code = error.response.get("error")
+    status = error.response.status_code
+    if status in (401, 403) or code in _ACCESS_DENIED_ERRORS:
+        raise SlackFileAccessDenied("Slack file access denied") from error
+    raise SlackFileLookupUnavailable("Could not check Slack file access") from error
+
+
+class _SlackIdentity(BaseModel):
+    team_id: str = Field(min_length=1)
+    user_id: str = Field(min_length=1)
+    bot_id: str | None = None
+
+
+class _SlackFile(BaseModel):
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    size: int = Field(gt=0)
+    file_access: str | None = None
+    is_external: bool
+    url_private_download: str = Field(min_length=1)

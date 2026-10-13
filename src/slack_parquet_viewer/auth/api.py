@@ -1,0 +1,66 @@
+"""Expose one-time launch exchange and viewer-session lookup routes."""
+
+from fastapi import APIRouter, Header, HTTPException, Response
+
+from slack_parquet_viewer.auth.models import LaunchExchangeRequest, ViewerSessionCredentials
+from slack_parquet_viewer.auth.viewer_sessions import (
+    InvalidLaunchTicket,
+    InvalidViewerSession,
+    ViewerCapacityError,
+    ViewerSessions,
+)
+from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+
+
+def create_viewer_auth_router(sessions: ViewerSessions) -> APIRouter:
+    """Build routes for exchanging tickets and looking up session scope.
+
+    Args:
+        sessions: Launch and session store; state is process-local.
+
+    Returns:
+        Routes for exchanging a launch ticket and looking up bearer-session scope.
+    """
+    router = APIRouter(prefix="/api/viewer", tags=["viewer-auth"])
+
+    @router.post("/session")
+    async def exchange_launch(request: LaunchExchangeRequest, response: Response) -> ViewerSessionCredentials:
+        """Consume a one-time launch without returning its token in a URL."""
+        try:
+            credentials = sessions.exchange(request.ticket)
+        except InvalidLaunchTicket as error:
+            raise HTTPException(status_code=401, detail="Invalid or expired viewer launch") from error
+        except ViewerCapacityError as error:
+            raise HTTPException(
+                status_code=503, detail="Viewer capacity reached; retry", headers={"Retry-After": "1"}
+            ) from error
+        response.headers["Cache-Control"] = "no-store"
+        return credentials
+
+    @router.get("/session")
+    async def get_session(response: Response, authorization: str | None = Header(default=None)) -> ViewerScope:
+        """Identify the scope of a live bearer credential."""
+        scope = viewer_scope_from_authorization(authorization, sessions)
+        response.headers["Cache-Control"] = "no-store"
+        return scope
+
+    return router
+
+
+def viewer_scope_from_authorization(authorization: str | None, sessions: ViewerSessions) -> ViewerScope:
+    """Require a bearer token before a viewer API uses its assigned worker scope.
+
+    Raises:
+        HTTPException: If the header has no live bearer session.
+    """
+    if authorization is None:
+        raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
+    scheme, separator, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not separator or not token or " " in token:
+        raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        return sessions.authenticate(token)
+    except InvalidViewerSession as error:
+        raise HTTPException(
+            status_code=401, detail="Invalid or expired viewer session", headers={"WWW-Authenticate": "Bearer"}
+        ) from error

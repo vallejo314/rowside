@@ -4,6 +4,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slack_parquet_viewer.domain.schema import Column
 
+MAX_PREVIEW_FILE_BYTES = 25 * 1024 * 1024  # Provisional 25 MiB compressed-file cap.
+
 
 class FileInfo(BaseModel):
     """Carry information about a file independently of query output.

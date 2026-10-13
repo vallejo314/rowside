@@ -1,0 +1,44 @@
+"""Issue a viewer ticket after verifying the Slack event and file access."""
+
+from collections.abc import Mapping
+
+from slack_sdk.signature import SignatureVerifier
+from slack_sdk.web.async_client import AsyncWebClient
+
+from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
+from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
+from slack_parquet_viewer.slack.file_access import authorize_work_object_file
+from slack_parquet_viewer.slack.work_object_open import parse_verified_work_object_open
+
+
+async def issue_verified_file_launch(
+    body: bytes,
+    headers: Mapping[str, str],
+    *,
+    verifier: SignatureVerifier,
+    user_client: AsyncWebClient,
+    sessions: ViewerSessions,
+) -> tuple[str, AuthorizedSlackFile]:
+    """Verify the signed Slack event, check file access, then issue a ticket.
+
+    Args:
+        body: Raw Slack event body, unchanged before signature verification.
+        headers: Slack event request headers.
+        verifier: SDK verifier configured with the app signing secret.
+        user_client: SDK client configured with the requesting user's stored token.
+        sessions: Launch store configured with a separate viewer signing key.
+
+    Returns:
+        One-time launch ticket and bounded metadata for the file.
+
+    Raises:
+        UntrustedSlackRequest: If Slack did not sign the request.
+        InvalidWorkObjectEvent: If the signed body is not a supported open event.
+        SlackFileAccessDenied: If the user token does not see the file.
+        UnsupportedSlackFile: If the file cannot be previewed as Parquet.
+        SlackFileLookupUnavailable: If Slack cannot check the file right now.
+        ViewerCapacityError: If the launch cache is full.
+    """
+    opened = parse_verified_work_object_open(body, headers, verifier)
+    file = await authorize_work_object_file(opened, user_client)
+    return sessions.issue_launch(file.scope), file

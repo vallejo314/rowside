@@ -5,16 +5,17 @@ import tempfile
 from http.client import HTTPSConnection
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from slack_parquet_viewer.domain.file_info import MAX_PREVIEW_FILE_BYTES
+from slack_parquet_viewer.slack.file_url import private_slack_file_target
+
 UPLOAD_RECORD_PATH = Path(".tools/example-parquet-upload.json")
 DOWNLOADED_FIXTURE_PATH = Path("data/slack-example-orders.parquet")
-MAX_SLACK_FIXTURE_BYTES = 25 * 1024 * 1024  # Reject files larger than 25 MiB.
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024  # Limit each read to 1 MiB.
 
 
@@ -24,7 +25,7 @@ def download_example_slack_file(record_path: Path, destination: Path, *, token: 
     Args:
         record_path: Upload record containing the file ID from the posting task.
         destination: Local Parquet path that the demo worker mounts read-only.
-        token: Development bot token, used on the host and never passed to the worker.
+        token: Development bot token, used on the host and not passed to the Docker worker.
 
     Returns:
         Path to the complete downloaded Parquet file.
@@ -52,18 +53,10 @@ def download_example_slack_file(record_path: Path, destination: Path, *, token: 
         raise RuntimeError("Slack did not return a visible, bounded example Parquet file") from error
     if file.id != record.file_id:
         raise RuntimeError("Slack returned a different file from the recorded upload")
-    parts = urlsplit(file.url_private_download)
-    if (
-        parts.scheme != "https"
-        or parts.hostname != "files.slack.com"
-        or parts.port is not None
-        or parts.username is not None
-        or parts.password is not None
-        or parts.fragment
-    ):
-        raise RuntimeError("Slack returned an unexpected private file URL")
-
-    target = parts.path + (f"?{parts.query}" if parts.query else "")
+    try:
+        target = private_slack_file_target(file.url_private_download)
+    except ValueError as error:
+        raise RuntimeError("Slack returned an unexpected private file URL") from error
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     connection = HTTPSConnection("files.slack.com", timeout=30)
@@ -79,7 +72,7 @@ def download_example_slack_file(record_path: Path, destination: Path, *, token: 
             count = 0
             while chunk := file_response.read(DOWNLOAD_CHUNK_BYTES):
                 count += len(chunk)
-                if count > MAX_SLACK_FIXTURE_BYTES or count > file.size:
+                if count > MAX_PREVIEW_FILE_BYTES or count > file.size:
                     raise RuntimeError("Slack file exceeds its reported size or the local download cap")
                 temp.write(chunk)
             if count != file.size:
@@ -119,7 +112,7 @@ class _DownloadableFile(BaseModel):
 
     id: str = Field(pattern=r"^F[A-Z0-9]+$")
     name: Literal["example-orders.parquet"]
-    size: int = Field(gt=0, le=MAX_SLACK_FIXTURE_BYTES)
+    size: int = Field(gt=0, le=MAX_PREVIEW_FILE_BYTES)
     file_access: Literal["visible"]
     is_external: Literal[False]
     url_private_download: str = Field(min_length=1)

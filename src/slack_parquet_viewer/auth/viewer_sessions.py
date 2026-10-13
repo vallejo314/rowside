@@ -1,0 +1,186 @@
+"""Exchange signed one-time launches for scoped viewer sessions."""
+
+import hashlib
+import hmac
+import re
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from threading import Lock
+from time import monotonic, time
+
+from cachetools import TTLCache
+
+from slack_parquet_viewer.auth.models import ViewerSessionCredentials
+from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+
+DEFAULT_LAUNCH_TTL_SECONDS = 120
+DEFAULT_SESSION_TTL_SECONDS = 600
+MAX_CREDENTIAL_TTL_SECONDS = 600
+DEFAULT_MAX_LAUNCHES = 1024
+DEFAULT_MAX_SESSIONS = 1024
+
+
+class InvalidLaunchTicket(ValueError):
+    """Report an expired, altered, or already exchanged launch ticket."""
+
+
+class InvalidViewerSession(ValueError):
+    """Report an unknown, expired, or revoked viewer session."""
+
+
+class ViewerCapacityError(RuntimeError):
+    """Report that accepting another credential would evict a live one."""
+
+
+@dataclass(frozen=True)
+class _PendingLaunch:
+    scope: ViewerScope
+    expires_at: int
+
+
+@dataclass(frozen=True)
+class _ActiveSession:
+    scope: ViewerScope
+    expires_at: int
+
+
+class ViewerSessions:
+    """Keep launch tickets and bearer sessions in process-local caches.
+
+    Callers must check file access with the Slack user's token before issuing a
+    ticket. Multi-replica hosting requires shared state.
+    """
+
+    def __init__(
+        self,
+        signing_key: bytes,
+        *,
+        launch_ttl_seconds: int = DEFAULT_LAUNCH_TTL_SECONDS,
+        session_ttl_seconds: int = DEFAULT_SESSION_TTL_SECONDS,
+        max_launches: int = DEFAULT_MAX_LAUNCHES,
+        max_sessions: int = DEFAULT_MAX_SESSIONS,
+        wall_clock: Callable[[], float] = time,
+        cache_clock: Callable[[], float] = monotonic,
+    ) -> None:
+        """Configure credential lifetimes and cache limits.
+
+        Args:
+            signing_key: Secret of at least 32 random bytes, kept on the API host.
+            launch_ttl_seconds: Lifetime of a one-time Work Object URL ticket.
+            session_ttl_seconds: Lifetime of the exchanged bearer credential.
+            max_launches: Maximum pending tickets held by this API process.
+            max_sessions: Maximum active bearer sessions held by this API process.
+            wall_clock: Time source used for signed expiration timestamps.
+            cache_clock: Monotonic time source used by the bounded caches.
+
+        Raises:
+            ValueError: If the key, lifetime, or cache bound is invalid.
+        """
+        if len(signing_key) < 32:
+            raise ValueError("Viewer signing key must contain at least 32 bytes")
+        if not 1 <= launch_ttl_seconds <= MAX_CREDENTIAL_TTL_SECONDS:
+            raise ValueError("Launch lifetime must be between 1 and 600 seconds")
+        if not 1 <= session_ttl_seconds <= MAX_CREDENTIAL_TTL_SECONDS:
+            raise ValueError("Session lifetime must be between 1 and 600 seconds")
+        if max_launches < 1 or max_sessions < 1:
+            raise ValueError("Viewer cache bounds must be positive")
+        self._key = signing_key
+        self._launch_ttl = launch_ttl_seconds
+        self._session_ttl = session_ttl_seconds
+        self._wall_clock = wall_clock
+        self._lock = Lock()
+        self._pending: TTLCache[str, _PendingLaunch] = TTLCache(
+            maxsize=max_launches, ttl=launch_ttl_seconds, timer=cache_clock
+        )
+        self._sessions: TTLCache[str, _ActiveSession] = TTLCache(
+            maxsize=max_sessions, ttl=session_ttl_seconds, timer=cache_clock
+        )
+
+    def issue_launch(self, scope: ViewerScope) -> str:
+        """Issue a signed opaque ticket after the caller authorizes file access.
+
+        Args:
+            scope: Slack user and file whose access the caller has checked.
+
+        Returns:
+            An HMAC-signed, one-time ticket for the Work Object preview URL.
+
+        Raises:
+            ViewerCapacityError: If the pending-ticket cache is full.
+        """
+        with self._lock:
+            if len(self._pending) >= self._pending.maxsize:
+                raise ViewerCapacityError("Too many pending viewer launches")
+            nonce = secrets.token_urlsafe(24)
+            while nonce in self._pending:
+                nonce = secrets.token_urlsafe(24)
+            expires_at = int(self._wall_clock()) + self._launch_ttl
+            signed_part = f"v1.{nonce}.{expires_at}"
+            signature = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
+            self._pending[nonce] = _PendingLaunch(scope=scope, expires_at=expires_at)
+            return f"{signed_part}.{signature}"
+
+    def exchange(self, ticket: str) -> ViewerSessionCredentials:
+        """Consume a valid launch ticket once and create a short-lived session.
+
+        Raises:
+            InvalidLaunchTicket: If the ticket is malformed, altered, expired, or already used.
+            ViewerCapacityError: If issuing a session would evict a live credential.
+        """
+        parts = ticket.split(".") if len(ticket) <= 256 else []
+        if len(parts) != 4:
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        version, nonce, expiration, signature = parts
+        if (
+            version != "v1"
+            or re.fullmatch(r"[A-Za-z0-9_-]{32}", nonce) is None
+            or not expiration.isascii()
+            or not expiration.isdecimal()
+            or len(expiration) > 12
+            or re.fullmatch(r"[0-9a-f]{64}", signature) is None
+        ):
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        signed_part = f"{version}.{nonce}.{expiration}"
+        expected = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, signature) or self._wall_clock() >= int(expiration):
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        with self._lock:
+            pending = self._pending.get(nonce)
+            if pending is None or pending.expires_at != int(expiration):
+                raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            if len(self._sessions) >= self._sessions.maxsize:
+                raise ViewerCapacityError("Too many active viewer sessions")
+            del self._pending[nonce]
+            session_token = secrets.token_urlsafe(32)
+            while _token_digest(session_token) in self._sessions:
+                session_token = secrets.token_urlsafe(32)
+            expires_at = int(self._wall_clock()) + self._session_ttl
+            self._sessions[_token_digest(session_token)] = _ActiveSession(scope=pending.scope, expires_at=expires_at)
+            return ViewerSessionCredentials(token=session_token, expires_at=expires_at)
+
+    def authenticate(self, session_token: str) -> ViewerScope:
+        """Return the assigned scope of a live bearer session.
+
+        Raises:
+            InvalidViewerSession: If the token is absent, expired, or revoked.
+        """
+        if not session_token or len(session_token) > 128:
+            raise InvalidViewerSession("Invalid or expired viewer session")
+        key = _token_digest(session_token)
+        with self._lock:
+            session = self._sessions.get(key)
+            if session is None or self._wall_clock() >= session.expires_at:
+                self._sessions.pop(key, None)
+                raise InvalidViewerSession("Invalid or expired viewer session")
+            return session.scope
+
+    def revoke(self, session_token: str) -> None:
+        """Forget one bearer credential when its viewer session closes."""
+        with self._lock:
+            self._sessions.pop(_token_digest(session_token), None)
+
+
+def _token_digest(token: str) -> str:
+    """Store a digest rather than the bearer token as a cache key."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()

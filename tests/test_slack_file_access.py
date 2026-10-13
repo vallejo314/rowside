@@ -1,0 +1,143 @@
+"""Check that a Work Object file is visible to the invoking Slack user."""
+
+import asyncio
+from typing import cast
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web.async_client import AsyncWebClient
+
+from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
+from slack_parquet_viewer.slack.file_access import (
+    APP_FILE_REF_TYPE,
+    SlackFileAccessDenied,
+    SlackFileLookupUnavailable,
+    UnsupportedSlackFile,
+    authorize_work_object_file,
+)
+from slack_parquet_viewer.slack.file_url import private_slack_file_target
+
+
+def test_matching_user_token_can_open_visible_parquet() -> None:
+    client = _client()
+
+    authorized = asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    assert authorized.scope.team_id == "T123"
+    assert authorized.scope.user_id == "U123"
+    assert authorized.scope.file_id == "F123"
+    assert authorized.filename == "orders.parquet"
+    client.auth_test.assert_awaited_once()
+    client.files_info.assert_awaited_once_with(file="F123")
+
+
+def test_successful_files_info_without_file_access_field_is_accepted() -> None:
+    client = _client()
+    del client.files_info.return_value["file"]["file_access"]
+
+    authorized = asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    assert authorized.scope.file_id == "F123"
+
+
+@pytest.mark.parametrize(
+    "identity", [{"team_id": "T123", "user_id": "U999"}, {"team_id": "T123", "user_id": "U123", "bot_id": "B123"}]
+)
+def test_wrong_user_or_bot_token_cannot_authorize(identity: dict[str, str]) -> None:
+    client = _client()
+    client.auth_test.return_value = identity
+
+    with pytest.raises(SlackFileAccessDenied):
+        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    client.files_info.assert_not_awaited()
+
+
+def test_invisible_or_wrong_file_is_denied() -> None:
+    for change in ({"file_access": "check_file_info"}, {"id": "F999"}):
+        client = _client()
+        client.files_info.return_value["file"].update(change)
+        with pytest.raises(SlackFileAccessDenied):
+            asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+
+def test_oversized_or_non_parquet_file_is_unsupported() -> None:
+    for change in ({"size": 26 * 1024 * 1024}, {"name": "orders.csv"}, {"is_external": True}):
+        client = _client()
+        client.files_info.return_value["file"].update(change)
+        with pytest.raises(UnsupportedSlackFile):
+            asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+
+@pytest.mark.parametrize(("status", "code"), [(429, "ratelimited"), (200, "internal_error")])
+def test_slack_outage_is_not_reported_as_permission_denial(status: int, code: str) -> None:
+    client = _client()
+    response = Mock(status_code=status)
+    response.get.return_value = code
+    client.files_info.side_effect = SlackApiError("Slack error", response)  # type: ignore[no-untyped-call]
+
+    with pytest.raises(SlackFileLookupUnavailable):
+        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+
+@pytest.mark.parametrize("code", ["file_not_found", "access_denied", "not_visible", "file_deleted", "token_expired"])
+def test_explicit_slack_file_denials_fail_closed(code: str) -> None:
+    client = _client()
+    response = Mock(status_code=200)
+    response.get.return_value = code
+    client.files_info.side_effect = SlackApiError("Slack denial", response)  # type: ignore[no-untyped-call]
+
+    with pytest.raises(SlackFileAccessDenied):
+        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+
+def test_other_work_object_type_is_rejected_before_slack_call() -> None:
+    client = _client()
+    opened = _opened().model_copy(update={"entity_type": "document"})
+
+    with pytest.raises(SlackFileAccessDenied):
+        asyncio.run(authorize_work_object_file(opened, cast(AsyncWebClient, client)))
+
+    client.auth_test.assert_not_awaited()
+
+
+def test_private_download_url_cannot_redirect_token_to_another_host() -> None:
+    assert private_slack_file_target("https://files.slack.com/files-pri/T123-F123/download/x.parquet") == (
+        "/files-pri/T123-F123/download/x.parquet"
+    )
+    for url in (
+        "https://files.slack.com.evil.test/file",
+        "https://files.slack.com:444/file",
+        "http://files.slack.com/file",
+    ):
+        with pytest.raises(ValueError):
+            private_slack_file_target(url)
+
+
+def _client() -> AsyncMock:
+    client = AsyncMock(spec=AsyncWebClient)
+    client.auth_test.return_value = {"team_id": "T123", "user_id": "U123"}
+    client.files_info.return_value = {
+        "file": {
+            "id": "F123",
+            "name": "orders.parquet",
+            "size": 1024,
+            "file_access": "visible",
+            "is_external": False,
+            "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
+        }
+    }
+    return client
+
+
+def _opened() -> WorkObjectOpen:
+    return WorkObjectOpen(
+        team_id="T123",
+        user_id="U123",
+        entity_id="F123",
+        entity_type=APP_FILE_REF_TYPE,
+        channel_id="C123",
+        message_ts="123.456",
+        trigger_id="trigger-123",
+    )

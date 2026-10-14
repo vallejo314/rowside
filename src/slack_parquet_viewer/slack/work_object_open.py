@@ -1,7 +1,9 @@
 """Verify and parse a Slack Work Object open event."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 from slack_sdk.signature import SignatureVerifier
@@ -39,6 +41,37 @@ def parse_verified_work_object_open(
 
     try:
         envelope = _EventEnvelope.model_validate_json(body)
+    except ValidationError as error:
+        raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+    return _to_open(envelope)
+
+
+def parse_work_object_open_from_bolt(body: Mapping[str, Any]) -> WorkObjectOpen:
+    """Read typed click context after Bolt has verified the Slack request.
+
+    Raises:
+        InvalidWorkObjectEvent: If the signed body lacks required click fields.
+    """
+    try:
+        envelope = _EventEnvelope.model_validate(body)
+    except ValidationError as error:
+        raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+    return _to_open(envelope)
+
+
+def verify_slack_request(body: bytes, headers: Mapping[str, str], verifier: SignatureVerifier) -> None:
+    """Reject an HTTP request with an invalid signature or timestamp."""
+    try:
+        valid = verifier.is_valid_request(body, headers)
+    except (ValueError, UnicodeError) as error:
+        raise UntrustedSlackRequest("Invalid Slack request signature") from error
+    if not valid:
+        raise UntrustedSlackRequest("Invalid Slack request signature")
+
+
+def _to_open(envelope: _EventEnvelope) -> WorkObjectOpen:
+    """Keep transport parsing separate from the clicked file context."""
+    try:
         return WorkObjectOpen(
             team_id=envelope.team_id,
             user_id=envelope.event.user,
@@ -51,16 +84,6 @@ def parse_verified_work_object_open(
         )
     except ValidationError as error:
         raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
-
-
-def verify_slack_request(body: bytes, headers: Mapping[str, str], verifier: SignatureVerifier) -> None:
-    """Reject an HTTP request whose raw bytes or timestamp Slack did not sign."""
-    try:
-        valid = verifier.is_valid_request(body, headers)
-    except (ValueError, UnicodeError) as error:
-        raise UntrustedSlackRequest("Invalid Slack request signature") from error
-    if not valid:
-        raise UntrustedSlackRequest("Invalid Slack request signature")
 
 
 class _ExternalRef(BaseModel):

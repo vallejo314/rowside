@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from time import time
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -13,8 +14,10 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
+from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 from slack_parquet_viewer.slack.present_file_details import present_checked_file_details
@@ -22,14 +25,14 @@ from slack_parquet_viewer.slack.work_object_details import InvalidFileCard
 from slack_parquet_viewer.slack.work_object_handler import UserTokenLookup, make_work_object_handler
 
 
-def test_missing_user_token_prompts_auth_without_presenting_a_file() -> None:
+def test_missing_user_token_prompts_auth_without_presenting_a_file(tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
 
     async def missing_token(_team: str, _user: str) -> None:
         return None
 
-    client, verifier = _app(bot, user, missing_token)
+    client, verifier = _app(tmp_path, bot, user, missing_token)
     with client:
         response = client.post("/slack/events", content=_body(), headers=_signed_headers(verifier, _body()))
 
@@ -39,13 +42,13 @@ def test_missing_user_token_prompts_auth_without_presenting_a_file() -> None:
         json={
             "trigger_id": "trigger-123",
             "user_auth_required": True,
-            "user_auth_url": "https://viewer.example.com/slack/auth/start?state=opaque",
+            "user_auth_url": "https://viewer.example.com/slack/install?team=T123",
         },
     )
     user.auth_test.assert_not_awaited()
 
 
-def test_authorized_click_presents_one_ticketed_embed() -> None:
+def test_authorized_click_presents_one_ticketed_embed(tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
 
@@ -53,7 +56,7 @@ def test_authorized_click_presents_one_ticketed_embed() -> None:
         assert (team, user_id) == ("T123", "U123")
         return "xoxp-test"
 
-    client, verifier = _app(bot, user, token_for)
+    client, verifier = _app(tmp_path, bot, user, token_for)
     body = _body()
     with client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
@@ -68,7 +71,7 @@ def test_authorized_click_presents_one_ticketed_embed() -> None:
     user.files_info.assert_awaited_once_with(file="F123")
 
 
-def test_wrong_user_token_presents_restricted_error() -> None:
+def test_wrong_user_token_presents_restricted_error(tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
     user.auth_test.return_value = {"team_id": "T123", "user_id": "U999"}
@@ -76,7 +79,7 @@ def test_wrong_user_token_presents_restricted_error() -> None:
     async def token_for(_team: str, _user: str) -> str:
         return "xoxp-wrong-user"
 
-    client, verifier = _app(bot, user, token_for)
+    client, verifier = _app(tmp_path, bot, user, token_for)
     body = _body()
     with client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
@@ -88,7 +91,7 @@ def test_wrong_user_token_presents_restricted_error() -> None:
     user.files_info.assert_not_awaited()
 
 
-def test_expired_user_token_prompts_reauthorization() -> None:
+def test_expired_user_token_prompts_reauthorization(tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
     response = Mock(status_code=200)
@@ -98,7 +101,7 @@ def test_expired_user_token_prompts_reauthorization() -> None:
     async def token_for(_team: str, _user: str) -> str:
         return "xoxp-expired"
 
-    client, verifier = _app(bot, user, token_for)
+    client, verifier = _app(tmp_path, bot, user, token_for)
     body = _body()
     with client:
         result = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
@@ -109,21 +112,21 @@ def test_expired_user_token_prompts_reauthorization() -> None:
         json={
             "trigger_id": "trigger-123",
             "user_auth_required": True,
-            "user_auth_url": "https://viewer.example.com/slack/auth/start?state=opaque",
+            "user_auth_url": "https://viewer.example.com/slack/install?team=T123",
         },
     )
     user.files_info.assert_not_awaited()
 
 
 @pytest.mark.parametrize("has_token", [False, True])
-def test_other_card_is_rejected_before_auth_or_file_lookup(has_token: bool) -> None:
+def test_other_card_is_rejected_before_auth_or_file_lookup(has_token: bool, tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
 
     async def token_for(_team: str, _user: str) -> str | None:
         return "xoxp-test" if has_token else None
 
-    client, verifier = _app(bot, user, token_for)
+    client, verifier = _app(tmp_path, bot, user, token_for)
     payload = json.loads(_body())
     payload["event"]["entity_url"] = "https://other.example.com/files/F123"
     body = json.dumps(payload).encode()
@@ -204,21 +207,34 @@ def test_auth_prompt_rejects_a_non_https_url() -> None:
     bot.api_call.assert_not_awaited()
 
 
-def _app(bot: AsyncMock, user: AsyncMock, token_for: UserTokenLookup) -> tuple[TestClient, SignatureVerifier]:
-    async def auth_url_for(_opened: WorkObjectOpen) -> str:
-        return "https://viewer.example.com/slack/auth/start?state=opaque"
-
+def _app(
+    tmp_path: Path, bot: AsyncMock, user: AsyncMock, token_for: UserTokenLookup
+) -> tuple[TestClient, SignatureVerifier]:
     verifier = SignatureVerifier("test signing secret")
+    oauth = create_bolt_user_oauth(
+        client_id="test-client-id",
+        client_secret="test-client-secret",
+        viewer_origin="https://viewer.example.com",
+        database=tmp_path / "oauth.sqlite3",
+    )
     handler = make_work_object_handler(
         user_token_for=token_for,
-        auth_url_for=auth_url_for,
+        auth_url_for=oauth.auth_url_for,
         bot_client=cast(AsyncWebClient, bot),
         sessions=ViewerSessions(b"v" * 32),
         viewer_origin="https://viewer.example.com",
         user_client_factory=lambda _token: cast(AsyncWebClient, user),
     )
+    bolt_app = create_work_object_bolt_app(
+        signing_secret="test signing secret",
+        bot_token="xoxb-test",
+        team_id="T123",
+        oauth=oauth,
+        on_open=handler,
+        process_before_response=True,
+    )
     app = FastAPI()
-    app.include_router(create_slack_events_router(verifier, handler))
+    app.include_router(create_slack_events_router(bolt_app))
     return TestClient(app), verifier
 
 

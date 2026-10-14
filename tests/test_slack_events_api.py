@@ -1,32 +1,38 @@
-"""Check Slack event signatures, challenge handling, and prompt acknowledgement."""
+"""Check Bolt's signed Events API boundary and prompt acknowledgement."""
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from threading import Event
 from time import time
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slack_sdk.signature import SignatureVerifier
 
+from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
+from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import MAX_SLACK_EVENT_BYTES, create_slack_events_router
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 
 
-def test_signed_url_verification_echoes_the_challenge() -> None:
-    client, opened, verifier = _app()
+def test_signed_url_verification_echoes_the_challenge(tmp_path: Path) -> None:
+    client, opened, verifier = _app(tmp_path)
     body = json.dumps({"type": "url_verification", "challenge": "proof-123"}).encode()
 
     with client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
 
     assert response.status_code == 200
-    assert response.text == "proof-123"
+    assert response.json() == {"challenge": "proof-123"}
     assert response.headers["cache-control"] == "no-store"
     assert opened == []
 
 
-def test_verified_work_object_click_is_passed_to_background_handler() -> None:
-    client, opened, verifier = _app()
+def test_verified_work_object_click_is_passed_to_bolt_listener(tmp_path: Path) -> None:
+    client, opened, verifier = _app(tmp_path)
     body = _event_body()
 
     with client:
@@ -38,8 +44,26 @@ def test_verified_work_object_click_is_passed_to_background_handler() -> None:
     assert opened[0].entity_id == "F123"
 
 
-def test_unsigned_or_oversized_events_do_not_run_handler() -> None:
-    client, opened, verifier = _app()
+def test_bolt_acknowledges_before_file_access_work(tmp_path: Path) -> None:
+    allow_work = Event()
+    completed = Event()
+
+    async def on_open(_opened: WorkObjectOpen) -> None:
+        await asyncio.to_thread(allow_work.wait)
+        completed.set()
+
+    client, _opened, verifier = _app(tmp_path, on_open=on_open, process_before_response=False)
+    body = _event_body()
+    with client:
+        response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
+        assert response.status_code == 200
+        assert not completed.is_set()
+        allow_work.set()
+        assert completed.wait(2)
+
+
+def test_unsigned_or_oversized_events_do_not_run_handler(tmp_path: Path) -> None:
+    client, opened, verifier = _app(tmp_path)
     body = _event_body()
 
     with client:
@@ -55,9 +79,9 @@ def test_unsigned_or_oversized_events_do_not_run_handler() -> None:
     assert opened == []
 
 
-def test_unrelated_events_are_acknowledged_without_work() -> None:
-    client, opened, verifier = _app()
-    body = json.dumps({"type": "event_callback", "event": {"type": "message"}}).encode()
+def test_unrelated_events_are_acknowledged_without_work(tmp_path: Path) -> None:
+    client, opened, verifier = _app(tmp_path)
+    body = json.dumps({"type": "event_callback", "team_id": "T123", "event": {"type": "message"}}).encode()
 
     with client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
@@ -66,8 +90,8 @@ def test_unrelated_events_are_acknowledged_without_work() -> None:
     assert opened == []
 
 
-def test_malformed_signed_work_object_event_is_rejected() -> None:
-    client, opened, verifier = _app()
+def test_malformed_signed_work_object_event_does_not_run_handler(tmp_path: Path) -> None:
+    client, opened, verifier = _app(tmp_path)
     payload = json.loads(_event_body())
     del payload["event"]["user"]
     body = json.dumps(payload).encode()
@@ -75,19 +99,50 @@ def test_malformed_signed_work_object_event_is_rejected() -> None:
     with client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
 
-    assert response.status_code == 400
+    assert response.status_code == 200
     assert opened == []
 
 
-def _app() -> tuple[TestClient, list[WorkObjectOpen], SignatureVerifier]:
+def test_other_workspace_cannot_run_handler(tmp_path: Path) -> None:
+    client, opened, verifier = _app(tmp_path)
+    payload = json.loads(_event_body())
+    payload["team_id"] = "T999"
+    body = json.dumps(payload).encode()
+
+    with client:
+        client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
+
+    assert opened == []
+
+
+def _app(
+    tmp_path: Path,
+    *,
+    on_open: Callable[[WorkObjectOpen], Awaitable[None]] | None = None,
+    process_before_response: bool = True,
+) -> tuple[TestClient, list[WorkObjectOpen], SignatureVerifier]:
     opened: list[WorkObjectOpen] = []
 
-    async def on_open(event: WorkObjectOpen) -> None:
+    async def record_open(event: WorkObjectOpen) -> None:
         opened.append(event)
 
     verifier = SignatureVerifier("test signing secret")
+    oauth = create_bolt_user_oauth(
+        client_id="test-client-id",
+        client_secret="test-client-secret",
+        viewer_origin="https://viewer.example.com",
+        database=tmp_path / "oauth.sqlite3",
+    )
+    bolt_app = create_work_object_bolt_app(
+        signing_secret="test signing secret",
+        bot_token="xoxb-test",
+        team_id="T123",
+        oauth=oauth,
+        on_open=on_open if on_open is not None else record_open,
+        process_before_response=process_before_response,
+    )
     app = FastAPI()
-    app.include_router(create_slack_events_router(verifier, on_open))
+    app.include_router(create_slack_events_router(bolt_app))
     return TestClient(app), opened, verifier
 
 

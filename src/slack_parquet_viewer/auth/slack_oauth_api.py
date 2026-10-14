@@ -5,6 +5,7 @@ from fastapi.responses import PlainTextResponse
 from slack_bolt.adapter.starlette.async_handler import to_async_bolt_request, to_starlette_response
 
 from slack_parquet_viewer.auth.bolt_oauth import BoltUserOAuth
+from slack_parquet_viewer.auth.bolt_state_store import OAuthStateCapacityError
 
 
 def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
@@ -18,7 +19,14 @@ def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
         """Let Bolt issue browser-bound OAuth state and redirect to Slack."""
         if request.query_params.getlist("team") != [team]:
             raise HTTPException(status_code=400, detail="One Slack team ID is required")
-        result = await oauth.flow.handle_installation(to_async_bolt_request(request, await request.body()))
+        try:
+            result = await oauth.flow.handle_installation(to_async_bolt_request(request, await request.body()))
+        except OAuthStateCapacityError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Slack authorization capacity reached; retry",
+                headers={"Retry-After": "1", "Cache-Control": "no-store"},
+            ) from error
         response = to_starlette_response(result)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"

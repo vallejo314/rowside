@@ -13,9 +13,9 @@ from slack_bolt.request.async_request import AsyncBoltRequest
 from slack_bolt.response import BoltResponse
 from slack_sdk.oauth.installation_store import Installation
 from slack_sdk.oauth.installation_store.sqlite3 import SQLite3InstallationStore
-from slack_sdk.oauth.state_store.sqlite3 import SQLite3OAuthStateStore
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.auth.bolt_state_store import DEFAULT_MAX_PENDING_OAUTH_STATES, BoundedSQLiteOAuthStateStore
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 
 _STATE_TTL_SECONDS = 600
@@ -65,6 +65,7 @@ def create_bolt_user_oauth(
     viewer_origin: str,
     database: Path,
     slack_client: AsyncWebClient | None = None,
+    max_pending_states: int = DEFAULT_MAX_PENDING_OAUTH_STATES,
 ) -> BoltUserOAuth:
     """Set up Bolt's OAuth handshake and SQLite stores for a local pilot.
 
@@ -74,6 +75,7 @@ def create_bolt_user_oauth(
         viewer_origin: HTTPS origin registered for the OAuth redirect.
         database: Private SQLite path for OAuth state and installation data.
         slack_client: Optional client for Slack OAuth API calls.
+        max_pending_states: Maximum live OAuth states accepted in this process.
 
     Returns:
         Bolt OAuth flow with Work Object token lookup helpers.
@@ -96,7 +98,9 @@ def create_bolt_user_oauth(
         install_page_rendering_enabled=False,
         redirect_uri_path="/slack/oauth_redirect",
         installation_store=SQLite3InstallationStore(database=str(database), client_id=client_id),
-        state_store=SQLite3OAuthStateStore(database=str(database), expiration_seconds=_STATE_TTL_SECONDS),
+        state_store=BoundedSQLiteOAuthStateStore(
+            database=str(database), expiration_seconds=_STATE_TTL_SECONDS, max_pending=max_pending_states
+        ),
         callback_options=AsyncCallbackOptions(success=_oauth_success, failure=_oauth_failure),
         state_expiration_seconds=_STATE_TTL_SECONDS,
         logger=logger,

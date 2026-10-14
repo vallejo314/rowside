@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sqlite3
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -76,6 +77,49 @@ def test_callback_from_another_browser_does_not_exchange_code(tmp_path: Path) ->
 
     assert callback.status_code == 400
     slack.oauth_v2_access.assert_not_awaited()
+
+
+def test_pending_state_cap_preserves_the_first_authorization(tmp_path: Path) -> None:
+    slack = _slack_client()
+    oauth = _oauth(tmp_path, slack, max_pending_states=1)
+    app = FastAPI()
+    app.include_router(create_slack_oauth_router(oauth))
+
+    with TestClient(app, base_url="https://viewer.example.com") as client:
+        first = client.get("/slack/install?team=T123", follow_redirects=False)
+        state = parse_qs(urlsplit(first.headers["location"]).query)["state"][0]
+        full = client.get("/slack/install?team=T123", follow_redirects=False)
+        callback = client.get(
+            "/slack/oauth_redirect", params={"state": state, "code": "oauth-code"}, follow_redirects=False
+        )
+        after_consume = client.get("/slack/install?team=T123", follow_redirects=False)
+
+    assert first.status_code == 302
+    assert full.status_code == 503
+    assert full.headers["retry-after"] == "1"
+    assert callback.status_code == 303
+    assert after_consume.status_code == 302
+    assert asyncio.run(oauth.user_token_for("T123", "U123")) == "xoxp-example"
+
+
+def test_expired_states_are_pruned_before_the_next_install(tmp_path: Path) -> None:
+    oauth = _oauth(tmp_path, _slack_client(), max_pending_states=1)
+    app = FastAPI()
+    app.include_router(create_slack_oauth_router(oauth))
+    database = tmp_path / "oauth.sqlite3"
+
+    with TestClient(app, base_url="https://viewer.example.com") as client:
+        first = client.get("/slack/install?team=T123", follow_redirects=False)
+        old_state = parse_qs(urlsplit(first.headers["location"]).query)["state"][0]
+        with sqlite3.connect(database) as connection:
+            connection.execute("UPDATE oauth_states SET expire_at = 0 WHERE state = ?", (old_state,))
+        next_install = client.get("/slack/install?team=T123", follow_redirects=False)
+
+    assert next_install.status_code == 302
+    with sqlite3.connect(database) as connection:
+        states = [row[0] for row in connection.execute("SELECT state FROM oauth_states")]
+    assert len(states) == 1
+    assert old_state not in states
 
 
 @pytest.mark.parametrize("query", ["team=T123%26redirect_uri%3Dhttps%3A%2F%2Fevil.example", "team=T123&team=T999"])
@@ -164,13 +208,20 @@ def test_bolt_oauth_requires_plain_https_origin(origin: str, tmp_path: Path) -> 
         _oauth(tmp_path, _slack_client(), viewer_origin=origin)
 
 
-def _oauth(tmp_path: Path, slack: AsyncMock, *, viewer_origin: str = "https://viewer.example.com") -> BoltUserOAuth:
+def _oauth(
+    tmp_path: Path,
+    slack: AsyncMock,
+    *,
+    viewer_origin: str = "https://viewer.example.com",
+    max_pending_states: int = 1024,
+) -> BoltUserOAuth:
     return create_bolt_user_oauth(
         client_id="test-client-id",
         client_secret="test-client-secret",
         viewer_origin=viewer_origin,
         database=tmp_path / "oauth.sqlite3",
         slack_client=cast(AsyncWebClient, slack),
+        max_pending_states=max_pending_states,
     )
 
 

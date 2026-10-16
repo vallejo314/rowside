@@ -7,7 +7,16 @@ name = "slack-parquet-viewer"
 version = "0.1.0"
 description = "Native Slack preview for Parquet files"
 requires-python = ">=3.12,<3.14"
-dependencies = ["pydantic>=2.11,<3", "slack-bolt>=1.24,<2", "python-dotenv>=1,<2", "fastapi>=0.115,<1", "duckdb>=1.5,<2", "cachetools>=7.2,<8", "aiodocker>=0.27,<0.28"]
+dependencies = [
+    "pydantic>=2.11,<3",
+    "slack-bolt>=1.24,<2",
+    "python-dotenv>=1,<2",
+    "fastapi>=0.115,<1",
+    "duckdb>=1.5,<2",
+    "cachetools>=7.2,<8",
+    "aiodocker>=0.27,<0.28",
+    "httpx2>=2.9,<3",
+]
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
@@ -28,25 +37,24 @@ ruff = ">=0.13,<1"
 mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
 
-[tool.pixi.feature.dev.pypi-dependencies]
-httpx2 = ">=2.9,<3"
-
 [tool.pixi.feature.dev.tasks]
 worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t slack-parquet-worker:local ."
-api-web-demo = { cmd = "python scripts/web_demo.py api", depends-on = ["worker-image-build"] }
+api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"] }
 fixture-parquet = "python -m slack_parquet_viewer.demo.fixture"
 post-example-parquet = "python scripts/post_example_parquet.py"
+post-example-file-card = "python -m scripts.post_example_file_card"
 download-example-slack-file = "python -m slack_parquet_viewer.demo.slack_fixture"
 frontend-install = "npm --prefix frontend ci"
-frontend-web-demo = "python scripts/web_demo.py frontend"
-web-demo = { cmd = "python scripts/web_demo.py both", depends-on = ["worker-image-build"] }
+frontend-web-demo = "python -m scripts.web_demo frontend"
+web-demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"] }
+hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "frontend-build"] }
 frontend-build = "npm --prefix frontend run build"
 frontend-test = "npm --prefix frontend test"
 lint = "ruff check src tests scripts"
 format = "ruff format src tests scripts"
 format-check = "ruff format --check src tests scripts"
 typecheck = "mypy src tests scripts"
-test = { cmd = "pytest", depends-on = ["worker-image-build"] }
+test = { cmd = "python -m pytest", depends-on = ["worker-image-build"] }
 check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-build", "frontend-test"] }
 
 [tool.pixi.environments]

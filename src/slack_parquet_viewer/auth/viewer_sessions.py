@@ -128,26 +128,10 @@ class ViewerSessions:
             InvalidLaunchTicket: If the ticket is malformed, altered, expired, or already used.
             ViewerCapacityError: If issuing a session would evict a live credential.
         """
-        parts = ticket.split(".") if len(ticket) <= 256 else []
-        if len(parts) != 4:
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
-        version, nonce, expiration, signature = parts
-        if (
-            version != "v1"
-            or re.fullmatch(r"[A-Za-z0-9_-]{32}", nonce) is None
-            or not expiration.isascii()
-            or not expiration.isdecimal()
-            or len(expiration) > 12
-            or re.fullmatch(r"[0-9a-f]{64}", signature) is None
-        ):
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
-        signed_part = f"{version}.{nonce}.{expiration}"
-        expected = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, signature) or self._wall_clock() >= int(expiration):
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        nonce, expiration = self._validated_ticket(ticket)
         with self._lock:
             pending = self._pending.get(nonce)
-            if pending is None or pending.expires_at != int(expiration):
+            if pending is None or pending.expires_at != expiration:
                 raise InvalidLaunchTicket("Invalid or expired viewer launch")
             if len(self._sessions) >= self._sessions.maxsize:
                 raise ViewerCapacityError("Too many active viewer sessions")
@@ -158,6 +142,19 @@ class ViewerSessions:
             expires_at = int(self._wall_clock()) + self._session_ttl
             self._sessions[_token_digest(session_token)] = _ActiveSession(scope=pending.scope, expires_at=expires_at)
             return ViewerSessionCredentials(token=session_token, expires_at=expires_at)
+
+    def inspect_launch(self, ticket: str) -> ViewerScope:
+        """Validate a pending iframe URL without consuming its ticket.
+
+        Raises:
+            InvalidLaunchTicket: If the ticket is altered, expired, or already used.
+        """
+        nonce, expiration = self._validated_ticket(ticket)
+        with self._lock:
+            pending = self._pending.get(nonce)
+            if pending is None or pending.expires_at != expiration:
+                raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            return pending.scope
 
     def authenticate(self, session_token: str) -> ViewerScope:
         """Return the assigned scope of a live bearer session.
@@ -179,6 +176,27 @@ class ViewerSessions:
         """Forget one bearer credential when its viewer session closes."""
         with self._lock:
             self._sessions.pop(_token_digest(session_token), None)
+
+    def _validated_ticket(self, ticket: str) -> tuple[str, int]:
+        """Check a ticket's shape, signature, and wall-clock expiry."""
+        parts = ticket.split(".") if len(ticket) <= 256 else []
+        if len(parts) != 4:
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        version, nonce, expiration, signature = parts
+        if (
+            version != "v1"
+            or re.fullmatch(r"[A-Za-z0-9_-]{32}", nonce) is None
+            or not expiration.isascii()
+            or not expiration.isdecimal()
+            or len(expiration) > 12
+            or re.fullmatch(r"[0-9a-f]{64}", signature) is None
+        ):
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        signed_part = f"{version}.{nonce}.{expiration}"
+        expected = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, signature) or self._wall_clock() >= int(expiration):
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        return nonce, int(expiration)
 
 
 def _token_digest(token: str) -> str:

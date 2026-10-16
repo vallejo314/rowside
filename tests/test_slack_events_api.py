@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from threading import Event
 from time import time
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slack_sdk.signature import SignatureVerifier
@@ -31,17 +33,23 @@ def test_signed_url_verification_echoes_the_challenge(tmp_path: Path) -> None:
     assert opened == []
 
 
-def test_verified_work_object_click_is_passed_to_bolt_listener(tmp_path: Path) -> None:
+def test_verified_work_object_click_is_passed_to_bolt_listener(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     client, opened, verifier = _app(tmp_path)
     body = _event_body()
 
-    with client:
+    with caplog.at_level(logging.INFO, logger="slack_parquet_viewer"), client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
 
     assert response.status_code == 200
     assert len(opened) == 1
     assert opened[0].user_id == "U123"
     assert opened[0].entity_id == "F123"
+    assert "work_object_open received" in caplog.text
+    assert "slack_event_delivery acknowledged status=200" in caplog.text
+    assert "F123" not in caplog.text
+    assert "trigger-123" not in caplog.text
 
 
 def test_bolt_acknowledges_before_file_access_work(tmp_path: Path) -> None:
@@ -90,17 +98,21 @@ def test_unrelated_events_are_acknowledged_without_work(tmp_path: Path) -> None:
     assert opened == []
 
 
-def test_malformed_signed_work_object_event_does_not_run_handler(tmp_path: Path) -> None:
+def test_malformed_signed_work_object_event_does_not_run_handler(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     client, opened, verifier = _app(tmp_path)
     payload = json.loads(_event_body())
     del payload["event"]["user"]
     body = json.dumps(payload).encode()
 
-    with client:
+    with caplog.at_level(logging.INFO, logger="slack_parquet_viewer"), client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
 
     assert response.status_code == 200
     assert opened == []
+    assert "work_object_open invalid_payload" in caplog.text
+    assert "U123" not in caplog.text
 
 
 def test_other_workspace_cannot_run_handler(tmp_path: Path) -> None:

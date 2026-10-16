@@ -1,0 +1,168 @@
+"""Check typed HTTP exchange with the private worker supervisor."""
+
+import asyncio
+from unittest.mock import Mock
+
+import httpx2
+import pytest
+from fastapi import FastAPI, Header, Response
+
+from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError
+from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
+from slack_parquet_viewer.worker.supervisor_client import (
+    MAX_SUPERVISOR_RESPONSE_BYTES,
+    SupervisorHttpClient,
+    SupervisorOpenRejected,
+)
+
+
+def test_client_sends_private_token_and_validates_query_responses() -> None:
+    app = FastAPI()
+    seen: list[tuple[str, str | None]] = []
+    session_id = "a" * 32
+    block: dict[str, object] = {
+        "columns": [{"name": "value", "data_type": "BIGINT"}],
+        "rows": [[1]],
+        "start_row": 0,
+        "end_of_result": True,
+    }
+
+    @app.post("/internal/workers")
+    async def open_worker(authorization: str | None = Header(default=None)) -> dict[str, str]:
+        seen.append(("open", authorization))
+        return {"session_id": session_id}
+
+    @app.get("/internal/workers/{worker_id}/schema")
+    async def schema(worker_id: str) -> dict[str, object]:
+        seen.append(("schema", worker_id))
+        return {"columns": [{"name": "value", "data_type": "BIGINT"}]}
+
+    @app.post("/internal/workers/{worker_id}/query/run")
+    async def run(worker_id: str) -> dict[str, object]:
+        seen.append(("run", worker_id))
+        return {
+            "result_id": "0" * 32,
+            "block": block,
+        }
+
+    @app.post("/internal/workers/{worker_id}/query/rows")
+    async def rows(worker_id: str) -> dict[str, object]:
+        seen.append(("rows", worker_id))
+        return block
+
+    @app.post("/internal/workers/{worker_id}/query/values")
+    async def values(worker_id: str) -> dict[str, object]:
+        seen.append(("values", worker_id))
+        return {"kind": "too_many"}
+
+    @app.delete("/internal/workers/{worker_id}")
+    async def close(worker_id: str) -> Response:
+        seen.append(("close", worker_id))
+        return Response(status_code=204)
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        opened = await client.open("b" * 32)
+        assert opened == session_id
+        assert (await client.fetch_schema(opened)).columns[0].name == "value"
+        run_result = await client.run_query(opened, QueryRowRequest(sql="SELECT 1", start_row=0, end_row=1))
+        assert run_result.block.rows == ((1,),)
+        row_request = SnapshotRowRequest(result_id="0" * 32, start_row=0, end_row=1)
+        assert (await client.fetch_query_rows(opened, row_request)).rows == ((1,),)
+        values_request = SnapshotValuesRequest(result_id="0" * 32, column="value")
+        assert (await client.fetch_query_values(opened, values_request)).kind == "too_many"
+        await client.close(opened)
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+    assert seen == [
+        ("open", f"Bearer {'s' * 32}"),
+        ("schema", session_id),
+        ("run", session_id),
+        ("rows", session_id),
+        ("values", session_id),
+        ("close", session_id),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "error"),
+    [
+        (410, "unknown_session", UnknownSupervisorSession),
+        (410, "unknown_result", UnknownSqlSnapshotError),
+        (422, "invalid_sql", InvalidSqlError),
+    ],
+)
+def test_client_maps_supervisor_failures(status: int, code: str, error: type[Exception]) -> None:
+    app = FastAPI()
+
+    @app.get("/internal/workers/{worker_id}/schema")
+    async def fail(worker_id: str) -> Response:
+        return Response(status_code=status, content=f'{{"code":"{code}"}}')
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        with pytest.raises(error):
+            await client.fetch_schema("a" * 32)
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_client_rejects_oversized_internal_response() -> None:
+    app = FastAPI()
+
+    @app.get("/internal/workers/{worker_id}/schema")
+    async def oversized(worker_id: str) -> Response:
+        return Response(content=b"x" * (MAX_SUPERVISOR_RESPONSE_BYTES + 1))
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        with pytest.raises(WorkerOutputTooLargeError):
+            await client.fetch_schema("a" * 32)
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_rejected_open_is_distinct_from_an_ambiguous_connection_failure() -> None:
+    app = FastAPI()
+
+    @app.post("/internal/workers")
+    async def reject() -> Response:
+        return Response(status_code=503)
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        with pytest.raises(SupervisorOpenRejected):
+            await client.open("a" * 32)
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "url", ["http://supervisor.example:9009", "https://127.0.0.1:9009", "http://127.0.0.1:9009/path"]
+)
+def test_client_requires_a_plain_loopback_url(url: str) -> None:
+    with pytest.raises(ValueError, match="loopback"):
+        SupervisorHttpClient(url, api_token="s" * 32)
+
+
+def test_internal_token_ignores_environment_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    constructor = Mock()
+    monkeypatch.setattr("slack_parquet_viewer.worker.supervisor_client.httpx2.AsyncClient", constructor)
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:8080")
+
+    SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32)
+
+    assert constructor.call_args.kwargs["trust_env"] is False

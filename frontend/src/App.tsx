@@ -5,10 +5,10 @@ import {
   ModuleRegistry,
   themeQuartz,
 } from "ag-grid-community";
-import { fetchDemoSource, type DemoSourceInfo } from "./apiMetadata";
 import { SqlEditor } from "./SqlEditor";
 import { QueryGrid } from "./QueryGrid";
-import { fetchQueryRun, type QueryRowBlock } from "./queryDatasource";
+import { type QueryRowBlock } from "./queryDatasource";
+import { demoApi, type ViewerApi, type ViewerSourceInfo } from "./viewerApi";
 
 ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
 
@@ -25,10 +25,10 @@ const viewerTheme = themeQuartz.withParams({
   spacing: "var(--viewer-space)",
 });
 
-/** Render the selected local Parquet source through the SQL editor and grid. */
-export function App() {
+/** Render a Parquet source through the shared SQL editor and grid. */
+export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [mode, setMode] = useState<ThemeMode>("dark");
-  const [sourceInfo, setSourceInfo] = useState<DemoSourceInfo | null>(null);
+  const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [startupLoading, setStartupLoading] = useState(true);
@@ -42,7 +42,7 @@ export function App() {
     const controller = new AbortController();
     sourceRequest.current = controller;
     setSourceError(null);
-    void fetchDemoSource(controller.signal)
+    void api.fetchSource(controller.signal)
       .then((source) => {
         if (!controller.signal.aborted) setSourceInfo(source);
       })
@@ -54,7 +54,7 @@ export function App() {
       .finally(() => {
         if (sourceRequest.current === controller) sourceRequest.current = null;
       });
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     refreshSource();
@@ -64,7 +64,7 @@ export function App() {
   useEffect(() => {
     const controller = new AbortController();
     startupRequest.current = controller;
-    void fetchQueryRun(DEFAULT_SQL, controller.signal)
+    void api.fetchRun(DEFAULT_SQL, controller.signal)
       .then(({ result_id: resultId, block: firstBlock }) => {
         if (!controller.signal.aborted) {
           setQueryResult({ resultId, firstBlock, version: 1 });
@@ -80,7 +80,7 @@ export function App() {
         if (startupRequest.current === controller) startupRequest.current = null;
       });
     return () => controller.abort();
-  }, []);
+  }, [api]);
 
   async function runQuery(sql: string) {
     if (!sourceInfo) refreshSource();
@@ -88,7 +88,7 @@ export function App() {
     startupRequest.current = null;
     setStartupLoading(false);
     setStartupError(null);
-    const { result_id: resultId, block: firstBlock } = await fetchQueryRun(sql);
+    const { result_id: resultId, block: firstBlock } = await api.fetchRun(sql);
     setQueryResult((current) => ({ resultId, firstBlock, version: (current?.version ?? 0) + 1 }));
   }
 
@@ -99,6 +99,9 @@ export function App() {
   if (sourceInfo?.kind === "slack_file") {
     sourceLabel = "SLACK FILE TEST";
     sourceDescription = `${sourceInfo.filename} · Downloaded from Slack for this local demo.`;
+  } else if (sourceInfo?.kind === "viewer_file") {
+    sourceLabel = "SLACK FILE";
+    sourceDescription = `${sourceInfo.filename} · ${sourceInfo.size_bytes.toLocaleString()} bytes`;
   } else if (sourceInfo) {
     sourceLabel = "EXAMPLE DATA";
     sourceDescription = "400 generated orders · This preview does not read Slack files.";
@@ -120,10 +123,10 @@ export function App() {
           </select>
         </label>
       </header>
-      <SqlEditor mode={mode} initialSql={DEFAULT_SQL} onRun={runQuery} />
-      {startupLoading && <p role="status">Loading example data…</p>}
+      <SqlEditor mode={mode} initialSql={DEFAULT_SQL} onRun={runQuery} fetchSchema={api.fetchSchema} />
+      {startupLoading && <p role="status">Loading data…</p>}
       {startupError && <p className="viewer__error" role="alert">{startupError} Run the query to retry.</p>}
-      {queryResult && <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} />}
+      {queryResult && <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} fetchRows={api.fetchRows} fetchValues={api.fetchValues} />}
     </main>
   );
 }

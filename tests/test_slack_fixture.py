@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from slack_parquet_viewer.demo import slack_fixture
+from slack_parquet_viewer.slack import file_download
 
 
 def test_downloads_only_the_recorded_parquet_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,8 +80,8 @@ def _fake_slack(
     }
     monkeypatch.setattr(slack_fixture, "WebClient", lambda token: client)
     response = Mock(status=status)
-    response.read.side_effect = [body, b""]
+    response.read1.side_effect = [body, b""]
     connection = Mock()
     connection.getresponse.return_value = response
-    monkeypatch.setattr(slack_fixture, "HTTPSConnection", lambda host, timeout: connection)
+    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
     return connection

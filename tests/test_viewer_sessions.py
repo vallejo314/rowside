@@ -22,12 +22,15 @@ def test_launch_is_opaque_one_time_and_returns_its_assigned_scope() -> None:
     ticket = sessions.issue_launch(scope)
     assert "U123" not in ticket
     assert "F123" not in ticket
+    assert sessions.inspect_launch(ticket) == scope
     credentials = sessions.exchange(ticket)
 
     assert sessions.authenticate(credentials.token) == scope
     assert credentials.expires_at == 1_000_600
     with pytest.raises(InvalidLaunchTicket):
         sessions.exchange(ticket)
+    with pytest.raises(InvalidLaunchTicket):
+        sessions.inspect_launch(ticket)
 
 
 def test_tampering_does_not_consume_the_valid_ticket() -> None:

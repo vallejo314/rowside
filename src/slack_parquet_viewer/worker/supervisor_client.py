@@ -1,0 +1,152 @@
+"""Call the host-only worker supervisor without exposing Docker to the API."""
+
+from urllib.parse import urlsplit
+
+import httpx2
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
+from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
+from slack_parquet_viewer.worker.supervisor_models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
+
+MAX_SUPERVISOR_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES + 1024  # Allow 1 KiB for the API envelope.
+_VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
+
+
+class SupervisorOpenRejected(WorkerProcessError):
+    """Report a worker open that the supervisor explicitly declined."""
+
+
+class SupervisorHttpClient:
+    """Use one authenticated async HTTP connection pool for worker requests."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        api_token: str,
+        transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> None:
+        """Require a loopback supervisor URL and a separate private token."""
+        _require_loopback_url(base_url)
+        if len(api_token) < 32:
+            raise ValueError("Supervisor API token must contain at least 32 characters")
+        self._client = httpx2.AsyncClient(
+            base_url=base_url,
+            headers={"Authorization": f"Bearer {api_token}"},
+            timeout=30.0,
+            transport=transport,
+            trust_env=False,
+        )
+
+    async def open(self, source_key: str) -> str:
+        """Ask the supervisor to bind one private source to a worker."""
+        request = OpenWorkerRequest(source_key=source_key)
+        body = await self._send("POST", "/internal/workers", payload=request)
+        return self._parse(OpenWorkerResponse, body).session_id
+
+    async def fetch_schema(self, session_id: str) -> ResultSchema:
+        """Read columns from a supervised worker."""
+        body = await self._send("GET", f"/internal/workers/{session_id}/schema")
+        return self._parse(ResultSchema, body)
+
+    async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
+        """Materialize SQL once inside the assigned worker."""
+        body = await self._send("POST", f"/internal/workers/{session_id}/query/run", payload=request)
+        return self._parse(QueryRunResult, body)
+
+    async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
+        """Page a stored query result."""
+        body = await self._send("POST", f"/internal/workers/{session_id}/query/rows", payload=request)
+        return self._parse(RowBlock, body)
+
+    async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
+        """Read string choices from a stored query result."""
+        body = await self._send("POST", f"/internal/workers/{session_id}/query/values", payload=request)
+        try:
+            return _VALUE_OPTIONS.validate_json(body)
+        except ValidationError as error:
+            raise WorkerProcessError("Supervisor returned invalid string choices") from error
+
+    async def close(self, session_id: str) -> None:
+        """Release the worker and its private source file."""
+        await self._send("DELETE", f"/internal/workers/{session_id}")
+
+    async def aclose(self) -> None:
+        """Close the internal HTTP connection pool."""
+        await self._client.aclose()
+
+    async def _send(self, method: str, path: str, *, payload: BaseModel | None = None) -> bytes:
+        """Bound one response and map private supervisor failures."""
+        try:
+            async with self._client.stream(
+                method, path, json=payload.model_dump(mode="json") if payload is not None else None
+            ) as response:
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_SUPERVISOR_RESPONSE_BYTES:
+                        raise WorkerOutputTooLargeError("Supervisor response exceeds the byte limit")
+                if path == "/internal/workers" and response.status_code >= 400:
+                    raise SupervisorOpenRejected("Supervisor rejected worker startup")
+                _raise_for_status(response.status_code, bytes(body))
+                return bytes(body)
+        except httpx2.TimeoutException as error:
+            raise WorkerTimeoutError("Supervisor request timed out") from error
+        except httpx2.RequestError as error:
+            raise WorkerProcessError("Could not contact row worker supervisor") from error
+
+    def _parse[Model: BaseModel](self, model: type[Model], body: bytes) -> Model:
+        """Validate a bounded supervisor response before using it."""
+        try:
+            return model.model_validate_json(body)
+        except ValidationError as error:
+            raise WorkerProcessError("Supervisor returned an invalid response") from error
+
+
+def _require_loopback_url(base_url: str) -> None:
+    """Keep the unencrypted pilot supervisor connection on this host."""
+    try:
+        parts = urlsplit(base_url)
+        valid = (
+            parts.scheme == "http"
+            and parts.hostname in ("127.0.0.1", "localhost", "::1")
+            and parts.port is not None
+            and parts.path in ("", "/")
+            and not parts.query
+            and not parts.fragment
+            and parts.username is None
+            and parts.password is None
+        )
+    except ValueError as error:
+        raise ValueError("Supervisor URL must be a plain loopback HTTP origin") from error
+    if not valid:
+        raise ValueError("Supervisor URL must be a plain loopback HTTP origin")
+
+
+def _raise_for_status(status: int, body: bytes) -> None:
+    """Translate private HTTP failures into worker-facing error types."""
+    if status < 400:
+        return
+    if status == 410:
+        try:
+            code = ExpiredWorkerResource.model_validate_json(body).code
+        except ValidationError as error:
+            raise WorkerProcessError("Supervisor returned an invalid expiry response") from error
+        if code == "unknown_result":
+            raise UnknownSqlSnapshotError("SQL result expired; run the query again")
+        raise UnknownSupervisorSession("Worker session expired")
+    if status == 413:
+        raise SqlSnapshotTooLargeError("Query result exceeds the preview limit")
+    if status == 422:
+        raise InvalidSqlError("Invalid SQL or column")
+    if status == 504:
+        raise WorkerTimeoutError("Row worker timed out")
+    raise WorkerProcessError("Row worker supervisor unavailable")

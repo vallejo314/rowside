@@ -15,10 +15,11 @@ type SqlEditorProps = {
   mode: "light" | "dark";
   initialSql: string;
   onRun: (query: string) => Promise<void>;
+  fetchSchema?: (signal?: AbortSignal) => Promise<ResultSchema>;
 };
 
 /** Edit and run a SQL SELECT with completion from the example data schema. */
-export function SqlEditor({ mode, initialSql, onRun }: SqlEditorProps) {
+export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleSchema }: SqlEditorProps) {
   const [query, setQuery] = useState(initialSql);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -56,13 +57,13 @@ export function SqlEditor({ mode, initialSql, onRun }: SqlEditorProps) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchExampleSchema(controller.signal)
+    void fetchSchema(controller.signal)
       .then(setSchema)
       .catch(() => {
         if (!controller.signal.aborted) setSchemaError(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [fetchSchema]);
 
   return (
     <section className="viewer__query" aria-labelledby="query-heading">

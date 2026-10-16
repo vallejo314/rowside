@@ -18,3 +18,6 @@ class HostedPilotConfig(BaseModel):
     viewer_origin: str = Field(min_length=1)
     viewer_signing_key: SecretBytes = Field(min_length=32)
     oauth_database: Path
+    private_file_root: Path
+    supervisor_url: str = Field(min_length=1)
+    supervisor_api_token: SecretStr = Field(min_length=32)

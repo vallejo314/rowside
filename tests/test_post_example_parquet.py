@@ -24,7 +24,7 @@ def test_dry_run_generates_the_fixture_without_a_token(tmp_path: Path, monkeypat
     assert not (tmp_path / ".tools" / "example-parquet-upload.json").exists()
 
 
-def test_upload_records_file_and_rejects_a_duplicate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_upload_records_each_successful_fixture_post(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     command = _load_command()
     calls: list[dict[str, object]] = []
 
@@ -34,7 +34,11 @@ def test_upload_records_file_and_rejects_a_duplicate(tmp_path: Path, monkeypatch
 
         def files_upload_v2(self, **kwargs: object) -> dict[str, object]:
             calls.append(kwargs)
-            return {"file": {"id": "F0TEST"}}
+            if len(calls) == 1:
+                return {"file": {"id": "F0TEST"}}
+            if len(calls) == 2:
+                return {"file": {"id": "F0TEST2"}}
+            return {"file": {}}
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(command, "DEFAULT_FIXTURE_PATH", tmp_path / "data" / "example-orders.parquet")
@@ -48,9 +52,19 @@ def test_upload_records_file_and_rejects_a_duplicate(tmp_path: Path, monkeypatch
     record = json.loads((tmp_path / ".tools" / "example-parquet-upload.json").read_text(encoding="utf-8"))
     assert record == {"file_id": "F0TEST", "channel_id": "C0C5EK1LTBQ"}
     assert calls[0]["channel"] == "C0C5EK1LTBQ"
-    with pytest.raises(ValueError, match="already recorded"):
+    main()
+    assert json.loads((tmp_path / ".tools" / "example-parquet-upload.json").read_text(encoding="utf-8")) == {
+        "file_id": "F0TEST2",
+        "channel_id": "C0C5EK1LTBQ",
+        "previous_file_ids": ["F0TEST"],
+    }
+    assert len(calls) == 2
+    with pytest.raises(RuntimeError, match="no file ID"):
         main()
-    assert len(calls) == 1
+    assert (
+        json.loads((tmp_path / ".tools" / "example-parquet-upload.json").read_text(encoding="utf-8"))["file_id"]
+        == "F0TEST2"
+    )
 
 
 def _load_command() -> ModuleType:

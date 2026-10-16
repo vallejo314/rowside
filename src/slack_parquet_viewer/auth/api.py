@@ -12,16 +12,17 @@ from slack_parquet_viewer.auth.viewer_sessions import (
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 
 
-def create_viewer_auth_router(sessions: ViewerSessions) -> APIRouter:
+def create_viewer_auth_router(sessions: ViewerSessions, *, prefix: str = "/api/viewer") -> APIRouter:
     """Build routes for exchanging tickets and looking up session scope.
 
     Args:
         sessions: Launch and session store; state is process-local.
+        prefix: Route prefix when mounted directly or inside a viewer sub-app.
 
     Returns:
         Routes for exchanging a launch ticket and looking up bearer-session scope.
     """
-    router = APIRouter(prefix="/api/viewer", tags=["viewer-auth"])
+    router = APIRouter(prefix=prefix, tags=["viewer-auth"])
 
     @router.post("/session")
     async def exchange_launch(request: LaunchExchangeRequest, response: Response) -> ViewerSessionCredentials:

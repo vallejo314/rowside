@@ -1,6 +1,7 @@
 """Check that hosted OAuth and viewer sessions use the same user's Slack grant."""
 
 import json
+import logging
 from pathlib import Path
 from threading import Event
 from time import time
@@ -8,17 +9,23 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretBytes, SecretStr
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.schema import Column, ResultSchema
+from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 
 
-def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path) -> None:
+def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     config = HostedPilotConfig(
         team_id="T123",
         bot_token=SecretStr("xoxb-test"),
@@ -28,6 +35,9 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path) ->
         viewer_origin="https://viewer.example.com",
         viewer_signing_key=SecretBytes(b"v" * 32),
         oauth_database=tmp_path / "oauth.sqlite3",
+        private_file_root=tmp_path / "private",
+        supervisor_url="http://127.0.0.1:9009",
+        supervisor_api_token=SecretStr("s" * 32),
     )
     oauth = AsyncMock(spec=AsyncWebClient)
     oauth.oauth_v2_access.return_value = {
@@ -50,7 +60,7 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path) ->
         "file": {
             "id": "F123",
             "name": "orders.parquet",
-            "size": 1024,
+            "size": 15,
             "file_access": "visible",
             "is_external": False,
             "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
@@ -61,17 +71,33 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path) ->
         assert token == "xoxp-test"
         return cast(AsyncWebClient, user)
 
+    async def download(url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+        assert url == user.files_info.return_value["file"]["url_private_download"]
+        assert (token, size_bytes) == ("xoxp-test", 15)
+        destination.write_bytes(b"PAR1examplePAR1")
+        return destination
+
+    supervisor = _FakeSupervisor(config.private_file_root)
+    frontend_dist = tmp_path / "dist"
+    (frontend_dist / "assets").mkdir(parents=True)
+    (frontend_dist / "index.html").write_text("<html>viewer</html>", encoding="utf-8")
     app = create_hosted_app(
         config,
         oauth_client=cast(AsyncWebClient, oauth),
         bot_client=cast(AsyncWebClient, bot),
         user_client_factory=user_client_for,
+        supervisor_client=supervisor,
+        download=download,
+        frontend_dist=frontend_dist,
     )
     verifier = SignatureVerifier("test signing secret")
     click = _work_object_event()
     headers = _signed_headers(verifier, click)
 
-    with TestClient(app, base_url="https://viewer.example.com") as client:
+    with (
+        caplog.at_level(logging.INFO, logger="slack_parquet_viewer.hosted.app"),
+        TestClient(app, base_url="https://viewer.example.com") as client,
+    ):
         before_auth = client.post("/slack/events", content=click, headers=headers)
         assert before_auth.status_code == 200
         assert presented.wait(2)
@@ -95,18 +121,49 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path) ->
         details = bot.api_call.await_args.kwargs["json"]
         preview_url = details["metadata"]["entity_payload"]["attributes"]["full_size_preview"]["preview_url"]
         ticket = parse_qs(urlsplit(preview_url).query)["ticket"][0]
+        embed = client.get("/embed/viewer", params={"ticket": ticket})
+        preflight = client.options(
+            "/api/viewer/session",
+            headers={
+                "Origin": "null",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers["access-control-allow-origin"] == "null"
+        assert "access-control-allow-credentials" not in preflight.headers
         exchange = client.post("/api/viewer/session", json={"ticket": ticket})
         assert exchange.status_code == 200
         token = exchange.json()["token"]
         scope = client.get("/api/viewer/session", headers={"Authorization": f"Bearer {token}"})
         replay = client.post("/api/viewer/session", json={"ticket": ticket})
+        bearer = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/viewer/schema").status_code == 401
+        source = client.get("/api/viewer/source", headers=bearer)
+        schema = client.get("/api/viewer/schema", headers=bearer)
+        query = client.post(
+            "/api/viewer/query/run",
+            headers=bearer,
+            json={"sql": "SELECT 1 AS value", "start_row": 0, "end_row": 1},
+        )
 
     assert scope.json() == {"team_id": "T123", "user_id": "U123", "file_id": "F123"}
     assert replay.status_code == 401
-    user.auth_test.assert_awaited_once()
-    user.files_info.assert_awaited_once_with(file="F123")
+    assert embed.status_code == 200
+    assert source.json() == {"filename": "orders.parquet", "size_bytes": 15}
+    assert schema.json()["columns"] == [{"name": "value", "data_type": "BIGINT"}]
+    assert query.json()["result_id"] == "0" * 32
+    assert supervisor.opened_count == 1
+    assert supervisor.closed
+    assert user.auth_test.await_count == 2
+    assert user.files_info.await_count == 2
     assert "test-client-secret" not in repr(config)
     assert "xoxb-test" not in repr(config)
+    assert "viewer_http route=embed method=GET status=200" in caplog.text
+    assert "viewer_http route=session method=POST status=200" in caplog.text
+    assert ticket not in caplog.text
+    assert token not in caplog.text
 
 
 def _work_object_event() -> bytes:
@@ -132,3 +189,46 @@ def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:
     signature = verifier.generate_signature(timestamp=timestamp, body=body)
     assert signature is not None
     return {"X-Slack-Request-Timestamp": timestamp, "X-Slack-Signature": signature}
+
+
+class _FakeSupervisor:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.opened_count = 0
+        self.closed = False
+        self.source: Path | None = None
+
+    async def open(self, source_key: str) -> str:
+        self.opened_count += 1
+        self.source = self.root / source_key / "source.parquet"
+        assert self.source.read_bytes() == b"PAR1examplePAR1"
+        return "a" * 32
+
+    async def fetch_schema(self, session_id: str) -> ResultSchema:
+        assert session_id == "a" * 32
+        return ResultSchema(columns=(Column(name="value", data_type="BIGINT"),))
+
+    async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
+        assert session_id == "a" * 32
+        assert request.sql == "SELECT 1 AS value"
+        return QueryRunResult(result_id="0" * 32, block=_block())
+
+    async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
+        return _block()
+
+    async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
+        return TooManyValues()
+
+    async def close(self, session_id: str) -> None:
+        assert session_id == "a" * 32
+        assert self.source is not None
+        self.source.unlink()
+        self.source.parent.rmdir()
+        self.closed = True
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _block() -> RowBlock:
+    return RowBlock(columns=(Column(name="value", data_type="BIGINT"),), rows=((1,),), start_row=0, end_of_result=True)

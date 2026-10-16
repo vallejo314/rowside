@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from time import time
 from typing import cast
@@ -25,7 +26,9 @@ from slack_parquet_viewer.slack.work_object_details import InvalidFileCard
 from slack_parquet_viewer.slack.work_object_handler import UserTokenLookup, make_work_object_handler
 
 
-def test_missing_user_token_prompts_auth_without_presenting_a_file(tmp_path: Path) -> None:
+def test_missing_user_token_prompts_auth_without_presenting_a_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
 
@@ -33,7 +36,7 @@ def test_missing_user_token_prompts_auth_without_presenting_a_file(tmp_path: Pat
         return None
 
     client, verifier = _app(tmp_path, bot, user, missing_token)
-    with client:
+    with caplog.at_level(logging.INFO, logger="slack_parquet_viewer"), client:
         response = client.post("/slack/events", content=_body(), headers=_signed_headers(verifier, _body()))
 
     assert response.status_code == 200
@@ -46,6 +49,9 @@ def test_missing_user_token_prompts_auth_without_presenting_a_file(tmp_path: Pat
         },
     )
     user.auth_test.assert_not_awaited()
+    assert "work_object_open auth_prompt_presented" in caplog.text
+    assert "xoxp-test" not in caplog.text
+    assert "trigger-123" not in caplog.text
 
 
 def test_authorized_click_presents_one_ticketed_embed(tmp_path: Path) -> None:

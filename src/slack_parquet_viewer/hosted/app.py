@@ -1,16 +1,31 @@
-"""Assemble one workspace's Slack ingress and viewer credentials."""
+"""Assemble one workspace's Slack ingress and scoped file queries."""
 
-from fastapi import FastAPI
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
 from slack_sdk.web.async_client import AsyncWebClient
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.middleware.cors import CORSMiddleware
 
 from slack_parquet_viewer.auth.api import create_viewer_auth_router
 from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
 from slack_parquet_viewer.auth.slack_oauth_api import create_slack_oauth_router
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
+from slack_parquet_viewer.hosted.embed import create_embed_assets_app, create_embed_router
+from slack_parquet_viewer.hosted.file_source import SlackFileDownload, SlackFilePreparer
+from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
+from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
+from slack_parquet_viewer.slack.file_download import download_slack_parquet_async
 from slack_parquet_viewer.slack.work_object_handler import UserClientFactory, make_work_object_handler
+from slack_parquet_viewer.worker.supervisor_client import SupervisorHttpClient
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def create_hosted_app(
@@ -19,17 +34,23 @@ def create_hosted_app(
     oauth_client: AsyncWebClient | None = None,
     bot_client: AsyncWebClient | None = None,
     user_client_factory: UserClientFactory = AsyncWebClient,
+    supervisor_client: PrivateWorkerClient | None = None,
+    download: SlackFileDownload = download_slack_parquet_async,
+    frontend_dist: Path | None = None,
 ) -> FastAPI:
-    """Wire Slack OAuth, signed Work Object events, and viewer sessions.
+    """Wire Slack OAuth, signed Work Object events, and scoped SQL routes.
 
     Args:
         config: Validated single-workspace settings and host-owned secrets.
         oauth_client: Optional Slack client for the OAuth code exchange.
         bot_client: Optional Slack client for per-click details responses.
         user_client_factory: Builds a user-token client for file access checks.
+        supervisor_client: Optional private worker client for tests or another transport.
+        download: Optional alternate bounded file transfer for tests.
+        frontend_dist: Built Vite files to serve in the Slack iframe.
 
     Returns:
-        A FastAPI app whose routes share one OAuth store and viewer-session store.
+        A FastAPI app whose routes share one OAuth and viewer-session scope.
     """
     oauth = create_bolt_user_oauth(
         client_id=config.client_id,
@@ -55,8 +76,63 @@ def create_hosted_app(
         oauth=oauth,
         on_open=handler,
     )
-    app = FastAPI(title="Slack Parquet Viewer")
+    supervisor = (
+        supervisor_client
+        if supervisor_client is not None
+        else SupervisorHttpClient(config.supervisor_url, api_token=config.supervisor_api_token.get_secret_value())
+    )
+    preparer = SlackFilePreparer(
+        config.private_file_root,
+        user_token_for=oauth.user_token_for,
+        user_client_factory=user_client_factory,
+        download=download,
+    )
+    manager = HostedQueryManager(preparer, supervisor)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        """Release private workers and HTTP connections when the API stops."""
+        try:
+            yield
+        finally:
+            await manager.close_all()
+
+    app = FastAPI(title="Slack Parquet Viewer", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def log_viewer_http(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """Record preview-stage status without logging ticket-bearing URLs."""
+        response = await call_next(request)
+        route = _viewer_route_category(request.url.path)
+        if route is not None:
+            _LOGGER.info("viewer_http route=%s method=%s status=%s", route, request.method, response.status_code)
+        return response
+
     app.include_router(create_slack_events_router(bolt_app))
     app.include_router(create_slack_oauth_router(oauth))
-    app.include_router(create_viewer_auth_router(sessions))
+    viewer_api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    viewer_api.add_middleware(
+        CORSMiddleware,
+        allow_origins=["null"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+        allow_credentials=False,
+    )
+    viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
+    viewer_api.include_router(create_hosted_query_router(sessions, manager, prefix=""))
+    app.mount("/api/viewer", viewer_api)
+    if frontend_dist is not None:
+        app.include_router(create_embed_router(sessions, frontend_dist, config.viewer_origin))
+        app.mount("/assets", create_embed_assets_app(frontend_dist))
     return app
+
+
+def _viewer_route_category(path: str) -> str | None:
+    """Collapse sensitive preview paths to fixed log labels."""
+    if path == "/embed/viewer":
+        return "embed"
+    if path == "/api/viewer/session":
+        return "session"
+    if path.startswith("/assets/"):
+        return "asset"
+    return None

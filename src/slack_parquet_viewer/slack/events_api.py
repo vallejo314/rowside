@@ -1,11 +1,14 @@
 """Expose Bolt's bounded Slack Events API endpoint through FastAPI."""
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request, Response
 from slack_bolt.adapter.starlette.async_handler import to_async_bolt_request, to_starlette_response
 from slack_bolt.async_app import AsyncApp
 from slack_bolt.error import BoltError
 
 MAX_SLACK_EVENT_BYTES = 64 * 1024  # Bound one incoming Work Object event to 64 KiB.
+_LOGGER = logging.getLogger(__name__)
 
 
 def create_slack_events_router(bolt_app: AsyncApp) -> APIRouter:
@@ -28,6 +31,10 @@ def create_slack_events_router(bolt_app: AsyncApp) -> APIRouter:
         except (BoltError, UnicodeError, ValueError) as error:
             raise HTTPException(status_code=400, detail="Invalid Slack event") from error
         result = await bolt_app.async_dispatch(bolt_request)
+        if result.status >= 400:
+            _LOGGER.warning("slack_event_delivery rejected status=%s", result.status)
+        else:
+            _LOGGER.info("slack_event_delivery acknowledged status=%s", result.status)
         if result.status == 404:
             return Response(status_code=200, headers={"Cache-Control": "no-store"})
         response = to_starlette_response(result)

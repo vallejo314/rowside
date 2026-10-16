@@ -25,6 +25,8 @@ export type QueryRunResponse = {
   block: QueryRowBlock;
 };
 
+export type FetchQueryRows = (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
+
 export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
 
 /** Store one SQL result and return its first grid block. */
@@ -35,7 +37,7 @@ export async function fetchQueryRun(sql: string, signal?: AbortSignal): Promise<
     body: JSON.stringify({ sql, start_row: 0, end_row: 50, sorts: [], filters: {} }),
     signal,
   });
-  return _readQueryResponse<QueryRunResponse>(response);
+  return readQueryResponse<QueryRunResponse>(response);
 }
 
 /** Request one SQL result page from the local demo worker. */
@@ -46,7 +48,7 @@ export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSi
     body: JSON.stringify(request),
     signal,
   });
-  return _readQueryResponse<QueryRowBlock>(response);
+  return readQueryResponse<QueryRowBlock>(response);
 }
 
 /** Feed positional SQL results into an infinite grid with stable column keys. */
@@ -55,6 +57,7 @@ export function createQueryDatasource(
   firstBlock: QueryRowBlock,
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
+  fetchRows: FetchQueryRows = fetchQueryRows,
 ): IDatasource {
   let activeQuery: string | null = null;
   let revision = 0;
@@ -89,7 +92,7 @@ export function createQueryDatasource(
         && params.startRow === 0 && params.endRow === 50;
       const blockPromise = unchangedFirstPage
         ? Promise.resolve(firstBlock)
-        : fetchQueryRows(request, controller.signal);
+        : fetchRows(request, controller.signal);
       void blockPromise.then((block) => {
         if (destroyed || expired || requestRevision !== revision) {
           params.failCallback();
@@ -107,7 +110,7 @@ export function createQueryDatasource(
         params.successCallback(rows, block.end_of_result ? params.startRow + rows.length : undefined);
         onError(null);
       }).catch((error: unknown) => {
-        if (error instanceof _ExpiredResultError) {
+        if (error instanceof ExpiredResultError) {
           expired = true;
           for (const pendingController of pending) pendingController.abort();
         }
@@ -135,11 +138,11 @@ export function createQueryDatasource(
 }
 
 /** Decode an API response and surface a useful expired-result message. */
-async function _readQueryResponse<T>(response: Response): Promise<T> {
+export async function readQueryResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    if (response.status === 410) throw new _ExpiredResultError(EXPIRED_RESULT_MESSAGE);
+    if (response.status === 410) throw new ExpiredResultError(EXPIRED_RESULT_MESSAGE);
     if (response.status === 404) {
-      throw new Error("The SQL API is unavailable. Restart the demo API with the current code.");
+      throw new Error("The SQL API is unavailable. Check that the viewer service is running.");
     }
     const payload: unknown = await response.json().catch(() => null);
     const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
@@ -148,4 +151,4 @@ async function _readQueryResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-class _ExpiredResultError extends Error {}
+export class ExpiredResultError extends Error {}

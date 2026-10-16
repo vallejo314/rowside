@@ -1,13 +1,16 @@
 """Check that a Work Object file is visible to the invoking Slack user."""
 
 import asyncio
+import logging
 from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
+from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
+from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_access import (
     APP_FILE_REF_TYPE,
@@ -15,6 +18,7 @@ from slack_parquet_viewer.slack.file_access import (
     SlackFileLookupUnavailable,
     SlackUserReauthorizationRequired,
     UnsupportedSlackFile,
+    authorize_viewer_file,
     authorize_work_object_file,
 )
 from slack_parquet_viewer.slack.file_url import private_slack_file_target
@@ -31,6 +35,51 @@ def test_matching_user_token_can_open_visible_parquet() -> None:
     assert authorized.filename == "orders.parquet"
     client.auth_test.assert_awaited_once()
     client.files_info.assert_awaited_once_with(file="F123")
+
+
+def test_sdk_auth_response_is_accepted_at_the_validation_boundary() -> None:
+    client = _client()
+    client.auth_test.return_value = AsyncSlackResponse(
+        client=client,
+        http_verb="POST",
+        api_url="https://slack.com/api/auth.test",
+        req_args={},
+        data={"ok": True, "team_id": "T123", "user_id": "U123"},
+        headers={},
+        status_code=200,
+    )
+
+    authorized = asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    assert authorized.scope.user_id == "U123"
+    client.files_info.assert_awaited_once_with(file="F123")
+
+
+def test_viewer_scope_rechecks_access_and_keeps_download_url_on_the_host() -> None:
+    client = _client()
+    scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
+
+    source = asyncio.run(authorize_viewer_file(scope, cast(AsyncWebClient, client)))
+
+    assert source.file.scope == scope
+    assert source.private_url == client.files_info.return_value["file"]["url_private_download"]
+    assert "files.slack.com" not in repr(source)
+    client.auth_test.assert_awaited_once()
+    client.files_info.assert_awaited_once_with(file="F123")
+
+
+def test_viewer_scope_rejects_a_token_for_another_user_before_file_lookup(caplog: pytest.LogCaptureFixture) -> None:
+    client = _client()
+    client.auth_test.return_value = {"team_id": "T123", "user_id": "U999"}
+    scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
+
+    with caplog.at_level(logging.WARNING, logger="slack_parquet_viewer.slack.file_access"):
+        with pytest.raises(SlackFileAccessDenied):
+            asyncio.run(authorize_viewer_file(scope, cast(AsyncWebClient, client)))
+
+    client.files_info.assert_not_awaited()
+    assert "viewer_file_access denied reason=identity_mismatch" in caplog.text
+    assert "U123" not in caplog.text
 
 
 def test_successful_files_info_without_file_access_field_is_accepted() -> None:
@@ -83,14 +132,17 @@ def test_slack_outage_is_not_reported_as_permission_denial(status: int, code: st
 
 
 @pytest.mark.parametrize("code", ["file_not_found", "access_denied", "not_visible", "file_deleted"])
-def test_explicit_slack_file_denials_fail_closed(code: str) -> None:
+def test_explicit_slack_file_denials_fail_closed(code: str, caplog: pytest.LogCaptureFixture) -> None:
     client = _client()
     response = Mock(status_code=200)
     response.get.return_value = code
     client.files_info.side_effect = SlackApiError("Slack denial", response)  # type: ignore[no-untyped-call]
 
-    with pytest.raises(SlackFileAccessDenied):
-        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+    with caplog.at_level(logging.WARNING, logger="slack_parquet_viewer.slack.file_access"):
+        with pytest.raises(SlackFileAccessDenied):
+            asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+    assert f"viewer_file_access denied reason=slack_api code={code}" in caplog.text
+    assert "F123" not in caplog.text
 
 
 @pytest.mark.parametrize("method", ["auth_test", "files_info"])

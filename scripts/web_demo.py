@@ -1,13 +1,13 @@
 """Run the local demo servers and stop their process groups together."""
 
 import argparse
-import os
 import shutil
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
@@ -25,8 +25,8 @@ def main() -> int:
     parser.add_argument("server", choices=("api", "frontend", "both"))
     server = parser.parse_args().server
     try:
-        api_port = _port_from_env("API_WEB_DEMO_PORT", DEFAULT_API_PORT)
-        frontend_port = _port_from_env("FRONTEND_WEB_DEMO_PORT", DEFAULT_FRONTEND_PORT)
+        api_port = port_from_env("API_WEB_DEMO_PORT", DEFAULT_API_PORT)
+        frontend_port = port_from_env("FRONTEND_WEB_DEMO_PORT", DEFAULT_FRONTEND_PORT)
     except ValueError as error:
         parser.error(str(error))
     if server == "both" and api_port == frontend_port:
@@ -52,7 +52,7 @@ def main() -> int:
                 current_state = _python_source_state()
                 if current_state != source_state:
                     print("Python source changed; restarting the API", flush=True)
-                    _stop([api_process])
+                    stop([api_process])
                     api_process = _start_api(api_port)
                     processes[0] = api_process
                     source_state = current_state
@@ -60,12 +60,12 @@ def main() -> int:
     except KeyboardInterrupt:
         return 130
     finally:
-        _stop(processes)
+        stop(processes)
 
 
 def _start_api(port: int) -> subprocess.Popen[bytes]:
     """Start Uvicorn with an event loop that can spawn row workers on Windows."""
-    return _spawn(
+    return spawn(
         [
             sys.executable,
             "-m",
@@ -86,61 +86,12 @@ def _start_frontend() -> subprocess.Popen[bytes]:
     entry = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
     if node is None or not entry.is_file():
         raise RuntimeError("Frontend dependencies are missing; run 'pixi run -e dev frontend-install'")
-    return _spawn([node, str(entry)], cwd=FRONTEND)
-
-
-def _spawn(command: list[str], *, cwd: Path) -> subprocess.Popen[bytes]:
-    """Give each server a process group that the launcher can stop."""
-    creationflags = 0
-    if sys.platform == "win32":
-        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
-    return subprocess.Popen(
-        command,
-        cwd=cwd,
-        stdin=subprocess.DEVNULL,
-        creationflags=creationflags,
-        start_new_session=sys.platform != "win32",
-    )
+    return spawn([node, str(entry)], cwd=FRONTEND)
 
 
 def _python_source_state() -> dict[Path, int]:
     """Snapshot Python file mtimes so the launcher can restart the API on edits."""
     return {path: path.stat().st_mtime_ns for path in (ROOT / "src").rglob("*.py")}
-
-
-def _port_from_env(name: str, default: int) -> int:
-    """Read a valid TCP port or raise a clear configuration error."""
-    value = os.environ.get(name, str(default))
-    try:
-        port = int(value)
-    except ValueError as error:
-        raise ValueError(f"{name} must be an integer from 1 to 65535") from error
-    if not 1 <= port <= 65535:
-        raise ValueError(f"{name} must be an integer from 1 to 65535")
-    return port
-
-
-def _stop(processes: list[subprocess.Popen[bytes]]) -> None:
-    """Signal each server group, then reap the direct child processes."""
-    for process in processes:
-        if process.poll() is not None:
-            continue
-        try:
-            if sys.platform == "win32":
-                process.send_signal(signal.CTRL_BREAK_EVENT)
-            else:
-                os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        except OSError:
-            if process.poll() is None:
-                process.terminate()
-    for process in processes:
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
 
 
 if __name__ == "__main__":

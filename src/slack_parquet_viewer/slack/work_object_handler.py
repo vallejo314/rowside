@@ -1,5 +1,6 @@
 """Respond to a verified Work Object click with auth or file details."""
 
+import logging
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -19,6 +20,7 @@ from slack_parquet_viewer.slack.work_object_details import InvalidFileCard, requ
 type UserTokenLookup = Callable[[str, str], Awaitable[str | None]]
 type AuthUrlBuilder = Callable[[WorkObjectOpen], Awaitable[str]]
 type UserClientFactory = Callable[[str], AsyncWebClient]
+_LOGGER = logging.getLogger(__name__)
 
 
 def make_work_object_handler(
@@ -42,10 +44,12 @@ def make_work_object_handler(
             require_file_card(opened, viewer_origin)
         except InvalidFileCard:
             await _present_error(bot_client, opened.trigger_id, "not_found")
+            _LOGGER.info("work_object_open card_mismatch_presented")
             return
         user_token = await user_token_for(opened.team_id, opened.user_id)
         if user_token is None:
             await _present_auth_prompt(bot_client, opened, auth_url_for)
+            _LOGGER.info("work_object_open auth_prompt_presented")
             return
         try:
             await present_checked_file_details(
@@ -55,14 +59,19 @@ def make_work_object_handler(
                 sessions=sessions,
                 viewer_origin=viewer_origin,
             )
+            _LOGGER.info("work_object_open preview_presented")
         except SlackFileAccessDenied:
             await _present_error(bot_client, opened.trigger_id, "restricted")
+            _LOGGER.info("work_object_open access_denied_presented")
         except SlackUserReauthorizationRequired:
             await _present_auth_prompt(bot_client, opened, auth_url_for)
+            _LOGGER.info("work_object_open reauthorization_presented")
         except UnsupportedSlackFile:
             await _present_error(bot_client, opened.trigger_id, "custom", "This file cannot be previewed as Parquet.")
+            _LOGGER.info("work_object_open unsupported_file_presented")
         except (SlackFileLookupUnavailable, ViewerCapacityError):
             await _present_error(bot_client, opened.trigger_id, "internal_error")
+            _LOGGER.info("work_object_open unavailable_presented")
 
     return on_open
 

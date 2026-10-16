@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { EmbeddedApp } from "./EmbeddedApp";
+import { takeLaunchTicket } from "./embedSession";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -9,8 +11,13 @@ if (!root) {
   throw new Error("Viewer root element is missing");
 }
 
+const embedded = window.location.pathname === "/embed/viewer";
+const ticket = embedded
+  ? takeLaunchTicket(window.location.href, (path) => window.history.replaceState(null, "", path))
+  : null;
+
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {embedded ? <EmbeddedApp ticket={ticket} /> : <App />}
   </StrictMode>,
 );

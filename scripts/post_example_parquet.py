@@ -36,8 +36,7 @@ def main() -> None:
         return
     record_path = Path(".tools/example-parquet-upload.json")
     record_path.parent.mkdir(parents=True, exist_ok=True)
-    if record_path.exists():
-        raise ValueError("An example upload is already recorded locally; inspect it before posting again")
+    previous_file_ids = _previous_file_ids(record_path, channel_id)
     token = os.environ.get("SLACK_BOT_TOKEN") or dotenv_values(".env").get("SLACK_BOT_TOKEN")
     if not isinstance(token, str) or not token.startswith("xoxb-"):
         raise ValueError("SLACK_BOT_TOKEN is required")
@@ -55,13 +54,31 @@ def main() -> None:
         raise RuntimeError(f"Slack rejected the example upload: {code}") from None
     file_info = response.get("file")
     file_id = file_info.get("id") if isinstance(file_info, dict) else None
-    record_path.write_text(
-        json.dumps({"file_id": file_id if isinstance(file_id, str) else None, "channel_id": channel_id}) + "\n",
-        encoding="utf-8",
-    )
     if not isinstance(file_id, str) or not file_id:
         raise RuntimeError("Slack upload returned no file ID; inspect Slack before trying again")
+    record: dict[str, object] = {"file_id": file_id, "channel_id": channel_id}
+    if previous_file_ids:
+        record["previous_file_ids"] = previous_file_ids
+    record_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
     print(f"Posted the generated Parquet file in {channel_id}; file ID: {file_id}")
+
+
+def _previous_file_ids(record_path: Path, channel_id: str) -> list[str]:
+    """Retain known upload IDs without blocking another fixture post."""
+    if not record_path.is_file():
+        return []
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(record, dict) or record.get("channel_id") != channel_id:
+        return []
+    history = record.get("previous_file_ids")
+    previous = [value for value in history if isinstance(value, str)] if isinstance(history, list) else []
+    file_id = record.get("file_id")
+    if isinstance(file_id, str) and file_id:
+        previous.append(file_id)
+    return previous
 
 
 if __name__ == "__main__":

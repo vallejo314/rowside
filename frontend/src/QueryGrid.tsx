@@ -58,6 +58,9 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
           columnDefs={columns}
           defaultColDef={{ resizable: true, sortable: true, filter: false }}
           enableFilterHandlers
+          cellSelection
+          suppressClipboardPaste
+          suppressCutToClipboard
         />
       </section>
     </>

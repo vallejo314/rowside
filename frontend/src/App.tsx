@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CellSelectionModule } from "@libregrid/cell-selection";
+import { ClipboardModule } from "@libregrid/clipboard";
 import {
+  ColumnApiModule,
   CustomFilterModule,
   InfiniteRowModelModule,
   ModuleRegistry,
+  RowApiModule,
   themeQuartz,
 } from "ag-grid-community";
 import { SqlEditor } from "./SqlEditor";
@@ -12,7 +16,9 @@ import { formatFileSize } from "./formatFileSize";
 import { type GridState, type QueryRowBlock } from "./queryDatasource";
 import { demoApi, type ViewerApi, type ViewerSourceInfo } from "./viewerApi";
 
-ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
+ModuleRegistry.registerModules([
+  InfiniteRowModelModule, CustomFilterModule, ColumnApiModule, RowApiModule, CellSelectionModule, ClipboardModule,
+]);
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";

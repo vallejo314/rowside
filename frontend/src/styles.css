@@ -235,6 +235,27 @@ body,
   background: var(--viewer-surface);
 }
 
+/* LibreGrid adds range classes; our Community modules do not load AG Grid's range styles. */
+.viewer__grid .ag-cell-range-selected {
+  background-color: var(--ag-range-selection-background-color);
+}
+
+.viewer__grid .ag-cell-range-top {
+  border-top: 1px solid var(--ag-range-selection-border-color);
+}
+
+.viewer__grid .ag-cell-range-right {
+  border-right: 1px solid var(--ag-range-selection-border-color);
+}
+
+.viewer__grid .ag-cell-range-bottom {
+  border-bottom: 1px solid var(--ag-range-selection-border-color);
+}
+
+.viewer__grid .ag-cell-range-left {
+  border-left: 1px solid var(--ag-range-selection-border-color);
+}
+
 .viewer__json {
   display: flex;
   flex: 1 1 auto;

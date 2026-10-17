@@ -23,6 +23,16 @@ class SnapshotRowRequest(RowRequest):
     result_id: str = Field(pattern=RESULT_ID_PATTERN)
 
 
+class SnapshotJsonPage(BaseModel):
+    """Return formatted JSON row objects from one stored result page."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    records: tuple[str, ...]
+    start_row: int = Field(ge=0)
+    end_of_result: bool
+
+
 class SnapshotValuesRequest(BaseModel):
     """Request string picker values from a stored result column."""
 

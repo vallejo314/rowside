@@ -1,8 +1,11 @@
 """Page and filter one materialized SQL result without rerunning its SELECT."""
 
+from typing import cast
+
 import duckdb
 
 from slack_parquet_viewer.data.row_display import (
+    RowBlockTooLargeError,
     column_sql,
     display_char_limit,
     display_column_sql,
@@ -12,7 +15,8 @@ from slack_parquet_viewer.data.row_display import (
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot
 from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
-from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.query_session import SnapshotJsonPage
+from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
@@ -41,37 +45,48 @@ def fetch_snapshot_rows(
         InvalidSqlError: If a requested sort or filter column is invalid.
     """
     columns = snapshot.columns
-    names = {column.name for column in columns}
-    if any(sort.column not in names for sort in request.sorts):
-        raise InvalidSqlError("Unknown query result sort column")
-    try:
-        predicate, parameters = string_filter_sql(
-            request.filters, {column.name: column.data_type for column in columns}, alias="result"
-        )
-    except InvalidColumnError as error:
-        raise InvalidSqlError(str(error)) from error
     block_size = request.end_row - request.start_row
     character_limit = display_char_limit(block_size, len(columns))
     display_sql = ", ".join(display_column_sql(column, character_limit, alias="result") for column in columns)
-    order_clauses = [
-        f"{column_sql(sort.column, alias='result')} {sort.direction.upper()} NULLS LAST" for sort in request.sorts
-    ]
-    order_clauses.append(f"{column_sql(snapshot.order_column, alias='result')} ASC")
-    order_sql = ", ".join(order_clauses)
-    try:
-        rows = connection.execute(
-            f"SELECT {display_sql} FROM {quoted_identifier(snapshot.table_name)} AS result "
-            f"WHERE {predicate} ORDER BY {order_sql} LIMIT ? OFFSET ?",
-            [*parameters, block_size + 1, request.start_row],
-        ).fetchall()
-    except duckdb.Error as error:
-        raise InvalidSqlError(str(error)[:1024]) from error
+    rows = _fetch_page(request, snapshot, display_sql, connection=connection)
     return RowBlock(
         columns=columns,
         rows=tuple(tuple(display_value(value) for value in row) for row in rows[:block_size]),
         start_row=request.start_row,
         end_of_result=len(rows) <= block_size,
     )
+
+
+def fetch_snapshot_json_rows(
+    request: RowRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
+) -> SnapshotJsonPage:
+    """Format one stored result page as JSON without truncating its cells.
+
+    Args:
+        request: Bounded row range and the same grid state used by the table.
+        snapshot: Worker-local result created by a previous Run.
+        connection: Connection that owns the temporary result table.
+
+    Returns:
+        JSON row objects in the same order as the table page.
+
+    Raises:
+        InvalidSqlError: If a sort or filter column is invalid.
+        RowBlockTooLargeError: If the serialized page exceeds the response limit.
+    """
+    fields = ", ".join(
+        f"{quoted_identifier(column.name)} := {column_sql(column.name, alias='result')}" for column in snapshot.columns
+    )
+    rows = _fetch_page(request, snapshot, f"json_pretty(to_json(struct_pack({fields})))", connection=connection)
+    block_size = request.end_row - request.start_row
+    page = SnapshotJsonPage(
+        records=tuple(cast(str, row[0]) for row in rows[:block_size]),
+        start_row=request.start_row,
+        end_of_result=len(rows) <= block_size,
+    )
+    if len(page.model_dump_json().encode("utf-8")) > MAX_BLOCK_RESPONSE_BYTES:
+        raise RowBlockTooLargeError("JSON page exceeds the response limit")
+    return page
 
 
 def fetch_snapshot_values(
@@ -107,3 +122,48 @@ def fetch_snapshot_values(
     if any(value is not None and len(value) > MAX_PICKER_VALUE_CHARACTERS for (value,) in rows):
         return ValuesTooLong()
     return ValueChoices(values=tuple(row[0] for row in rows))
+
+
+def _fetch_page(
+    request: RowRequest, snapshot: SqlSnapshot, projection: str, *, connection: duckdb.DuckDBPyConnection
+) -> list[tuple[object, ...]]:
+    """Apply one checked grid state to either result projection.
+
+    The caller builds the projection from trusted result columns. Filter values
+    remain bound parameters.
+
+    Args:
+        request: Bounded row range and current grid state.
+        snapshot: Stored result whose columns validate sorts and filters.
+        projection: SQL expression for display cells or JSON row objects.
+        connection: Connection that owns the stored result.
+
+    Returns:
+        Projected rows plus one extra row for the end-of-result check.
+
+    Raises:
+        InvalidSqlError: If a column is invalid or DuckDB rejects the page.
+    """
+    names = {column.name for column in snapshot.columns}
+    if any(sort.column not in names for sort in request.sorts):
+        raise InvalidSqlError("Unknown query result sort column")
+    try:
+        predicate, parameters = string_filter_sql(
+            request.filters, {column.name: column.data_type for column in snapshot.columns}, alias="result"
+        )
+    except InvalidColumnError as error:
+        raise InvalidSqlError(str(error)) from error
+    order_clauses = [
+        f"{column_sql(sort.column, alias='result')} {sort.direction.upper()} NULLS LAST" for sort in request.sorts
+    ]
+    order_clauses.append(f"{column_sql(snapshot.order_column, alias='result')} ASC")
+    order_sql = ", ".join(order_clauses)
+    block_size = request.end_row - request.start_row
+    try:
+        return connection.execute(
+            f"SELECT {projection} FROM {quoted_identifier(snapshot.table_name)} AS result "
+            f"WHERE {predicate} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+            [*parameters, block_size + 1, request.start_row],
+        ).fetchall()
+    except duckdb.Error as error:
+        raise InvalidSqlError(str(error)[:1024]) from error

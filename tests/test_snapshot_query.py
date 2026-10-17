@@ -1,14 +1,21 @@
 """Exercise stable paging, grid state, and choices over cached SQL results."""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows, fetch_snapshot_values
+from slack_parquet_viewer.data.row_display import RowBlockTooLargeError
+from slack_parquet_viewer.data.snapshot_query import (
+    fetch_snapshot_json_rows,
+    fetch_snapshot_rows,
+    fetch_snapshot_values,
+)
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
 from slack_parquet_viewer.demo.fixture import write_example_parquet
+from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import ValueChoices, ValuesFilter
 
@@ -69,4 +76,68 @@ def test_picker_choices_come_from_one_limited_result(tmp_path: Path) -> None:
         with pytest.raises(InvalidSqlError, match="non-string"):
             other = cache.create("SELECT id FROM data LIMIT 1")
             fetch_snapshot_values("id", other, connection=connection)
+        cache.close()
+
+
+def test_json_page_matches_the_filtered_and_sorted_table(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create("SELECT id, status, amount FROM data ORDER BY id LIMIT 10")
+        request = RowRequest(
+            start_row=0,
+            end_row=2,
+            sorts=(SortKey(column="id", direction="desc"),),
+            filters={"status": ValuesFilter(kind="values", values=("active",))},
+        )
+        table = fetch_snapshot_rows(request, snapshot, connection=connection)
+        first = fetch_snapshot_json_rows(request, snapshot, connection=connection)
+        second = fetch_snapshot_json_rows(
+            RowRequest(start_row=2, end_row=4, sorts=request.sorts, filters=request.filters),
+            snapshot,
+            connection=connection,
+        )
+        assert [json.loads(record)["id"] for record in first.records] == [row[0] for row in table.rows]
+        assert [json.loads(record)["id"] for record in first.records + second.records] == [10, 7, 4, 1]
+        assert first.start_row == 0
+        assert second.end_of_result
+        with pytest.raises(InvalidSqlError, match="sort column"):
+            fetch_snapshot_json_rows(
+                RowRequest(start_row=0, end_row=1, sorts=(SortKey(column="missing", direction="asc"),)),
+                snapshot,
+                connection=connection,
+            )
+        cache.close()
+
+
+def test_json_page_keeps_nested_values_and_large_integers(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create(
+            'SELECT 9007199254740993::BIGINT AS "large id", '
+            "{'codes': [1, 2]} AS details, NULL::VARCHAR AS missing, '42'::JSON AS mixed "
+            "FROM data LIMIT 1"
+        )
+        page = fetch_snapshot_json_rows(RowRequest(start_row=0, end_row=1), snapshot, connection=connection)
+        assert json.loads(page.records[0]) == {
+            "large id": 9007199254740993,
+            "details": {"codes": [1, 2]},
+            "missing": None,
+            "mixed": 42,
+        }
+        assert "9007199254740993" in page.records[0]
+        cache.close()
+
+
+def test_json_page_rejects_a_response_over_the_byte_limit(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create(f"SELECT repeat('x', {MAX_BLOCK_RESPONSE_BYTES}) AS note FROM data LIMIT 1")
+        with pytest.raises(RowBlockTooLargeError, match="JSON page"):
+            fetch_snapshot_json_rows(RowRequest(start_row=0, end_row=1), snapshot, connection=connection)
         cache.close()

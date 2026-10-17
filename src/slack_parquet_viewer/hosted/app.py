@@ -22,8 +22,9 @@ from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
 from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
+from slack_parquet_viewer.slack.file_access import UserClientFactory
 from slack_parquet_viewer.slack.file_download import download_slack_file_async
-from slack_parquet_viewer.slack.work_object_handler import UserClientFactory, create_work_object_handler
+from slack_parquet_viewer.slack.work_object_handler import create_work_object_handler
 from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
 
 _LOGGER = logging.getLogger(__name__)

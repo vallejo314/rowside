@@ -1,7 +1,6 @@
 """Prepare one authorized Slack file for an isolated worker."""
 
 import secrets
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -11,11 +10,8 @@ from slack_sdk.web.async_client import AsyncWebClient
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.models import ViewerSourceInfo
-from slack_parquet_viewer.slack.file_access import authorize_viewer_file
+from slack_parquet_viewer.slack.file_access import UserClientFactory, UserTokenLookup, authorize_viewer_file
 from slack_parquet_viewer.slack.file_download import download_slack_file_async
-
-type UserTokenLookup = Callable[[str, str], Awaitable[str | None]]
-type UserClientFactory = Callable[[str], AsyncWebClient]
 
 
 class SlackFileDownload(Protocol):

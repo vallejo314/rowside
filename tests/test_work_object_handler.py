@@ -21,10 +21,10 @@ from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
+from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE, UserTokenLookup
 from slack_parquet_viewer.slack.present_file_details import present_checked_file_details
 from slack_parquet_viewer.slack.work_object_details import InvalidFileCard
-from slack_parquet_viewer.slack.work_object_handler import UserTokenLookup, create_work_object_handler
+from slack_parquet_viewer.slack.work_object_handler import create_work_object_handler
 
 
 def test_missing_user_token_prompts_auth_without_presenting_a_file(

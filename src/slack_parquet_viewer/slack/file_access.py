@@ -1,6 +1,7 @@
 """Check a Slack user's file access before a click or download."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import NoReturn
 
@@ -15,6 +16,9 @@ from slack_parquet_viewer.domain.source_reader import file_reader_from_filename
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_url import private_slack_file_target
+
+type UserTokenLookup = Callable[[str, str], Awaitable[str | None]]
+type UserClientFactory = Callable[[str], AsyncWebClient]
 
 APP_FILE_REF_TYPE = "slack-file"
 _REAUTH_ERRORS = {"invalid_auth", "missing_scope", "not_authed", "token_expired", "token_revoked"}

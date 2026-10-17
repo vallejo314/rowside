@@ -13,13 +13,13 @@ from slack_parquet_viewer.slack.file_access import (
     SlackFileLookupUnavailable,
     SlackUserReauthorizationRequired,
     UnsupportedSlackFile,
+    UserClientFactory,
+    UserTokenLookup,
 )
 from slack_parquet_viewer.slack.present_file_details import present_checked_file_details
 from slack_parquet_viewer.slack.work_object_details import InvalidFileCard, require_file_card
 
-type UserTokenLookup = Callable[[str, str], Awaitable[str | None]]
 type AuthUrlBuilder = Callable[[WorkObjectOpen], Awaitable[str]]
-type UserClientFactory = Callable[[str], AsyncWebClient]
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -74,6 +74,9 @@ def create_work_object_handler(
             _LOGGER.info("work_object_open unavailable_presented")
 
     return on_open
+
+
+make_work_object_handler = create_work_object_handler
 
 
 async def _present_auth_prompt(client: AsyncWebClient, opened: WorkObjectOpen, auth_url_for: AuthUrlBuilder) -> None:

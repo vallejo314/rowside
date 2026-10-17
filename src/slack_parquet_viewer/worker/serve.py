@@ -1,20 +1,18 @@
 """Answer typed requests from one assigned file source."""
 
 import sys
+from typing import assert_never
 
 import duckdb
 from pydantic import BaseModel, TypeAdapter
 
-from slack_parquet_viewer.data.duckdb_connection import (
-    WORKER_MEMORY_LIMIT,
-    WORKER_TEMP_LIMIT,
-    open_restricted_source_connection,
-)
+from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
 from slack_parquet_viewer.data.file_reader import read_file_relation
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS, RowBlockTooLargeError, columns_for_relation
 from slack_parquet_viewer.data.snapshot_query import (
     fetch_snapshot_csv,
     fetch_snapshot_json_rows,
+    fetch_snapshot_parquet,
     fetch_snapshot_rows,
     fetch_snapshot_values,
 )
@@ -24,13 +22,12 @@ from slack_parquet_viewer.domain.query_session import QueryRunResult
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
-    MAX_WORKER_RESPONSE_BYTES,
     RowWorkerStart,
     WorkerErrorResponse,
     WorkerQueryRunRequest,
     WorkerRequest,
     WorkerSchemaRequest,
-    WorkerSnapshotCsvRequest,
+    WorkerSnapshotExportRequest,
     WorkerSnapshotJsonRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
@@ -40,25 +37,20 @@ from slack_parquet_viewer.worker.protocol import (
 _REQUEST_ADAPTER: TypeAdapter[WorkerRequest] = TypeAdapter(WorkerRequest)
 
 
-def serve(
-    start: RowWorkerStart,
-    *,
-    memory_limit: str = WORKER_MEMORY_LIMIT,
-    temp_limit: str = WORKER_TEMP_LIMIT,
-) -> None:
+def serve(start: RowWorkerStart) -> None:
     """Answer requests after the caller has applied its isolation policy.
 
     Args:
         start: Assigned source and private scratch directory.
-        memory_limit: DuckDB's allocation ceiling for this worker.
-        temp_limit: DuckDB's spill quota within private scratch.
     """
     source = start.source
+    export_path = start.export_directory / "query-result.parquet"
     connection = open_restricted_source_connection(
         source.path,
         temp_directory=start.scratch_directory / "duckdb-spill",
-        memory_limit=memory_limit,
-        temp_limit=temp_limit,
+        export_path=export_path,
+        memory_limit=start.limits.duckdb_memory_limit,
+        temp_limit=start.limits.duckdb_temp_limit,
     )
     try:
         relation = read_file_relation(source.path, source.reader, connection=connection)
@@ -92,9 +84,22 @@ def serve(
                 elif isinstance(command, WorkerSnapshotJsonRequest):
                     snapshot = snapshots.get(command.request.result_id)
                     result = fetch_snapshot_json_rows(command.request, snapshot, connection=connection)
-                elif isinstance(command, WorkerSnapshotCsvRequest):
+                elif isinstance(command, WorkerSnapshotExportRequest):
                     snapshot = snapshots.get(command.request.result_id)
-                    result = fetch_snapshot_csv(command.request, snapshot, connection=connection)
+                    if command.format == "csv":
+                        result = fetch_snapshot_csv(
+                            command.request, snapshot, connection=connection, max_bytes=start.limits.max_export_bytes
+                        )
+                    elif command.format == "parquet":
+                        result = fetch_snapshot_parquet(
+                            command.request,
+                            snapshot,
+                            connection=connection,
+                            output_path=export_path,
+                            max_bytes=start.limits.max_export_bytes,
+                        )
+                    else:
+                        assert_never(command.format)
                 elif isinstance(command, WorkerSnapshotValuesRequest):
                     snapshot = snapshots.get(command.request.result_id)
                     result = WorkerValuesResponse(
@@ -119,7 +124,9 @@ def serve(
             else:
                 response = result.model_dump_json().encode("utf-8")
                 response_limit = (
-                    MAX_WORKER_RESPONSE_BYTES if isinstance(command, WorkerSnapshotCsvRequest) else MAX_RESPONSE_BYTES
+                    start.limits.max_response_bytes
+                    if isinstance(command, WorkerSnapshotExportRequest)
+                    else MAX_RESPONSE_BYTES
                 )
                 if len(response) > response_limit:
                     response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")

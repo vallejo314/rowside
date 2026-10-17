@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Protocol
 
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -48,8 +49,10 @@ class PrivateWorkerClient(Protocol):
     async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON from a stored SQL result."""
 
-    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        """Export a complete stored SQL result as CSV."""
+    async def fetch_query_export(
+        self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
+        """Export a complete stored SQL result in the selected format."""
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker values from a stored SQL result."""
@@ -110,9 +113,13 @@ class HostedQueryManager:
         """Page formatted JSON in the worker assigned to this scope."""
         return await self._call(scope, lambda session_id: self._supervisor.fetch_query_json(session_id, request))
 
-    async def fetch_query_csv(self, scope: ViewerScope, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        """Export the scoped worker's stored result as CSV."""
-        return await self._call(scope, lambda session_id: self._supervisor.fetch_query_csv(session_id, request))
+    async def fetch_query_export(
+        self, scope: ViewerScope, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
+        """Export the scoped worker's stored result in the selected format."""
+        return await self._call(
+            scope, lambda session_id: self._supervisor.fetch_query_export(session_id, format, request)
+        )
 
     async def fetch_query_values(self, scope: ViewerScope, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read choices in the worker assigned to this scope."""

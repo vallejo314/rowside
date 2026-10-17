@@ -13,13 +13,15 @@ from aiodocker.exceptions import DockerError
 from aiodocker.stream import Stream
 from pydantic import ValidationError
 
+from slack_parquet_viewer.domain.export import WorkerLimits
 from slack_parquet_viewer.domain.source_reader import FileReader, ParquetReader
 from slack_parquet_viewer.worker.container_runtime import (
+    CONTAINER_EXPORT_PATH,
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
     docker_worker_config,
 )
-from slack_parquet_viewer.worker.protocol import MAX_WORKER_RESPONSE_BYTES, WorkerErrorResponse
+from slack_parquet_viewer.worker.protocol import WorkerErrorResponse
 from slack_parquet_viewer.worker.session import (
     DEFAULT_TIMEOUT_SECONDS,
     InvalidSourceError,
@@ -45,6 +47,7 @@ class ContainerWorkerSession(WorkerSession):
         *,
         image: str,
         reader: FileReader | None = None,
+        limits: WorkerLimits | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         """Validate a trusted source and assign a unique container name.
@@ -53,15 +56,17 @@ class ContainerWorkerSession(WorkerSession):
             path: Local file that Docker can mount read-only.
             image: Prebuilt worker image supplied by the caller.
             reader: Reader for the assigned file; defaults to Parquet.
+            limits: Worker resource and export bounds.
             timeout_seconds: Default request deadline, capped at ten minutes.
 
         Raises:
             FileNotFoundError: If the source file is missing.
             ValueError: If the source, image, or deadline is invalid.
         """
-        super().__init__(timeout_seconds)
+        self._limits = limits if limits is not None else WorkerLimits()
+        super().__init__(timeout_seconds, export_timeout_seconds=self._limits.export_timeout_seconds)
         self._name = f"spv-worker-{uuid4().hex}"
-        self._config = docker_worker_config(path, image=image)
+        self._config = docker_worker_config(path, image=image, limits=self._limits)
         self._reader = reader if reader is not None else ParquetReader()
         self._docker: aiodocker.Docker | None = None
         self._container: DockerContainer | None = None
@@ -70,6 +75,7 @@ class ContainerWorkerSession(WorkerSession):
         self._cleanup_task: asyncio.Task[None] | None = None
         self._late_cleanup_task: asyncio.Task[None] | None = None
         self._read_buffer = bytearray()
+        self._max_response_bytes = self._limits.max_response_bytes
         self._ready = False
 
     @property
@@ -93,6 +99,8 @@ class ContainerWorkerSession(WorkerSession):
                     "reader": self._reader.model_dump(mode="json"),
                 },
                 "scratch_directory": CONTAINER_SCRATCH_PATH,
+                "export_directory": CONTAINER_EXPORT_PATH,
+                "limits": self._limits.model_dump(mode="json"),
             }
         )
         try:
@@ -228,7 +236,7 @@ class ContainerWorkerSession(WorkerSession):
                 return b""
             if message.stream == 1:
                 self._read_buffer.extend(message.data)
-            if len(self._read_buffer) > MAX_WORKER_RESPONSE_BYTES + 1:
+            if len(self._read_buffer) > self._max_response_bytes + 1:
                 raise WorkerOutputTooLargeError("Worker response exceeds the byte limit")
         line, _, rest = self._read_buffer.partition(b"\n")
         self._read_buffer = bytearray(rest)

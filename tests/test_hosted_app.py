@@ -15,11 +15,12 @@ from pydantic import SecretBytes, SecretStr
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -190,6 +191,15 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
         csv_download_path = csv_export.json()["download_path"]
         csv_download = client.get(csv_download_path)
         csv_reused = client.get(csv_download_path)
+        parquet_export = client.post(
+            "/api/viewer/query/export/parquet",
+            headers=bearer,
+            json={"result_id": "0" * 32, "sorts": [{"column": "value", "direction": "desc"}]},
+        )
+        parquet_download_path = parquet_export.json()["download_path"]
+        wrong_format = client.get(parquet_download_path.replace("/parquet/", "/csv/"))
+        parquet_download = client.get(parquet_download_path)
+        parquet_reused = client.get(parquet_download_path)
         pending_export = client.post(
             "/api/viewer/query/export/csv",
             headers=bearer,
@@ -219,6 +229,13 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert csv_download.headers["content-disposition"] == 'attachment; filename="query-result.csv"'
     assert csv_download.headers["cache-control"] == "no-store"
     assert csv_reused.status_code == 410
+    assert parquet_export.status_code == 200
+    assert parquet_download_path.startswith("/api/viewer/query/download/parquet/")
+    assert wrong_format.status_code == 410
+    assert parquet_download.content == b"PAR1fakePAR1"
+    assert parquet_download.headers["content-type"] == "application/vnd.apache.parquet"
+    assert parquet_download.headers["content-disposition"] == 'attachment; filename="query-result.parquet"'
+    assert parquet_reused.status_code == 410
     assert rerun.status_code == 200
     assert invalidated.status_code == 410
     assert supervisor.opened_count == 1
@@ -231,9 +248,13 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert "viewer_http route=session method=POST status=200" in caplog.text
     assert "viewer_http route=csv_export method=POST status=200" in caplog.text
     assert "viewer_http route=csv_download method=GET status=200" in caplog.text
+    assert "viewer_http route=parquet_export method=POST status=200" in caplog.text
+    assert "viewer_http route=parquet_download method=GET status=200" in caplog.text
     assert "viewer_query_ready result_id=" in caplog.text
     assert "csv_export_ready result_id=" in caplog.text
     assert "csv_download_complete result_id=" in caplog.text
+    assert "parquet_export_ready result_id=" in caplog.text
+    assert "parquet_download_complete result_id=" in caplog.text
     assert csv_download_path.split("/")[-1] not in caplog.text
     assert ticket not in caplog.text
     assert token not in caplog.text
@@ -295,10 +316,13 @@ class _FakeSupervisor:
     async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
         return SnapshotJsonPage(records=('{"value":1}',), start_row=request.start_row, end_of_result=True)
 
-    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+    async def fetch_query_export(
+        self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
         assert request.result_id == "0" * 32
         assert request.sorts[0].column == "value"
-        return SnapshotCsvResult(content="value\r\n1\r\n")
+        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
+        return SnapshotExportResult.from_bytes(content)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         return TooManyValues()

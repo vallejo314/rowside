@@ -1,17 +1,18 @@
 """Check typed HTTP exchange with the private worker supervisor."""
 
 import asyncio
+from base64 import b64encode
 from unittest.mock import Mock
 
 import httpx2
 import pytest
 from fastapi import FastAPI, Header, Response
 
-import slack_parquet_viewer.worker.supervisor_client as supervisor_client
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.export import MIB
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotCsvRequest, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError
 from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
@@ -65,11 +66,12 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         seen.append(("json", worker_id))
         return {"records": ['{"value":1}'], "start_row": 0, "end_of_result": True}
 
-    @app.post("/internal/workers/{worker_id}/query/csv")
-    async def csv_export(worker_id: str, request: SnapshotCsvRequest) -> dict[str, str]:
+    @app.post("/internal/workers/{worker_id}/query/export/{format}")
+    async def export(worker_id: str, format: str, request: SnapshotExportRequest) -> dict[str, str]:
         assert request.result_id == "0" * 32
-        seen.append(("csv", worker_id))
-        return {"content": "value\r\n1\r\n"}
+        seen.append((format, worker_id))
+        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
+        return {"content": b64encode(content).decode("ascii")}
 
     @app.post("/internal/workers/{worker_id}/query/values")
     async def values(worker_id: str) -> dict[str, object]:
@@ -93,8 +95,11 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         assert (await client.fetch_query_rows(opened, row_request)).rows == ((1,),)
         assert (await client.fetch_query_json(opened, row_request)).records == ('{"value":1}',)
         assert (
-            await client.fetch_query_csv(opened, SnapshotCsvRequest(result_id="0" * 32))
-        ).content == "value\r\n1\r\n"
+            await client.fetch_query_export(opened, "csv", SnapshotExportRequest(result_id="0" * 32))
+        ).content == b"value\r\n1\r\n"
+        assert (
+            await client.fetch_query_export(opened, "parquet", SnapshotExportRequest(result_id="0" * 32))
+        ).content == b"PAR1fakePAR1"
         values_request = SnapshotValuesRequest(result_id="0" * 32, column="value")
         assert (await client.fetch_query_values(opened, values_request)).kind == "too_many"
         await client.close(opened)
@@ -109,9 +114,32 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         ("rows", session_id),
         ("json", session_id),
         ("csv", session_id),
+        ("parquet", session_id),
         ("values", session_id),
         ("close", session_id),
     ]
+
+
+def test_client_accepts_an_export_above_the_old_transport_limit() -> None:
+    app = FastAPI()
+    payload = b"x" * (19 * MIB)
+
+    @app.post("/internal/workers/{worker_id}/query/export/{format}")
+    async def large_export(worker_id: str, format: str) -> dict[str, str]:
+        return {"content": b64encode(payload).decode("ascii")}
+
+    client = SupervisorHttpClient(
+        "http://127.0.0.1:9009",
+        api_token="s" * 32,
+        transport=httpx2.ASGITransport(app=app),
+    )
+
+    async def exercise() -> None:
+        result = await client.fetch_query_export("a" * 32, "csv", SnapshotExportRequest(result_id="0" * 32))
+        assert result.content == payload
+        await client.aclose()
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize(
@@ -140,7 +168,6 @@ def test_client_maps_supervisor_failures(status: int, code: str, error: type[Exc
 
 
 def test_client_rejects_oversized_internal_response(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(supervisor_client, "MAX_SUPERVISOR_RESPONSE_BYTES", 32)
     app = FastAPI()
 
     @app.get("/internal/workers/{worker_id}/schema")
@@ -148,6 +175,7 @@ def test_client_rejects_oversized_internal_response(monkeypatch: pytest.MonkeyPa
         return Response(content=b"x" * 33)
 
     client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+    monkeypatch.setattr(client, "_max_response_bytes", 32)
 
     async def exercise() -> None:
         with pytest.raises(WorkerOutputTooLargeError):

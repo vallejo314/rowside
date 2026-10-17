@@ -1,4 +1,4 @@
-"""Serve viewer-scoped SQL results and one-time CSV downloads."""
+"""Serve viewer-scoped SQL results and one-time export downloads."""
 
 import logging
 from collections.abc import Awaitable
@@ -6,21 +6,23 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
-from slack_parquet_viewer.auth.api import viewer_scope_from_authorization
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
+from slack_parquet_viewer.auth.api import viewer_identity_from_authorization
+from slack_parquet_viewer.auth.viewer_sessions import ViewerSessionIdentity, ViewerSessions
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.csv_download import (
-    CsvDownloadCapacityError,
-    CsvDownloadTickets,
-    CsvExportLink,
-    CsvExportSuperseded,
-    InvalidCsvDownload,
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, MIB, ExportFormat, WorkerLimits
+from slack_parquet_viewer.domain.export_download import (
+    ExportDownloadCapacityError,
+    ExportDownloadTickets,
+    ExportLink,
+    ExportSuperseded,
+    ExportTooLargeError,
+    InvalidExportDownload,
 )
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
+    SnapshotExportRequest,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -29,6 +31,7 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from slack_parquet_viewer.export_response import export_download_response
 from slack_parquet_viewer.hosted.file_source import MissingSlackUserToken
 from slack_parquet_viewer.hosted.models import ViewerSourceInfo
 from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, HostedWorkerCapacityError
@@ -47,15 +50,27 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def create_hosted_query_router(
-    sessions: ViewerSessions, manager: HostedQueryManager, *, prefix: str = "/api/viewer"
+    sessions: ViewerSessions,
+    manager: HostedQueryManager,
+    *,
+    limits: WorkerLimits | None = None,
+    pending_export_mib: int = DEFAULT_PENDING_EXPORT_MIB,
+    prefix: str = "/api/viewer",
 ) -> APIRouter:
     """Bind each query route to the bearer session's Slack user and file."""
     router = APIRouter(prefix=prefix, tags=["viewer-data"])
-    downloads = CsvDownloadTickets()
+    limits = limits if limits is not None else WorkerLimits()
+    downloads = ExportDownloadTickets(
+        max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
+    )
 
-    def viewer_scope(authorization: str | None = Header(default=None)) -> ViewerScope:
-        """Reject requests without a live, scoped viewer bearer token."""
-        return viewer_scope_from_authorization(authorization, sessions)
+    def viewer_identity(authorization: str | None = Header(default=None)) -> ViewerSessionIdentity:
+        """Require a live viewer session with an assigned file scope."""
+        return viewer_identity_from_authorization(authorization, sessions)
+
+    def viewer_scope(identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]) -> ViewerScope:
+        """Return the checked file scope for query routes."""
+        return identity.scope
 
     @router.get("/source")
     async def source(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ViewerSourceInfo:
@@ -70,11 +85,11 @@ def create_hosted_query_router(
 
     @router.post("/query/run")
     async def run_query(
-        request: QueryRowRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)]
+        request: QueryRowRequest, identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]
     ) -> QueryRunResult:
         """Run SQL once in the worker assigned to this viewer scope."""
-        result = await _execute(manager.run_query(scope, request))
-        downloads.invalidate_scope(scope)
+        result = await _execute(manager.run_query(identity.scope, request))
+        downloads.activate_result(identity.session_id, result.result_id)
         _LOGGER.info("viewer_query_ready result_id=%s", result.result_id)
         return result
 
@@ -90,44 +105,45 @@ def create_hosted_query_router(
         """Page formatted JSON inside the assigned worker."""
         return await _execute(manager.fetch_query_json(scope, request))
 
-    @router.post("/query/export/csv")
-    async def export_csv(
-        request: SnapshotCsvRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)], http_request: Request
-    ) -> CsvExportLink:
+    @router.post("/query/export/{format}")
+    async def export_result(
+        format: ExportFormat,
+        request: SnapshotExportRequest,
+        identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)],
+        http_request: Request,
+    ) -> ExportLink:
         """Prepare a one-time link for the scoped result using the current grid state."""
-        attempt = downloads.begin_export(scope)
-        try:
-            result = await _execute(
-                manager.fetch_query_csv(scope, request), large_result_detail="CSV export exceeds the 8 MiB limit"
-            )
-            ticket = downloads.issue(result.content, result_id=request.result_id, scope=scope, attempt=attempt)
-        except CsvDownloadCapacityError as error:
-            raise HTTPException(status_code=503, detail="Too many pending CSV downloads; retry") from error
-        except CsvExportSuperseded as error:
-            raise HTTPException(status_code=409, detail="CSV export was replaced; retry") from error
-        finally:
-            downloads.cancel_export(scope, attempt)
-        _LOGGER.info("csv_export_ready result_id=%s", request.result_id)
-        return CsvExportLink(download_path=http_request.url_for("download_csv", ticket=ticket).path)
+        owner = identity.session_id
 
-    @router.get("/query/download/csv/{ticket}", name="download_csv")
-    async def download_csv(ticket: str) -> Response:
-        """Consume a prepared CSV link without requiring a viewer bearer in the URL."""
+        async def produce() -> bytes:
+            result = await _execute(
+                manager.fetch_query_export(identity.scope, format, request),
+                large_result_detail=f"{format.upper()} export exceeds the {limits.max_export_mib} MiB limit",
+            )
+            return result.content
+
         try:
-            result_id, content = downloads.consume(ticket)
-        except InvalidCsvDownload as error:
-            raise HTTPException(status_code=410, detail="CSV download expired or already used") from error
-        _LOGGER.info("csv_download_complete result_id=%s", result_id)
-        return Response(
-            content=content,
-            media_type="text/csv; charset=utf-8",
-            headers={
-                "Content-Disposition": 'attachment; filename="query-result.csv"',
-                "Cache-Control": "no-store",
-                "Referrer-Policy": "no-referrer",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+            ticket = await downloads.prepare(owner, request.result_id, format, produce)
+        except ExportDownloadCapacityError as error:
+            raise HTTPException(status_code=503, detail="Too many pending downloads; retry") from error
+        except ExportTooLargeError as error:
+            raise HTTPException(
+                status_code=413, detail=f"Export exceeds the {limits.max_export_mib} MiB limit"
+            ) from error
+        except ExportSuperseded as error:
+            raise HTTPException(status_code=409, detail="Query or export was replaced; retry") from error
+        _LOGGER.info("%s_export_ready result_id=%s", format, request.result_id)
+        return ExportLink(download_path=http_request.url_for("download_export", format=format, ticket=ticket).path)
+
+    @router.get("/query/download/{format}/{ticket}", name="download_export")
+    async def download_export(format: ExportFormat, ticket: str) -> Response:
+        """Consume a prepared link without requiring a viewer bearer."""
+        try:
+            result_id, content = downloads.consume(ticket, format=format)
+        except InvalidExportDownload as error:
+            raise HTTPException(status_code=410, detail="Download expired or already used") from error
+        _LOGGER.info("%s_download_complete result_id=%s", format, result_id)
+        return export_download_response(format, content)
 
     @router.post("/query/values")
     async def values(

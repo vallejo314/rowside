@@ -1,8 +1,11 @@
 """Validate configuration for one hosted Slack workspace pilot."""
 
 from pathlib import Path
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretBytes, SecretStr, model_validator
+
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, WorkerLimits
 
 
 class HostedPilotConfig(BaseModel):
@@ -21,3 +24,12 @@ class HostedPilotConfig(BaseModel):
     private_file_root: Path
     supervisor_url: str = Field(min_length=1)
     supervisor_api_token: SecretStr = Field(min_length=32)
+    worker_limits: WorkerLimits = Field(default_factory=WorkerLimits)
+    pending_export_mib: int = Field(default=DEFAULT_PENDING_EXPORT_MIB, ge=1)
+
+    @model_validator(mode="after")
+    def validate_pending_export_memory(self) -> Self:
+        """Keep room for at least one export in the API's download cache."""
+        if self.pending_export_mib < self.worker_limits.max_export_mib:
+            raise ValueError("Pending export memory must cover one configured export")
+        return self

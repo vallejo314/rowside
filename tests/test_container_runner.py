@@ -19,8 +19,9 @@ import slack_parquet_viewer.worker.container_runner as container_runner
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.demo.fixture import write_example_parquet
+from slack_parquet_viewer.domain.export import WorkerLimits
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotCsvRequest, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_request import SortKey
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader
 from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
@@ -51,10 +52,10 @@ def test_attached_stream_preserves_split_and_following_lines(tmp_path: Path) -> 
 
 
 def test_attached_stream_rejects_an_oversized_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(container_runner, "MAX_WORKER_RESPONSE_BYTES", 32)
     source = tmp_path / "rows.parquet"
     source.write_bytes(b"example")
     session = ContainerWorkerSession(source, image="worker:test")
+    monkeypatch.setattr(session, "_max_response_bytes", 32)
     session._stream = cast(Stream, _ChunkStream([Message(1, b"x" * 34)]))
 
     async def exercise() -> None:
@@ -117,14 +118,26 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
                 )
             )
             assert [json.loads(record)["id"] for record in json_page.records] == [10, 9]
-            csv_export = await session.fetch_query_csv(
-                SnapshotCsvRequest(
+            csv_export = await session.fetch_query_export(
+                "csv",
+                SnapshotExportRequest(
                     result_id=sorted_first.result_id,
                     sorts=(SortKey(column="id", direction="desc"),),
-                )
+                ),
             )
-            exported_rows = list(csv.reader(io.StringIO(csv_export.content, newline="")))
+            exported_rows = list(csv.reader(io.StringIO(csv_export.content.decode(), newline="")))
             assert exported_rows == [["id"], *[[str(value)] for value in range(10, 0, -1)]]
+            parquet_export = await session.fetch_query_export(
+                "parquet",
+                SnapshotExportRequest(
+                    result_id=sorted_first.result_id,
+                    sorts=(SortKey(column="id", direction="desc"),),
+                ),
+            )
+            downloaded = tmp_path / "exported.parquet"
+            downloaded.write_bytes(parquet_export.content)
+            with duckdb.connect(":memory:") as reader:
+                assert [row[0] for row in reader.read_parquet(str(downloaded)).fetchall()] == list(range(10, 0, -1))
             limits = await session.run_query(
                 QueryRowRequest(
                     sql="SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')",
@@ -137,6 +150,30 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
                 await session.run_query(QueryRowRequest(sql="SELECT * FROM missing", start_row=0, end_row=1))
             assert session.is_running
         _assert_removed(name)
+
+    asyncio.run(exercise())
+
+
+def test_parquet_export_hits_its_own_file_quota_without_killing_worker(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(
+            source, image=container_image, limits=WorkerLimits(max_export_mib=1)
+        ) as session:
+            result = await session.run_query(
+                QueryRowRequest(
+                    sql="SELECT i AS id, md5(i::VARCHAR) AS note FROM range(50000) AS t(i)",
+                    start_row=0,
+                    end_row=1,
+                )
+            )
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_query_export("parquet", SnapshotExportRequest(result_id=result.result_id))
+            assert session.is_running
+            assert (
+                await session.fetch_query_rows(SnapshotRowRequest(result_id=result.result_id, start_row=0, end_row=1))
+            ).rows[0][0] == 0
 
     asyncio.run(exercise())
 
@@ -260,7 +297,9 @@ def test_container_truncates_large_cells_and_remains_usable(tmp_path: Path, cont
         writer.close()
 
     async def exercise() -> None:
-        async with ContainerWorkerSession(source, image=container_image) as session:
+        async with ContainerWorkerSession(
+            source, image=container_image, limits=WorkerLimits(max_export_mib=1)
+        ) as session:
             result = await session.run_query(QueryRowRequest(sql="SELECT id, note FROM data", start_row=0, end_row=1))
             assert result.block.rows[0][1] == "x" * 1024 + "…"
             assert (
@@ -271,7 +310,7 @@ def test_container_truncates_large_cells_and_remains_usable(tmp_path: Path, cont
                 await session.fetch_query_rows(SnapshotRowRequest(result_id=result.result_id, start_row=1, end_row=2))
             ).rows == ()
             with pytest.raises(WorkerOutputTooLargeError):
-                await session.fetch_query_csv(SnapshotCsvRequest(result_id=result.result_id))
+                await session.fetch_query_export("csv", SnapshotExportRequest(result_id=result.result_id))
             assert session.is_running
 
     asyncio.run(exercise())
@@ -544,7 +583,7 @@ def _assert_docker_policy(name: str) -> None:
     result = subprocess.run(["docker", "inspect", name], text=True, capture_output=True, check=True)
     details = json.loads(result.stdout)[0]
     host = details["HostConfig"]
-    assert host["Memory"] == 1024 * 1024 * 1024  # 1 GiB container memory ceiling.
+    assert host["Memory"] == 1332 * 1024 * 1024  # About 1.3 GiB container memory ceiling.
     assert host["MemorySwap"] == host["Memory"]
     assert host["AutoRemove"] is True
     assert host["PidsLimit"] == 64
@@ -554,7 +593,10 @@ def _assert_docker_policy(name: str) -> None:
     assert host["CapDrop"] == ["ALL"]
     assert host["SecurityOpt"] == ["no-new-privileges"]
     assert host["LogConfig"]["Type"] == "none"
-    assert host["Tmpfs"] == {"/scratch": "rw,nosuid,noexec,size=256m,uid=65532,gid=65532"}
+    assert host["Tmpfs"] == {
+        "/scratch": "rw,nosuid,noexec,uid=65532,gid=65532,size=256m",
+        "/export": "rw,nosuid,noexec,uid=65532,gid=65532,size=32m",
+    }
     mounts = details["Mounts"]
     assert [(mount["Type"], mount["Destination"], mount["RW"]) for mount in mounts] == [
         ("bind", "/input/source", False),
@@ -568,8 +610,9 @@ import socket
 from pathlib import Path
 assert os.getuid() == 65532
 assert Path('/input/source').is_file()
+assert Path('/export').is_dir()
 assert not Path('/input/private.txt').exists()
-assert Path('/sys/fs/cgroup/memory.max').read_text().strip() == '1073741824'
+assert Path('/sys/fs/cgroup/memory.max').read_text().strip() == str(1332 * 1024 * 1024)
 assert Path('/sys/fs/cgroup/memory.swap.max').read_text().strip() == '0'
 assert Path('/sys/fs/cgroup/pids.max').read_text().strip() == '64'
 assert 'NoNewPrivs:\\t1' in Path('/proc/self/status').read_text()

@@ -10,11 +10,12 @@ from pathlib import Path
 from time import monotonic, time
 from typing import Protocol
 
+from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -63,8 +64,8 @@ class SupervisorWorker(Protocol):
     async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON from a materialized SQL result."""
 
-    async def fetch_query_csv(self, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        """Export a complete materialized SQL result as CSV."""
+    async def fetch_query_export(self, format: ExportFormat, request: SnapshotExportRequest) -> SnapshotExportResult:
+        """Export a complete materialized SQL result in one format."""
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker values from a materialized result."""
@@ -83,6 +84,7 @@ class WorkerSupervisor:
         image: str = DEFAULT_WORKER_IMAGE,
         max_workers: int = DEFAULT_MAX_SUPERVISED_WORKERS,
         idle_seconds: int = DEFAULT_WORKER_IDLE_SECONDS,
+        limits: WorkerLimits | None = None,
         worker_factory: Callable[[Path, FileReader], SupervisorWorker] | None = None,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], float] = time,
@@ -96,8 +98,9 @@ class WorkerSupervisor:
         self._idle_seconds = idle_seconds
         self._clock = clock
         self._wall_clock = wall_clock
+        self._limits = limits if limits is not None else WorkerLimits()
         self._worker_factory = worker_factory or (
-            lambda path, reader: ContainerWorkerSession(path, image=image, reader=reader)
+            lambda path, reader: ContainerWorkerSession(path, image=image, reader=reader, limits=self._limits)
         )
         self._sessions: dict[str, _ManagedWorker] = {}
         self._source_sessions: dict[str, str] = {}
@@ -163,13 +166,15 @@ class WorkerSupervisor:
             entry.last_used = self._clock()
             return await entry.worker.fetch_query_json(request)
 
-    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+    async def fetch_query_export(
+        self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
         """Export one stored result from its assigned worker."""
         entry = await self._get(session_id)
         async with entry.lock:
             self._require_running(entry)
             entry.last_used = self._clock()
-            return await entry.worker.fetch_query_csv(request)
+            return await entry.worker.fetch_query_export(format, request)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read choices from one stored result column."""

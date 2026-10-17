@@ -14,6 +14,7 @@ from slack_parquet_viewer.auth.api import create_viewer_auth_router
 from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
 from slack_parquet_viewer.auth.slack_oauth_api import create_slack_oauth_router
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
+from slack_parquet_viewer.domain.export import EXPORT_FILE_SPECS
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.hosted.embed import create_embed_assets_app, create_embed_router
 from slack_parquet_viewer.hosted.file_source import SlackFileDownload, SlackFilePreparer
@@ -79,7 +80,11 @@ def create_hosted_app(
     supervisor = (
         supervisor_client
         if supervisor_client is not None
-        else SupervisorHttpClient(config.supervisor_url, api_token=config.supervisor_api_token.get_secret_value())
+        else SupervisorHttpClient(
+            config.supervisor_url,
+            api_token=config.supervisor_api_token.get_secret_value(),
+            limits=config.worker_limits,
+        )
     )
     preparer = SlackFilePreparer(
         config.private_file_root,
@@ -119,7 +124,15 @@ def create_hosted_app(
         allow_credentials=False,
     )
     viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
-    viewer_api.include_router(create_hosted_query_router(sessions, manager, prefix=""))
+    viewer_api.include_router(
+        create_hosted_query_router(
+            sessions,
+            manager,
+            limits=config.worker_limits,
+            pending_export_mib=config.pending_export_mib,
+            prefix="",
+        )
+    )
     app.mount("/api/viewer", viewer_api)
     if frontend_dist is not None:
         app.include_router(create_embed_router(sessions, frontend_dist, config.viewer_origin))
@@ -133,10 +146,11 @@ def _viewer_route_category(path: str) -> str | None:
         return "embed"
     if path == "/api/viewer/session":
         return "session"
-    if path == "/api/viewer/query/export/csv":
-        return "csv_export"
-    if path.startswith("/api/viewer/query/download/csv/"):
-        return "csv_download"
+    for format in EXPORT_FILE_SPECS:
+        if path == f"/api/viewer/query/export/{format}":
+            return f"{format}_export"
+        if path.startswith(f"/api/viewer/query/download/{format}/"):
+            return f"{format}_download"
     if path.startswith("/assets/"):
         return "asset"
     return None

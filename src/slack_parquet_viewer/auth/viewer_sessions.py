@@ -34,6 +34,14 @@ class ViewerCapacityError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ViewerSessionIdentity:
+    """Identify a live viewer launch and its worker scope."""
+
+    session_id: str
+    scope: ViewerScope
+
+
+@dataclass(frozen=True)
 class _PendingLaunch:
     scope: ViewerScope
     expires_at: int
@@ -162,6 +170,10 @@ class ViewerSessions:
         Raises:
             InvalidViewerSession: If the token is absent, expired, or revoked.
         """
+        return self.authenticate_identity(session_token).scope
+
+    def authenticate_identity(self, session_token: str) -> ViewerSessionIdentity:
+        """Return a live launch's ID and its checked worker scope."""
         if not session_token or len(session_token) > 128:
             raise InvalidViewerSession("Invalid or expired viewer session")
         key = _token_digest(session_token)
@@ -170,7 +182,7 @@ class ViewerSessions:
             if session is None or self._wall_clock() >= session.expires_at:
                 self._sessions.pop(key, None)
                 raise InvalidViewerSession("Invalid or expired viewer session")
-            return session.scope
+            return ViewerSessionIdentity(session_id=key, scope=session.scope)
 
     def revoke(self, session_token: str) -> None:
         """Forget one bearer credential when its viewer session closes."""

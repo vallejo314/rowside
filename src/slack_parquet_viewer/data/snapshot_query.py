@@ -2,6 +2,7 @@
 
 import csv
 import re
+from pathlib import Path
 from typing import cast
 
 import duckdb
@@ -18,9 +19,8 @@ from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot
 from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
 from slack_parquet_viewer.domain.query_session import (
-    MAX_CSV_EXPORT_BYTES,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
 )
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
@@ -115,8 +115,8 @@ def fetch_snapshot_json_rows(
 
 
 def fetch_snapshot_csv(
-    request: SnapshotCsvRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
-) -> SnapshotCsvResult:
+    request: SnapshotExportRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection, max_bytes: int
+) -> SnapshotExportResult:
     """Export all rows from the stored SQL result with the grid's sorts and filters.
 
     Cell text is not display-truncated. Formula-like text gains a leading tab
@@ -125,7 +125,7 @@ def fetch_snapshot_csv(
     """
     projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
     query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
-    output = _BoundedCsv()
+    output = _BoundedCsv(max_bytes)
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     writer.writerow(_spreadsheet_safe_csv_field(column.name) for column in snapshot.columns)
     try:
@@ -134,7 +134,37 @@ def fetch_snapshot_csv(
             writer.writerows(tuple(_spreadsheet_safe_csv_field(value) for value in row) for row in rows)
     except duckdb.Error as error:
         raise InvalidSqlError(str(error)[:1024]) from error
-    return SnapshotCsvResult(content=output.content())
+    return SnapshotExportResult.from_bytes(output.content().encode("utf-8"))
+
+
+def fetch_snapshot_parquet(
+    request: SnapshotExportRequest,
+    snapshot: SqlSnapshot,
+    *,
+    connection: duckdb.DuckDBPyConnection,
+    output_path: Path,
+    max_bytes: int,
+) -> SnapshotExportResult:
+    """Export the full, typed result in the grid's order and filter state.
+
+    DuckDB writes only to a caller-allowed path. The function checks the
+    temporary file's size, reads it for transport, then removes it.
+    """
+    projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
+    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
+    target = "'" + str(output_path).replace("'", "''") + "'"
+    output_path.unlink(missing_ok=True)
+    try:
+        connection.execute(f"COPY ({query}) TO {target} (FORMAT PARQUET)", parameters)
+        if output_path.stat().st_size > max_bytes:
+            raise RowBlockTooLargeError("Parquet export exceeds the configured size limit")
+        return SnapshotExportResult.from_bytes(output_path.read_bytes())
+    except duckdb.IOException as error:
+        raise RowBlockTooLargeError("Parquet export could not fit within the configured size limit") from error
+    except duckdb.Error as error:
+        raise InvalidSqlError(str(error)[:1024]) from error
+    finally:
+        output_path.unlink(missing_ok=True)
 
 
 def fetch_snapshot_values(
@@ -209,7 +239,7 @@ def _ordered_result_query(
     snapshot: SqlSnapshot,
     projection: str,
 ) -> tuple[str, list[object]]:
-    """Build the filtered, sorted query used by display pages and CSV exports."""
+    """Build the filtered, sorted query used by pages and full exports."""
     names = {column.name for column in snapshot.columns}
     if any(sort.column not in names for sort in sorts):
         raise InvalidSqlError("Unknown query result sort column")
@@ -241,15 +271,16 @@ def _spreadsheet_safe_csv_field(value: object) -> object:
 class _BoundedCsv:
     """Collect CSV chunks up to the UTF-8 byte limit."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_bytes: int) -> None:
         self._parts: list[str] = []
         self._size = 0
+        self._max_bytes = max_bytes
 
     def write(self, value: str) -> int:
         """Add a CSV chunk, raising an error if it exceeds the byte limit."""
         size = len(value.encode("utf-8"))
-        if self._size + size > MAX_CSV_EXPORT_BYTES:
-            raise RowBlockTooLargeError("CSV export exceeds the 8 MiB limit")
+        if self._size + size > self._max_bytes:
+            raise RowBlockTooLargeError("CSV export exceeds the configured size limit")
         self._parts.append(value)
         self._size += size
         return len(value)

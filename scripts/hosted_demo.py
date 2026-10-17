@@ -112,6 +112,15 @@ def _supervisor_environment(env: dict[str, str]) -> dict[str, str]:
     supervisor_env["SPV_PRIVATE_FILE_ROOT"] = env["SPV_PRIVATE_FILE_ROOT"]
     if "SPV_WORKER_IMAGE" in env:
         supervisor_env["SPV_WORKER_IMAGE"] = env["SPV_WORKER_IMAGE"]
+    for name in (
+        "SPV_MAX_EXPORT_MIB",
+        "SPV_WORKER_MEMORY_MIB",
+        "SPV_WORKER_SCRATCH_MIB",
+        "SPV_DUCKDB_MEMORY_MIB",
+        "SPV_EXPORT_TIMEOUT_SECONDS",
+    ):
+        if name in env:
+            supervisor_env[name] = env[name]
     return supervisor_env
 
 

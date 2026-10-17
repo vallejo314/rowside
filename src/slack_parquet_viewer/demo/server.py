@@ -1,5 +1,6 @@
 """Serve the selected local Parquet file through the demo API."""
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,17 +12,25 @@ from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, Unk
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.demo.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
-from slack_parquet_viewer.domain.csv_download import (
-    CsvDownloadCapacityError,
-    CsvDownloadTickets,
-    CsvExportLink,
-    CsvExportSuperseded,
-    InvalidCsvDownload,
+from slack_parquet_viewer.domain.export import (
+    DEFAULT_PENDING_EXPORT_MIB,
+    MIB,
+    ExportFormat,
+    WorkerLimits,
+    worker_limits_from_env,
+)
+from slack_parquet_viewer.domain.export_download import (
+    ExportDownloadCapacityError,
+    ExportDownloadTickets,
+    ExportLink,
+    ExportSuperseded,
+    ExportTooLargeError,
+    InvalidExportDownload,
 )
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
+    SnapshotExportRequest,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -29,21 +38,33 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.export_response import export_download_response
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
-def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSourceKind = "generated") -> FastAPI:
+def create_app(
+    source_path: Path = DEFAULT_FIXTURE_PATH,
+    *,
+    source_kind: DemoSourceKind = "generated",
+    limits: WorkerLimits | None = None,
+    pending_export_mib: int = DEFAULT_PENDING_EXPORT_MIB,
+) -> FastAPI:
     """Build a local demo API for one fixed Parquet source.
 
     Args:
         source_path: Local Parquet path selected at startup, never from a request.
         source_kind: Whether the source is generated locally or downloaded from Slack.
+        limits: Worker memory, scratch, export size, and deadline settings.
+        pending_export_mib: API memory reserved for prepared download links.
 
     Returns:
         A FastAPI app that serves schema and query results from the source.
     """
-    session_manager = DemoSessionManager(source_path)
-    downloads = CsvDownloadTickets()
+    limits = limits if limits is not None else WorkerLimits()
+    session_manager = DemoSessionManager(source_path, limits=limits)
+    downloads = ExportDownloadTickets(
+        max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
+    )
     source_info = DemoSourceInfo(
         kind=source_kind,
         filename="example-orders.parquet" if source_kind == "slack_file" else source_path.name,
@@ -107,7 +128,7 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
             raise HTTPException(status_code=504, detail="SQL query timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
-        downloads.invalidate_scope(None)
+        downloads.activate_result("demo", result.result_id)
         return result
 
     @viewer_app.post("/api/example/query/rows")
@@ -146,45 +167,52 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
-    @viewer_app.post("/api/example/query/export/csv")
-    async def export_example_query_csv(request: SnapshotCsvRequest, http_request: Request) -> CsvExportLink:
+    @viewer_app.post("/api/example/query/export/{format}")
+    async def export_example_query(
+        format: ExportFormat, request: SnapshotExportRequest, http_request: Request
+    ) -> ExportLink:
         """Prepare a one-time link for the demo result using the current grid state."""
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
-        attempt = downloads.begin_export(None)
+
+        async def produce() -> bytes:
+            result = await session_manager.fetch_query_export(format, request)
+            return result.content
+
         try:
-            result = await session_manager.fetch_query_csv(request)
-            ticket = downloads.issue(result.content, result_id=request.result_id, scope=None, attempt=attempt)
-            return CsvExportLink(download_path=http_request.url_for("download_example_csv", ticket=ticket).path)
+            ticket = await downloads.prepare("demo", request.result_id, format, produce)
+            return ExportLink(
+                download_path=http_request.url_for("download_example_export", format=format, ticket=ticket).path
+            )
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="CSV export exceeds the 8 MiB limit") from error
+            raise HTTPException(
+                status_code=413, detail=f"{format.upper()} export exceeds the {limits.max_export_mib} MiB limit"
+            ) from error
         except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="CSV export timed out") from error
+            raise HTTPException(status_code=504, detail=f"{format.title()} export timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
-        except CsvDownloadCapacityError as error:
-            raise HTTPException(status_code=503, detail="Too many pending CSV downloads; retry") from error
-        except CsvExportSuperseded as error:
-            raise HTTPException(status_code=409, detail="CSV export was replaced; retry") from error
-        finally:
-            downloads.cancel_export(None, attempt)
+        except ExportDownloadCapacityError as error:
+            raise HTTPException(status_code=503, detail="Too many pending downloads; retry") from error
+        except ExportTooLargeError as error:
+            raise HTTPException(
+                status_code=413, detail=f"Export exceeds the {limits.max_export_mib} MiB limit"
+            ) from error
+        except ExportSuperseded as error:
+            raise HTTPException(status_code=409, detail="Query or export was replaced; retry") from error
 
-    @viewer_app.get("/api/example/query/download/csv/{ticket}", name="download_example_csv")
-    async def download_example_csv(ticket: str) -> Response:
-        """Consume a prepared CSV link from the local demo."""
+    @viewer_app.get("/api/example/query/download/{format}/{ticket}", name="download_example_export")
+    async def download_example_export(format: ExportFormat, ticket: str) -> Response:
+        """Consume a prepared export link from the local demo."""
         try:
-            _result_id, content = downloads.consume(ticket)
-        except InvalidCsvDownload as error:
-            raise HTTPException(status_code=410, detail="CSV download expired or already used") from error
-        return Response(
-            content=content,
-            media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="query-result.csv"', "Cache-Control": "no-store"},
-        )
+            _result_id, content = downloads.consume(ticket, format=format)
+        except InvalidExportDownload as error:
+            raise HTTPException(status_code=410, detail="Download expired or already used") from error
+        return export_download_response(format, content)
 
     @viewer_app.post("/api/example/query/values")
     async def get_example_query_values(request: SnapshotValuesRequest) -> ValueOptionsResult:
@@ -208,4 +236,9 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
 
 
 _source_path, _source_kind = selected_demo_source()
-app = create_app(_source_path, source_kind=_source_kind)
+app = create_app(
+    _source_path,
+    source_kind=_source_kind,
+    limits=worker_limits_from_env(os.environ),
+    pending_export_mib=int(os.environ.get("SPV_PENDING_EXPORT_MIB", DEFAULT_PENDING_EXPORT_MIB)),
+)

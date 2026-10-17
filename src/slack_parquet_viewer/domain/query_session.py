@@ -1,15 +1,15 @@
 """Validated requests and responses for a worker-local SQL result."""
 
+from base64 import b64encode
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Base64Bytes, BaseModel, ConfigDict, Field, model_validator
 
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import StringFilter
 
 RESULT_ID_PATTERN = r"^[0-9a-f]{32}$"
-MAX_CSV_EXPORT_BYTES = 8 * 1024 * 1024
 
 
 class QueryRunResult(BaseModel):
@@ -37,7 +37,7 @@ class SnapshotJsonPage(BaseModel):
     end_of_result: bool
 
 
-class SnapshotCsvRequest(BaseModel):
+class SnapshotExportRequest(BaseModel):
     """Export a stored result in the grid's current order and filter state."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -55,12 +55,17 @@ class SnapshotCsvRequest(BaseModel):
         return self
 
 
-class SnapshotCsvResult(BaseModel):
-    """Carry one complete, size-bounded CSV download through the worker."""
+class SnapshotExportResult(BaseModel):
+    """Carry export bytes as base64 over the JSON worker protocol."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    content: str
+    content: Base64Bytes = Field(repr=False)
+
+    @classmethod
+    def from_bytes(cls, content: bytes) -> Self:
+        """Encode raw file bytes for the validated JSON transport field."""
+        return cls(content=b64encode(content))
 
 
 class SnapshotValuesRequest(BaseModel):

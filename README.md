@@ -2,7 +2,7 @@
 
 This pilot lets you query Parquet, headered CSV, and JSON files shared in Slack. CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. A Work Object card opens the viewer after the app verifies the user's Slack access to that file. The API downloads a private copy and sends queries through a separate Docker supervisor.
 
-The worker image uses the locked Pixi environment and Debian trixie-slim. Each container gets one read-only file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. The two pilot processes still run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
+The worker image uses the locked Pixi environment and Debian trixie-slim. Each container mounts one read-only file and gets private, bounded scratch space. It has no external network, a read-only root filesystem, two CPUs, and 64 PIDs. Worker memory defaults to about 1.3 GiB with no swap. DuckDB has a separate 512 MiB memory limit by default. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. Both pilot processes run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
 
 ## Local web demo
 
@@ -60,6 +60,8 @@ pixi run -e dev hosted-demo
 ```
 
 `hosted-demo` builds the frontend and worker image, then starts the public-facing FastAPI service on loopback port 8000 and the private supervisor on loopback port 8010. `SPV_API_PORT` and `SPV_SUPERVISOR_PORT` override these defaults; point the tunnel at the chosen API port. The launcher reads `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, and `SPV_PUBLIC_ORIGIN` from the environment or ignored `.env`. It derives the workspace ID from the bot token unless `SPV_TEAM_ID` is set. Keep the tunnel and both services running while testing.
+
+Exports default to 32 MiB per file. `SPV_MAX_EXPORT_MIB` sets the server-side limit. Larger exports may need more worker memory; set `SPV_WORKER_MEMORY_MIB` for that (default 1332 MiB). `SPV_DUCKDB_MEMORY_MIB` sets DuckDB's separate limit (default 512 MiB). `SPV_WORKER_SCRATCH_MIB` sets DuckDB scratch space (default 256 MiB). Parquet output uses a separate size-limited mount. `SPV_PENDING_EXPORT_MIB` caps the API's prepared download bytes and reserves room for in-flight exports (default 64 MiB; enough for at least one export). `SPV_EXPORT_TIMEOUT_SECONDS` defaults to 60. Set these values in the environment or ignored `.env` before starting `hosted-demo`. The launcher passes worker settings to the private supervisor.
 
 The `hosted-demo` terminal prints timestamped project logs, including Slack event delivery, Work Object handler outcomes, Slack API error codes, and status codes for the iframe, assets, and session exchange. It does not print event bodies, credentials, file IDs, or launch URLs. Uvicorn access logs stay off because request URLs can contain OAuth codes or viewer tickets. The pilot does not write a log file.
 

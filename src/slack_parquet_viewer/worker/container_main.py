@@ -4,8 +4,7 @@ import sys
 from pathlib import Path
 
 from slack_parquet_viewer.worker.container_runtime import (
-    CONTAINER_DUCKDB_MEMORY,
-    CONTAINER_DUCKDB_TEMP,
+    CONTAINER_EXPORT_PATH,
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
 )
@@ -14,6 +13,7 @@ from slack_parquet_viewer.worker.serve import serve
 
 CONTAINER_SOURCE = Path(CONTAINER_SOURCE_PATH)
 CONTAINER_SCRATCH = Path(CONTAINER_SCRATCH_PATH)
+CONTAINER_EXPORT = Path(CONTAINER_EXPORT_PATH)
 
 
 def main() -> None:
@@ -24,11 +24,15 @@ def main() -> None:
         FileNotFoundError: If either expected mount is missing.
     """
     start = RowWorkerStart.model_validate_json(sys.stdin.buffer.readline())
-    if start.source.path != CONTAINER_SOURCE or start.scratch_directory != CONTAINER_SCRATCH:
+    if (
+        start.source.path != CONTAINER_SOURCE
+        or start.scratch_directory != CONTAINER_SCRATCH
+        or start.export_directory != CONTAINER_EXPORT
+    ):
         raise ValueError("Container worker paths must match its source and scratch mounts")
-    if not CONTAINER_SOURCE.is_file() or not CONTAINER_SCRATCH.is_dir():
+    if not CONTAINER_SOURCE.is_file() or not CONTAINER_SCRATCH.is_dir() or not CONTAINER_EXPORT.is_dir():
         raise FileNotFoundError("Container worker source or scratch mount is missing")
-    serve(start, memory_limit=CONTAINER_DUCKDB_MEMORY, temp_limit=CONTAINER_DUCKDB_TEMP)
+    serve(start)
 
 
 if __name__ == "__main__":

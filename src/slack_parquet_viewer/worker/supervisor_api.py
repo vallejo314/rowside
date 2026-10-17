@@ -11,11 +11,12 @@ from fastapi.responses import JSONResponse
 
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -106,10 +107,12 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         """Page formatted JSON from an existing SQL result."""
         return await supervisor.fetch_query_json(session_id, request)
 
-    @router.post("/{session_id}/query/csv")
-    async def query_csv(session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        """Export a stored SQL result as size-bounded CSV."""
-        return await supervisor.fetch_query_csv(session_id, request)
+    @router.post("/{session_id}/query/export/{format}")
+    async def query_export(
+        session_id: str, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
+        """Export a stored SQL result in the selected format."""
+        return await supervisor.fetch_query_export(session_id, format, request)
 
     @router.post("/{session_id}/query/values")
     async def query_values(session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.demo.server import create_app
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
+from slack_parquet_viewer.domain.export import MIB, WorkerLimits
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
@@ -67,6 +68,20 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         assert exported_rows[0] == ["id", "status", "amount", "created_at", "note"]
         assert exported_rows[1][0] == "400"
         assert exported_rows[-1][0] == "1"
+        parquet_response = client.post(
+            "/api/example/query/export/parquet",
+            json={"result_id": run.json()["result_id"], "sorts": [{"column": "id", "direction": "desc"}]},
+        )
+        assert parquet_response.status_code == 200
+        parquet_download = client.get(parquet_response.json()["download_path"])
+        assert parquet_download.headers["content-type"] == "application/vnd.apache.parquet"
+        downloaded = tmp_path / "query-result.parquet"
+        downloaded.write_bytes(parquet_download.content)
+        with duckdb.connect(":memory:") as reader:
+            parquet_rows = reader.read_parquet(str(downloaded)).fetchall()
+        assert len(parquet_rows) == 400
+        assert parquet_rows[0][0] == 400
+        assert parquet_rows[-1][0] == 1
         values_run = client.post(
             "/api/example/query/run", json={"sql": "SELECT status FROM data", "start_row": 0, "end_row": 1}
         )
@@ -87,6 +102,44 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         check=True,
     )
     assert not result.stdout.strip()
+
+
+def test_parquet_export_quota_returns_413_and_keeps_the_demo_usable(tmp_path: Path) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(source, limits=WorkerLimits(max_export_mib=1))) as client:
+        run = client.post(
+            "/api/example/query/run",
+            json={
+                "sql": "SELECT i AS id, md5(i::VARCHAR) AS note FROM range(50000) AS t(i)",
+                "start_row": 0,
+                "end_row": 1,
+            },
+        )
+        assert run.status_code == 200
+        export = client.post("/api/example/query/export/parquet", json={"result_id": run.json()["result_id"]})
+        assert export.status_code == 413
+        assert "1 MiB limit" in export.json()["detail"]
+        assert client.get("/api/example/schema").status_code == 200
+
+
+def test_default_export_limit_allows_a_csv_over_eight_mib(tmp_path: Path) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+    with TestClient(create_app(source)) as client:
+        run = client.post(
+            "/api/example/query/run",
+            json={
+                "sql": "SELECT i AS id, repeat(md5(i::VARCHAR), 3) AS note FROM range(100000) AS t(i)",
+                "start_row": 0,
+                "end_row": 1,
+            },
+        )
+        assert run.status_code == 200
+        export = client.post("/api/example/query/export/csv", json={"result_id": run.json()["result_id"]})
+        assert export.status_code == 200
+        downloaded = client.get(export.json()["download_path"])
+        assert downloaded.status_code == 200
+        assert 8 * MIB < len(downloaded.content) < 32 * MIB
+        assert downloaded.content.startswith(b'"id","note"\r\n')
 
 
 def test_schema_accepts_other_parquet_columns(tmp_path: Path) -> None:

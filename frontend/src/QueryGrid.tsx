@@ -9,7 +9,7 @@ import type { ValueOptionsResult } from "./filterTypes";
 
 const GRID_BLOCK_SIZE = 50;
 const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / GRID_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
-const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export CSV for the full query result.`;
+const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export... for the full query result.`;
 const COPY_UNLOADED_MESSAGE = "Copy was stopped; some selected rows are not loaded. Scroll through the range and try again.";
 
 type QueryGridProps = {

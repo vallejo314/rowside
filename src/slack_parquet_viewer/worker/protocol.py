@@ -5,14 +5,15 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotCsvRequest, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
-MAX_WORKER_RESPONSE_BYTES = 24 * 1024 * 1024
+MAX_WORKER_RESPONSE_BYTES = WorkerLimits().max_response_bytes
 
 
 class RowWorkerSource(BaseModel):
@@ -31,6 +32,8 @@ class RowWorkerStart(BaseModel):
 
     source: RowWorkerSource
     scratch_directory: Path
+    export_directory: Path
+    limits: WorkerLimits
 
 
 class WorkerSchemaRequest(BaseModel):
@@ -68,13 +71,14 @@ class WorkerSnapshotJsonRequest(BaseModel):
     request: SnapshotRowRequest
 
 
-class WorkerSnapshotCsvRequest(BaseModel):
-    """Ask the worker for a complete bounded CSV export."""
+class WorkerSnapshotExportRequest(BaseModel):
+    """Ask the worker for a complete export in the selected format."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["snapshot_csv"] = "snapshot_csv"
-    request: SnapshotCsvRequest
+    kind: Literal["snapshot_export"] = "snapshot_export"
+    format: ExportFormat
+    request: SnapshotExportRequest
 
 
 class WorkerSnapshotValuesRequest(BaseModel):
@@ -98,7 +102,7 @@ type WorkerRequest = Annotated[
     WorkerQueryRunRequest
     | WorkerSnapshotRowsRequest
     | WorkerSnapshotJsonRequest
-    | WorkerSnapshotCsvRequest
+    | WorkerSnapshotExportRequest
     | WorkerSnapshotValuesRequest
     | WorkerSchemaRequest,
     Field(discriminator="kind"),

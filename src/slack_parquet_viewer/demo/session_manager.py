@@ -4,11 +4,12 @@ import asyncio
 import os
 from pathlib import Path
 
+from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -28,10 +29,11 @@ class DemoSessionManager:
     A hosted API needs a separate worker supervisor and credential boundary.
     """
 
-    def __init__(self, path: Path, *, image: str | None = None) -> None:
+    def __init__(self, path: Path, *, image: str | None = None, limits: WorkerLimits | None = None) -> None:
         """Record the fixed example source and prebuilt image."""
         self._path = path
         self._image = image if image is not None else os.environ.get("SPV_DEMO_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)
+        self._limits = limits if limits is not None else WorkerLimits()
         self._start_lock = asyncio.Lock()
         self._session: ContainerWorkerSession | None = None
 
@@ -55,10 +57,10 @@ class DemoSessionManager:
         session = await self._get_session()
         return await session.fetch_query_json(request)
 
-    async def fetch_query_csv(self, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        """Export a stored demo query result as CSV."""
+    async def fetch_query_export(self, format: ExportFormat, request: SnapshotExportRequest) -> SnapshotExportResult:
+        """Export a stored demo query result in the selected format."""
         session = await self._get_session()
-        return await session.fetch_query_csv(request)
+        return await session.fetch_query_export(format, request)
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker choices from a stored demo query result."""
@@ -79,7 +81,7 @@ class DemoSessionManager:
                 return self._session
             if self._session is not None:
                 await self._session.close()
-            session = ContainerWorkerSession(self._path, image=self._image)
+            session = ContainerWorkerSession(self._path, image=self._image, limits=self._limits)
             try:
                 await session.start()
             except (WorkerProcessError, WorkerTimeoutError):

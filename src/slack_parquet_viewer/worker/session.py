@@ -10,11 +10,12 @@ from pydantic import BaseModel, ValidationError
 
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.export import DEFAULT_EXPORT_TIMEOUT_SECONDS, ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -26,7 +27,7 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerQueryRunRequest,
     WorkerSchemaRequest,
-    WorkerSnapshotCsvRequest,
+    WorkerSnapshotExportRequest,
     WorkerSnapshotJsonRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
@@ -56,9 +57,14 @@ class InvalidSourceError(WorkerProcessError):
 class WorkerSession(ABC):
     """Serialize typed requests through one reusable worker connection."""
 
-    def __init__(self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        export_timeout_seconds: float = DEFAULT_EXPORT_TIMEOUT_SECONDS,
+    ) -> None:
         """Validate the default request deadline without starting a child."""
         self._timeout_seconds = _validate_timeout(timeout_seconds)
+        self._export_timeout_seconds = _validate_timeout(export_timeout_seconds)
         self._lock = asyncio.Lock()
         self._closed = False
 
@@ -108,14 +114,14 @@ class WorkerSession(ABC):
             WorkerSnapshotJsonRequest(request=request), SnapshotJsonPage, timeout_seconds=timeout_seconds
         )
 
-    async def fetch_query_csv(
-        self, request: SnapshotCsvRequest, *, timeout_seconds: float | None = None
-    ) -> SnapshotCsvResult:
-        """Export a complete stored SQL result as bounded CSV."""
+    async def fetch_query_export(
+        self, format: ExportFormat, request: SnapshotExportRequest, *, timeout_seconds: float | None = None
+    ) -> SnapshotExportResult:
+        """Export a complete stored SQL result in the selected format."""
         return await self._request(
-            WorkerSnapshotCsvRequest(request=request),
-            SnapshotCsvResult,
-            timeout_seconds=60.0 if timeout_seconds is None else timeout_seconds,
+            WorkerSnapshotExportRequest(format=format, request=request),
+            SnapshotExportResult,
+            timeout_seconds=self._export_timeout_seconds if timeout_seconds is None else timeout_seconds,
         )
 
     async def fetch_query_values(

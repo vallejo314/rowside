@@ -7,11 +7,12 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -20,12 +21,10 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.protocol import MAX_WORKER_RESPONSE_BYTES
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
 from slack_parquet_viewer.worker.supervisor_models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
 
-MAX_SUPERVISOR_RESPONSE_BYTES = MAX_WORKER_RESPONSE_BYTES + 1024  # Allow 1 KiB for the API envelope.
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
 
 
@@ -45,12 +44,15 @@ class SupervisorHttpClient:
         base_url: str,
         *,
         api_token: str,
+        limits: WorkerLimits | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         """Require a loopback supervisor URL and a separate private token."""
         _require_loopback_url(base_url)
         if len(api_token) < 32:
             raise ValueError("Supervisor API token must contain at least 32 characters")
+        self._limits = limits if limits is not None else WorkerLimits()
+        self._max_response_bytes = self._limits.max_response_bytes + 1024
         self._client = httpx2.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {api_token}"},
@@ -85,12 +87,17 @@ class SupervisorHttpClient:
         body = await self._send("POST", f"/internal/workers/{session_id}/query/json", payload=request)
         return self._parse(SnapshotJsonPage, body)
 
-    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        """Export a complete stored query result as CSV."""
+    async def fetch_query_export(
+        self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
+        """Export a complete stored query result in the selected format."""
         body = await self._send(
-            "POST", f"/internal/workers/{session_id}/query/csv", payload=request, timeout_seconds=90.0
+            "POST",
+            f"/internal/workers/{session_id}/query/export/{format}",
+            payload=request,
+            timeout_seconds=self._limits.export_timeout_seconds + 30,
         )
-        return self._parse(SnapshotCsvResult, body)
+        return self._parse(SnapshotExportResult, body)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read string choices from a stored query result."""
@@ -122,7 +129,7 @@ class SupervisorHttpClient:
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
-                    if len(body) > MAX_SUPERVISOR_RESPONSE_BYTES:
+                    if len(body) > self._max_response_bytes:
                         raise WorkerOutputTooLargeError("Supervisor response exceeds the byte limit")
                 if path == "/internal/workers" and response.status_code == 415:
                     raise SupervisorSourceRejected("Assigned file cannot be previewed")

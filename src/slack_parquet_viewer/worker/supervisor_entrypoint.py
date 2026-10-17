@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from slack_parquet_viewer.domain.export import worker_limits_from_env
 from slack_parquet_viewer.logging_config import configure_console_logging
 from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
 from slack_parquet_viewer.worker.supervisor import WorkerSupervisor
@@ -16,5 +17,5 @@ def create_app_from_env() -> FastAPI:
     configure_console_logging()
     root = Path(os.environ.get("SPV_PRIVATE_FILE_ROOT", "data/hosted-files"))
     image = os.environ.get("SPV_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)
-    supervisor = WorkerSupervisor(root, image=image)
+    supervisor = WorkerSupervisor(root, image=image, limits=worker_limits_from_env(os.environ))
     return create_supervisor_app(supervisor, api_token=os.environ["SPV_SUPERVISOR_API_TOKEN"])

@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
@@ -13,16 +14,20 @@ from slack_parquet_viewer.data.snapshot_query import (
     _quote_nonfinite_json_tokens,
     fetch_snapshot_csv,
     fetch_snapshot_json_rows,
+    fetch_snapshot_parquet,
     fetch_snapshot_rows,
     fetch_snapshot_values,
 )
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
 from slack_parquet_viewer.demo.fixture import write_example_parquet
-from slack_parquet_viewer.domain.query_session import MAX_CSV_EXPORT_BYTES, SnapshotCsvRequest
+from slack_parquet_viewer.domain.export import DEFAULT_MAX_EXPORT_MIB, MIB
+from slack_parquet_viewer.domain.query_session import SnapshotExportRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import ValueChoices, ValuesFilter
+
+DEFAULT_EXPORT_BYTES = DEFAULT_MAX_EXPORT_MIB * MIB
 
 
 def test_volatile_query_pages_one_frozen_result(tmp_path: Path) -> None:
@@ -122,13 +127,13 @@ def test_csv_export_uses_the_full_filtered_and_sorted_result(tmp_path: Path) -> 
         connection.read_parquet(str(path)).create_view("data")
         cache = SqlSnapshotCache(connection)
         snapshot = cache.create("SELECT id, status FROM data ORDER BY id LIMIT 10")
-        request = SnapshotCsvRequest(
+        request = SnapshotExportRequest(
             result_id=snapshot.result_id,
             sorts=(SortKey(column="id", direction="desc"),),
             filters={"status": ValuesFilter(kind="values", values=("active",))},
         )
-        exported = fetch_snapshot_csv(request, snapshot, connection=connection)
-        rows = list(csv.reader(io.StringIO(exported.content, newline="")))
+        exported = fetch_snapshot_csv(request, snapshot, connection=connection, max_bytes=DEFAULT_EXPORT_BYTES)
+        rows = list(csv.reader(io.StringIO(exported.content.decode(), newline="")))
         assert rows == [["id", "status"], ["10", "active"], ["7", "active"], ["4", "active"], ["1", "active"]]
         cache.close()
 
@@ -142,9 +147,9 @@ def test_csv_export_preserves_long_and_quoted_cells(tmp_path: Path) -> None:
             "SELECT id, CASE id WHEN 1 THEN 'A,\"B\"' || chr(10) || 'C' "
             "ELSE repeat('x', 1500) END AS note FROM data WHERE id <= 2 ORDER BY id"
         )
-        request = SnapshotCsvRequest(result_id=snapshot.result_id)
-        exported = fetch_snapshot_csv(request, snapshot, connection=connection)
-        rows = list(csv.reader(io.StringIO(exported.content, newline="")))
+        request = SnapshotExportRequest(result_id=snapshot.result_id)
+        exported = fetch_snapshot_csv(request, snapshot, connection=connection, max_bytes=DEFAULT_EXPORT_BYTES)
+        rows = list(csv.reader(io.StringIO(exported.content.decode(), newline="")))
         assert rows == [["id", "note"], ["1", 'A,"B"\nC'], ["2", "x" * 1500]]
         displayed = fetch_snapshot_rows(RowRequest(start_row=1, end_row=2), snapshot, connection=connection)
         assert isinstance(displayed.rows[0][1], str)
@@ -164,8 +169,13 @@ def test_csv_export_neutralizes_spreadsheet_formulas_without_changing_numbers(tm
             "chr(9) || 'ordinary' AS tab_plain, chr(10) || 'hello' AS line_plain "
             "FROM data LIMIT 1"
         )
-        exported = fetch_snapshot_csv(SnapshotCsvRequest(result_id=snapshot.result_id), snapshot, connection=connection)
-        rows = list(csv.reader(io.StringIO(exported.content, newline="")))
+        exported = fetch_snapshot_csv(
+            SnapshotExportRequest(result_id=snapshot.result_id),
+            snapshot,
+            connection=connection,
+            max_bytes=DEFAULT_EXPORT_BYTES,
+        )
+        rows = list(csv.reader(io.StringIO(exported.content.decode(), newline="")))
         assert rows[0][0] == "\t=header"
         assert rows[1] == [
             "\t=1+1",
@@ -180,7 +190,7 @@ def test_csv_export_neutralizes_spreadsheet_formulas_without_changing_numbers(tm
             "\tordinary",
             "\nhello",
         ]
-        assert exported.content.startswith('"\t=header",')
+        assert exported.content.startswith(b'"\t=header",')
         cache.close()
 
 
@@ -189,9 +199,63 @@ def test_csv_export_rejects_oversized_result_without_partial_content(tmp_path: P
     with open_restricted_source_connection(path) as connection:
         connection.read_parquet(str(path)).create_view("data")
         cache = SqlSnapshotCache(connection)
-        snapshot = cache.create(f"SELECT repeat('x', {MAX_CSV_EXPORT_BYTES}) AS note FROM data LIMIT 1")
+        snapshot = cache.create("SELECT repeat('x', 256) AS note FROM data LIMIT 1")
         with pytest.raises(RowBlockTooLargeError, match="CSV export"):
-            fetch_snapshot_csv(SnapshotCsvRequest(result_id=snapshot.result_id), snapshot, connection=connection)
+            fetch_snapshot_csv(
+                SnapshotExportRequest(result_id=snapshot.result_id),
+                snapshot,
+                connection=connection,
+                max_bytes=256,
+            )
+        cache.close()
+
+
+def test_parquet_export_preserves_types_and_full_filtered_order(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    output_path = tmp_path / "scratch" / "result.parquet"
+    output_path.parent.mkdir()
+    with open_restricted_source_connection(path, export_path=output_path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create("SELECT id, status, amount, created_at, note FROM data ORDER BY id LIMIT 15")
+        request = SnapshotExportRequest(
+            result_id=snapshot.result_id,
+            sorts=(SortKey(column="id", direction="desc"),),
+            filters={"status": ValuesFilter(kind="values", values=("active",))},
+        )
+        exported = fetch_snapshot_parquet(
+            request, snapshot, connection=connection, output_path=output_path, max_bytes=DEFAULT_EXPORT_BYTES
+        )
+        assert not output_path.exists()
+        downloaded = tmp_path / "download.parquet"
+        downloaded.write_bytes(exported.content)
+        with duckdb.connect(":memory:") as reader:
+            rows = reader.read_parquet(str(downloaded)).fetchall()
+            columns = reader.execute("DESCRIBE SELECT * FROM read_parquet(?)", [str(downloaded)]).fetchall()
+        assert [row[0] for row in rows] == [13, 10, 7, 4, 1]
+        assert [(column[0], column[1]) for column in columns] == [
+            (column.name, column.data_type) for column in snapshot.columns
+        ]
+        assert rows[0][4] == "Customer requested a corrected invoice after changing the shipping address."
+        cache.close()
+
+
+def test_parquet_export_rejects_oversize_and_cleans_scratch(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    output_path = tmp_path / "result.parquet"
+    with open_restricted_source_connection(path, export_path=output_path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create("SELECT id FROM data LIMIT 1")
+        with pytest.raises(RowBlockTooLargeError, match="Parquet export"):
+            fetch_snapshot_parquet(
+                SnapshotExportRequest(result_id=snapshot.result_id),
+                snapshot,
+                connection=connection,
+                output_path=output_path,
+                max_bytes=32,
+            )
+        assert not output_path.exists()
         cache.close()
 
 

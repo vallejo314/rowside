@@ -7,6 +7,7 @@ from slack_parquet_viewer.auth.viewer_sessions import (
     InvalidLaunchTicket,
     InvalidViewerSession,
     ViewerCapacityError,
+    ViewerSessionIdentity,
     ViewerSessions,
 )
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
@@ -54,13 +55,18 @@ def viewer_scope_from_authorization(authorization: str | None, sessions: ViewerS
     Raises:
         HTTPException: If the header has no live bearer session.
     """
+    return viewer_identity_from_authorization(authorization, sessions).scope
+
+
+def viewer_identity_from_authorization(authorization: str | None, sessions: ViewerSessions) -> ViewerSessionIdentity:
+    """Require a bearer and return its launch identity with the worker scope."""
     if authorization is None:
         raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
     scheme, separator, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not separator or not token or " " in token:
         raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
     try:
-        return sessions.authenticate(token)
+        return sessions.authenticate_identity(token)
     except InvalidViewerSession as error:
         raise HTTPException(
             status_code=401, detail="Invalid or expired viewer session", headers={"WWW-Authenticate": "Bearer"}

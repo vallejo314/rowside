@@ -13,6 +13,7 @@ def open_restricted_source_connection(
     path: Path,
     *,
     temp_directory: Path | None = None,
+    export_path: Path | None = None,
     memory_limit: str = WORKER_MEMORY_LIMIT,
     temp_limit: str = WORKER_TEMP_LIMIT,
 ) -> duckdb.DuckDBPyConnection:
@@ -21,6 +22,7 @@ def open_restricted_source_connection(
     Args:
         path: Caller-trusted source file path to allow.
         temp_directory: Optional private directory for DuckDB spill files; the caller owns cleanup.
+        export_path: Optional private path for a temporary Parquet export.
         memory_limit: DuckDB allocation ceiling, below the container cap when containerized.
         temp_limit: Maximum bytes DuckDB may write to its spill directory.
 
@@ -29,7 +31,10 @@ def open_restricted_source_connection(
     """
     connection = duckdb.connect(":memory:")
     try:
-        connection.execute("SET allowed_paths = ?", [[str(path.resolve())]])
+        allowed_paths = [str(path.resolve())]
+        if export_path is not None:
+            allowed_paths.append(str(export_path.resolve()))
+        connection.execute("SET allowed_paths = ?", [allowed_paths])
         connection.execute("SET threads = ?", [WORKER_THREADS])
         connection.execute("SET memory_limit = ?", [memory_limit])
         connection.execute("SET max_temp_directory_size = ?", [temp_limit])

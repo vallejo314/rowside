@@ -9,11 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
-    SnapshotCsvRequest,
-    SnapshotCsvResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -105,13 +106,21 @@ def test_private_supervisor_api_requires_its_own_token(tmp_path: Path) -> None:
             headers=headers,
         )
         assert json_page.json() == {"records": [], "start_row": 0, "end_of_result": True}
-        assert client.post(f"/internal/workers/{session_id}/query/csv", json={"result_id": "0" * 32}).status_code == 401
+        export_path = f"/internal/workers/{session_id}/query/export"
+        assert client.post(f"{export_path}/csv", json={"result_id": "0" * 32}).status_code == 401
         csv_export = client.post(
-            f"/internal/workers/{session_id}/query/csv",
+            f"{export_path}/csv",
             json={"result_id": "0" * 32},
             headers=headers,
         )
-        assert csv_export.json() == {"content": "value\r\n1\r\n"}
+        assert csv_export.json() == SnapshotExportResult.from_bytes(b"value\r\n1\r\n").model_dump(mode="json")
+        assert client.post(f"{export_path}/parquet", json={"result_id": "0" * 32}).status_code == 401
+        parquet_export = client.post(
+            f"{export_path}/parquet",
+            json={"result_id": "0" * 32},
+            headers=headers,
+        )
+        assert parquet_export.json() == SnapshotExportResult.from_bytes(b"PAR1fakePAR1").model_dump(mode="json")
         assert client.delete(f"/internal/workers/{session_id}", headers=headers).status_code == 204
         expired = client.get(f"/internal/workers/{session_id}/schema", headers=headers)
         assert expired.status_code == 410
@@ -281,8 +290,9 @@ class _FakeWorker:
     async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
         return SnapshotJsonPage(records=(), start_row=request.start_row, end_of_result=True)
 
-    async def fetch_query_csv(self, request: SnapshotCsvRequest) -> SnapshotCsvResult:
-        return SnapshotCsvResult(content="value\r\n1\r\n")
+    async def fetch_query_export(self, format: ExportFormat, request: SnapshotExportRequest) -> SnapshotExportResult:
+        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
+        return SnapshotExportResult.from_bytes(content)
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         return TooManyValues()

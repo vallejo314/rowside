@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, worker_limits_from_env
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.logging_config import configure_console_logging
@@ -30,6 +31,8 @@ def create_app_from_env() -> FastAPI:
             "private_file_root": Path(os.environ.get("SPV_PRIVATE_FILE_ROOT", "data/hosted-files")),
             "supervisor_url": os.environ["SPV_SUPERVISOR_URL"],
             "supervisor_api_token": os.environ["SPV_SUPERVISOR_API_TOKEN"],
+            "worker_limits": worker_limits_from_env(os.environ),
+            "pending_export_mib": os.environ.get("SPV_PENDING_EXPORT_MIB", DEFAULT_PENDING_EXPORT_MIB),
         }
     )
     return create_hosted_app(config, frontend_dist=Path(os.environ.get("SPV_FRONTEND_DIST", "frontend/dist")))

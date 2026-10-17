@@ -1,5 +1,6 @@
 """Page and filter one materialized SQL result without rerunning its SELECT."""
 
+import re
 from typing import cast
 
 import duckdb
@@ -18,7 +19,6 @@ from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, stri
 from slack_parquet_viewer.domain.query_session import SnapshotJsonPage
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.domain.schema import Column
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
     MAX_PICKER_VALUE_CHARACTERS,
@@ -27,6 +27,20 @@ from slack_parquet_viewer.domain.string_filter import (
     ValueOptionsResult,
     ValuesTooLong,
 )
+
+_JSON_STRING_OR_NONFINITE = re.compile(
+    r"""
+    (?P<string> "(?:\\.|[^"\\])*" )
+    |
+    (?P<token> (?<=[\s:,\[]) (?:-Infinity|Infinity|NaN) (?=[\s,\]}]) )
+    """,
+    re.VERBOSE,
+)
+"""Match complete JSON strings or bare nonfinite values between JSON separators.
+
+The string branch consumes escaped quotes and backslashes first, keeping token-like
+text inside strings untouched.
+"""
 
 
 def fetch_snapshot_rows(
@@ -75,11 +89,13 @@ def fetch_snapshot_json_rows(
         InvalidSqlError: If a sort or filter column is invalid.
         RowBlockTooLargeError: If the serialized page exceeds the response limit.
     """
-    fields = ", ".join(f"{quoted_identifier(column.name)} := {_json_field_sql(column)}" for column in snapshot.columns)
+    fields = ", ".join(
+        f"{quoted_identifier(column.name)} := {column_sql(column.name, alias='result')}" for column in snapshot.columns
+    )
     rows = _fetch_page(request, snapshot, f"json_pretty(to_json(struct_pack({fields})))", connection=connection)
     block_size = request.end_row - request.start_row
     page = SnapshotJsonPage(
-        records=tuple(cast(str, row[0]) for row in rows[:block_size]),
+        records=tuple(_quote_nonfinite_json_tokens(cast(str, row[0])) for row in rows[:block_size]),
         start_row=request.start_row,
         end_of_result=len(rows) <= block_size,
     )
@@ -168,13 +184,6 @@ def _fetch_page(
         raise InvalidSqlError(str(error)[:1024]) from error
 
 
-def _json_field_sql(column: Column) -> str:
-    """Quote nonfinite top-level floats before serializing a result row."""
-    reference = column_sql(column.name, alias="result")
-    if column.data_type not in ("FLOAT", "DOUBLE"):
-        return reference
-    return (
-        f"CASE WHEN {reference} IS NULL OR isfinite({reference}) "
-        f"THEN to_json({reference}) ELSE to_json(CASE WHEN isnan({reference}) THEN 'NaN' "
-        f"WHEN {reference} > 0 THEN 'Infinity' ELSE '-Infinity' END) END"
-    )
+def _quote_nonfinite_json_tokens(record: str) -> str:
+    """Quote bare nonfinite values while leaving JSON strings and numbers intact."""
+    return _JSON_STRING_OR_NONFINITE.sub(lambda match: match.group("string") or f'"{match.group("token")}"', record)

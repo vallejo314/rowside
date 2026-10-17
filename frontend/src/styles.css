@@ -315,6 +315,10 @@ body,
   padding-inline-start: calc(0.75rem + 2ch);
 }
 
+.viewer__json-placeholder .viewer__json-line-text {
+  color: var(--viewer-muted);
+}
+
 .viewer__json .tok-propertyName {
   color: var(--viewer-json-key);
 }

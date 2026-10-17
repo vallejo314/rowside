@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
 import { INVALID_JSON_RECORD_MESSAGE, validateJsonRecords, type FetchJsonPage } from "./jsonResultApi";
-import { appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, type JsonFeed, type JsonFeedRecord } from "./jsonResultFeed";
+import {
+  appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, JSON_ROWS_CHANGED_MESSAGE, jsonLineAt, jsonRecordAt, nextJsonPageStart,
+  restoreJsonPage, type JsonFeedRecord,
+} from "./jsonResultFeed";
 import { EXPIRED_RESULT_MESSAGE, type GridState } from "./queryDatasource";
 
 const PREFETCH_ROWS = 10;
@@ -20,30 +23,32 @@ type JsonResultViewProps = {
 
 /** Read one continuous JSON result while loading more rows ahead of the viewport. */
 export function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultViewProps) {
-  const [feed, setFeed] = useState<JsonFeed>(EMPTY_JSON_FEED);
+  const [feed, setFeed] = useState(EMPTY_JSON_FEED);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const feedRef = useRef(feed);
   const loadingRef = useRef(false);
   const errorRef = useRef<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
-  const resumeRequest = useRef(false);
+  const rangeRef = useRef<ListRange>({ startIndex: 0, endIndex: 0 });
+  const pumpRef = useRef<() => void>(() => {});
 
-  /** Share startup, prefetch, and retry through one in-flight request. */
-  const loadNext = useCallback(() => {
-    const current = feedRef.current;
-    if (!visible || loadingRef.current || errorRef.current || current.endOfResult) return;
+  /** Share forward loads and backward refetches through one in-flight request. */
+  const loadPage = useCallback((startRow: number) => {
+    if (!visible || loadingRef.current || errorRef.current) return;
     const controller = new AbortController();
     requestRef.current = controller;
     loadingRef.current = true;
     setLoading(true);
-    const startRow = current.records.length;
     const request = { result_id: resultId, start_row: startRow, end_row: startRow + JSON_PAGE_SIZE, ...gridState };
     void fetchJson(request, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
+        if (page.start_row !== startRow) throw new Error(JSON_ROWS_CHANGED_MESSAGE);
         validateJsonRecords(page.records);
-        const next = appendJsonPage(feedRef.current, page);
+        const next = startRow === feedRef.current.nextRow
+          ? appendJsonPage(feedRef.current, page)
+          : restoreJsonPage(feedRef.current, page);
         feedRef.current = next;
         setFeed(next);
         errorRef.current = null;
@@ -60,36 +65,48 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
           requestRef.current = null;
           loadingRef.current = false;
           setLoading(false);
+          pumpRef.current();
         }
       });
   }, [visible, resultId, gridState, fetchJson]);
 
+  const pump = useCallback(() => {
+    const { startIndex, endIndex } = rangeRef.current;
+    const startRow = nextJsonPageStart(feedRef.current, startIndex, endIndex, PREFETCH_ROWS);
+    if (startRow !== null) loadPage(startRow);
+  }, [loadPage]);
+  pumpRef.current = pump;
+
   useEffect(() => {
-    if (visible && (feedRef.current.records.length === 0 || resumeRequest.current)
-      && !feedRef.current.endOfResult) {
-      resumeRequest.current = false;
-      loadNext();
-    }
+    if (visible) pump();
     return () => {
       const request = requestRef.current;
       if (!request) return;
-      resumeRequest.current = true;
       requestRef.current = null;
       loadingRef.current = false;
       request.abort();
       setLoading(false);
     };
-  }, [visible, loadNext]);
+  }, [visible, pump]);
 
   const onRangeChanged = useCallback((range: ListRange) => {
-    if (range.endIndex >= feedRef.current.records.length - PREFETCH_ROWS) loadNext();
-  }, [loadNext]);
+    rangeRef.current = range;
+    pump();
+  }, [pump]);
 
-  const itemContent = useCallback((index: number, record: JsonFeedRecord) => (
-    <JsonRecordText record={record} last={feed.endOfResult && index === feed.records.length - 1} />
-  ), [feed.endOfResult, feed.records.length]);
+  const itemContent = useCallback((index: number) => {
+    const record = jsonRecordAt(feed, index);
+    if (record) return <JsonRecordText record={record} last={feed.endOfResult && index === feed.nextRow - 1} />;
+    const lineCount = feed.pageLineCounts[Math.floor(index / JSON_PAGE_SIZE)][index % JSON_PAGE_SIZE];
+    return (
+      <div className="viewer__json-line viewer__json-placeholder" style={{ minHeight: `${lineCount * 1.1375}rem` }}>
+        <span className="viewer__json-line-number" aria-hidden="true">{jsonLineAt(feed, index)}</span>
+        <code className="viewer__json-line-text">Loading object {index + 1}…</code>
+      </div>
+    );
+  }, [feed]);
 
-  const itemKey = useCallback((_index: number, record: JsonFeedRecord) => record.row, []);
+  const itemKey = useCallback((index: number, _record: JsonFeedRecord) => index, []);
   const context = useMemo<JsonDisplayContext>(
     () => ({ endOfResult: feed.endOfResult, nextLine: feed.nextLine }),
     [feed.endOfResult, feed.nextLine],
@@ -98,12 +115,12 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
   function retry() {
     errorRef.current = null;
     setError(null);
-    loadNext();
+    pump();
   }
 
-  const rangeLabel = feed.records.length === 0
+  const rangeLabel = feed.nextRow === 0
     ? feed.endOfResult ? "No objects" : "JSON result"
-    : `${feed.records.length} ${feed.endOfResult ? "objects" : "objects loaded"}`;
+    : `${feed.nextRow} ${feed.endOfResult ? "objects" : "objects loaded"}`;
 
   return (
     <section className="viewer__json" aria-label="SQL result as JSON">
@@ -117,19 +134,19 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
           {error !== EXPIRED_RESULT_MESSAGE && error !== INVALID_JSON_RECORD_MESSAGE && <button type="button" onClick={retry}>Retry</button>}
         </p>
       )}
-      {feed.endOfResult && feed.records.length === 0 ? (
+      {feed.endOfResult && feed.nextRow === 0 ? (
         <div className="viewer__json-empty">[]</div>
       ) : (
         <Virtuoso<JsonFeedRecord, JsonDisplayContext>
           className="viewer__json-scroll"
           style={{ flex: "1 1 0", minHeight: 0 }}
-          data={feed.records}
+          totalCount={feed.nextRow}
           context={context}
           components={JSON_COMPONENTS}
           computeItemKey={itemKey}
           itemContent={itemContent}
           rangeChanged={onRangeChanged}
-          endReached={loadNext}
+          endReached={pump}
           increaseViewportBy={{ bottom: 320, top: 64 }}
           aria-label="JSON result"
           tabIndex={0}

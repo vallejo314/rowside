@@ -8,6 +8,7 @@ import pytest
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
 from slack_parquet_viewer.data.row_display import RowBlockTooLargeError
 from slack_parquet_viewer.data.snapshot_query import (
+    _quote_nonfinite_json_tokens,
     fetch_snapshot_json_rows,
     fetch_snapshot_rows,
     fetch_snapshot_values,
@@ -144,6 +145,36 @@ def test_json_page_quotes_nonfinite_float_values(tmp_path: Path) -> None:
         page = fetch_snapshot_json_rows(RowRequest(start_row=0, end_row=3), snapshot, connection=connection)
         assert [json.loads(record)["reading"] for record in page.records] == ["NaN", "Infinity", 1.5]
         cache.close()
+
+
+def test_json_page_quotes_nested_nonfinite_values(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create(
+            "SELECT ['NaN'::DOUBLE, 1.5::DOUBLE] AS readings, "
+            "{'value': 'Infinity'::DOUBLE, "
+            "'label': 'NaN and ' || chr(34) || 'Infinity' || chr(34)} AS details, "
+            "MAP(['negative', 'finite'], ['-Infinity'::DOUBLE, 2.5::DOUBLE]) AS mapped, "
+            "9007199254740993::BIGINT AS large_id FROM data LIMIT 1"
+        )
+        page = fetch_snapshot_json_rows(RowRequest(start_row=0, end_row=1), snapshot, connection=connection)
+        record = page.records[0]
+        assert json.loads(record, parse_constant=lambda value: pytest.fail(f"Nonstandard JSON: {value}")) == {
+            "readings": ["NaN", 1.5],
+            "details": {"value": "Infinity", "label": 'NaN and "Infinity"'},
+            "mapped": {"negative": "-Infinity", "finite": 2.5},
+            "large_id": 9007199254740993,
+        }
+        assert "9007199254740993" in record
+        cache.close()
+
+
+def test_nonfinite_json_rewrite_preserves_strings_and_number_spelling() -> None:
+    record = r'{"text":"\"NaN\" and \\Infinity","exact":0.123456789012345678901,"value":-Infinity}'
+    expected = r'{"text":"\"NaN\" and \\Infinity","exact":0.123456789012345678901,"value":"-Infinity"}'
+    assert _quote_nonfinite_json_tokens(record) == expected
 
 
 def test_json_page_rejects_a_response_over_the_byte_limit(tmp_path: Path) -> None:

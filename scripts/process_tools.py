@@ -10,7 +10,10 @@ from pathlib import Path
 
 def spawn(command: list[str], *, cwd: Path, env: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:
     """Give a local server its own process group for reliable shutdown."""
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    if sys.platform == "win32":
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        creationflags = 0
     return subprocess.Popen(
         command,
         cwd=cwd,

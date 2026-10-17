@@ -69,9 +69,14 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleS
     <section className="viewer__query" aria-labelledby="query-heading">
       <div className="viewer__query-header">
         <h2 id="query-heading">Query</h2>
-        <button type="button" disabled={running || !query.trim()} title="Run SQL (Ctrl+Enter)" aria-keyshortcuts="Control+Enter" onClick={() => void runQuery(query)}>
-          {running ? "Running…" : "Run"}
-        </button>
+        <div className="viewer__query-actions">
+          <button type="button" disabled={running} onClick={() => { setQuery(initialSql); setRunError(null); }}>
+            Reset
+          </button>
+          <button type="button" disabled={running || !query.trim()} title="Run SQL (Ctrl+Enter)" aria-keyshortcuts="Control+Enter" onClick={() => void runQuery(query)}>
+            {running ? "Running…" : "Run"}
+          </button>
+        </div>
       </div>
       <CodeMirror
         value={query}

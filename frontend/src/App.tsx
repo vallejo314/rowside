@@ -117,13 +117,15 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
           <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
           <p className="viewer__description">{sourceDescription}</p>
         </div>
-        <label className="viewer__theme-control">
-          Theme
-          <select value={mode} onChange={(event) => setMode(event.target.value as ThemeMode)}>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
+        <div className="viewer__controls">
+          <label className="viewer__select-control">
+            <span className="viewer__control-label">Theme</span>
+            <select value={mode} onChange={(event) => setMode(event.target.value as ThemeMode)}>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+        </div>
       </header>
       <SqlEditor mode={mode} initialSql={DEFAULT_SQL} onRun={runQuery} fetchSchema={api.fetchSchema} />
       {startupLoading && <p role="status">Loading data…</p>}

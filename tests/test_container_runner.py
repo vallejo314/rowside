@@ -1,6 +1,8 @@
 """Exercise container worker lifecycle and applied Docker limits."""
 
 import asyncio
+import csv
+import io
 import json
 import os
 import subprocess
@@ -121,7 +123,8 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
                     sorts=(SortKey(column="id", direction="desc"),),
                 )
             )
-            assert csv_export.content == "id\r\n10\r\n9\r\n8\r\n7\r\n6\r\n5\r\n4\r\n3\r\n2\r\n1\r\n"
+            exported_rows = list(csv.reader(io.StringIO(csv_export.content, newline="")))
+            assert exported_rows == [["id"], *[[str(value)] for value in range(10, 0, -1)]]
             limits = await session.run_query(
                 QueryRowRequest(
                     sql="SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')",

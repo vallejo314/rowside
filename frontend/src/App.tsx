@@ -12,6 +12,7 @@ import {
 import { SqlEditor } from "./SqlEditor";
 import { JsonResultView } from "./JsonResultView";
 import { QueryGrid } from "./QueryGrid";
+import { ResultArea } from "./ResultArea";
 import { formatFileSize } from "./formatFileSize";
 import { type GridState, type QueryRowBlock } from "./queryDatasource";
 import { demoApi, type ViewerApi, type ViewerSourceInfo } from "./viewerApi";
@@ -22,6 +23,7 @@ ModuleRegistry.registerModules([
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
+type PreparedCsv = { url: string; queryId: string; stateKey: string };
 const DEFAULT_SQL = "SELECT * FROM data";
 
 const viewerTheme = themeQuartz.withParams({
@@ -34,7 +36,7 @@ const viewerTheme = themeQuartz.withParams({
   spacing: "var(--viewer-space)",
 });
 
-/** Render the selected file through the shared SQL editor and grid. */
+/** Render the selected file with SQL, result views, and export controls. */
 export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [mode, setMode] = useState<ThemeMode>("dark");
   const [resultView, setResultView] = useState<ResultView>("table");
@@ -46,13 +48,15 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [startupLoading, setStartupLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [preparedCsv, setPreparedCsv] = useState<{ url: string; stateKey: string } | null>(null);
+  const [preparedCsv, setPreparedCsv] = useState<PreparedCsv | null>(null);
   const [copiedExportLink, setCopiedExportLink] = useState(false);
   const [queryResult, setQueryResult] = useState<{ resultId: string; firstBlock: QueryRowBlock; version: number } | null>(null);
   const sourceRequest = useRef<AbortController | null>(null);
   const startupRequest = useRef<AbortController | null>(null);
   const exportRequest = useRef<AbortController | null>(null);
   const exportLinkInput = useRef<HTMLInputElement>(null);
+  const preparedCsvRef = useRef<PreparedCsv | null>(null);
+  const gridStateRef = useRef(gridState);
 
   /** Retry source identification without interrupting a working SQL result. */
   const refreshSource = useCallback(() => {
@@ -100,11 +104,27 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     return () => controller.abort();
   }, [api]);
 
-  useEffect(() => () => exportRequest.current?.abort(), []);
+  useEffect(() => () => {
+    exportRequest.current?.abort();
+    preparedCsvRef.current = null;
+  }, []);
+
+  const clearPreparedCsv = useCallback(() => {
+    preparedCsvRef.current = null;
+    setPreparedCsv(null);
+    setCopiedExportLink(false);
+  }, []);
 
   const updateGridState = useCallback((next: GridState) => {
-    setGridState((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
-  }, []);
+    if (JSON.stringify(gridStateRef.current) === JSON.stringify(next)) return;
+    gridStateRef.current = next;
+    exportRequest.current?.abort();
+    exportRequest.current = null;
+    setExporting(false);
+    setExportError(null);
+    clearPreparedCsv();
+    setGridState(next);
+  }, [clearPreparedCsv]);
 
   /** Replace the active result only after Run succeeds. */
   const runQuery = useCallback(async (sql: string) => {
@@ -115,23 +135,17 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     exportRequest.current = null;
     setExporting(false);
     setExportError(null);
-    setPreparedCsv(null);
-    setCopiedExportLink(false);
+    clearPreparedCsv();
     setStartupLoading(false);
     setStartupError(null);
     const { result_id: resultId, block: firstBlock } = await api.fetchRun(sql);
-    setGridState({ sorts: [], filters: {} });
+    const emptyGridState = { sorts: [], filters: {} };
+    gridStateRef.current = emptyGridState;
+    setGridState(emptyGridState);
     setQueryResult((current) => ({ resultId, firstBlock, version: (current?.version ?? 0) + 1 }));
-  }, [api, refreshSource, sourceInfo]);
+  }, [api, clearPreparedCsv, refreshSource, sourceInfo]);
 
   const exportStateKey = JSON.stringify([queryResult?.resultId, gridState]);
-
-  useEffect(() => {
-    if (preparedCsv && preparedCsv.stateKey !== exportStateKey) {
-      setPreparedCsv(null);
-      setCopiedExportLink(false);
-    }
-  }, [exportStateKey, preparedCsv]);
 
   const exportCsv = useCallback(async () => {
     if (!queryResult || exportRequest.current) return;
@@ -139,12 +153,18 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     exportRequest.current = controller;
     setExporting(true);
     setExportError(null);
-    setCopiedExportLink(false);
+    clearPreparedCsv();
     try {
       const path = await api.fetchCsv(queryResult.resultId, gridState, controller.signal);
       if (controller.signal.aborted) return;
       if (!path.startsWith("/api/") || path.startsWith("//")) throw new Error("Invalid CSV download link.");
-      setPreparedCsv({ url: new URL(path, window.location.href).href, stateKey: exportStateKey });
+      const ready = {
+        url: new URL(path, window.location.href).href,
+        queryId: queryResult.resultId,
+        stateKey: exportStateKey,
+      };
+      preparedCsvRef.current = ready;
+      setPreparedCsv(ready);
     } catch (error) {
       if (!controller.signal.aborted) {
         setExportError(error instanceof Error ? error.message : "Could not export CSV.");
@@ -155,10 +175,11 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
         setExporting(false);
       }
     }
-  }, [api, exportStateKey, gridState, queryResult]);
+  }, [api, clearPreparedCsv, exportStateKey, gridState, queryResult]);
 
   const copyExportLink = useCallback(async () => {
     if (!preparedCsv || !exportLinkInput.current) return;
+    const copiedLink = preparedCsv;
     const input = exportLinkInput.current;
     input.focus();
     input.select();
@@ -170,12 +191,14 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     }
     if (!copied && navigator.clipboard?.writeText) {
       try {
-        await navigator.clipboard.writeText(preparedCsv.url);
+        await navigator.clipboard.writeText(copiedLink.url);
         copied = true;
       } catch {
         copied = false;
       }
     }
+    // A newer query or export may have replaced this link while the clipboard request ran.
+    if (preparedCsvRef.current !== copiedLink) return;
     if (copied) {
       setCopiedExportLink(true);
       setExportError(null);
@@ -185,6 +208,9 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       setExportError("Automatic copy was blocked. The link is selected; press Ctrl+C, then paste it into a browser tab.");
     }
   }, [preparedCsv]);
+
+  const currentCsv = preparedCsv && preparedCsv.queryId === queryResult?.resultId && preparedCsv.stateKey === exportStateKey
+    ? preparedCsv : null;
 
   let sourceLabel = "LOCAL PARQUET DEMO";
   let sourceDescription = sourceError
@@ -235,24 +261,29 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
         </div>
       </header>
       <SqlEditor mode={mode} initialSql={DEFAULT_SQL} onRun={runQuery} fetchSchema={api.fetchSchema} />
-      {startupLoading && <p role="status">Loading data…</p>}
-      {startupError && <p className="viewer__error" role="alert">{startupError} Run the query to retry.</p>}
-      {exportError && <p className="viewer__error" role="alert">{exportError}</p>}
-      {preparedCsv?.stateKey === exportStateKey && (
-        <p className="viewer__export-ready" role="status">
-          {copiedExportLink ? "Link copied. Paste it into a browser tab within two minutes." : "CSV ready for two minutes. Copy the link and paste it into a browser tab."}
-          <input
-            ref={exportLinkInput}
-            className="viewer__export-url"
-            type="text"
-            readOnly
-            value={preparedCsv.url}
-            aria-label="CSV download link"
-            onFocus={(event) => event.currentTarget.select()}
-          />
-          <button type="button" onClick={() => void copyExportLink()}>Copy link</button>
-        </p>
-      )}
+      <ResultArea feedback={(startupLoading || startupError || exportError) ? (
+        <>
+          {startupLoading && <p role="status">Loading data…</p>}
+          {startupError && <p className="viewer__error" role="alert">{startupError} Run the query to retry.</p>}
+          {exportError && <p className="viewer__error" role="alert">{exportError}</p>}
+        </>
+      ) : null}>
+        {currentCsv && (
+          <p className="viewer__export-ready" role="status">
+            {copiedExportLink ? "Link copied. Paste it into a browser tab within two minutes." : "CSV ready for two minutes. Copy the link and paste it into a browser tab."}
+            <input
+              ref={exportLinkInput}
+              className="viewer__export-url"
+              type="text"
+              readOnly
+              value={currentCsv.url}
+              aria-label="CSV download link"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <button type="button" onClick={() => void copyExportLink()}>Copy link</button>
+          </p>
+        )}
+      </ResultArea>
       {queryResult && (
         <>
           <div className="viewer__result-pane" hidden={resultView !== "table"}>

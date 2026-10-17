@@ -152,6 +152,38 @@ def test_csv_export_preserves_long_and_quoted_cells(tmp_path: Path) -> None:
         cache.close()
 
 
+def test_csv_export_neutralizes_spreadsheet_formulas_without_changing_numbers(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create(
+            "SELECT '=1+1' AS \"=header\", ' +1+1' AS spaced, '+1' AS plus, "
+            "'-7' AS text_negative, -7 AS negative_number, '@cmd' AS at_text, "
+            "'＝1+1' AS fullwidth, chr(10) || '=1+1' AS line_started, 'safe' AS plain, "
+            "chr(9) || 'ordinary' AS tab_plain, chr(10) || 'hello' AS line_plain "
+            "FROM data LIMIT 1"
+        )
+        exported = fetch_snapshot_csv(SnapshotCsvRequest(result_id=snapshot.result_id), snapshot, connection=connection)
+        rows = list(csv.reader(io.StringIO(exported.content, newline="")))
+        assert rows[0][0] == "\t=header"
+        assert rows[1] == [
+            "\t=1+1",
+            "\t +1+1",
+            "\t+1",
+            "\t-7",
+            "-7",
+            "\t@cmd",
+            "\t＝1+1",
+            "\t\n=1+1",
+            "safe",
+            "\tordinary",
+            "\nhello",
+        ]
+        assert exported.content.startswith('"\t=header",')
+        cache.close()
+
+
 def test_csv_export_rejects_oversized_result_without_partial_content(tmp_path: Path) -> None:
     path = write_example_parquet(tmp_path / "orders.parquet")
     with open_restricted_source_connection(path) as connection:

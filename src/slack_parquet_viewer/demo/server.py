@@ -15,6 +15,7 @@ from slack_parquet_viewer.domain.csv_download import (
     CsvDownloadCapacityError,
     CsvDownloadTickets,
     CsvExportLink,
+    CsvExportSuperseded,
     InvalidCsvDownload,
 )
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -95,7 +96,7 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
         try:
-            return await session_manager.run_query(request)
+            result = await session_manager.run_query(request)
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except SqlSnapshotTooLargeError as error:
@@ -106,6 +107,8 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
             raise HTTPException(status_code=504, detail="SQL query timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+        downloads.invalidate_scope(None)
+        return result
 
     @viewer_app.post("/api/example/query/rows")
     async def get_example_query_rows(request: SnapshotRowRequest) -> RowBlock:
@@ -148,8 +151,11 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
         """Prepare a one-time link for the demo result using the current grid state."""
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
+        attempt = downloads.begin_export(None)
         try:
             result = await session_manager.fetch_query_csv(request)
+            ticket = downloads.issue(result.content, result_id=request.result_id, scope=None, attempt=attempt)
+            return CsvExportLink(download_path=http_request.url_for("download_example_csv", ticket=ticket).path)
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
@@ -160,17 +166,18 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
             raise HTTPException(status_code=504, detail="CSV export timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
-        try:
-            ticket = downloads.issue(result.content)
         except CsvDownloadCapacityError as error:
             raise HTTPException(status_code=503, detail="Too many pending CSV downloads; retry") from error
-        return CsvExportLink(download_path=http_request.url_for("download_example_csv", ticket=ticket).path)
+        except CsvExportSuperseded as error:
+            raise HTTPException(status_code=409, detail="CSV export was replaced; retry") from error
+        finally:
+            downloads.cancel_export(None, attempt)
 
     @viewer_app.get("/api/example/query/download/csv/{ticket}", name="download_example_csv")
     async def download_example_csv(ticket: str) -> Response:
         """Consume a prepared CSV link from the local demo."""
         try:
-            content = downloads.consume(ticket)
+            _result_id, content = downloads.consume(ticket)
         except InvalidCsvDownload as error:
             raise HTTPException(status_code=410, detail="CSV download expired or already used") from error
         return Response(

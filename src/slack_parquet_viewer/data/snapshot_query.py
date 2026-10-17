@@ -1,4 +1,4 @@
-"""Page and filter one materialized SQL result without rerunning its SELECT."""
+"""Page and export one materialized SQL result without rerunning its SELECT."""
 
 import csv
 import re
@@ -48,6 +48,9 @@ _JSON_STRING_OR_NONFINITE = re.compile(
 The string branch consumes escaped quotes and backslashes first, keeping token-like
 text inside strings untouched.
 """
+
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+_IGNORED_FORMULA_LEADING = " \t\r\n\v\f\u00a0\ufeff\x00"
 
 
 def fetch_snapshot_rows(
@@ -116,18 +119,19 @@ def fetch_snapshot_csv(
 ) -> SnapshotCsvResult:
     """Export all rows from the stored SQL result with the grid's sorts and filters.
 
-    CSV fields retain their full values. Exports over the byte limit raise an
-    error; the caller never receives a partial file.
+    Cell text is not display-truncated. Formula-like text gains a leading tab
+    so spreadsheet apps treat it as text. Exports over the byte limit raise
+    an error instead of returning a partial file.
     """
     projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
     query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
     output = _BoundedCsv()
-    writer = csv.writer(output)
-    writer.writerow(column.name for column in snapshot.columns)
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+    writer.writerow(_spreadsheet_safe_csv_field(column.name) for column in snapshot.columns)
     try:
         cursor = connection.execute(query, parameters)
         while rows := cursor.fetchmany(200):
-            writer.writerows(rows)
+            writer.writerows(tuple(_spreadsheet_safe_csv_field(value) for value in row) for row in rows)
     except duckdb.Error as error:
         raise InvalidSqlError(str(error)[:1024]) from error
     return SnapshotCsvResult(content=output.content())
@@ -223,6 +227,15 @@ def _ordered_result_query(
         f"WHERE {predicate} ORDER BY {order_sql}",
         list(parameters),
     )
+
+
+def _spreadsheet_safe_csv_field(value: object) -> object:
+    """Keep text that looks like a formula from executing in spreadsheets."""
+    if not isinstance(value, str):
+        return value
+    if value.lstrip(_IGNORED_FORMULA_LEADING).startswith(_FORMULA_PREFIXES):
+        return "\t" + value
+    return value
 
 
 class _BoundedCsv:

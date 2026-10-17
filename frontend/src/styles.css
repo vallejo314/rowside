@@ -127,7 +127,6 @@ body,
   background: var(--viewer-surface);
   font: inherit;
   cursor: pointer;
-  text-decoration: none;
 }
 
 .viewer__export:disabled {
@@ -262,6 +261,23 @@ body,
   border-top: 1px solid var(--viewer-border);
   color: var(--viewer-muted);
   font-size: 0.75rem;
+}
+
+.viewer__result-area {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.viewer__result-feedback {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.viewer__result-content {
+  display: grid;
+  min-inline-size: 0;
 }
 
 .viewer__result-pane {

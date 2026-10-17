@@ -12,7 +12,12 @@ from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.demo.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -109,6 +114,24 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
             raise HTTPException(status_code=413, detail="Query block is too large to preview") from error
         except WorkerTimeoutError as error:
             raise HTTPException(status_code=504, detail="SQL query timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+
+    @viewer_app.post("/api/example/query/json")
+    async def get_example_query_json(request: SnapshotRowRequest) -> SnapshotJsonPage:
+        """Page formatted JSON from the selected demo result."""
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
+        try:
+            return await session_manager.fetch_query_json(request)
+        except UnknownSqlSnapshotError as error:
+            raise HTTPException(status_code=410, detail=str(error)) from error
+        except InvalidSqlError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="JSON page is too large to preview") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="JSON page timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 

@@ -12,7 +12,12 @@ from fastapi.responses import JSONResponse
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -93,6 +98,11 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
     async def query_rows(session_id: str, request: SnapshotRowRequest) -> RowBlock:
         """Page an existing SQL result."""
         return await supervisor.fetch_query_rows(session_id, request)
+
+    @router.post("/{session_id}/query/json")
+    async def query_json(session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        """Page formatted JSON from an existing SQL result."""
+        return await supervisor.fetch_query_json(session_id, request)
 
     @router.post("/{session_id}/query/values")
     async def query_values(session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:

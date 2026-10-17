@@ -16,7 +16,12 @@ from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
@@ -155,12 +160,23 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
         replay = client.post("/api/viewer/session", json={"ticket": ticket})
         bearer = {"Authorization": f"Bearer {token}"}
         assert client.get("/api/viewer/schema").status_code == 401
+        assert (
+            client.post(
+                "/api/viewer/query/json", json={"result_id": "0" * 32, "start_row": 0, "end_row": 1}
+            ).status_code
+            == 401
+        )
         source = client.get("/api/viewer/source", headers=bearer)
         schema = client.get("/api/viewer/schema", headers=bearer)
         query = client.post(
             "/api/viewer/query/run",
             headers=bearer,
             json={"sql": "SELECT 1 AS value", "start_row": 0, "end_row": 1},
+        )
+        json_page = client.post(
+            "/api/viewer/query/json",
+            headers=bearer,
+            json={"result_id": "0" * 32, "start_row": 0, "end_row": 1},
         )
 
     assert scope.json() == {"team_id": "T123", "user_id": "U123", "file_id": "F123"}
@@ -173,6 +189,7 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     }
     assert schema.json()["columns"] == [{"name": "value", "data_type": "BIGINT"}]
     assert query.json()["result_id"] == "0" * 32
+    assert json_page.json() == {"records": ['{"value":1}'], "start_row": 0, "end_of_result": True}
     assert supervisor.opened_count == 1
     assert supervisor.closed
     assert user.auth_test.await_count == 2
@@ -237,6 +254,9 @@ class _FakeSupervisor:
 
     async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
         return _block()
+
+    async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        return SnapshotJsonPage(records=('{"value":1}',), start_row=request.start_row, end_of_result=True)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         return TooManyValues()

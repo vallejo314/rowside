@@ -105,6 +105,15 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
             )
             assert sorted_first.block.rows == ((10,), (9,))
             assert sorted_second.rows == ((8,), (7,))
+            json_page = await session.fetch_query_json(
+                SnapshotRowRequest(
+                    result_id=sorted_first.result_id,
+                    start_row=0,
+                    end_row=2,
+                    sorts=(SortKey(column="id", direction="desc"),),
+                )
+            )
+            assert [json.loads(record)["id"] for record in json_page.records] == [10, 9]
             limits = await session.run_query(
                 QueryRowRequest(
                     sql="SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')",

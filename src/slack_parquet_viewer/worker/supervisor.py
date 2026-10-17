@@ -11,7 +11,12 @@ from time import monotonic, time
 from typing import Protocol
 
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
@@ -52,6 +57,9 @@ class SupervisorWorker(Protocol):
 
     async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
         """Page a materialized SQL result."""
+
+    async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        """Page formatted JSON from a materialized SQL result."""
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker values from a materialized result."""
@@ -141,6 +149,14 @@ class WorkerSupervisor:
             self._require_running(entry)
             entry.last_used = self._clock()
             return await entry.worker.fetch_query_rows(request)
+
+    async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        """Page formatted JSON from a stored result."""
+        entry = await self._get(session_id)
+        async with entry.lock:
+            self._require_running(entry)
+            entry.last_used = self._clock()
+            return await entry.worker.fetch_query_json(request)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read choices from one stored result column."""

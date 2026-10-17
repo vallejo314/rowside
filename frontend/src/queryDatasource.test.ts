@@ -85,6 +85,21 @@ describe("SQL datasource", () => {
     }));
   });
 
+  it("shares the current grid state for another result view", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(firstBlock))));
+    const onGridStateChange = vi.fn();
+    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), undefined, onGridStateChange);
+    const sorts = [{ colId: "total", sort: "desc" as const }];
+    const filters: Record<string, StringFilterModel> = { status: { kind: "values", values: ["active"] } };
+
+    await load(datasource, 0, 50, sorts, filters);
+    expect(onGridStateChange).toHaveBeenCalledWith({
+      sorts: [{ column: "total", direction: "desc" }], filters,
+    });
+    filters.status = { kind: "values", values: ["pending"] };
+    expect(onGridStateChange.mock.calls[0][0].filters.status).toEqual({ kind: "values", values: ["active"] });
+  });
+
   it("discards a late page from an older sort", async () => {
     let finishOld: (response: Response) => void = () => { throw new Error("Old request was not started"); };
     const fetchMock = vi.fn((_url: string, init: RequestInit) => {

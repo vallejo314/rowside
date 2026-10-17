@@ -12,7 +12,11 @@ from slack_parquet_viewer.data.duckdb_connection import (
 )
 from slack_parquet_viewer.data.file_reader import read_file_relation
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS, RowBlockTooLargeError, columns_for_relation
-from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows, fetch_snapshot_values
+from slack_parquet_viewer.data.snapshot_query import (
+    fetch_snapshot_json_rows,
+    fetch_snapshot_rows,
+    fetch_snapshot_values,
+)
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_session import QueryRunResult
@@ -24,6 +28,7 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerQueryRunRequest,
     WorkerRequest,
     WorkerSchemaRequest,
+    WorkerSnapshotJsonRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
     WorkerValuesResponse,
@@ -81,6 +86,9 @@ def serve(
                 elif isinstance(command, WorkerSnapshotRowsRequest):
                     snapshot = snapshots.get(command.request.result_id)
                     result = fetch_snapshot_rows(command.request, snapshot, connection=connection)
+                elif isinstance(command, WorkerSnapshotJsonRequest):
+                    snapshot = snapshots.get(command.request.result_id)
+                    result = fetch_snapshot_json_rows(command.request, snapshot, connection=connection)
                 elif isinstance(command, WorkerSnapshotValuesRequest):
                     snapshot = snapshots.get(command.request.result_id)
                     result = WorkerValuesResponse(

@@ -11,7 +11,12 @@ from pydantic import BaseModel, ValidationError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -19,6 +24,7 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerQueryRunRequest,
     WorkerSchemaRequest,
+    WorkerSnapshotJsonRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
     WorkerValuesResponse,
@@ -89,6 +95,14 @@ class WorkerSession(ABC):
         """Fetch one block from a stored SQL result."""
         return await self._request(
             WorkerSnapshotRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds
+        )
+
+    async def fetch_query_json(
+        self, request: SnapshotRowRequest, *, timeout_seconds: float | None = None
+    ) -> SnapshotJsonPage:
+        """Fetch formatted JSON rows from a stored SQL result."""
+        return await self._request(
+            WorkerSnapshotJsonRequest(request=request), SnapshotJsonPage, timeout_seconds=timeout_seconds
         )
 
     async def fetch_query_values(

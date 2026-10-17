@@ -8,7 +8,12 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
@@ -71,6 +76,11 @@ class SupervisorHttpClient:
         """Page a stored query result."""
         body = await self._send("POST", f"/internal/workers/{session_id}/query/rows", payload=request)
         return self._parse(RowBlock, body)
+
+    async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        """Page formatted JSON from a stored query result."""
+        body = await self._send("POST", f"/internal/workers/{session_id}/query/json", payload=request)
+        return self._parse(SnapshotJsonPage, body)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read string choices from a stored query result."""

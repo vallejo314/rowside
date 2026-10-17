@@ -141,6 +141,7 @@ body,
 }
 
 .viewer__query {
+  flex-shrink: 0;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--viewer-border);
@@ -205,6 +206,17 @@ body,
   font-size: 0.75rem;
 }
 
+.viewer__result-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.viewer__result-pane[hidden] {
+  display: none;
+}
+
 .viewer__grid {
   flex: 1 1 auto;
   min-height: 0;
@@ -213,6 +225,59 @@ body,
   border: 1px solid var(--viewer-border);
   border-radius: 0.5rem;
   background: var(--viewer-surface);
+}
+
+.viewer__json {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--viewer-border);
+  border-radius: 0.5rem;
+  background: var(--viewer-surface);
+}
+
+.viewer__json-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--viewer-border);
+}
+
+.viewer__json button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--viewer-border);
+  border-radius: 0.375rem;
+  color: var(--viewer-text);
+  background: var(--viewer-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.viewer__json .cm-theme {
+  display: flex;
+  flex: 1 1 auto;
+  block-size: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewer__json .cm-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.viewer__json .cm-scroller {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.viewer__json p {
+  padding: 0.75rem;
 }
 
 .string-filter {

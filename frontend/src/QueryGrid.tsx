@@ -3,7 +3,7 @@ import { type ColDef, type GridOptions } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { StringFilter } from "./StringFilter";
 import { fetchQueryValues } from "./apiMetadata";
-import { createQueryDatasource, EXPIRED_RESULT_MESSAGE, fetchQueryRows, type FetchQueryRows, type QueryRow, type QueryRowBlock } from "./queryDatasource";
+import { createQueryDatasource, EXPIRED_RESULT_MESSAGE, fetchQueryRows, type FetchQueryRows, type GridState, type QueryRow, type QueryRowBlock } from "./queryDatasource";
 import type { ValueOptionsResult } from "./filterTypes";
 
 type QueryGridProps = {
@@ -12,10 +12,11 @@ type QueryGridProps = {
   theme: GridOptions<QueryRow>["theme"];
   fetchRows?: FetchQueryRows;
   fetchValues?: (resultId: string, column: string) => Promise<ValueOptionsResult>;
+  onGridStateChange?: (state: GridState) => void;
 };
 
 /** Display arbitrary SQL result columns with paged reads from the active worker. */
-export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryRows, fetchValues = fetchQueryValues }: QueryGridProps) {
+export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryRows, fetchValues = fetchQueryValues, onGridStateChange }: QueryGridProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const gridRef = useRef<AgGridReact<QueryRow>>(null);
@@ -31,8 +32,8 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
       : undefined,
   })), [firstBlock, resultId, fetchValues]);
   const datasource = useMemo(
-    () => createQueryDatasource(resultId, firstBlock, setError, setLoading, fetchRows),
-    [resultId, firstBlock, fetchRows],
+    () => createQueryDatasource(resultId, firstBlock, setError, setLoading, fetchRows, onGridStateChange),
+    [resultId, firstBlock, fetchRows, onGridStateChange],
   );
 
   return (

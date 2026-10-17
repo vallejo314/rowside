@@ -132,6 +132,20 @@ def test_json_page_keeps_nested_values_and_large_integers(tmp_path: Path) -> Non
         cache.close()
 
 
+def test_json_page_quotes_nonfinite_float_values(tmp_path: Path) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        snapshot = cache.create(
+            "SELECT id, CASE id WHEN 1 THEN 'NaN'::DOUBLE WHEN 2 THEN 'Infinity'::DOUBLE "
+            "ELSE 1.5::DOUBLE END AS reading FROM data WHERE id <= 3 ORDER BY id"
+        )
+        page = fetch_snapshot_json_rows(RowRequest(start_row=0, end_row=3), snapshot, connection=connection)
+        assert [json.loads(record)["reading"] for record in page.records] == ["NaN", "Infinity", 1.5]
+        cache.close()
+
+
 def test_json_page_rejects_a_response_over_the_byte_limit(tmp_path: Path) -> None:
     path = write_example_parquet(tmp_path / "orders.parquet")
     with open_restricted_source_connection(path) as connection:

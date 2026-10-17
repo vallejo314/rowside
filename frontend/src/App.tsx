@@ -6,14 +6,16 @@ import {
   themeQuartz,
 } from "ag-grid-community";
 import { SqlEditor } from "./SqlEditor";
+import { JsonResultView } from "./JsonResultView";
 import { QueryGrid } from "./QueryGrid";
 import { formatFileSize } from "./formatFileSize";
-import { type QueryRowBlock } from "./queryDatasource";
+import { type GridState, type QueryRowBlock } from "./queryDatasource";
 import { demoApi, type ViewerApi, type ViewerSourceInfo } from "./viewerApi";
 
 ModuleRegistry.registerModules([InfiniteRowModelModule, CustomFilterModule]);
 
 type ThemeMode = "light" | "dark";
+type ResultView = "table" | "json";
 const DEFAULT_SQL = "SELECT * FROM data";
 
 const viewerTheme = themeQuartz.withParams({
@@ -29,6 +31,9 @@ const viewerTheme = themeQuartz.withParams({
 /** Render the selected file through the shared SQL editor and grid. */
 export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [mode, setMode] = useState<ThemeMode>("dark");
+  const [resultView, setResultView] = useState<ResultView>("table");
+  const [jsonOpened, setJsonOpened] = useState(false);
+  const [gridState, setGridState] = useState<GridState>({ sorts: [], filters: {} });
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
@@ -83,15 +88,21 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     return () => controller.abort();
   }, [api]);
 
-  async function runQuery(sql: string) {
+  const updateGridState = useCallback((next: GridState) => {
+    setGridState((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+  }, []);
+
+  /** Replace the active result only after Run succeeds. */
+  const runQuery = useCallback(async (sql: string) => {
     if (!sourceInfo) refreshSource();
     startupRequest.current?.abort();
     startupRequest.current = null;
     setStartupLoading(false);
     setStartupError(null);
     const { result_id: resultId, block: firstBlock } = await api.fetchRun(sql);
+    setGridState({ sorts: [], filters: {} });
     setQueryResult((current) => ({ resultId, firstBlock, version: (current?.version ?? 0) + 1 }));
-  }
+  }, [api, refreshSource, sourceInfo]);
 
   let sourceLabel = "LOCAL PARQUET DEMO";
   let sourceDescription = sourceError
@@ -119,6 +130,17 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
         </div>
         <div className="viewer__controls">
           <label className="viewer__select-control">
+            <span className="viewer__control-label">View</span>
+            <select value={resultView} disabled={!queryResult} onChange={(event) => {
+              const next = event.target.value as ResultView;
+              setResultView(next);
+              if (next === "json") setJsonOpened(true);
+            }}>
+              <option value="table">Table</option>
+              <option value="json">JSON</option>
+            </select>
+          </label>
+          <label className="viewer__select-control">
             <span className="viewer__control-label">Theme</span>
             <select value={mode} onChange={(event) => setMode(event.target.value as ThemeMode)}>
               <option value="light">Light</option>
@@ -130,7 +152,18 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       <SqlEditor mode={mode} initialSql={DEFAULT_SQL} onRun={runQuery} fetchSchema={api.fetchSchema} />
       {startupLoading && <p role="status">Loading data…</p>}
       {startupError && <p className="viewer__error" role="alert">{startupError} Run the query to retry.</p>}
-      {queryResult && <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} fetchRows={api.fetchRows} fetchValues={api.fetchValues} />}
+      {queryResult && (
+        <>
+          <div className="viewer__result-pane" hidden={resultView !== "table"}>
+            <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} fetchRows={api.fetchRows} fetchValues={api.fetchValues} onGridStateChange={updateGridState} />
+          </div>
+          {jsonOpened && (
+            <div className="viewer__result-pane" hidden={resultView !== "json"}>
+              <JsonResultView key={`${queryResult.version}:${JSON.stringify(gridState)}`} resultId={queryResult.resultId} gridState={gridState} mode={mode} visible={resultView === "json"} fetchJson={api.fetchJson} />
+            </div>
+          )}
+        </>
+      )}
     </main>
   );
 }

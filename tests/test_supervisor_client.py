@@ -60,6 +60,11 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         seen.append(("rows", worker_id))
         return block
 
+    @app.post("/internal/workers/{worker_id}/query/json")
+    async def json_rows(worker_id: str) -> dict[str, object]:
+        seen.append(("json", worker_id))
+        return {"records": ['{"value":1}'], "start_row": 0, "end_of_result": True}
+
     @app.post("/internal/workers/{worker_id}/query/values")
     async def values(worker_id: str) -> dict[str, object]:
         seen.append(("values", worker_id))
@@ -80,6 +85,7 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         assert run_result.block.rows == ((1,),)
         row_request = SnapshotRowRequest(result_id="0" * 32, start_row=0, end_row=1)
         assert (await client.fetch_query_rows(opened, row_request)).rows == ((1,),)
+        assert (await client.fetch_query_json(opened, row_request)).records == ('{"value":1}',)
         values_request = SnapshotValuesRequest(result_id="0" * 32, column="value")
         assert (await client.fetch_query_values(opened, values_request)).kind == "too_many"
         await client.close(opened)
@@ -92,6 +98,7 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         ("schema", session_id),
         ("run", session_id),
         ("rows", session_id),
+        ("json", session_id),
         ("values", session_id),
         ("close", session_id),
     ]

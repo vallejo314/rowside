@@ -58,6 +58,15 @@ class WorkerSnapshotRowsRequest(BaseModel):
     request: SnapshotRowRequest
 
 
+class WorkerSnapshotJsonRequest(BaseModel):
+    """Ask the worker for formatted rows from a stored SQL result."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["snapshot_json"] = "snapshot_json"
+    request: SnapshotRowRequest
+
+
 class WorkerSnapshotValuesRequest(BaseModel):
     """Ask the worker for choices in one stored SQL result column."""
 
@@ -76,7 +85,11 @@ class WorkerValuesResponse(BaseModel):
 
 
 type WorkerRequest = Annotated[
-    WorkerQueryRunRequest | WorkerSnapshotRowsRequest | WorkerSnapshotValuesRequest | WorkerSchemaRequest,
+    WorkerQueryRunRequest
+    | WorkerSnapshotRowsRequest
+    | WorkerSnapshotJsonRequest
+    | WorkerSnapshotValuesRequest
+    | WorkerSchemaRequest,
     Field(discriminator="kind"),
 ]
 

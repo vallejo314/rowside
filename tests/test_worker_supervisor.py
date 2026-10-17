@@ -10,7 +10,12 @@ from fastapi.testclient import TestClient
 
 from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
@@ -92,6 +97,12 @@ def test_private_supervisor_api_requires_its_own_token(tmp_path: Path) -> None:
         )
         assert run.status_code == 200
         assert run.json()["result_id"] == "0" * 32
+        json_page = client.post(
+            f"/internal/workers/{session_id}/query/json",
+            json={"result_id": "0" * 32, "start_row": 0, "end_row": 1},
+            headers=headers,
+        )
+        assert json_page.json() == {"records": [], "start_row": 0, "end_of_result": True}
         assert client.delete(f"/internal/workers/{session_id}", headers=headers).status_code == 204
         expired = client.get(f"/internal/workers/{session_id}/schema", headers=headers)
         assert expired.status_code == 410
@@ -257,6 +268,9 @@ class _FakeWorker:
 
     async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
         return RowBlock(columns=(), rows=(), start_row=request.start_row, end_of_result=True)
+
+    async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        return SnapshotJsonPage(records=(), start_row=request.start_row, end_of_result=True)
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         return TooManyValues()

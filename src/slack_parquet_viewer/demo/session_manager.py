@@ -5,7 +5,12 @@ import os
 from pathlib import Path
 
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -42,6 +47,11 @@ class DemoSessionManager:
         """Read a row block from a stored demo query result."""
         session = await self._get_session()
         return await session.fetch_query_rows(request)
+
+    async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        """Read formatted JSON from a stored demo query result."""
+        session = await self._get_session()
+        return await session.fetch_query_json(request)
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker choices from a stored demo query result."""

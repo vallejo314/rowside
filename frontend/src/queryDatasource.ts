@@ -20,6 +20,8 @@ export type QueryRowsRequest = {
   filters: Record<string, StringFilterModel>;
 };
 
+export type GridState = Pick<QueryRowsRequest, "sorts" | "filters">;
+
 export type QueryRunResponse = {
   result_id: string;
   block: QueryRowBlock;
@@ -58,6 +60,7 @@ export function createQueryDatasource(
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
   fetchRows: FetchQueryRows = fetchQueryRows,
+  onGridStateChange?: (state: GridState) => void,
 ): IDatasource {
   let activeQuery: string | null = null;
   let revision = 0;
@@ -77,6 +80,7 @@ export function createQueryDatasource(
       const queryKey = JSON.stringify([sorts, filters]);
       if (queryKey !== activeQuery) {
         activeQuery = queryKey;
+        onGridStateChange?.({ sorts, filters: structuredClone(filters) });
         revision += 1;
         activePending = 0;
         for (const controller of pending) controller.abort();

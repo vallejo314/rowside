@@ -1,6 +1,7 @@
 import type { ResultSchema, DemoSourceInfo } from "./apiMetadata";
 import { fetchDemoSource, fetchExampleSchema, fetchQueryValues } from "./apiMetadata";
 import type { ValueOptionsResult } from "./filterTypes";
+import { fetchDemoJsonPage, type FetchJsonPage, type JsonResultPage } from "./jsonResultApi";
 import { fetchQueryRows, fetchQueryRun, readQueryResponse, type QueryRowBlock, type QueryRowsRequest, type QueryRunResponse } from "./queryDatasource";
 
 type HostedReader = { format: "parquet" } | { format: "csv" } | { format: "json"; layout: "auto" | "newline_delimited" };
@@ -12,6 +13,7 @@ export type ViewerApi = {
   fetchSchema: (signal?: AbortSignal) => Promise<ResultSchema>;
   fetchRun: (sql: string, signal?: AbortSignal) => Promise<QueryRunResponse>;
   fetchRows: (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
+  fetchJson: FetchJsonPage;
   fetchValues: (resultId: string, column: string) => Promise<ValueOptionsResult>;
 };
 
@@ -21,6 +23,7 @@ export const demoApi: ViewerApi = {
   fetchSchema: fetchExampleSchema,
   fetchRun: fetchQueryRun,
   fetchRows: fetchQueryRows,
+  fetchJson: fetchDemoJsonPage,
   fetchValues: fetchQueryValues,
 };
 
@@ -47,6 +50,11 @@ export function createHostedApi(token: string): ViewerApi {
     },
     async fetchRows(request, signal) {
       return readQueryResponse<QueryRowBlock>(await fetch("/api/viewer/query/rows", {
+        method: "POST", headers: jsonHeaders, body: JSON.stringify(request), signal,
+      }));
+    },
+    async fetchJson(request, signal): Promise<JsonResultPage> {
+      return readQueryResponse<JsonResultPage>(await fetch("/api/viewer/query/json", {
         method: "POST", headers: jsonHeaders, body: JSON.stringify(request), signal,
       }));
     },

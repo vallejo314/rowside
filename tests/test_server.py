@@ -1,5 +1,6 @@
 """Exercise demo API schema reads and worker reuse."""
 
+import json
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -46,6 +47,12 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
                 ).status_code
                 == 200
             )
+        json_response = client.post(
+            "/api/example/query/json",
+            json={"result_id": run.json()["result_id"], "start_row": 0, "end_row": 1},
+        )
+        assert json_response.status_code == 200
+        assert json.loads(json_response.json()["records"][0])["id"] == 1
         values_run = client.post(
             "/api/example/query/run", json={"sql": "SELECT status FROM data", "start_row": 0, "end_row": 1}
         )

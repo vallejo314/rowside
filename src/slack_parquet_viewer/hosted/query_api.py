@@ -10,7 +10,12 @@ from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryRunResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -62,6 +67,13 @@ def create_hosted_query_router(
     async def rows(request: SnapshotRowRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> RowBlock:
         """Page an existing SQL result inside the assigned worker."""
         return await _execute(manager.fetch_query_rows(scope, request))
+
+    @router.post("/query/json")
+    async def json_rows(
+        request: SnapshotRowRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)]
+    ) -> SnapshotJsonPage:
+        """Page formatted JSON inside the assigned worker."""
+        return await _execute(manager.fetch_query_json(scope, request))
 
     @router.post("/query/values")
     async def values(

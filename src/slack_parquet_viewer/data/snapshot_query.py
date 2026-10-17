@@ -18,6 +18,7 @@ from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, stri
 from slack_parquet_viewer.domain.query_session import SnapshotJsonPage
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.schema import Column
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
     MAX_PICKER_VALUE_CHARACTERS,
@@ -74,9 +75,7 @@ def fetch_snapshot_json_rows(
         InvalidSqlError: If a sort or filter column is invalid.
         RowBlockTooLargeError: If the serialized page exceeds the response limit.
     """
-    fields = ", ".join(
-        f"{quoted_identifier(column.name)} := {column_sql(column.name, alias='result')}" for column in snapshot.columns
-    )
+    fields = ", ".join(f"{quoted_identifier(column.name)} := {_json_field_sql(column)}" for column in snapshot.columns)
     rows = _fetch_page(request, snapshot, f"json_pretty(to_json(struct_pack({fields})))", connection=connection)
     block_size = request.end_row - request.start_row
     page = SnapshotJsonPage(
@@ -167,3 +166,15 @@ def _fetch_page(
         ).fetchall()
     except duckdb.Error as error:
         raise InvalidSqlError(str(error)[:1024]) from error
+
+
+def _json_field_sql(column: Column) -> str:
+    """Quote nonfinite top-level floats before serializing a result row."""
+    reference = column_sql(column.name, alias="result")
+    if column.data_type not in ("FLOAT", "DOUBLE"):
+        return reference
+    return (
+        f"CASE WHEN {reference} IS NULL OR isfinite({reference}) "
+        f"THEN to_json({reference}) ELSE to_json(CASE WHEN isnan({reference}) THEN 'NaN' "
+        f"WHEN {reference} > 0 THEN 'Infinity' ELSE '-Infinity' END) END"
+    )

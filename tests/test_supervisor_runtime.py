@@ -52,6 +52,10 @@ def test_private_supervisor_queries_a_file_in_an_isolated_container(
                 session_id, SnapshotRowRequest(result_id=rows.result_id, start_row=1, end_row=2)
             )
             assert next_page.rows == ((2,),)
+            json_page = await client.fetch_query_json(
+                session_id, SnapshotRowRequest(result_id=rows.result_id, start_row=1, end_row=2)
+            )
+            assert json_page.records == ('{\n    "id": 2\n}',)
             await client.close(session_id)
         finally:
             await supervisor.close_all()

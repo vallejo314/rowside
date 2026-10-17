@@ -18,7 +18,7 @@ type SqlEditorProps = {
   fetchSchema?: (signal?: AbortSignal) => Promise<ResultSchema>;
 };
 
-/** Edit and run a SQL SELECT with completion from the example data schema. */
+/** Edit and run a SQL SELECT with completion from the current source schema. */
 export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleSchema }: SqlEditorProps) {
   const [query, setQuery] = useState(initialSql);
   const [running, setRunning] = useState(false);

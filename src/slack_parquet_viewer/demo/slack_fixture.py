@@ -10,7 +10,8 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 from slack_parquet_viewer.domain.file_info import MAX_PREVIEW_FILE_BYTES
-from slack_parquet_viewer.slack.file_download import download_slack_parquet
+from slack_parquet_viewer.domain.source_reader import ParquetReader
+from slack_parquet_viewer.slack.file_download import download_slack_file
 
 UPLOAD_RECORD_PATH = Path(".tools/example-parquet-upload.json")
 DOWNLOADED_FIXTURE_PATH = Path("data/slack-example-orders.parquet")
@@ -51,7 +52,13 @@ def download_example_slack_file(record_path: Path, destination: Path, *, token: 
     if file.id != record.file_id:
         raise RuntimeError("Slack returned a different file from the recorded upload")
     try:
-        return download_slack_parquet(file.url_private_download, destination, token=token, size_bytes=file.size)
+        return download_slack_file(
+            file.url_private_download,
+            destination,
+            token=token,
+            size_bytes=file.size,
+            reader=ParquetReader(),
+        )
     except ValueError as error:
         raise RuntimeError("Slack returned an unexpected private file URL") from error
 

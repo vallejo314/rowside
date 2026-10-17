@@ -62,7 +62,7 @@ class DemoSessionManager:
                 return self._session
             if self._session is not None:
                 await self._session.close()
-            session = ContainerWorkerSession(self._path, tie_break_column="id", image=self._image)
+            session = ContainerWorkerSession(self._path, image=self._image)
             try:
                 await session.start()
             except (WorkerProcessError, WorkerTimeoutError):

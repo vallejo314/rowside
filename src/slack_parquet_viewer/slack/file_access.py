@@ -10,6 +10,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
 from slack_parquet_viewer.domain.file_info import MAX_PREVIEW_FILE_BYTES
+from slack_parquet_viewer.domain.source_reader import file_reader_from_filename
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_url import private_slack_file_target
@@ -38,7 +39,7 @@ class SlackUserReauthorizationRequired(PermissionError):
 
 
 class UnsupportedSlackFile(ValueError):
-    """Report a visible Slack file outside the Parquet preview limits."""
+    """Report a visible Slack file outside the supported preview limits."""
 
 
 class SlackFileLookupUnavailable(RuntimeError):
@@ -66,7 +67,7 @@ async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebCli
     Raises:
         SlackFileAccessDenied: If the token's user differs or Slack denies the file.
         SlackUserReauthorizationRequired: If the user's token is invalid or lacks scope.
-        UnsupportedSlackFile: If the file cannot be previewed as bounded Parquet.
+        UnsupportedSlackFile: If the file is too large or has an unsupported format.
         SlackFileLookupUnavailable: If Slack is rate-limited or unavailable.
     """
     if opened.entity_type != APP_FILE_REF_TYPE:
@@ -89,7 +90,7 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
     Raises:
         SlackFileAccessDenied: If the token belongs to another user or cannot see the file.
         SlackUserReauthorizationRequired: If the user's token is invalid or lacks scope.
-        UnsupportedSlackFile: If the file cannot be previewed as bounded Parquet.
+        UnsupportedSlackFile: If the file is too large or has an unsupported format.
         SlackFileLookupUnavailable: If Slack is rate-limited or unavailable.
     """
     try:
@@ -122,14 +123,15 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         raise SlackFileAccessDenied("Slack file access denied")
     if file.is_external or file.size > MAX_PREVIEW_FILE_BYTES:
         raise UnsupportedSlackFile("Slack file exceeds the preview limits")
-    if not file.name.lower().endswith(".parquet"):
-        raise UnsupportedSlackFile("Only Parquet files can be previewed")
+    reader = file_reader_from_filename(file.name)
+    if reader is None:
+        raise UnsupportedSlackFile("Only Parquet and CSV files can be previewed")
     try:
         private_slack_file_target(file.url_private_download)
     except ValueError as error:
         raise UnsupportedSlackFile("Slack returned an invalid private file URL") from error
     return AuthorizedSlackDownload(
-        file=AuthorizedSlackFile(scope=scope, filename=file.name, size_bytes=file.size),
+        file=AuthorizedSlackFile(scope=scope, filename=file.name, size_bytes=file.size, reader=reader),
         private_url=file.url_private_download,
     )
 

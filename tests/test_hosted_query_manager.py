@@ -9,6 +9,7 @@ import pytest
 from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_session import SnapshotRowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.source_reader import FileReader, ParquetReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.file_source import PreparedSlackFile, SlackFilePreparer
 from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
@@ -34,7 +35,7 @@ def test_expired_supervisor_session_is_replaced_on_next_request(tmp_path: Path) 
 
     assert preparer.calls == 2
     assert supervisor.opens == 2
-    assert list(tmp_path.rglob("source.parquet")) == []
+    assert list(tmp_path.rglob("source")) == []
 
 
 def test_slow_new_scope_does_not_block_an_existing_viewer(tmp_path: Path) -> None:
@@ -97,7 +98,7 @@ def test_cancelled_waiter_does_not_abandon_its_worker(tmp_path: Path) -> None:
     asyncio.run(exercise())
     assert preparer.calls == 1
     assert supervisor.opens == 1
-    assert list(tmp_path.rglob("source.parquet")) == []
+    assert list(tmp_path.rglob("source")) == []
 
 
 def test_idle_scope_reopens_and_failed_release_keeps_ownership(tmp_path: Path) -> None:
@@ -139,7 +140,7 @@ def test_rejected_open_removes_its_unowned_file(tmp_path: Path) -> None:
         await manager.close_all()
 
     asyncio.run(exercise())
-    assert list(tmp_path.rglob("source.parquet")) == []
+    assert list(tmp_path.rglob("source")) == []
 
 
 def _scope(file_id: str) -> ViewerScope:
@@ -161,9 +162,9 @@ class _Preparer:
             await self.resume.wait()
         directory = self.root / f"{self.calls:032x}"
         directory.mkdir()
-        path = directory / "source.parquet"
+        path = directory / "source"
         path.write_bytes(b"PAR1testPAR1")
-        return PreparedSlackFile(scope=scope, filename="test.parquet", size_bytes=12, path=path)
+        return PreparedSlackFile(scope=scope, filename="test.parquet", size_bytes=12, reader=ParquetReader(), path=path)
 
 
 class _Supervisor:
@@ -173,7 +174,8 @@ class _Supervisor:
         self.fail_close = False
         self.reject_open = False
 
-    async def open(self, source_key: str) -> str:
+    async def open(self, source_key: str, reader: FileReader) -> str:
+        assert reader == ParquetReader()
         self.opens += 1
         if self.reject_open:
             raise SupervisorOpenRejected("capacity reached")

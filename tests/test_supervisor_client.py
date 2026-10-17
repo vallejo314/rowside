@@ -11,13 +11,16 @@ from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError
 from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
 from slack_parquet_viewer.worker.supervisor_client import (
     MAX_SUPERVISOR_RESPONSE_BYTES,
     SupervisorHttpClient,
     SupervisorOpenRejected,
+    SupervisorSourceRejected,
 )
+from slack_parquet_viewer.worker.supervisor_models import OpenWorkerRequest
 
 
 def test_client_sends_private_token_and_validates_query_responses() -> None:
@@ -32,7 +35,10 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
     }
 
     @app.post("/internal/workers")
-    async def open_worker(authorization: str | None = Header(default=None)) -> dict[str, str]:
+    async def open_worker(
+        request: OpenWorkerRequest, authorization: str | None = Header(default=None)
+    ) -> dict[str, str]:
+        assert request.reader == CsvReader()
         seen.append(("open", authorization))
         return {"session_id": session_id}
 
@@ -67,7 +73,7 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
     client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
 
     async def exercise() -> None:
-        opened = await client.open("b" * 32)
+        opened = await client.open("b" * 32, CsvReader())
         assert opened == session_id
         assert (await client.fetch_schema(opened)).columns[0].name == "value"
         run_result = await client.run_query(opened, QueryRowRequest(sql="SELECT 1", start_row=0, end_row=1))
@@ -144,7 +150,24 @@ def test_rejected_open_is_distinct_from_an_ambiguous_connection_failure() -> Non
 
     async def exercise() -> None:
         with pytest.raises(SupervisorOpenRejected):
-            await client.open("a" * 32)
+            await client.open("a" * 32, ParquetReader())
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_invalid_file_is_distinct_from_supervisor_capacity() -> None:
+    app = FastAPI()
+
+    @app.post("/internal/workers")
+    async def reject() -> Response:
+        return Response(status_code=415)
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        with pytest.raises(SupervisorSourceRejected):
+            await client.open("a" * 32, CsvReader())
         await client.aclose()
 
     asyncio.run(exercise())

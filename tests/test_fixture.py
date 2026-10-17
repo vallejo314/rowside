@@ -1,4 +1,4 @@
-"""Check the generated Parquet fixture's schema and useful edge cases."""
+"""Check the generated order fixtures and useful edge cases."""
 
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import duckdb
 
-from slack_parquet_viewer.demo.fixture import write_example_parquet
+from slack_parquet_viewer.demo.fixture import write_example_csv, write_example_parquet
 
 
 def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path) -> None:
@@ -47,3 +47,14 @@ def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path
         ).fetchone() == (400,)
     finally:
         connection.close()
+
+
+def test_example_csv_has_a_header_and_the_same_orders(tmp_path: Path) -> None:
+    path = tmp_path / "nested" / "example-orders.csv"
+    assert write_example_csv(path) == path
+
+    with duckdb.connect(":memory:") as connection:
+        relation = connection.read_csv(str(path), header=True, sample_size=-1)
+        assert relation.columns == ["id", "status", "amount", "created_at", "note"]
+        assert connection.sql("SELECT count(*) FROM read_csv(?)", params=[str(path)]).fetchone() == (400,)
+        assert relation.filter("id = 1").project("status, amount").fetchone() == ("active", Decimal("19.75"))

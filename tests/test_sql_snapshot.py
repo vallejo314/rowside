@@ -5,7 +5,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_parquet_connection
+from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import (
     SqlSnapshot,
@@ -23,8 +23,9 @@ def test_snapshot_freezes_volatile_sql_across_pages(tmp_path: Path) -> None:
     finally:
         writer.close()
 
-    with open_restricted_parquet_connection(path) as connection:
-        cache = SqlSnapshotCache(connection, path)
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
         snapshot = cache.create("SELECT id FROM data ORDER BY random()")
         first = _page_ids(connection, snapshot, 0, 50)
         second = _page_ids(connection, snapshot, 50, 100)
@@ -45,8 +46,9 @@ def test_snapshot_cache_evicts_lru_and_idle_results(tmp_path: Path) -> None:
         writer.close()
 
     now = [0.0]
-    with open_restricted_parquet_connection(path) as connection:
-        cache = SqlSnapshotCache(connection, path, max_snapshots=2, idle_seconds=10, clock=lambda: now[0])
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection, max_snapshots=2, idle_seconds=10, clock=lambda: now[0])
         first = cache.create("SELECT id FROM data")
         now[0] = 1.0
         second = cache.create("SELECT id + 1 AS id FROM data")
@@ -79,8 +81,9 @@ def test_snapshot_rejects_large_results_and_recovers(tmp_path: Path) -> None:
     finally:
         writer.close()
 
-    with open_restricted_parquet_connection(path) as connection:
-        cache = SqlSnapshotCache(connection, path, max_rows=3)
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection, max_rows=3)
         with pytest.raises(SqlSnapshotTooLargeError, match="exceeds 3 rows"):
             cache.create("SELECT id FROM data")
         remaining = connection.execute(
@@ -100,8 +103,9 @@ def test_rejected_run_keeps_existing_snapshots(tmp_path: Path) -> None:
     finally:
         writer.close()
 
-    with open_restricted_parquet_connection(path) as connection:
-        cache = SqlSnapshotCache(connection, path, max_snapshots=2, max_rows=3)
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection, max_snapshots=2, max_rows=3)
         first = cache.create("SELECT id FROM data ORDER BY id LIMIT 1")
         second = cache.create("SELECT id FROM data ORDER BY id DESC LIMIT 1")
 

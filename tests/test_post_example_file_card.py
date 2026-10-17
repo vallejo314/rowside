@@ -1,8 +1,9 @@
-"""Check repeatable synthetic Work Object card posting."""
+"""Check one-command synthetic uploads and Work Object card replies."""
 
 import json
 import sys
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
@@ -10,134 +11,138 @@ import pytest
 from scripts import post_example_file_card
 
 
-def test_dry_run_builds_a_public_card_without_contacting_slack(
+def test_csv_dry_run_generates_a_file_without_contacting_slack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _configure(tmp_path, monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["post_example_file_card", "--dry-run"])
+    _configure(tmp_path, monkeypatch, "C123", "--format", "csv", "--dry-run")
     monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: pytest.fail("Slack should not be called"))
 
     post_example_file_card.main()
 
-    metadata = json.loads(capsys.readouterr().out)
-    entity = metadata["entities"][0]
-    assert entity["url"] == "https://viewer.example.com/files/F123"
-    assert "ticket" not in str(metadata)
+    assert (tmp_path / "data" / "example-orders.csv").is_file()
+    assert "example-orders.csv" in capsys.readouterr().out
     assert not post_example_file_card.CARD_RECORD.exists()
 
 
-def test_post_uses_the_file_thread_and_records_one_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _configure(tmp_path, monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["post_example_file_card"])
-    client = Mock()
-    client.files_info.return_value = {"file": {"id": "F123", "shares": {"public": {"C123": [{"ts": "123.456"}]}}}}
-    client.chat_postMessage.side_effect = [{"ts": "123.789"}, {"ts": "124.000"}]
-    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
+def test_invalid_public_origin_stops_before_slack_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(tmp_path, monkeypatch, "C123", "--format", "csv")
+    monkeypatch.setenv("SPV_PUBLIC_ORIGIN", "http://viewer.example.com")
+    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: pytest.fail("Slack should not be called"))
 
-    post_example_file_card.main()
-
-    arguments = client.chat_postMessage.call_args.kwargs
-    assert arguments["thread_ts"] == "123.456"
-    assert arguments["metadata"]["entities"][0]["external_ref"] == {"id": "F123", "type": "slack-file"}
-    assert json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8")) == {
-        "state": "posted",
-        "file_id": "F123",
-        "channel_id": "C123",
-        "message_ts": "123.789",
-    }
-    post_example_file_card.main()
-    assert json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8")) == {
-        "state": "posted",
-        "file_id": "F123",
-        "channel_id": "C123",
-        "message_ts": "124.000",
-        "previous_message_timestamps": ["123.789"],
-    }
-    assert client.chat_postMessage.call_count == 2
-
-
-def test_ambiguous_post_failure_does_not_block_a_repeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _configure(tmp_path, monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["post_example_file_card"])
-    client = Mock()
-    client.files_info.return_value = {"file": {"id": "F123"}}
-    client.chat_postMessage.side_effect = [RuntimeError("connection lost after send"), {"ts": "124.000"}]
-    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
-
-    with pytest.raises(RuntimeError, match="connection lost"):
+    with pytest.raises(ValueError, match="HTTPS"):
         post_example_file_card.main()
-    assert json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8"))["state"] == "pending"
-    post_example_file_card.main()
-    assert json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8"))["message_ts"] == "124.000"
-    assert client.chat_postMessage.call_count == 2
+
+    assert not post_example_file_card.CARD_RECORD.exists()
 
 
-def test_explicit_repost_preserves_the_previous_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _configure(tmp_path, monkeypatch)
-    post_example_file_card.CARD_RECORD.write_text(
-        json.dumps({"state": "posted", "file_id": "F123", "channel_id": "C123", "message_ts": "123.789"}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(sys, "argv", ["post_example_file_card", "--repost"])
+@pytest.mark.parametrize("file_format", ["parquet", "csv"])
+def test_upload_creates_a_new_post_then_replies_with_its_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_format: str
+) -> None:
+    _configure(tmp_path, monkeypatch, "C123", "--format", file_format)
     client = Mock()
-    client.files_info.return_value = {"file": {"id": "F123"}}
-    client.chat_postMessage.return_value = {"ts": "124.000"}
+    client.files_upload_v2.return_value = {"file": {"id": "F123", "shares": {"public": {"C123": [{"ts": "100.000"}]}}}}
+    client.chat_postMessage.return_value = {"ts": "100.001"}
     monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
 
     post_example_file_card.main()
 
-    assert json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8")) == {
+    upload = client.files_upload_v2.call_args.kwargs
+    reply = client.chat_postMessage.call_args.kwargs
+    assert upload["channel"] == "C123"
+    assert upload["filename"] == f"example-orders.{file_format}"
+    assert Path(upload["file"]).is_file()
+    assert reply["thread_ts"] == "100.000"
+    assert reply["metadata"]["entities"][0]["external_ref"] == {"id": "F123", "type": "slack-file"}
+    assert reply["metadata"]["entities"][0]["entity_payload"]["attributes"]["title"]["text"] == upload["filename"]
+    assert client.files_info.call_count == 0
+    assert _record(post_example_file_card.CARD_RECORD) == {
         "state": "posted",
         "file_id": "F123",
         "channel_id": "C123",
-        "message_ts": "124.000",
-        "previous_message_timestamps": ["123.789"],
+        "file_format": file_format,
+        "previous_message_timestamps": [],
+        "thread_ts": "100.000",
+        "message_ts": "100.001",
     }
-    client.chat_postMessage.assert_called_once()
+    assert _record(tmp_path / ".tools" / f"example-{file_format}-upload.json")["file_id"] == "F123"
 
 
-def test_ambiguous_repost_preserves_known_history_on_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _configure(tmp_path, monkeypatch)
-    post_example_file_card.CARD_RECORD.write_text(
-        json.dumps({"state": "posted", "file_id": "F123", "channel_id": "C123", "message_ts": "123.789"}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(sys, "argv", ["post_example_file_card", "--repost"])
+def test_repeat_uses_the_recorded_channel_and_posts_a_new_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(tmp_path, monkeypatch, "C123")
     client = Mock()
-    client.files_info.return_value = {"file": {"id": "F123"}}
-    client.chat_postMessage.side_effect = [RuntimeError("connection lost after send"), {"ts": "125.000"}]
+    client.files_upload_v2.side_effect = [
+        {"file": {"id": "F123", "shares": {"public": {"C123": [{"ts": "100.000"}]}}}},
+        {"file": {"id": "F456", "shares": {"public": {"C123": [{"ts": "200.000"}]}}}},
+    ]
+    client.chat_postMessage.side_effect = [{"ts": "100.001"}, {"ts": "200.001"}]
     monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
 
-    with pytest.raises(RuntimeError, match="connection lost"):
+    post_example_file_card.main()
+    monkeypatch.setattr(sys, "argv", ["post_example_file_card"])
+    post_example_file_card.main()
+
+    assert client.files_upload_v2.call_count == 2
+    assert client.chat_postMessage.call_args.kwargs["thread_ts"] == "200.000"
+    assert _record(post_example_file_card.CARD_RECORD)["previous_message_timestamps"] == ["100.001"]
+    assert _record(tmp_path / ".tools" / "example-parquet-upload.json")["previous_file_ids"] == ["F123"]
+
+
+def test_upload_falls_back_to_files_info_for_the_parent_post(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(tmp_path, monkeypatch, "C123", "--format", "csv")
+    client = Mock()
+    client.files_upload_v2.return_value = {"file": {"id": "F123"}}
+    client.files_info.return_value = {"file": {"id": "F123", "shares": {"public": {"C123": [{"ts": "100.000"}]}}}}
+    client.chat_postMessage.return_value = {"ts": "100.001"}
+    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
+
+    post_example_file_card.main()
+
+    client.files_info.assert_called_once_with(file="F123")
+    assert client.chat_postMessage.call_args.kwargs["thread_ts"] == "100.000"
+
+
+def test_new_file_share_can_appear_on_a_later_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(tmp_path, monkeypatch, "C123", "--format", "csv")
+    monkeypatch.setattr(post_example_file_card, "_SHARE_RETRY_DELAYS", (0.0, 0.0))
+    client = Mock()
+    client.files_upload_v2.return_value = {"file": {"id": "F123"}}
+    client.files_info.side_effect = [
+        {"file": {"id": "F123", "shares": {}}},
+        {"file": {"id": "F123", "shares": {"public": {"C123": [{"ts": "100.000"}]}}}},
+    ]
+    client.chat_postMessage.return_value = {"ts": "100.001"}
+    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
+
+    post_example_file_card.main()
+
+    assert client.files_info.call_count == 2
+    assert client.chat_postMessage.call_args.kwargs["thread_ts"] == "100.000"
+
+
+def test_missing_file_share_never_posts_a_top_level_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(tmp_path, monkeypatch, "C123", "--format", "csv")
+    client = Mock()
+    client.files_upload_v2.return_value = {"file": {"id": "F123"}}
+    client.files_info.return_value = {"file": {"id": "F123"}}
+    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
+
+    with pytest.raises(RuntimeError, match="no post timestamp"):
         post_example_file_card.main()
-    pending = json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8"))
-    assert pending["state"] == "pending"
-    assert pending["previous_message_timestamps"] == ["123.789"]
-    post_example_file_card.main()
-    updated = json.loads(post_example_file_card.CARD_RECORD.read_text(encoding="utf-8"))
-    assert updated["state"] == "posted"
-    assert updated["message_ts"] == "125.000"
-    assert updated["previous_message_timestamps"] == ["123.789"]
-    assert client.chat_postMessage.call_count == 2
+
+    client.chat_postMessage.assert_not_called()
+    assert _record(post_example_file_card.CARD_RECORD)["state"] == "uploaded"
+    assert _record(tmp_path / ".tools" / "example-csv-upload.json")["file_id"] == "F123"
 
 
-def test_repost_flag_works_without_a_prior_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _configure(tmp_path, monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["post_example_file_card", "--repost"])
-    client = Mock()
-    client.files_info.return_value = {"file": {"id": "F123"}}
-    client.chat_postMessage.return_value = {"ts": "123.789"}
-    monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: client)
-
-    post_example_file_card.main()
-    client.chat_postMessage.assert_called_once()
-
-
-def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    upload = tmp_path / "upload.json"
-    upload.write_text(json.dumps({"file_id": "F123", "channel_id": "C123"}), encoding="utf-8")
+def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
     monkeypatch.setattr(post_example_file_card, "ROOT", tmp_path)
-    monkeypatch.setattr(post_example_file_card, "UPLOAD_RECORD", upload)
-    monkeypatch.setattr(post_example_file_card, "CARD_RECORD", tmp_path / "card.json")
+    monkeypatch.setattr(post_example_file_card, "CARD_RECORD", tmp_path / ".tools" / "example-file-card.json")
+    monkeypatch.setattr(post_example_file_card, "_SHARE_RETRY_DELAYS", (0.0,))
+    monkeypatch.setattr(sys, "argv", ["post_example_file_card", *arguments])
     monkeypatch.setenv("SPV_PUBLIC_ORIGIN", "https://viewer.example.com")
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+
+
+def _record(path: Path) -> dict[str, object]:
+    return cast(dict[str, object], json.loads(path.read_text(encoding="utf-8")))

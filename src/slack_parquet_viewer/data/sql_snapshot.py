@@ -3,7 +3,6 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -48,7 +47,6 @@ class SqlSnapshotCache:
     def __init__(
         self,
         connection: duckdb.DuckDBPyConnection,
-        path: Path,
         *,
         max_snapshots: int = DEFAULT_MAX_SNAPSHOTS,
         max_rows: int = MAX_SNAPSHOT_ROWS,
@@ -59,7 +57,6 @@ class SqlSnapshotCache:
 
         Args:
             connection: Worker-owned connection with its resource limits set.
-            path: Caller-trusted Parquet source exposed as ``data``.
             max_snapshots: Maximum number of stored results in this worker.
             max_rows: Maximum number of rows in one stored result.
             idle_seconds: Time after the last access before a result expires.
@@ -71,7 +68,6 @@ class SqlSnapshotCache:
         if max_snapshots < 1 or max_rows < 1 or not math.isfinite(idle_seconds) or idle_seconds <= 0:
             raise ValueError("Snapshot limits must be positive and finite")
         self._connection = connection
-        self._path = path
         self._max_rows = max_rows
         self._idle_seconds = idle_seconds
         self._clock = clock
@@ -93,7 +89,7 @@ class SqlSnapshotCache:
             SqlSnapshotTooLargeError: If the result exceeds the preview row limit.
         """
         try:
-            relation = query_relation(sql, self._path, self._connection)
+            relation = query_relation(sql, self._connection)
             columns = columns_for_relation(relation)
         except duckdb.Error as error:
             raise InvalidSqlError(str(error)[:1024]) from error

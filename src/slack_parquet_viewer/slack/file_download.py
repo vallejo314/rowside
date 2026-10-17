@@ -1,4 +1,4 @@
-"""Download a checked Slack Parquet file without giving the worker a token."""
+"""Download a checked Slack file without giving the worker a token."""
 
 import asyncio
 import os
@@ -7,7 +7,9 @@ from http.client import HTTPSConnection
 from pathlib import Path
 from time import monotonic
 
+from slack_parquet_viewer.domain.file_format import FileFormat
 from slack_parquet_viewer.domain.file_info import MAX_PREVIEW_FILE_BYTES
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.slack.file_url import private_slack_file_target
 
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024  # Read at most 1 MiB from Slack at a time.
@@ -18,17 +20,18 @@ class SlackFileDownloadError(RuntimeError):
     """Report a failed, incomplete, or invalid private Slack file transfer."""
 
 
-def download_slack_parquet(url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
     """Write one validated private Slack file through a bounded temporary file.
 
     Args:
         url: Private Slack file URL returned by a checked `files.info` call.
-        destination: Host-owned Parquet path, never supplied by a browser request.
+        destination: Host-owned path, never supplied by a browser request.
         token: Slack user token used only on the host.
         size_bytes: File size reported by the checked `files.info` response.
+        reader: Reader selected from the checked file metadata.
 
     Returns:
-        The complete Parquet file at `destination`.
+        The complete file at `destination`.
 
     Raises:
         ValueError: If the token, file size, or URL is invalid.
@@ -68,12 +71,13 @@ def download_slack_parquet(url: str, destination: Path, *, token: str, size_byte
                 temp.write(chunk)
             if count != size_bytes:
                 raise SlackFileDownloadError("Slack file download ended before its reported size")
-            temp.seek(0)
-            if count < 8 or temp.read(4) != b"PAR1":
-                raise SlackFileDownloadError("Slack file is not a Parquet file")
-            temp.seek(-4, os.SEEK_END)
-            if temp.read(4) != b"PAR1":
-                raise SlackFileDownloadError("Slack file is not a complete Parquet file")
+            if reader.format is FileFormat.PARQUET:
+                temp.seek(0)
+                if count < 8 or temp.read(4) != b"PAR1":
+                    raise SlackFileDownloadError("Slack file is not a Parquet file")
+                temp.seek(-4, os.SEEK_END)
+                if temp.read(4) != b"PAR1":
+                    raise SlackFileDownloadError("Slack file is not a complete Parquet file")
         os.replace(temporary_path, destination)
         return destination
     finally:
@@ -82,10 +86,12 @@ def download_slack_parquet(url: str, destination: Path, *, token: str, size_byte
             temporary_path.unlink(missing_ok=True)
 
 
-async def download_slack_parquet_async(url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+async def download_slack_file_async(
+    url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader
+) -> Path:
     """Wait for the writer to finish before propagating request cancellation."""
     task = asyncio.create_task(
-        asyncio.to_thread(download_slack_parquet, url, destination, token=token, size_bytes=size_bytes)
+        asyncio.to_thread(download_slack_file, url, destination, token=token, size_bytes=size_bytes, reader=reader)
     )
     cancelled = False
     while True:

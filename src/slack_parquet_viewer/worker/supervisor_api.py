@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -17,7 +16,12 @@ from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRo
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.session import (
+    InvalidSourceError,
+    WorkerOutputTooLargeError,
+    WorkerProcessError,
+    WorkerTimeoutError,
+)
 from slack_parquet_viewer.worker.supervisor import SupervisorCapacityError, UnknownSupervisorSession, WorkerSupervisor
 from slack_parquet_viewer.worker.supervisor_models import OpenWorkerRequest, OpenWorkerResponse
 
@@ -66,7 +70,7 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
     async def open_worker(request: OpenWorkerRequest) -> OpenWorkerResponse:
         """Attach one private source copy to a constrained Docker worker."""
         try:
-            session_id = await supervisor.open(request.source_key)
+            session_id = await supervisor.open(request.source_key, request.reader)
         except (FileNotFoundError, ValueError) as error:
             raise HTTPException(status_code=404, detail="Private source is unavailable") from error
         except SupervisorCapacityError as error:
@@ -107,10 +111,10 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         WorkerTimeoutError,
         WorkerOutputTooLargeError,
         WorkerProcessError,
+        InvalidSourceError,
         InvalidSqlError,
         SqlSnapshotTooLargeError,
         UnknownSqlSnapshotError,
-        InvalidColumnError,
     ):
         app.add_exception_handler(error_type, _worker_error_response)
     return app
@@ -128,13 +132,15 @@ async def _reap_idle(supervisor: WorkerSupervisor) -> None:
 
 async def _worker_error_response(_request: Request, error: Exception) -> JSONResponse:
     """Map worker failures to responses without exposing host paths."""
-    if isinstance(error, (UnknownSupervisorSession, UnknownSqlSnapshotError)):
+    if isinstance(error, InvalidSourceError):
+        status, detail = 415, "File cannot be previewed"
+    elif isinstance(error, (UnknownSupervisorSession, UnknownSqlSnapshotError)):
         status, detail = 410, "Worker session or SQL result expired"
     elif isinstance(error, WorkerTimeoutError):
         status, detail = 504, "Row worker timed out"
     elif isinstance(error, (WorkerOutputTooLargeError, SqlSnapshotTooLargeError)):
         status, detail = 413, "Query result exceeds the preview limit"
-    elif isinstance(error, (InvalidSqlError, InvalidColumnError)):
+    elif isinstance(error, InvalidSqlError):
         status, detail = 422, "Invalid SQL or column"
     else:
         status, detail = 503, "Row worker unavailable"

@@ -19,13 +19,23 @@ from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
+from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 
 
-def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize(
+    ("filename", "file_bytes", "reader"),
+    [
+        ("orders.parquet", b"PAR1examplePAR1", ParquetReader()),
+        ("orders.csv", b"id,status\n1,A\n", CsvReader()),
+    ],
+)
+def test_oauth_click_and_ticket_exchange_share_one_user_scope(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, filename: str, file_bytes: bytes, reader: FileReader
+) -> None:
     config = HostedPilotConfig(
         team_id="T123",
         bot_token=SecretStr("xoxb-test"),
@@ -59,11 +69,11 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path, ca
     user.files_info.return_value = {
         "file": {
             "id": "F123",
-            "name": "orders.parquet",
-            "size": 15,
+            "name": filename,
+            "size": len(file_bytes),
             "file_access": "visible",
             "is_external": False,
-            "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
+            "url_private_download": f"https://files.slack.com/files-pri/T123-F123/download/{filename}",
         }
     }
 
@@ -71,13 +81,16 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path, ca
         assert token == "xoxp-test"
         return cast(AsyncWebClient, user)
 
-    async def download(url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+    expected_reader = reader
+
+    async def download(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
         assert url == user.files_info.return_value["file"]["url_private_download"]
-        assert (token, size_bytes) == ("xoxp-test", 15)
-        destination.write_bytes(b"PAR1examplePAR1")
+        assert (token, size_bytes) == ("xoxp-test", len(file_bytes))
+        assert reader == expected_reader
+        destination.write_bytes(file_bytes)
         return destination
 
-    supervisor = _FakeSupervisor(config.private_file_root)
+    supervisor = _FakeSupervisor(config.private_file_root, file_bytes, reader)
     frontend_dist = tmp_path / "dist"
     (frontend_dist / "assets").mkdir(parents=True)
     (frontend_dist / "index.html").write_text("<html>viewer</html>", encoding="utf-8")
@@ -151,7 +164,7 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(tmp_path: Path, ca
     assert scope.json() == {"team_id": "T123", "user_id": "U123", "file_id": "F123"}
     assert replay.status_code == 401
     assert embed.status_code == 200
-    assert source.json() == {"filename": "orders.parquet", "size_bytes": 15}
+    assert source.json() == {"filename": filename, "size_bytes": len(file_bytes)}
     assert schema.json()["columns"] == [{"name": "value", "data_type": "BIGINT"}]
     assert query.json()["result_id"] == "0" * 32
     assert supervisor.opened_count == 1
@@ -192,16 +205,19 @@ def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:
 
 
 class _FakeSupervisor:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, expected_bytes: bytes, expected_reader: FileReader) -> None:
         self.root = root
+        self.expected_bytes = expected_bytes
+        self.expected_reader = expected_reader
         self.opened_count = 0
         self.closed = False
         self.source: Path | None = None
 
-    async def open(self, source_key: str) -> str:
+    async def open(self, source_key: str, reader: FileReader) -> str:
+        assert reader == self.expected_reader
         self.opened_count += 1
-        self.source = self.root / source_key / "source.parquet"
-        assert self.source.read_bytes() == b"PAR1examplePAR1"
+        self.source = self.root / source_key / "source"
+        assert self.source.read_bytes() == self.expected_bytes
         return "a" * 32
 
     async def fetch_schema(self, session_id: str) -> ResultSchema:

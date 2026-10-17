@@ -11,6 +11,7 @@ from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
@@ -22,6 +23,10 @@ _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult
 
 class SupervisorOpenRejected(WorkerProcessError):
     """Report a worker open that the supervisor explicitly declined."""
+
+
+class SupervisorSourceRejected(SupervisorOpenRejected):
+    """Report a file that its isolated worker could not read."""
 
 
 class SupervisorHttpClient:
@@ -46,9 +51,9 @@ class SupervisorHttpClient:
             trust_env=False,
         )
 
-    async def open(self, source_key: str) -> str:
+    async def open(self, source_key: str, reader: FileReader) -> str:
         """Ask the supervisor to bind one private source to a worker."""
-        request = OpenWorkerRequest(source_key=source_key)
+        request = OpenWorkerRequest(source_key=source_key, reader=reader)
         body = await self._send("POST", "/internal/workers", payload=request)
         return self._parse(OpenWorkerResponse, body).session_id
 
@@ -94,6 +99,8 @@ class SupervisorHttpClient:
                     body.extend(chunk)
                     if len(body) > MAX_SUPERVISOR_RESPONSE_BYTES:
                         raise WorkerOutputTooLargeError("Supervisor response exceeds the byte limit")
+                if path == "/internal/workers" and response.status_code == 415:
+                    raise SupervisorSourceRejected("Assigned file cannot be previewed")
                 if path == "/internal/workers" and response.status_code >= 400:
                     raise SupervisorOpenRejected("Supervisor rejected worker startup")
                 _raise_for_status(response.status_code, bytes(body))

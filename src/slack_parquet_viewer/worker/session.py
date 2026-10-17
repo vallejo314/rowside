@@ -8,23 +8,19 @@ from typing import Self
 
 from pydantic import BaseModel, ValidationError
 
-from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.row_request import RowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerQueryRunRequest,
-    WorkerRowsRequest,
     WorkerSchemaRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
-    WorkerValuesRequest,
     WorkerValuesResponse,
 )
 
@@ -42,6 +38,10 @@ class WorkerProcessError(RuntimeError):
 
 class WorkerOutputTooLargeError(WorkerProcessError):
     """Signal that a worker response cannot fit within the byte limit."""
+
+
+class InvalidSourceError(WorkerProcessError):
+    """Signal that DuckDB could not read the assigned file format."""
 
 
 class WorkerSession(ABC):
@@ -75,10 +75,6 @@ class WorkerSession(ABC):
         """Close the worker when the async context exits."""
         await self.close()
 
-    async def fetch_rows(self, request: RowRequest, *, timeout_seconds: float | None = None) -> RowBlock:
-        """Fetch one source row block through the serialized worker connection."""
-        return await self._request(WorkerRowsRequest(request=request), RowBlock, timeout_seconds=timeout_seconds)
-
     async def fetch_schema(self, *, timeout_seconds: float | None = None) -> ResultSchema:
         """Read the assigned source's columns through the worker."""
         return await self._request(WorkerSchemaRequest(), ResultSchema, timeout_seconds=timeout_seconds)
@@ -101,13 +97,6 @@ class WorkerSession(ABC):
         """Read string choices from a stored SQL result."""
         response = await self._request(
             WorkerSnapshotValuesRequest(request=request), WorkerValuesResponse, timeout_seconds=timeout_seconds
-        )
-        return response.result
-
-    async def fetch_values(self, column: str, *, timeout_seconds: float | None = None) -> ValueOptionsResult:
-        """Read complete picker choices or a fallback signal from the worker."""
-        response = await self._request(
-            WorkerValuesRequest(column=column), WorkerValuesResponse, timeout_seconds=timeout_seconds
         )
         return response.result
 
@@ -164,10 +153,10 @@ class WorkerSession(ABC):
                 except ValidationError:
                     await self._stop()
                     raise WorkerProcessError("Row worker returned an invalid block") from error
-                if worker_error.code == "invalid_column":
-                    raise InvalidColumnError("Unknown or incompatible requested column") from error
                 if worker_error.code == "invalid_sql":
                     raise InvalidSqlError(worker_error.detail or "Could not run SQL") from error
+                if worker_error.code == "invalid_source":
+                    raise InvalidSourceError("Assigned file cannot be previewed") from error
                 if worker_error.code == "result_too_large":
                     raise SqlSnapshotTooLargeError(
                         worker_error.detail or "SQL result is too large to preview"

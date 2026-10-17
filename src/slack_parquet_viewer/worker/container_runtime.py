@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-CONTAINER_SOURCE_PATH = "/input/source.parquet"
+CONTAINER_SOURCE_PATH = "/input/source"
 CONTAINER_SCRATCH_PATH = "/scratch"
 DEFAULT_WORKER_IMAGE = "slack-parquet-worker:local"
 WORKER_UID = 65532
@@ -17,7 +17,7 @@ def docker_worker_config(source: Path, *, image: str) -> dict[str, Any]:
     """Mount one trusted file and constrain a worker container's resources.
 
     Args:
-        source: Trusted local Parquet file to mount read-only.
+        source: Trusted local file to mount read-only.
         image: Prebuilt worker image to run.
 
     Returns:

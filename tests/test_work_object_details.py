@@ -6,6 +6,7 @@ import pytest
 
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
+from slack_parquet_viewer.domain.source_reader import ParquetReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
@@ -32,7 +33,7 @@ def test_public_card_declares_embed_without_a_launch_ticket() -> None:
 
 def test_details_bind_authorized_file_to_clicked_card_and_ticket() -> None:
     scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
-    file = AuthorizedSlackFile(scope=scope, filename="orders.parquet", size_bytes=1024)
+    file = AuthorizedSlackFile(scope=scope, filename="orders.parquet", size_bytes=1024, reader=ParquetReader())
     opened = _opened()
     ticket = ViewerSessions(b"v" * 32).issue_launch(scope)
 
@@ -47,7 +48,7 @@ def test_details_bind_authorized_file_to_clicked_card_and_ticket() -> None:
 
 def test_details_reject_another_user_or_entity_url() -> None:
     scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
-    file = AuthorizedSlackFile(scope=scope, filename="orders.parquet", size_bytes=1024)
+    file = AuthorizedSlackFile(scope=scope, filename="orders.parquet", size_bytes=1024, reader=ParquetReader())
     for opened in (
         _opened().model_copy(update={"user_id": "U999"}),
         _opened().model_copy(update={"entity_url": "https://viewer.example.com/files/F999"}),

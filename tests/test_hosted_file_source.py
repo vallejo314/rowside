@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.file_source import MissingSlackUserToken, SlackFileDownload, SlackFilePreparer
 from slack_parquet_viewer.slack.file_access import SlackFileAccessDenied
@@ -18,7 +19,8 @@ def test_prepares_only_the_file_visible_to_the_viewer_and_removes_it(tmp_path: P
     user = _user_client()
     downloads: list[tuple[str, str, int]] = []
 
-    async def download(url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+    async def download(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
+        assert reader == ParquetReader()
         downloads.append((url, token, size_bytes))
         destination.write_bytes(b"PAR1examplePAR1")
         return destination
@@ -30,10 +32,12 @@ def test_prepares_only_the_file_visible_to_the_viewer_and_removes_it(tmp_path: P
 
     assert prepared.scope == scope
     assert prepared.filename == "orders.parquet"
+    assert prepared.reader == ParquetReader()
+    assert prepared.path.name == "source"
     assert prepared.path.parent.parent == tmp_path.resolve()
     assert prepared.path.read_bytes() == b"PAR1examplePAR1"
     assert downloads == [("https://files.slack.com/files-pri/T123-F123/download/orders.parquet", "xoxp-test", 15)]
-    assert "source.parquet" not in repr(prepared)
+    assert str(prepared.path) not in repr(prepared)
     user.auth_test.assert_awaited_once()
     user.files_info.assert_awaited_once_with(file="F123")
 
@@ -77,7 +81,7 @@ def test_wrong_user_token_stops_before_download(tmp_path: Path) -> None:
 def test_failed_transfer_removes_partial_source(tmp_path: Path) -> None:
     user = _user_client()
 
-    async def fail_download(url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+    async def fail_download(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
         destination.write_bytes(b"partial")
         raise SlackFileDownloadError("Incomplete Slack file")
 
@@ -87,6 +91,26 @@ def test_failed_transfer_removes_partial_source(tmp_path: Path) -> None:
         asyncio.run(preparer.prepare(ViewerScope(team_id="T123", user_id="U123", file_id="F123")))
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_csv_source_keeps_its_format_outside_the_private_path(tmp_path: Path) -> None:
+    user = _user_client()
+    user.files_info.return_value["file"]["name"] = "orders.csv"
+
+    async def download(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
+        assert reader == CsvReader()
+        destination.write_text("id,status\n1,A\n", encoding="utf-8")
+        return destination
+
+    prepared = asyncio.run(
+        _preparer(tmp_path, user, download=download).prepare(
+            ViewerScope(team_id="T123", user_id="U123", file_id="F123")
+        )
+    )
+
+    assert prepared.reader == CsvReader()
+    assert prepared.path.name == "source"
+    prepared.remove()
 
 
 def _preparer(tmp_path: Path, user: AsyncMock, *, download: SlackFileDownload) -> SlackFilePreparer:

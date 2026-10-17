@@ -1,99 +1,206 @@
-"""Post a Work Object card for the recorded synthetic Slack file."""
+"""Upload a synthetic file and reply to its Slack post with a Work Object card."""
 
 import argparse
 import json
 import os
+import re
 from pathlib import Path
-from typing import Any, Literal
+from time import sleep
+from typing import Any
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
-from slack_parquet_viewer.slack.work_object_details import file_card_metadata
+from slack_parquet_viewer.demo.fixture import (
+    DEFAULT_CSV_FIXTURE_PATH,
+    DEFAULT_FIXTURE_PATH,
+    write_example_csv,
+    write_example_parquet,
+)
+from slack_parquet_viewer.domain.file_format import FileFormat
+from slack_parquet_viewer.slack.work_object_details import file_card_metadata, file_entity_url
 
 ROOT = Path(__file__).resolve().parent.parent
-UPLOAD_RECORD = ROOT / ".tools" / "example-parquet-upload.json"
 CARD_RECORD = ROOT / ".tools" / "example-file-card.json"
+_COMMENT = "Synthetic example orders for testing the viewer. No real Slack data is included."
+_SHARE_RETRY_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)
 
 
 def main() -> None:
-    """Post a card and retain known message timestamps for debugging."""
-    parser = argparse.ArgumentParser(description="Post a Work Object card for the synthetic Parquet fixture")
-    parser.add_argument("--dry-run", action="store_true", help="Inspect public card metadata without posting")
-    parser.add_argument("--repost", action="store_true", help="Compatibility flag; posting is repeatable by default")
+    """Upload a new fixture as a Slack post and reply with its Work Object card."""
+    parser = argparse.ArgumentParser(description="Post a synthetic file and its Work Object card")
+    parser.add_argument("channel_id", nargs="?", help="Slack channel ID; defaults to the last recorded channel")
+    parser.add_argument("--format", type=FileFormat, choices=list(FileFormat), default=FileFormat.PARQUET)
+    parser.add_argument("--dry-run", action="store_true", help="Generate the fixture without contacting Slack")
+    parser.add_argument("--repost", action="store_true", help="Compatibility flag; every run posts a new file")
     args = parser.parse_args()
-    record = _upload_record()
-    origin = _value("SPV_PUBLIC_ORIGIN")
-    metadata = file_card_metadata(origin, record.file_id, "example-orders.parquet")
+    channel_id = _channel_id(args.channel_id)
+    file_format: FileFormat = args.format
+    path = _fixture(file_format)
     if args.dry_run:
-        print(json.dumps(metadata, indent=2))
+        print(f"Ready to post {path.name} ({path.stat().st_size} bytes) in {channel_id}, then reply with its card")
         return
-    previous_posts = _previous_posts(record)
-    client = WebClient(token=_value("SLACK_BOT_TOKEN"))
-    try:
-        info = client.files_info(file=record.file_id).get("file")
-        if not isinstance(info, dict) or info.get("id") != record.file_id:
-            raise ValueError("Slack did not return the recorded file")
-        thread_ts = _file_share_ts(info, record.channel_id)
-        arguments: dict[str, Any] = {
-            "channel": record.channel_id,
-            "text": "Open example-orders.parquet in Slack Parquet Viewer",
-            "metadata": metadata,
-        }
-        if thread_ts is not None:
-            arguments["thread_ts"] = thread_ts
-        pending_record = {
-            "state": "pending",
-            "file_id": record.file_id,
-            "channel_id": record.channel_id,
+
+    origin = _value("SPV_PUBLIC_ORIGIN")
+    file_entity_url(origin, "F0")  # Check the origin before uploading a new Slack file.
+    bot_token = _value("SLACK_BOT_TOKEN")
+    if not bot_token.startswith("xoxb-"):
+        raise ValueError("SLACK_BOT_TOKEN must be a bot token")
+    client = WebClient(token=bot_token)
+    previous_posts = _previous_posts(channel_id)
+    _write_record(
+        CARD_RECORD,
+        {
+            "state": "uploading",
+            "channel_id": channel_id,
+            "file_format": file_format.value,
             "previous_message_timestamps": previous_posts,
-        }
-        CARD_RECORD.write_text(json.dumps(pending_record) + "\n", encoding="utf-8")
-        posted = client.chat_postMessage(**arguments)
+        },
+    )
+    file_id, file_info = _upload_fixture(client, channel_id, path)
+    upload_record = _upload_record_path(file_format)
+    prior_file_ids = _previous_file_ids(upload_record, channel_id)
+    _write_record(upload_record, {"file_id": file_id, "channel_id": channel_id, "previous_file_ids": prior_file_ids})
+    pending = {
+        "state": "uploaded",
+        "file_id": file_id,
+        "channel_id": channel_id,
+        "file_format": file_format.value,
+        "previous_message_timestamps": previous_posts,
+    }
+    _write_record(CARD_RECORD, pending)
+    thread_ts, message_ts = _post_card(client, channel_id, file_id, file_info, path.name, origin, pending)
+    _write_record(CARD_RECORD, {**pending, "state": "posted", "thread_ts": thread_ts, "message_ts": message_ts})
+    print(f"Posted {path.name} and its card in {channel_id}; file ID: {file_id}")
+
+
+def _channel_id(argument: str | None) -> str:
+    """Use an explicit channel or the last recorded test channel."""
+    candidate = argument
+    if candidate is None:
+        for path in (CARD_RECORD, _upload_record_path(FileFormat.PARQUET), _upload_record_path(FileFormat.CSV)):
+            record = _read_record(path)
+            value = record.get("channel_id")
+            if isinstance(value, str):
+                candidate = value
+                break
+    if candidate is None or re.fullmatch(r"[CG][A-Z0-9]+", candidate) is None:
+        raise ValueError("Pass a Slack channel ID beginning with C or G")
+    return candidate
+
+
+def _upload_fixture(client: WebClient, channel_id: str, path: Path) -> tuple[str, dict[str, Any]]:
+    """Upload one new channel file post and return its Slack metadata."""
+    try:
+        uploaded = client.files_upload_v2(
+            channel=channel_id,
+            file=str(path),
+            filename=path.name,
+            title=path.name,
+            initial_comment=_COMMENT,
+        )
     except SlackApiError as error:
         code = error.response.get("error", "unknown_error")
-        raise RuntimeError(f"Slack could not post the file card: {code}") from None
+        raise RuntimeError(f"Slack could not upload the example file: {code}") from None
+    file_info = uploaded.get("file")
+    if not isinstance(file_info, dict):
+        raise RuntimeError("Slack upload returned no file ID; inspect the channel before retrying")
+    file_id = file_info.get("id")
+    if not isinstance(file_id, str) or re.fullmatch(r"F[A-Z0-9]+", file_id) is None:
+        raise RuntimeError("Slack upload returned no file ID; inspect the channel before retrying")
+    return file_id, file_info
+
+
+def _post_card(
+    client: WebClient,
+    channel_id: str,
+    file_id: str,
+    file_info: dict[str, Any],
+    filename: str,
+    origin: str,
+    pending: dict[str, Any],
+) -> tuple[str, str]:
+    """Find the file post and reply only in its thread."""
+    thread_ts = _uploaded_thread_ts(client, file_id, channel_id, file_info)
+    if thread_ts is None:
+        raise RuntimeError("File uploaded, but Slack returned no post timestamp; inspect the channel")
+    metadata = file_card_metadata(origin, file_id, filename)
+    _write_record(CARD_RECORD, {**pending, "state": "card_pending", "thread_ts": thread_ts})
+    try:
+        posted = client.chat_postMessage(
+            channel=channel_id,
+            thread_ts=thread_ts,
+            text=f"Open {filename} in the viewer",
+            metadata=metadata,
+        )
+    except SlackApiError as error:
+        code = error.response.get("error", "unknown_error")
+        raise RuntimeError(f"File uploaded, but Slack could not post its card: {code}") from None
     message_ts = posted.get("ts")
     if not isinstance(message_ts, str) or not message_ts:
-        raise RuntimeError("Slack posted no message timestamp; inspect the channel before retrying")
-    posted_record: dict[str, Any] = {
-        "state": "posted",
-        "file_id": record.file_id,
-        "channel_id": record.channel_id,
-        "message_ts": message_ts,
-    }
-    if previous_posts:
-        posted_record["previous_message_timestamps"] = previous_posts
-    CARD_RECORD.write_text(json.dumps(posted_record) + "\n", encoding="utf-8")
-    print(f"Posted a Work Object card for {record.file_id} in {record.channel_id}")
+        raise RuntimeError("Slack returned no card timestamp; inspect the file thread")
+    return thread_ts, message_ts
 
 
-def _upload_record() -> "_UploadRecord":
-    """Read the previously posted synthetic file ID and channel."""
-    if not UPLOAD_RECORD.is_file():
-        raise ValueError("No recorded synthetic Slack upload is available")
-    try:
-        return _UploadRecord.model_validate_json(UPLOAD_RECORD.read_bytes())
-    except ValidationError as error:
-        raise ValueError("The synthetic upload record is invalid") from error
+def _uploaded_thread_ts(client: WebClient, file_id: str, channel_id: str, uploaded_file: dict[str, Any]) -> str | None:
+    """Wait briefly for Slack to attach share metadata to a new upload."""
+    timestamp = _file_share_ts(uploaded_file, channel_id)
+    if timestamp is not None:
+        return timestamp
+    for delay in _SHARE_RETRY_DELAYS:
+        if delay:
+            sleep(delay)
+        try:
+            details = client.files_info(file=file_id).get("file")
+        except SlackApiError as error:
+            code = error.response.get("error", "unknown_error")
+            raise RuntimeError(f"File uploaded, but Slack could not locate its post: {code}") from None
+        if isinstance(details, dict):
+            timestamp = _file_share_ts(details, channel_id)
+            if timestamp is not None:
+                return timestamp
+    return None
 
 
-def _previous_posts(record: "_UploadRecord") -> list[str]:
-    """Retain confirmed timestamps without blocking another test post."""
-    if not CARD_RECORD.exists():
+def _fixture(file_format: FileFormat) -> Path:
+    """Generate the requested fixture under the ignored data directory."""
+    if file_format is FileFormat.PARQUET:
+        return write_example_parquet(ROOT / DEFAULT_FIXTURE_PATH)
+    if file_format is FileFormat.CSV:
+        return write_example_csv(ROOT / DEFAULT_CSV_FIXTURE_PATH)
+    raise ValueError("Unsupported fixture format")
+
+
+def _upload_record_path(file_format: FileFormat) -> Path:
+    """Keep the latest upload for each fixture format."""
+    return ROOT / ".tools" / f"example-{file_format.value}-upload.json"
+
+
+def _previous_file_ids(path: Path, channel_id: str) -> list[str]:
+    """Retain confirmed uploads when posting another fixture."""
+    record = _read_record(path)
+    if record.get("channel_id") != channel_id:
         return []
-    try:
-        previous = _CardRecord.model_validate_json(CARD_RECORD.read_bytes())
-    except (OSError, ValidationError):
+    history = record.get("previous_file_ids")
+    previous = [value for value in history if isinstance(value, str)] if isinstance(history, list) else []
+    file_id = record.get("file_id")
+    if isinstance(file_id, str):
+        previous.append(file_id)
+    return previous
+
+
+def _previous_posts(channel_id: str) -> list[str]:
+    """Retain confirmed card timestamps without blocking a new upload."""
+    record = _read_record(CARD_RECORD)
+    if record.get("channel_id") != channel_id:
         return []
-    if previous.file_id != record.file_id or previous.channel_id != record.channel_id:
-        return []
-    timestamps = previous.previous_message_timestamps[:]
-    if previous.state == "posted" and previous.message_ts:
-        timestamps.append(previous.message_ts)
-    return timestamps
+    history = record.get("previous_message_timestamps")
+    previous = [value for value in history if isinstance(value, str)] if isinstance(history, list) else []
+    message_ts = record.get("message_ts")
+    if record.get("state") == "posted" and isinstance(message_ts, str):
+        previous.append(message_ts)
+    return previous
 
 
 def _value(name: str) -> str:
@@ -105,7 +212,7 @@ def _value(name: str) -> str:
 
 
 def _file_share_ts(file: dict[str, Any], channel_id: str) -> str | None:
-    """Use the file's channel thread when Slack includes its share metadata."""
+    """Find the top-level message Slack created for the uploaded file."""
     shares = file.get("shares")
     if not isinstance(shares, dict):
         return None
@@ -124,21 +231,19 @@ def _file_share_ts(file: dict[str, Any], channel_id: str) -> str | None:
     return None
 
 
-class _UploadRecord(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+def _read_record(path: Path) -> dict[str, Any]:
+    """Ignore absent or malformed local debug records."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
 
-    file_id: str = Field(pattern=r"^F[A-Z0-9]+$")
-    channel_id: str = Field(pattern=r"^[CG][A-Z0-9]+$")
 
-
-class _CardRecord(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    state: Literal["pending", "posted"]
-    file_id: str = Field(pattern=r"^F[A-Z0-9]+$")
-    channel_id: str = Field(pattern=r"^[CG][A-Z0-9]+$")
-    message_ts: str | None = None
-    previous_message_timestamps: list[str] = Field(default_factory=list)
+def _write_record(path: Path, record: dict[str, Any]) -> None:
+    """Save the latest known Slack stage for safe manual inspection."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

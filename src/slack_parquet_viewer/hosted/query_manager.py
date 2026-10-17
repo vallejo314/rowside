@@ -11,6 +11,7 @@ from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.file_source import PreparedSlackFile, SlackFilePreparer
@@ -25,7 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 class PrivateWorkerClient(Protocol):
     """Expose only the private supervisor operations the API needs."""
 
-    async def open(self, source_key: str) -> str:
+    async def open(self, source_key: str, reader: FileReader) -> str:
         """Create a worker for a host-owned source copy."""
 
     async def fetch_schema(self, session_id: str) -> ResultSchema:
@@ -153,7 +154,7 @@ class HostedQueryManager:
                 released = True
             file = await self._preparer.prepare(scope)
             try:
-                session_id = await self._supervisor.open(file.path.parent.name)
+                session_id = await self._supervisor.open(file.path.parent.name, file.reader)
             except SupervisorOpenRejected:
                 file.remove()
                 raise

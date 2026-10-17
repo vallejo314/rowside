@@ -34,7 +34,7 @@ def test_docker_config_constrains_one_file_and_private_scratch(tmp_path: Path) -
     assert host["LogConfig"] == {"Type": "none"}
     assert host["Tmpfs"] == {"/scratch": "rw,nosuid,noexec,size=256m,uid=65532,gid=65532"}
     assert host["Mounts"] == [
-        {"Type": "bind", "Source": str(source.resolve()), "Target": "/input/source.parquet", "ReadOnly": True}
+        {"Type": "bind", "Source": str(source.resolve()), "Target": "/input/source", "ReadOnly": True}
     ]
     assert str(sibling) not in str(config)
 
@@ -51,6 +51,4 @@ def test_docker_config_rejects_a_directory_and_preserves_structured_paths(tmp_pa
 @pytest.mark.parametrize("timeout_seconds", [0.0, -1.0, float("nan"), float("inf"), MAX_TIMEOUT_SECONDS + 1])
 def test_container_session_rejects_invalid_deadlines(timeout_seconds: float) -> None:
     with pytest.raises(ValueError, match="at most 600 seconds"):
-        ContainerWorkerSession(
-            Path("unused.parquet"), tie_break_column="id", image="worker:test", timeout_seconds=timeout_seconds
-        )
+        ContainerWorkerSession(Path("unused.parquet"), image="worker:test", timeout_seconds=timeout_seconds)

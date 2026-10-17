@@ -8,9 +8,10 @@ from typing import Protocol
 
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.slack.file_access import authorize_viewer_file
-from slack_parquet_viewer.slack.file_download import download_slack_parquet_async
+from slack_parquet_viewer.slack.file_download import download_slack_file_async
 
 type UserTokenLookup = Callable[[str, str], Awaitable[str | None]]
 type UserClientFactory = Callable[[str], AsyncWebClient]
@@ -19,7 +20,7 @@ type UserClientFactory = Callable[[str], AsyncWebClient]
 class SlackFileDownload(Protocol):
     """Accept an authorized private URL and write one complete local file."""
 
-    async def __call__(self, url: str, destination: Path, *, token: str, size_bytes: int) -> Path:
+    async def __call__(self, url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
         """Download the checked file to the supplied host-owned path."""
         ...
 
@@ -35,6 +36,7 @@ class PreparedSlackFile:
     scope: ViewerScope
     filename: str
     size_bytes: int
+    reader: FileReader
     path: Path = field(repr=False)
 
     def remove(self) -> None:
@@ -52,7 +54,7 @@ class SlackFilePreparer:
         *,
         user_token_for: UserTokenLookup,
         user_client_factory: UserClientFactory = AsyncWebClient,
-        download: SlackFileDownload = download_slack_parquet_async,
+        download: SlackFileDownload = download_slack_file_async,
     ) -> None:
         """Keep the private root and injected Slack access clients."""
         self._root = root.resolve()
@@ -61,7 +63,7 @@ class SlackFilePreparer:
         self._download = download
 
     async def prepare(self, scope: ViewerScope) -> PreparedSlackFile:
-        """Check user/file identity, then download a bounded Parquet copy.
+        """Check user/file identity, then download a bounded private copy.
 
         Args:
             scope: Viewer-session scope assigned after the Slack click.
@@ -82,9 +84,15 @@ class SlackFilePreparer:
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory = self._root / secrets.token_hex(16)
         directory.mkdir(mode=0o700)
-        destination = directory / "source.parquet"
+        destination = directory / "source"
         try:
-            await self._download(source.private_url, destination, token=token, size_bytes=source.file.size_bytes)
+            await self._download(
+                source.private_url,
+                destination,
+                token=token,
+                size_bytes=source.file.size_bytes,
+                reader=source.file.reader,
+            )
         except BaseException:
             destination.unlink(missing_ok=True)
             directory.rmdir()
@@ -93,5 +101,6 @@ class SlackFilePreparer:
             scope=scope,
             filename=source.file.filename,
             size_bytes=source.file.size_bytes,
+            reader=source.file.reader,
             path=destination,
         )

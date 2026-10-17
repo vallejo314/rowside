@@ -1,8 +1,8 @@
 # Slack Parquet Viewer
 
-This repository contains a local prototype for querying Parquet files shared in Slack. The browser uses CodeMirror and AG Grid Community; FastAPI serves the viewer and DuckDB runs inside a constrained Docker worker. The hosted-flow pilot adds a Work Object card, per-user Slack file authorization, a private file copy, and a separate Docker supervisor process. A real Slack iframe click-through still needs a public HTTPS URL and Slack app configuration.
+This repository contains a pilot for querying Parquet and headered CSV files shared in Slack. The browser uses CodeMirror and AG Grid Community; FastAPI serves the viewer and DuckDB runs inside a constrained Docker worker. A Work Object card opens the viewer after per-user Slack file authorization. The API downloads a private copy and asks a separate Docker supervisor to run the query.
 
-The worker image uses the locked Pixi environment and Debian trixie-slim. Each local-demo container gets one read-only Parquet file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. The two pilot processes still run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
+The worker image uses the locked Pixi environment and Debian trixie-slim. Each container gets one read-only file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. The two pilot processes still run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
 
 ## Local web demo
 
@@ -24,7 +24,7 @@ pixi run -e dev web-demo
 
 ## Local Slack-file test
 
-If `post-example-parquet` has already posted the synthetic fixture, put a development bot token with `files:read` in ignored `.env`. The task uses the file ID in `.tools/example-parquet-upload.json` to select that upload. Run:
+If `post-example-file-card --format parquet` has posted the synthetic fixture, put a development bot token with `files:read` in ignored `.env`. The download task uses the file ID in `.tools/example-parquet-upload.json` to select that upload. Run:
 
 ```bash
 pixi run -e dev download-example-slack-file
@@ -41,24 +41,17 @@ The older Slack message prototype renders a fixed example table and schema. It d
 
 To try it in Slack, copy `.env.example` to `.env` and add development bot and app tokens. Keep `.env` local. The listener does not start with `pixi run demo` or the web demo.
 
-To upload the synthetic Parquet fixture to a development channel, give the bot `files:write` access and pass the encoded channel ID:
-
-```bash
-pixi run -e dev post-example-parquet C0123456789 --dry-run
-pixi run -e dev post-example-parquet C0123456789
-```
-
-The task records the latest Slack file ID and earlier confirmed IDs in ignored `.tools/example-parquet-upload.json`. Each run posts another synthetic fixture. The card-post task uses the latest ID.
+The hosted pilot's `post-example-file-card` task below uploads a synthetic Parquet or CSV fixture and replies to that file post with its Work Object card. Give the bot `files:write` access before running it.
 
 ## Hosted Slack pilot
 
-The hosted pilot uses the synthetic file uploaded by `post-example-parquet`. It requires Docker Desktop, the development Slack app, and an HTTPS origin reachable by Slack and the browser. Install [cloudflared for Windows](https://developers.cloudflare.com/tunnel/downloads/), then start a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) in your own shell:
+The hosted pilot requires Docker Desktop, the development Slack app, and an HTTPS origin reachable by Slack and the browser. For a stable development hostname, install [Tailscale](https://tailscale.com/docs/install/windows), enable [Funnel](https://tailscale.com/docs/features/tailscale-funnel/), then expose the API port:
 
 ```bash
-cloudflared tunnel --url http://localhost:8000
+tailscale funnel --bg 8000
 ```
 
-Copy the printed `https://...trycloudflare.com` origin to `SPV_PUBLIC_ORIGIN` in your shell or ignored `.env`. The tunnel URL changes on restart. In another shell, start the pilot before setting Slack's Events request URL so Slack can verify the running endpoint:
+Copy the printed `https://...ts.net` origin to `SPV_PUBLIC_ORIGIN` in your shell or ignored `.env`. Public Funnel DNS can take several minutes to appear. Cloudflare Tunnel is another option for a development HTTPS origin. Start the pilot before setting Slack's Events request URL so Slack can verify the running endpoint:
 
 ```bash
 pixi install --locked -e dev
@@ -72,18 +65,19 @@ The `hosted-demo` terminal prints timestamped project logs, including Slack even
 
 In the [Slack app settings](https://api.slack.com/apps), turn off Socket Mode if it is enabled; this pilot receives events over HTTP. Under Event Subscriptions, set the request URL to `<origin>/slack/events` and subscribe to the `entity_details_requested` bot event. Under OAuth & Permissions, add `<origin>/slack/oauth_redirect` to Redirect URLs, give the bot `chat:write` and `files:read` scopes, and add `files:read` as a user scope. Invite the bot to the test conversation. Under Work Object Previews, enable the File entity type and allowlist the tunnel's exact domain for embeds. Keep Slack's default opaque iframe origin. Reinstall the app after changing scopes. See Slack's [Work Objects embed setup](https://docs.slack.dev/messaging/work-objects-embeds/).
 
-If the tunnel restarts, update `SPV_PUBLIC_ORIGIN` and the Slack URLs and allowlist, restart `hosted-demo`, and post a new card for the new origin only when intentionally testing it.
+If the public hostname changes, update `SPV_PUBLIC_ORIGIN`, Slack's Events and OAuth URLs, and the embed allowlist before posting another card.
 
-Inspect the card metadata before posting. The second command posts one card in the recorded fixture's conversation, usually in the file's thread:
+Generate a fixture, upload it as a new channel post, and reply with a Work Object card. Pass the channel ID the first time; later runs reuse the recorded channel:
 
 ```bash
-pixi run -e dev post-example-file-card --dry-run
-pixi run -e dev post-example-file-card
+pixi run -e dev post-example-file-card C0123456789 --format parquet --dry-run
+pixi run -e dev post-example-file-card C0123456789 --format parquet
+pixi run -e dev post-example-file-card --format csv
 ```
 
-Each run posts another card and records its latest confirmed message timestamp in ignored `.tools/example-file-card.json`, along with earlier confirmed timestamps. If Slack accepts a post but its response is lost, rerunning can create a duplicate; inspect the conversation when that happens. Clicking the card should open the side-panel viewer. The first click by a user without a grant opens the Slack OAuth flow; click again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token, and the API checks that user's access to the file before downloading it. The file copy is capped at 25 MiB; a worker is scoped to that user and file, with an idle limit of ten minutes. Access revocation can take up to that limit to affect a cached worker. Old unowned copies are reaped after an hour. This is a single-workspace local pilot, not a multi-tenant deployment.
+Each run posts a new file and card. The task records uploads by format in ignored `.tools/example-parquet-upload.json` or `.tools/example-csv-upload.json`, and the latest card stage in `.tools/example-file-card.json`. If Slack accepts a post but its response is lost, rerunning can create a duplicate; inspect the conversation when that happens. Clicking the card should open the side-panel viewer. The first click by a user without a grant opens the Slack OAuth flow; click again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token, and the API checks that user's access to the file before downloading it. CSV files must be comma-delimited and have a header row; DuckDB samples the complete bounded file to infer column types and uses `VARCHAR` when a column's values do not share a narrower type. The file copy is capped at 25 MiB; a worker is scoped to that user and file, with an idle limit of ten minutes. Access revocation can take up to that limit to affect a cached worker. Old unowned copies are reaped after an hour. This is a single-workspace local pilot, not a multi-tenant deployment.
 
-If the first card was posted before Work Object Previews was enabled, run `pixi run -e dev post-example-file-card` again after enabling it. The old `--repost` flag is accepted for compatibility but is no longer required.
+If the first card was posted before Work Object Previews was enabled, run the task again after enabling it. The old `--repost` flag is accepted for compatibility but is no longer required.
 
 ## Project layout
 

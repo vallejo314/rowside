@@ -46,7 +46,7 @@ async def issue_verified_file_launch(
         UntrustedSlackRequest: If Slack did not sign the request.
         InvalidWorkObjectEvent: If the signed body is not a supported open event.
         SlackFileAccessDenied: If the user token does not see the file.
-        UnsupportedSlackFile: If the file cannot be previewed as Parquet.
+        UnsupportedSlackFile: If the file is too large or its format is unsupported.
         SlackFileLookupUnavailable: If Slack cannot check the file right now.
         ViewerCapacityError: If the launch cache is full.
     """
@@ -61,7 +61,7 @@ async def issue_file_launch(
 
     Raises:
         SlackFileAccessDenied: If the user token does not see the file.
-        UnsupportedSlackFile: If the file cannot be previewed as Parquet.
+        UnsupportedSlackFile: If the file is too large or its format is unsupported.
         SlackFileLookupUnavailable: If Slack cannot check the file right now.
         ViewerCapacityError: If the launch cache is full.
     """

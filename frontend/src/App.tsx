@@ -7,6 +7,7 @@ import {
 } from "ag-grid-community";
 import { SqlEditor } from "./SqlEditor";
 import { QueryGrid } from "./QueryGrid";
+import { formatFileSize } from "./formatFileSize";
 import { type QueryRowBlock } from "./queryDatasource";
 import { demoApi, type ViewerApi, type ViewerSourceInfo } from "./viewerApi";
 
@@ -25,7 +26,7 @@ const viewerTheme = themeQuartz.withParams({
   spacing: "var(--viewer-space)",
 });
 
-/** Render a Parquet source through the shared SQL editor and grid. */
+/** Render the selected file through the shared SQL editor and grid. */
 export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [mode, setMode] = useState<ThemeMode>("dark");
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
@@ -48,7 +49,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setSourceError(error instanceof Error ? error.message : "Could not identify the local source.");
+          setSourceError(error instanceof Error ? error.message : "Could not load source details.");
         }
       })
       .finally(() => {
@@ -72,7 +73,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setStartupError(error instanceof Error ? error.message : "Could not load example data.");
+          setStartupError(error instanceof Error ? error.message : "Could not load the query result.");
         }
       })
       .finally(() => {
@@ -98,10 +99,10 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     : "Loading local source…";
   if (sourceInfo?.kind === "slack_file") {
     sourceLabel = "SLACK FILE TEST";
-    sourceDescription = `${sourceInfo.filename} · Downloaded from Slack for this local demo.`;
+    sourceDescription = "Downloaded from Slack for this local demo.";
   } else if (sourceInfo?.kind === "viewer_file") {
     sourceLabel = "SLACK FILE";
-    sourceDescription = `${sourceInfo.filename} · ${sourceInfo.size_bytes.toLocaleString()} bytes`;
+    sourceDescription = formatFileSize(sourceInfo.size_bytes);
   } else if (sourceInfo) {
     sourceLabel = "EXAMPLE DATA";
     sourceDescription = "400 generated orders · This preview does not read Slack files.";
@@ -112,7 +113,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       <header className="viewer__header">
         <div className="viewer__heading">
           <p className="viewer__eyebrow">{sourceLabel}</p>
-          <h1>Query result</h1>
+          <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
           <p className="viewer__description">{sourceDescription}</p>
         </div>
         <label className="viewer__theme-control">

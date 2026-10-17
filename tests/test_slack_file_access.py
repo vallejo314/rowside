@@ -10,6 +10,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
+from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_access import (
@@ -33,6 +34,7 @@ def test_matching_user_token_can_open_visible_parquet() -> None:
     assert authorized.scope.user_id == "U123"
     assert authorized.scope.file_id == "F123"
     assert authorized.filename == "orders.parquet"
+    assert authorized.reader == ParquetReader()
     client.auth_test.assert_awaited_once()
     client.files_info.assert_awaited_once_with(file="F123")
 
@@ -112,8 +114,17 @@ def test_invisible_or_wrong_file_is_denied() -> None:
             asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
-def test_oversized_or_non_parquet_file_is_unsupported() -> None:
-    for change in ({"size": 26 * 1024 * 1024}, {"name": "orders.csv"}, {"is_external": True}):
+def test_visible_csv_uses_the_csv_reader() -> None:
+    client = _client()
+    client.files_info.return_value["file"]["name"] = "orders.CSV"
+
+    authorized = asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    assert authorized.reader == CsvReader()
+
+
+def test_oversized_or_unsupported_file_is_rejected() -> None:
+    for change in ({"size": 26 * 1024 * 1024}, {"name": "orders.txt"}, {"is_external": True}):
         client = _client()
         client.files_info.return_value["file"].update(change)
         with pytest.raises(UnsupportedSlackFile):

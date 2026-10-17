@@ -72,6 +72,7 @@ body,
   margin: 0;
   font-size: 1.5rem;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .viewer__description {
@@ -220,10 +221,10 @@ body,
 
 .string-filter__load::before {
   content: "";
-  inline-size: 0.4rem;
-  block-size: 0.4rem;
-  border-inline-end: 0.1rem solid currentColor;
-  border-block-end: 0.1rem solid currentColor;
+  inline-size: 0.3rem;
+  block-size: 0.3rem;
+  border-inline-end: 0.08rem solid currentColor;
+  border-block-end: 0.08rem solid currentColor;
   transform: rotate(-45deg);
 }
 

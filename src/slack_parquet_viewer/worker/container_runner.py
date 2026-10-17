@@ -11,15 +11,18 @@ import aiodocker
 from aiodocker.containers import DockerContainer
 from aiodocker.exceptions import DockerError
 from aiodocker.stream import Stream
+from pydantic import ValidationError
 
+from slack_parquet_viewer.domain.source_reader import FileReader, ParquetReader
 from slack_parquet_viewer.worker.container_runtime import (
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
     docker_worker_config,
 )
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
 from slack_parquet_viewer.worker.session import (
     DEFAULT_TIMEOUT_SECONDS,
+    InvalidSourceError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerSession,
@@ -40,16 +43,16 @@ class ContainerWorkerSession(WorkerSession):
         self,
         path: Path,
         *,
-        tie_break_column: str,
         image: str,
+        reader: FileReader | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         """Validate a trusted source and assign a unique container name.
 
         Args:
-            path: Local Parquet file that Docker can mount read-only.
-            tie_break_column: Unique source column for stable unsorted pages.
+            path: Local file that Docker can mount read-only.
             image: Prebuilt worker image supplied by the caller.
+            reader: Reader for the assigned file; defaults to Parquet.
             timeout_seconds: Default request deadline, capped at ten minutes.
 
         Raises:
@@ -57,11 +60,9 @@ class ContainerWorkerSession(WorkerSession):
             ValueError: If the source, image, or deadline is invalid.
         """
         super().__init__(timeout_seconds)
-        if not tie_break_column:
-            raise ValueError("Container tie-break column must not be empty")
         self._name = f"spv-worker-{uuid4().hex}"
         self._config = docker_worker_config(path, image=image)
-        self._tie_break_column = tie_break_column
+        self._reader = reader if reader is not None else ParquetReader()
         self._docker: aiodocker.Docker | None = None
         self._container: DockerContainer | None = None
         self._stream: Stream | None = None
@@ -87,7 +88,10 @@ class ContainerWorkerSession(WorkerSession):
             raise WorkerProcessError("Container worker session cannot be restarted")
         start_payload = json.dumps(
             {
-                "source": {"path": CONTAINER_SOURCE_PATH, "tie_break_column": self._tie_break_column},
+                "source": {
+                    "path": CONTAINER_SOURCE_PATH,
+                    "reader": self._reader.model_dump(mode="json"),
+                },
                 "scratch_directory": CONTAINER_SCRATCH_PATH,
             }
         )
@@ -100,7 +104,14 @@ class ContainerWorkerSession(WorkerSession):
                 await self._stream.__aenter__()
                 await self._container.start()
                 await self._write_line(start_payload)
-                if await self._read_line() != b"READY\n":
+                handshake = await self._read_line()
+                if handshake != b"READY\n":
+                    try:
+                        error_response = WorkerErrorResponse.model_validate_json(handshake)
+                    except ValidationError:
+                        raise WorkerProcessError("Container worker did not accept its source") from None
+                    if error_response.code == "invalid_source":
+                        raise InvalidSourceError("Assigned file cannot be previewed")
                     raise WorkerProcessError("Container worker did not accept its source")
             self._ready = True
         except TimeoutError as error:

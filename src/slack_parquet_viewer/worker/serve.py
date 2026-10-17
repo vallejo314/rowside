@@ -1,32 +1,28 @@
-"""Answer typed requests from one assigned Parquet source."""
+"""Answer typed requests from one assigned file source."""
 
 import sys
 
+import duckdb
 from pydantic import BaseModel, TypeAdapter
 
 from slack_parquet_viewer.data.duckdb_connection import (
     WORKER_MEMORY_LIMIT,
     WORKER_TEMP_LIMIT,
-    open_restricted_parquet_connection,
+    open_restricted_source_connection,
 )
-from slack_parquet_viewer.data.parquet_query import (
-    InvalidColumnError,
-    fetch_parquet_rows,
-    fetch_parquet_schema,
-    fetch_parquet_values,
-)
-from slack_parquet_viewer.data.row_display import RowBlockTooLargeError
+from slack_parquet_viewer.data.file_reader import read_file_relation
+from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS, RowBlockTooLargeError, columns_for_relation
 from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows, fetch_snapshot_values
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_session import QueryRunResult
+from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     RowWorkerStart,
     WorkerErrorResponse,
     WorkerQueryRunRequest,
     WorkerRequest,
-    WorkerRowsRequest,
     WorkerSchemaRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
@@ -50,13 +46,25 @@ def serve(
         temp_limit: DuckDB's spill quota within private scratch.
     """
     source = start.source
-    connection = open_restricted_parquet_connection(
+    connection = open_restricted_source_connection(
         source.path,
         temp_directory=start.scratch_directory / "duckdb-spill",
         memory_limit=memory_limit,
         temp_limit=temp_limit,
     )
-    snapshots = SqlSnapshotCache(connection, source.path)
+    try:
+        relation = read_file_relation(source.path, source.reader, connection=connection)
+        relation.create_view("data", replace=True)
+        columns = columns_for_relation(relation)
+        snapshots = SqlSnapshotCache(connection)
+    except duckdb.Error:
+        sys.stdout.buffer.write(WorkerErrorResponse(code="invalid_source").model_dump_json().encode("utf-8") + b"\n")
+        sys.stdout.buffer.flush()
+        connection.close()
+        return
+    except BaseException:
+        connection.close()
+        raise
     try:
         sys.stdout.buffer.write(b"READY\n")
         sys.stdout.buffer.flush()
@@ -64,14 +72,7 @@ def serve(
             command = _REQUEST_ADAPTER.validate_json(line)
             try:
                 result: BaseModel
-                if isinstance(command, WorkerRowsRequest):
-                    result = fetch_parquet_rows(
-                        command.request,
-                        source.path,
-                        tie_break_column=source.tie_break_column,
-                        connection=connection,
-                    )
-                elif isinstance(command, WorkerQueryRunRequest):
+                if isinstance(command, WorkerQueryRunRequest):
                     snapshot = snapshots.create(command.request.sql)
                     result = QueryRunResult(
                         result_id=snapshot.result_id,
@@ -86,13 +87,9 @@ def serve(
                         result=fetch_snapshot_values(command.request.column, snapshot, connection=connection)
                     )
                 elif isinstance(command, WorkerSchemaRequest):
-                    result = fetch_parquet_schema(source.path, connection=connection)
-                else:
-                    result = WorkerValuesResponse(
-                        result=fetch_parquet_values(source.path, command.column, connection=connection)
-                    )
-            except InvalidColumnError:
-                response = WorkerErrorResponse(code="invalid_column").model_dump_json().encode("utf-8")
+                    if len(columns) > MAX_DISPLAY_COLUMNS:
+                        raise RowBlockTooLargeError("Source has too many columns")
+                    result = ResultSchema(columns=columns)
             except InvalidSqlError as error:
                 response = WorkerErrorResponse(code="invalid_sql", detail=str(error)).model_dump_json().encode("utf-8")
             except SqlSnapshotTooLargeError as error:

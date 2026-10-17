@@ -21,7 +21,7 @@ from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
 from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
-from slack_parquet_viewer.slack.file_download import download_slack_parquet_async
+from slack_parquet_viewer.slack.file_download import download_slack_file_async
 from slack_parquet_viewer.slack.work_object_handler import UserClientFactory, make_work_object_handler
 from slack_parquet_viewer.worker.supervisor_client import SupervisorHttpClient
 
@@ -35,7 +35,7 @@ def create_hosted_app(
     bot_client: AsyncWebClient | None = None,
     user_client_factory: UserClientFactory = AsyncWebClient,
     supervisor_client: PrivateWorkerClient | None = None,
-    download: SlackFileDownload = download_slack_parquet_async,
+    download: SlackFileDownload = download_slack_file_async,
     frontend_dist: Path | None = None,
 ) -> FastAPI:
     """Wire Slack OAuth, signed Work Object events, and scoped SQL routes.

@@ -2,6 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 
 
@@ -13,3 +14,4 @@ class AuthorizedSlackFile(BaseModel):
     scope: ViewerScope
     filename: str = Field(min_length=1)
     size_bytes: int = Field(gt=0)
+    reader: FileReader

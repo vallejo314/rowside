@@ -14,6 +14,7 @@ from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
 from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
@@ -69,7 +70,7 @@ class WorkerSupervisor:
         image: str = DEFAULT_WORKER_IMAGE,
         max_workers: int = DEFAULT_MAX_SUPERVISED_WORKERS,
         idle_seconds: int = DEFAULT_WORKER_IDLE_SECONDS,
-        worker_factory: Callable[[Path], SupervisorWorker] | None = None,
+        worker_factory: Callable[[Path, FileReader], SupervisorWorker] | None = None,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], float] = time,
     ) -> None:
@@ -83,13 +84,13 @@ class WorkerSupervisor:
         self._clock = clock
         self._wall_clock = wall_clock
         self._worker_factory = worker_factory or (
-            lambda path: ContainerWorkerSession(path, tie_break_column="_query_only", image=image)
+            lambda path, reader: ContainerWorkerSession(path, image=image, reader=reader)
         )
         self._sessions: dict[str, _ManagedWorker] = {}
         self._source_sessions: dict[str, str] = {}
         self._open_lock = asyncio.Lock()
 
-    async def open(self, source_key: str) -> str:
+    async def open(self, source_key: str, reader: FileReader) -> str:
         """Start a worker only for a file inside the private source root.
 
         Raises:
@@ -101,15 +102,19 @@ class WorkerSupervisor:
             await self._close_expired()
             existing = self._source_sessions.get(source_key)
             if existing is not None:
+                if self._sessions[existing].reader != reader:
+                    raise ValueError("Private source reader changed")
                 return existing
             if len(self._sessions) >= self._max_workers:
                 raise SupervisorCapacityError("Too many active row workers")
-            worker = self._worker_factory(source)
+            worker = self._worker_factory(source, reader)
             await worker.start()
             session_id = secrets.token_urlsafe(24)
             while session_id in self._sessions:
                 session_id = secrets.token_urlsafe(24)
-            self._sessions[session_id] = _ManagedWorker(worker=worker, source=source, last_used=self._clock())
+            self._sessions[session_id] = _ManagedWorker(
+                worker=worker, source=source, reader=reader, last_used=self._clock()
+            )
             self._source_sessions[source_key] = session_id
             return session_id
 
@@ -187,7 +192,7 @@ class WorkerSupervisor:
         if _SOURCE_KEY.fullmatch(source_key) is None:
             raise ValueError("Invalid private source key")
         directory = self._root / source_key
-        source = directory / "source.parquet"
+        source = directory / "source"
         if directory.is_symlink() or source.is_symlink():
             raise ValueError("Private source cannot be a symlink")
         resolved = source.resolve(strict=True)
@@ -226,7 +231,7 @@ class WorkerSupervisor:
                 if any(
                     child.is_symlink()
                     or not child.is_file()
-                    or (child.name != "source.parquet" and not child.name.startswith(".slack-file-"))
+                    or (child.name not in ("source", "source.parquet") and not child.name.startswith(".slack-file-"))
                     for child in children
                 ):
                     continue
@@ -260,6 +265,7 @@ class WorkerSupervisor:
 class _ManagedWorker:
     worker: SupervisorWorker
     source: Path
+    reader: FileReader
     last_used: float
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     closed: bool = False

@@ -14,7 +14,7 @@ type QueryGridProps = {
   fetchValues?: (resultId: string, column: string) => Promise<ValueOptionsResult>;
 };
 
-/** Display arbitrary SQL result columns with paged reads from the demo worker. */
+/** Display arbitrary SQL result columns with paged reads from the active worker. */
 export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryRows, fetchValues = fetchQueryValues }: QueryGridProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

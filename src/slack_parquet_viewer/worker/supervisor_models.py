@@ -4,13 +4,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from slack_parquet_viewer.domain.source_reader import FileReader
+
 
 class OpenWorkerRequest(BaseModel):
-    """Select a host-owned Parquet copy by its random directory key."""
+    """Select a host-owned file and its checked reader by directory key."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source_key: str = Field(pattern=r"^[0-9a-f]{32}$")
+    reader: FileReader
 
 
 class OpenWorkerResponse(BaseModel):

@@ -67,7 +67,7 @@ def make_work_object_handler(
             await _present_auth_prompt(bot_client, opened, auth_url_for)
             _LOGGER.info("work_object_open reauthorization_presented")
         except UnsupportedSlackFile:
-            await _present_error(bot_client, opened.trigger_id, "custom", "This file cannot be previewed as Parquet.")
+            await _present_error(bot_client, opened.trigger_id, "custom", "This file cannot be previewed.")
             _LOGGER.info("work_object_open unsupported_file_presented")
         except (SlackFileLookupUnavailable, ViewerCapacityError):
             await _present_error(bot_client, opened.trigger_id, "internal_error")
@@ -90,7 +90,7 @@ async def _present_error(client: AsyncWebClient, trigger_id: str, status: str, m
     """Tell Slack why a checked file could not be shown."""
     error: dict[str, str] = {"status": status}
     if message is not None:
-        error["custom_title"] = "File preview unavailable"
+        error["custom_title"] = "File Preview Unavailable"
         error["custom_message"] = message
     await client.api_call("entity.presentDetails", json={"trigger_id": trigger_id, "error": error})
 

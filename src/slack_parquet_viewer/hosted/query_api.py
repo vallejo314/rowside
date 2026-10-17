@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 
 from slack_parquet_viewer.auth.api import viewer_scope_from_authorization
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.data.parquet_query import InvalidColumnError
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -28,6 +27,7 @@ from slack_parquet_viewer.slack.file_access import (
 from slack_parquet_viewer.slack.file_download import SlackFileDownloadError
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 from slack_parquet_viewer.worker.supervisor import SupervisorCapacityError, UnknownSupervisorSession
+from slack_parquet_viewer.worker.supervisor_client import SupervisorSourceRejected
 
 
 def create_hosted_query_router(
@@ -48,7 +48,7 @@ def create_hosted_query_router(
 
     @router.get("/schema")
     async def schema(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ResultSchema:
-        """Read the assigned Parquet file's ordered columns."""
+        """Read the assigned file's ordered columns."""
         return await _execute(manager.fetch_schema(scope))
 
     @router.post("/query/run")
@@ -83,9 +83,11 @@ async def _execute[Result](operation: Awaitable[Result]) -> Result:
         raise HTTPException(status_code=403, detail="Slack file access denied") from error
     except UnsupportedSlackFile as error:
         raise HTTPException(status_code=415, detail="Slack file cannot be previewed") from error
+    except SupervisorSourceRejected as error:
+        raise HTTPException(status_code=415, detail="Slack file cannot be previewed") from error
     except (WorkerOutputTooLargeError, SqlSnapshotTooLargeError) as error:
         raise HTTPException(status_code=413, detail="Query result exceeds the preview limit") from error
-    except (InvalidSqlError, InvalidColumnError) as error:
+    except InvalidSqlError as error:
         raise HTTPException(status_code=422, detail="Invalid SQL or column") from error
     except (UnknownSupervisorSession, UnknownSqlSnapshotError) as error:
         raise HTTPException(status_code=410, detail="Worker session or SQL result expired") from error

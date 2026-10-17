@@ -1,4 +1,4 @@
-"""Define the typed request protocol for a Parquet worker."""
+"""Define the typed request protocol for a file worker."""
 
 from pathlib import Path
 from typing import Annotated, Literal
@@ -8,19 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
-from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
 
 
 class RowWorkerSource(BaseModel):
-    """Bind a worker session to one caller-trusted Parquet file."""
+    """Bind a worker session to one caller-trusted file."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     path: Path
-    tie_break_column: str = Field(min_length=1)
+    reader: FileReader
 
 
 class RowWorkerStart(BaseModel):
@@ -30,15 +30,6 @@ class RowWorkerStart(BaseModel):
 
     source: RowWorkerSource
     scratch_directory: Path
-
-
-class WorkerRowsRequest(BaseModel):
-    """Ask the assigned worker for one bounded row block."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["rows"] = "rows"
-    request: RowRequest
 
 
 class WorkerSchemaRequest(BaseModel):
@@ -76,15 +67,6 @@ class WorkerSnapshotValuesRequest(BaseModel):
     request: SnapshotValuesRequest
 
 
-class WorkerValuesRequest(BaseModel):
-    """Ask the assigned worker for choices in one string column."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["values"] = "values"
-    column: str = Field(min_length=1)
-
-
 class WorkerValuesResponse(BaseModel):
     """Carry complete choices or a text-filter fallback signal."""
 
@@ -94,12 +76,7 @@ class WorkerValuesResponse(BaseModel):
 
 
 type WorkerRequest = Annotated[
-    WorkerRowsRequest
-    | WorkerQueryRunRequest
-    | WorkerSnapshotRowsRequest
-    | WorkerSnapshotValuesRequest
-    | WorkerSchemaRequest
-    | WorkerValuesRequest,
+    WorkerQueryRunRequest | WorkerSnapshotRowsRequest | WorkerSnapshotValuesRequest | WorkerSchemaRequest,
     Field(discriminator="kind"),
 ]
 
@@ -110,5 +87,5 @@ class WorkerErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["error"] = "error"
-    code: Literal["response_too_large", "result_too_large", "unknown_result", "invalid_column", "invalid_sql"]
+    code: Literal["response_too_large", "result_too_large", "unknown_result", "invalid_sql", "invalid_source"]
     detail: str | None = None

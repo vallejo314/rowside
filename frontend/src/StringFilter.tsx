@@ -22,6 +22,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
   const [message, setMessage] = useState<string | null>(null);
   const options = valueResult?.kind === "values" ? valueResult.values : null;
   const selected = model?.kind === "values" ? model.values : options;
+  const title = `Filter ${columnLabel.charAt(0).toLocaleUpperCase()}${columnLabel.slice(1)}`;
 
   /** Fetch value choices once and show a loading message only for slower requests. */
   async function _loadOptions() {
@@ -49,7 +50,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
   return (
     <div className="string-filter">
       <label className="string-filter__title" htmlFor={inputId}>
-        Filter {columnLabel}
+        {title}
       </label>
       <div className="string-filter__text-controls">
         <select

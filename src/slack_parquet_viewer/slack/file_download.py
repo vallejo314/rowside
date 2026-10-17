@@ -3,7 +3,7 @@
 import asyncio
 import os
 import tempfile
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from time import monotonic
 
@@ -35,7 +35,7 @@ def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: 
 
     Raises:
         ValueError: If the token, file size, or URL is invalid.
-        SlackFileDownloadError: If Slack's response, byte count, or Parquet markers fail validation.
+        SlackFileDownloadError: If the transfer fails or the downloaded file fails validation.
     """
     if not token:
         raise ValueError("Slack user token is required")
@@ -80,6 +80,8 @@ def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: 
                     raise SlackFileDownloadError("Slack file is not a complete Parquet file")
         os.replace(temporary_path, destination)
         return destination
+    except (HTTPException, OSError) as error:
+        raise SlackFileDownloadError("Could not download the Slack file") from error
     finally:
         connection.close()
         if temporary_path is not None:

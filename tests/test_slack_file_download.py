@@ -1,6 +1,7 @@
 """Check cancellation does not outlive a private-file writer."""
 
 import asyncio
+from http.client import HTTPException
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock
@@ -38,6 +39,36 @@ def test_text_download_keeps_the_original_bytes(
     )
 
     assert result.read_bytes() == body
+    connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", ["request", "getresponse", "read1"])
+@pytest.mark.parametrize("failure_type", [TimeoutError, HTTPException], ids=["timeout", "http"])
+def test_transport_failure_is_a_download_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, failure_type: type[Exception]
+) -> None:
+    failure = failure_type("transfer failed")
+    response = Mock(status=200)
+    response.read1.side_effect = [b"id\n", failure]
+    connection = Mock(sock=None)
+    connection.getresponse.return_value = response
+    if stage != "read1":
+        getattr(connection, stage).side_effect = failure
+    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
+    destination = tmp_path / "private" / "source"
+
+    with pytest.raises(file_download.SlackFileDownloadError) as raised:
+        file_download.download_slack_file(
+            "https://files.slack.com/files-pri/T123-F123/download/orders.csv",
+            destination,
+            token="xoxp-test",
+            size_bytes=5,
+            reader=CsvReader(),
+        )
+
+    assert raised.value.__cause__ is failure
+    assert not destination.exists()
+    assert list(destination.parent.iterdir()) == []
     connection.close.assert_called_once()
 
 

@@ -8,6 +8,8 @@ describe("JSON syntax display", () => {
     expect(lines.map((line) => line.map((token) => token.text).join("")).join("\n")).toBe(record);
     expect(lines).toHaveLength(4);
     expect(lines.flat().some((token) => token.className.includes("tok-number"))).toBe(true);
-    expect(lines.flat().some((token) => token.text.includes('"id"') && token.className.includes("tok-propertyName"))).toBe(true);
+    expect(
+      lines.flat().some((token) => token.text.includes('"id"') && token.className.includes("tok-propertyName")),
+    ).toBe(true);
   });
 });

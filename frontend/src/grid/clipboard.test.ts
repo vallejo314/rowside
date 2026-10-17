@@ -17,9 +17,12 @@ describe("spreadsheet-safe clipboard values", () => {
     expect(spreadsheetSafeClipboardValue(`${prefix}1+1`)).toBe(`\t${prefix}1+1`);
   });
 
-  it.each([" ", "\t", "\r", "\n", "\v", "\f", "\u00a0", "\ufeff", "\x00", " \t\x00"])("handles ignored leading characters %j", (leading) => {
-    expect(spreadsheetSafeClipboardValue(`${leading}=1+1`)).toBe(`\t${leading}=1+1`);
-  });
+  it.each([" ", "\t", "\r", "\n", "\v", "\f", "\u00a0", "\ufeff", "\x00", " \t\x00"])(
+    "handles ignored leading characters %j",
+    (leading) => {
+      expect(spreadsheetSafeClipboardValue(`${leading}=1+1`)).toBe(`\t${leading}=1+1`);
+    },
+  );
 
   it.each(["ordinary", "", "a=1", "  text", null, -42, 0, true])("preserves %j", (value) => {
     expect(spreadsheetSafeClipboardValue(value)).toBe(value);
@@ -36,7 +39,10 @@ describe("grid clipboard writing", () => {
   });
 
   it("checks fallback success after async clipboard denial and restores focus", async () => {
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("blocked")) } });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("blocked")) },
+    });
     const button = document.createElement("button");
     document.body.appendChild(button);
     button.focus();
@@ -55,7 +61,9 @@ describe("grid clipboard writing", () => {
   });
 
   it("cleans up when the fallback throws", async () => {
-    vi.mocked(document.execCommand).mockImplementation(() => { throw new Error("blocked"); });
+    vi.mocked(document.execCommand).mockImplementation(() => {
+      throw new Error("blocked");
+    });
     expect(await copyGridText("cells")).toBe(false);
     expect(document.querySelector("textarea")).toBeNull();
   });

@@ -30,33 +30,43 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSche
   const runningRef = useRef(false);
 
   /** Share the button's loading and error handling with the editor shortcut. */
-  const runQuery = useCallback(async (sqlText: string) => {
-    if (runningRef.current || !sqlText.trim()) return;
-    runningRef.current = true;
-    setRunning(true);
-    setRunError(null);
-    try {
-      await onRun(sqlText);
-    } catch (error) {
-      setRunError(error instanceof Error ? error.message : "Could not run SQL.");
-    } finally {
-      runningRef.current = false;
-      setRunning(false);
-    }
-  }, [onRun]);
+  const runQuery = useCallback(
+    async (sqlText: string) => {
+      if (runningRef.current || !sqlText.trim()) return;
+      runningRef.current = true;
+      setRunning(true);
+      setRunError(null);
+      try {
+        await onRun(sqlText);
+      } catch (error) {
+        setRunError(error instanceof Error ? error.message : "Could not run SQL.");
+      } finally {
+        runningRef.current = false;
+        setRunning(false);
+      }
+    },
+    [onRun],
+  );
 
-  const extensions = useMemo(() => [
-    sql(schema ? sqlConfigForSchema(schema) : {}),
-    // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes run on Ctrl+Enter, after render.
-    Prec.high(keymap.of([{
-      key: "Ctrl-Enter",
-      run: (view) => {
-        void runQuery(view.state.doc.toString());
-        return true;
-      },
-    }])),
-    ...EDITOR_EXTENSIONS,
-  ], [schema, runQuery]);
+  const extensions = useMemo(
+    () => [
+      sql(schema ? sqlConfigForSchema(schema) : {}),
+      Prec.high(
+        // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes run on Ctrl+Enter, after render.
+        keymap.of([
+          {
+            key: "Ctrl-Enter",
+            run: (view) => {
+              void runQuery(view.state.doc.toString());
+              return true;
+            },
+          },
+        ]),
+      ),
+      ...EDITOR_EXTENSIONS,
+    ],
+    [schema, runQuery],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,26 +87,45 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSche
       <div className="viewer__query-header">
         <h2 id="query-heading">Query</h2>
         <div className="viewer__query-actions">
-          <button type="button" disabled={running} onClick={() => { setQuery(initialSql); setRunError(null); }}>
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => {
+              setQuery(initialSql);
+              setRunError(null);
+            }}
+          >
             Reset
           </button>
-          <button type="button" disabled={running || !query.trim()} title="Run SQL (Ctrl+Enter)" aria-keyshortcuts="Control+Enter" onClick={() => void runQuery(query)}>
+          <button
+            type="button"
+            disabled={running || !query.trim()}
+            title="Run SQL (Ctrl+Enter)"
+            aria-keyshortcuts="Control+Enter"
+            onClick={() => void runQuery(query)}
+          >
             {running ? "Running…" : "Run"}
           </button>
         </div>
       </div>
-      <CodeMirror
-        value={query}
-        onChange={setQuery}
-        extensions={extensions}
-        theme={mode}
-      />
+      <CodeMirror value={query} onChange={setQuery} extensions={extensions} theme={mode} />
       <p role={runError ? "alert" : undefined}>
         {runError ?? "Run a SELECT with Ctrl+Enter. Click column headers to sort the result."}
-        {schemaError && <span role="status"> Column suggestions are unavailable. <button type="button" onClick={() => {
-          setSchemaError(false);
-          setSchemaAttempt((attempt) => attempt + 1);
-        }}>Retry suggestions</button></span>}
+        {schemaError && (
+          <span role="status">
+            {" "}
+            Column suggestions are unavailable.{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setSchemaError(false);
+                setSchemaAttempt((attempt) => attempt + 1);
+              }}
+            >
+              Retry suggestions
+            </button>
+          </span>
+        )}
       </p>
     </section>
   );

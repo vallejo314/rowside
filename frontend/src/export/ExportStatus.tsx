@@ -14,7 +14,9 @@ export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportS
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (
     <p className="viewer__export-ready" role="status">
-      {copied ? "Link copied. Paste it into a browser tab before it expires." : `${format} ready. Copy the link and paste it into a browser tab before it expires.`}
+      {copied
+        ? "Link copied. Paste it into a browser tab before it expires."
+        : `${format} ready. Copy the link and paste it into a browser tab before it expires.`}
       <input
         ref={linkInputRef}
         className="viewer__export-url"
@@ -24,7 +26,9 @@ export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportS
         aria-label={`${format} download link`}
         onFocus={(event) => event.currentTarget.select()}
       />
-      <button type="button" onClick={onCopy}>Copy link</button>
+      <button type="button" onClick={onCopy}>
+        Copy link
+      </button>
     </p>
   );
 }

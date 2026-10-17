@@ -50,12 +50,15 @@ web-demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-imag
 hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "frontend-build"] }
 frontend-build = "npm --prefix frontend run build"
 frontend-test = "npm --prefix frontend test"
+frontend-lint = "npm --prefix frontend run lint"
+frontend-format = "npm --prefix frontend run format"
+frontend-format-check = "npm --prefix frontend run format-check"
 lint = "ruff check src tests scripts"
 format = "ruff format src tests scripts"
 format-check = "ruff format --check src tests scripts"
 typecheck = "mypy src tests scripts"
 test = { cmd = "python -m pytest", depends-on = ["worker-image-build"] }
-check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-build", "frontend-test"] }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"] }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }

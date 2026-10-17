@@ -36,9 +36,15 @@ export function JsonDocumentFooter({ context }: { context: JsonDisplayContext })
 function JsonLine({ number, tokens, suffix = "" }: { number: number; tokens: JsonToken[]; suffix?: string }) {
   return (
     <div className="viewer__json-line">
-      <span className="viewer__json-line-number" aria-hidden="true">{number}</span>
+      <span className="viewer__json-line-number" aria-hidden="true">
+        {number}
+      </span>
       <code className="viewer__json-line-text">
-        {tokens.map(({ text, className }, index) => <span key={index} className={className}>{text}</span>)}
+        {tokens.map(({ text, className }, index) => (
+          <span key={index} className={className}>
+            {text}
+          </span>
+        ))}
         {suffix}
       </code>
     </div>

@@ -10,7 +10,11 @@ describe("range copying", () => {
 
   it("rejects larger selections before checking cached rows", () => {
     const ranges = [{ startRow: { rowIndex: 0 }, endRow: { rowIndex: MAX_COPY_ROWS } }];
-    expect(copyIssue(ranges, () => { throw new Error("Should not inspect the cache"); })).toBe("too_many");
+    expect(
+      copyIssue(ranges, () => {
+        throw new Error("Should not inspect the cache");
+      }),
+    ).toBe("too_many");
   });
 
   it("catches unloaded rows within the copy limit", () => {

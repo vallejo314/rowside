@@ -14,8 +14,10 @@ import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
 
 const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / INITIAL_ROW_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
 const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export... for the full query result.`;
-const COPY_UNLOADED_MESSAGE = "Copy was stopped; some selected rows are not loaded. Scroll through the range and try again.";
-const COPY_BLOCKED_MESSAGE = "Copy was blocked by the browser. Allow clipboard access and try again, or use Export... to download the result.";
+const COPY_UNLOADED_MESSAGE =
+  "Copy was stopped; some selected rows are not loaded. Scroll through the range and try again.";
+const COPY_BLOCKED_MESSAGE =
+  "Copy was blocked by the browser. Allow clipboard access and try again, or use Export... to download the result.";
 
 type QueryGridProps = {
   resultId: string;
@@ -27,7 +29,14 @@ type QueryGridProps = {
 };
 
 /** Display arbitrary SQL result columns with paged reads from the active worker. */
-export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryRows, fetchValues = fetchQueryValues, onResultViewStateChange }: QueryGridProps) {
+export function QueryGrid({
+  resultId,
+  firstBlock,
+  theme,
+  fetchRows = fetchQueryRows,
+  fetchValues = fetchQueryValues,
+  onResultViewStateChange,
+}: QueryGridProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copyNoticeKind, setCopyNoticeKind] = useState<CopyIssue>(null);
@@ -35,17 +44,22 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
   const gridRef = useRef<AgGridReact<QueryRow>>(null);
   const selectionKeyRef = useRef<string | null>(null);
   const copyAttemptRef = useRef(0);
-  const columns = useMemo<ColDef<QueryRow>[]>(() => firstBlock.columns.map((column, index) => ({
-    field: `c${index}`,
-    colId: column.name,
-    headerName: column.name,
-    minWidth: 120,
-    flex: 1,
-    filter: column.data_type === "VARCHAR" ? { component: StringFilter } : false,
-    filterParams: column.data_type === "VARCHAR"
-      ? { columnLabel: column.name, loadValues: () => fetchValues(resultId, column.name) }
-      : undefined,
-  })), [firstBlock, resultId, fetchValues]);
+  const columns = useMemo<ColDef<QueryRow>[]>(
+    () =>
+      firstBlock.columns.map((column, index) => ({
+        field: `c${index}`,
+        colId: column.name,
+        headerName: column.name,
+        minWidth: 120,
+        flex: 1,
+        filter: column.data_type === "VARCHAR" ? { component: StringFilter } : false,
+        filterParams:
+          column.data_type === "VARCHAR"
+            ? { columnLabel: column.name, loadValues: () => fetchValues(resultId, column.name) }
+            : undefined,
+      })),
+    [firstBlock, resultId, fetchValues],
+  );
   const datasource = useMemo(
     () => createQueryDatasource(resultId, firstBlock, setError, setLoading, fetchRows, onResultViewStateChange),
     [resultId, firstBlock, fetchRows, onResultViewStateChange],
@@ -53,10 +67,13 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
 
   function _selectionKey() {
     const ranges = gridRef.current?.api.getCellRanges() ?? [];
-    return JSON.stringify(ranges.map((range) => [
-      range.startRow?.rowIndex, range.endRow?.rowIndex,
-      range.columns.map((column) => column.getColId()),
-    ]));
+    return JSON.stringify(
+      ranges.map((range) => [
+        range.startRow?.rowIndex,
+        range.endRow?.rowIndex,
+        range.columns.map((column) => column.getColId()),
+      ]),
+    );
   }
 
   function _updateCopyNotice() {
@@ -75,7 +92,9 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
     if (!api) return;
     setCopyBlocked(false);
     selectionKeyRef.current = _selectionKey();
-    const issue = copyIssue(api.getCellRanges() ?? [], (rowIndex) => Boolean(api.getDisplayedRowAtIndex(rowIndex)?.data));
+    const issue = copyIssue(api.getCellRanges() ?? [], (rowIndex) =>
+      Boolean(api.getDisplayedRowAtIndex(rowIndex)?.data),
+    );
     if (issue) {
       event.preventDefault();
       event.stopPropagation();
@@ -95,8 +114,8 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
     });
   }
 
-  const copyNotice = copyNoticeKind === "too_many" ? COPY_LIMIT_MESSAGE
-    : copyNoticeKind === "unloaded" ? COPY_UNLOADED_MESSAGE : null;
+  const copyNotice =
+    copyNoticeKind === "too_many" ? COPY_LIMIT_MESSAGE : copyNoticeKind === "unloaded" ? COPY_UNLOADED_MESSAGE : null;
 
   return (
     <>
@@ -104,12 +123,22 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
         <p className="viewer__error" role="alert">
           {error}
           {error !== EXPIRED_RESULT_MESSAGE && (
-            <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>Retry</button>
+            <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>
+              Retry
+            </button>
           )}
         </p>
       )}
-      {copyNotice && <p className="viewer__error" role="alert">{copyNotice}</p>}
-      {copyBlocked && <p className="viewer__error" role="alert">{COPY_BLOCKED_MESSAGE}</p>}
+      {copyNotice && (
+        <p className="viewer__error" role="alert">
+          {copyNotice}
+        </p>
+      )}
+      {copyBlocked && (
+        <p className="viewer__error" role="alert">
+          {COPY_BLOCKED_MESSAGE}
+        </p>
+      )}
       <section className="viewer__grid" aria-label="SQL query result" onKeyDownCapture={_guardCopy}>
         <AgGridReact<QueryRow>
           ref={gridRef}
@@ -126,7 +155,9 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
           suppressClipboardPaste
           suppressCutToClipboard
           processCellForClipboard={({ value }) => spreadsheetSafeClipboardValue(value)}
-          processHeaderForClipboard={({ column }) => String(spreadsheetSafeClipboardValue(column.getColDef().headerName ?? column.getColId()))}
+          processHeaderForClipboard={({ column }) =>
+            String(spreadsheetSafeClipboardValue(column.getColDef().headerName ?? column.getColId()))
+          }
           sendToClipboard={_copyText}
           onRangeSelectionChanged={_updateCopyNotice}
         />

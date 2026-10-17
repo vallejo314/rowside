@@ -11,8 +11,14 @@ describe("API response errors", () => {
   });
 
   it("retains each decoder's fallback message", async () => {
-    await expect(readMetadataResponse(new Response("unavailable", { status: 503 }))).rejects.toThrow("Metadata request failed (503).");
-    await expect(readQueryResponse(new Response("unavailable", { status: 503 }))).rejects.toThrow("SQL request failed (503).");
-    await expect(readQueryResponse(new Response("missing", { status: 404 }))).rejects.toThrow("The SQL API is unavailable.");
+    await expect(readMetadataResponse(new Response("unavailable", { status: 503 }))).rejects.toThrow(
+      "Metadata request failed (503).",
+    );
+    await expect(readQueryResponse(new Response("unavailable", { status: 503 }))).rejects.toThrow(
+      "SQL request failed (503).",
+    );
+    await expect(readQueryResponse(new Response("missing", { status: 404 }))).rejects.toThrow(
+      "The SQL API is unavailable.",
+    );
   });
 });

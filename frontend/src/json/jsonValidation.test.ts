@@ -6,5 +6,4 @@ describe("JSON result pages", () => {
     expect(() => validateJsonRecords(['{"id":9007199254740993}'])).not.toThrow();
     expect(() => validateJsonRecords(['{"reading":NaN}'])).toThrow("values JSON cannot represent");
   });
-
 });

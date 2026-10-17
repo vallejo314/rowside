@@ -3,7 +3,17 @@ import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
 import { INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
 import { type FetchJsonPage } from "../api/contracts";
-import { appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, JSON_ROWS_CHANGED_MESSAGE, jsonLineAt, jsonRecordAt, nextJsonPageStart, restoreJsonPage, type JsonFeedRecord,  } from "./jsonResultFeed";
+import {
+  appendJsonPage,
+  EMPTY_JSON_FEED,
+  JSON_PAGE_SIZE,
+  JSON_ROWS_CHANGED_MESSAGE,
+  jsonLineAt,
+  jsonRecordAt,
+  nextJsonPageStart,
+  restoreJsonPage,
+  type JsonFeedRecord,
+} from "./jsonResultFeed";
 import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
 import { type ResultViewState } from "../api/contracts";
 
@@ -33,48 +43,54 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
   const pumpRef = useRef<() => void>(() => {});
 
   /** Share forward loads and backward refetches through one in-flight request. */
-  const loadPage = useCallback((startRow: number) => {
-    if (!visible || loadingRef.current || errorRef.current) return;
-    const controller = new AbortController();
-    requestRef.current = controller;
-    loadingRef.current = true;
-    setLoading(true);
-    const request = { result_id: resultId, start_row: startRow, end_row: startRow + JSON_PAGE_SIZE, ...gridState };
-    void fetchJson(request, controller.signal)
-      .then((page) => {
-        if (controller.signal.aborted) return;
-        if (page.start_row !== startRow) throw new Error(JSON_ROWS_CHANGED_MESSAGE);
-        validateJsonRecords(page.records);
-        const next = startRow === feedRef.current.nextRow
-          ? appendJsonPage(feedRef.current, page)
-          : restoreJsonPage(feedRef.current, page);
-        feedRef.current = next;
-        setFeed(next);
-        errorRef.current = null;
-        setError(null);
-      })
-      .catch((reason: unknown) => {
-        if (controller.signal.aborted) return;
-        const message = reason instanceof Error ? reason.message : "Could not load JSON rows.";
-        errorRef.current = message;
-        setError(message);
-      })
-      .finally(() => {
-        if (requestRef.current === controller) {
-          requestRef.current = null;
-          loadingRef.current = false;
-          setLoading(false);
-          pumpRef.current();
-        }
-      });
-  }, [visible, resultId, gridState, fetchJson]);
+  const loadPage = useCallback(
+    (startRow: number) => {
+      if (!visible || loadingRef.current || errorRef.current) return;
+      const controller = new AbortController();
+      requestRef.current = controller;
+      loadingRef.current = true;
+      setLoading(true);
+      const request = { result_id: resultId, start_row: startRow, end_row: startRow + JSON_PAGE_SIZE, ...gridState };
+      void fetchJson(request, controller.signal)
+        .then((page) => {
+          if (controller.signal.aborted) return;
+          if (page.start_row !== startRow) throw new Error(JSON_ROWS_CHANGED_MESSAGE);
+          validateJsonRecords(page.records);
+          const next =
+            startRow === feedRef.current.nextRow
+              ? appendJsonPage(feedRef.current, page)
+              : restoreJsonPage(feedRef.current, page);
+          feedRef.current = next;
+          setFeed(next);
+          errorRef.current = null;
+          setError(null);
+        })
+        .catch((reason: unknown) => {
+          if (controller.signal.aborted) return;
+          const message = reason instanceof Error ? reason.message : "Could not load JSON rows.";
+          errorRef.current = message;
+          setError(message);
+        })
+        .finally(() => {
+          if (requestRef.current === controller) {
+            requestRef.current = null;
+            loadingRef.current = false;
+            setLoading(false);
+            pumpRef.current();
+          }
+        });
+    },
+    [visible, resultId, gridState, fetchJson],
+  );
 
   const pump = useCallback(() => {
     const { startIndex, endIndex } = rangeRef.current;
     const startRow = nextJsonPageStart(feedRef.current, startIndex, endIndex, PREFETCH_ROWS);
     if (startRow !== null) loadPage(startRow);
   }, [loadPage]);
-  useLayoutEffect(() => { pumpRef.current = pump; }, [pump]);
+  useLayoutEffect(() => {
+    pumpRef.current = pump;
+  }, [pump]);
 
   useEffect(() => {
     if (visible) pump();
@@ -88,22 +104,30 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
     };
   }, [visible, pump]);
 
-  const onRangeChanged = useCallback((range: ListRange) => {
-    rangeRef.current = range;
-    pump();
-  }, [pump]);
+  const onRangeChanged = useCallback(
+    (range: ListRange) => {
+      rangeRef.current = range;
+      pump();
+    },
+    [pump],
+  );
 
-  const itemContent = useCallback((index: number) => {
-    const record = jsonRecordAt(feed, index);
-    if (record) return <JsonRecordText record={record} last={feed.endOfResult && index === feed.nextRow - 1} />;
-    const lineCount = feed.pageLineCounts[Math.floor(index / JSON_PAGE_SIZE)][index % JSON_PAGE_SIZE];
-    return (
-      <div className="viewer__json-line viewer__json-placeholder" style={{ minHeight: `${lineCount * 1.1375}rem` }}>
-        <span className="viewer__json-line-number" aria-hidden="true">{jsonLineAt(feed, index)}</span>
-        <code className="viewer__json-line-text">Loading object {index + 1}…</code>
-      </div>
-    );
-  }, [feed]);
+  const itemContent = useCallback(
+    (index: number) => {
+      const record = jsonRecordAt(feed, index);
+      if (record) return <JsonRecordText record={record} last={feed.endOfResult && index === feed.nextRow - 1} />;
+      const lineCount = feed.pageLineCounts[Math.floor(index / JSON_PAGE_SIZE)][index % JSON_PAGE_SIZE];
+      return (
+        <div className="viewer__json-line viewer__json-placeholder" style={{ minHeight: `${lineCount * 1.1375}rem` }}>
+          <span className="viewer__json-line-number" aria-hidden="true">
+            {jsonLineAt(feed, index)}
+          </span>
+          <code className="viewer__json-line-text">Loading object {index + 1}…</code>
+        </div>
+      );
+    },
+    [feed],
+  );
 
   const itemKey = useCallback((index: number) => index, []);
   const context = useMemo<JsonDisplayContext>(
@@ -117,9 +141,12 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
     pump();
   }
 
-  const rangeLabel = feed.nextRow === 0
-    ? feed.endOfResult ? "No objects" : "JSON result"
-    : `${feed.nextRow} ${feed.endOfResult ? "objects" : "objects loaded"}`;
+  const rangeLabel =
+    feed.nextRow === 0
+      ? feed.endOfResult
+        ? "No objects"
+        : "JSON result"
+      : `${feed.nextRow} ${feed.endOfResult ? "objects" : "objects loaded"}`;
 
   return (
     <section className="viewer__json" aria-label="SQL result as JSON">
@@ -130,7 +157,11 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
       {error && (
         <p className="viewer__error" role="alert">
           {error}
-          {error !== EXPIRED_RESULT_MESSAGE && error !== INVALID_JSON_RECORD_MESSAGE && <button type="button" onClick={retry}>Retry</button>}
+          {error !== EXPIRED_RESULT_MESSAGE && error !== INVALID_JSON_RECORD_MESSAGE && (
+            <button type="button" onClick={retry}>
+              Retry
+            </button>
+          )}
         </p>
       )}
       {feed.endOfResult && feed.nextRow === 0 ? (

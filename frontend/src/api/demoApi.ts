@@ -1,4 +1,17 @@
-import { INITIAL_ROW_BLOCK_SIZE, type DemoSourceInfo, type ResultSchema, type ValueOptionsResult, type QueryRunResponse, type QueryRowsRequest, type QueryRowBlock, type JsonResultPage, type ExportFormat, type ResultViewState, type ExportLink, type ViewerApi } from "./contracts";
+import {
+  INITIAL_ROW_BLOCK_SIZE,
+  type DemoSourceInfo,
+  type ResultSchema,
+  type ValueOptionsResult,
+  type QueryRunResponse,
+  type QueryRowsRequest,
+  type QueryRowBlock,
+  type JsonResultPage,
+  type ExportFormat,
+  type ResultViewState,
+  type ExportLink,
+  type ViewerApi,
+} from "./contracts";
 import { readMetadataResponse, readQueryResponse, readExportLink } from "./responses";
 
 /** Identify which fixed local Parquet source the demo API selected. */
@@ -13,11 +26,13 @@ export async function fetchDemoSchema(signal?: AbortSignal): Promise<ResultSchem
 
 /** Load distinct choices from a string column in the current SQL result. */
 export async function fetchQueryValues(resultId: string, column: string): Promise<ValueOptionsResult> {
-  return readMetadataResponse<ValueOptionsResult>(await fetch("/api/example/query/values", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ result_id: resultId, column }),
-  }));
+  return readMetadataResponse<ValueOptionsResult>(
+    await fetch("/api/example/query/values", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ result_id: resultId, column }),
+    }),
+  );
 }
 
 /** Store one SQL result and return its first grid block. */
@@ -44,16 +59,23 @@ export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSi
 
 /** Fetch one formatted page from the local demo's stored SQL result. */
 export async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> {
-  return readQueryResponse<JsonResultPage>(await fetch("/api/example/query/json", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    signal,
-  }));
+  return readQueryResponse<JsonResultPage>(
+    await fetch("/api/example/query/json", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal,
+    }),
+  );
 }
 
 /** Prepare a one-time demo download with the grid's current order and filters. */
-export async function fetchDemoExport(format: ExportFormat, resultId: string, state: ResultViewState, signal?: AbortSignal): Promise<ExportLink> {
+export async function fetchDemoExport(
+  format: ExportFormat,
+  resultId: string,
+  state: ResultViewState,
+  signal?: AbortSignal,
+): Promise<ExportLink> {
   const response = await fetch(`/api/example/query/export/${format}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

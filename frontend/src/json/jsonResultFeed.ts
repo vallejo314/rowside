@@ -21,14 +21,23 @@ export type JsonFeed = {
 };
 
 export const EMPTY_JSON_FEED: JsonFeed = {
-  pages: new Map(), pageFirstLines: [], pageLineCounts: [], nextRow: 0, nextLine: 2, endOfResult: false,
+  pages: new Map(),
+  pageFirstLines: [],
+  pageLineCounts: [],
+  nextRow: 0,
+  nextLine: 2,
+  endOfResult: false,
 };
 
 /** Add the next server page and retain its line counts after its text is evicted. */
 export function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
-  if (current.endOfResult || page.start_row !== current.nextRow
-    || page.start_row % JSON_PAGE_SIZE !== 0 || page.records.length > JSON_PAGE_SIZE
-    || (!page.end_of_result && page.records.length !== JSON_PAGE_SIZE)) {
+  if (
+    current.endOfResult ||
+    page.start_row !== current.nextRow ||
+    page.start_row % JSON_PAGE_SIZE !== 0 ||
+    page.records.length > JSON_PAGE_SIZE ||
+    (!page.end_of_result && page.records.length !== JSON_PAGE_SIZE)
+  ) {
     throw new Error(JSON_ROWS_CHANGED_MESSAGE);
   }
   let nextLine = current.nextLine;
@@ -53,9 +62,13 @@ export function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFe
   const pageIndex = page.start_row / JSON_PAGE_SIZE;
   const lineCounts = current.pageLineCounts[pageIndex];
   const expectedEnd = current.endOfResult && page.start_row + page.records.length === current.nextRow;
-  if (!Number.isInteger(pageIndex) || !lineCounts || page.end_of_result !== expectedEnd
-    || lineCounts.length !== page.records.length
-    || page.records.some((text, index) => text.split("\n").length !== lineCounts[index])) {
+  if (
+    !Number.isInteger(pageIndex) ||
+    !lineCounts ||
+    page.end_of_result !== expectedEnd ||
+    lineCounts.length !== page.records.length ||
+    page.records.some((text, index) => text.split("\n").length !== lineCounts[index])
+  ) {
     throw new Error(JSON_ROWS_CHANGED_MESSAGE);
   }
   let firstLine = current.pageFirstLines[pageIndex];
@@ -69,12 +82,20 @@ export function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFe
 }
 
 /** Choose a missing viewport page before fetching ahead at the result tail. */
-export function nextJsonPageStart(feed: JsonFeed, startIndex: number, endIndex: number, prefetchRows: number): number | null {
+export function nextJsonPageStart(
+  feed: JsonFeed,
+  startIndex: number,
+  endIndex: number,
+  prefetchRows: number,
+): number | null {
   if (feed.nextRow === 0) return feed.endOfResult ? null : 0;
   const firstRow = Math.max(0, Math.min(startIndex, feed.nextRow - 1) - prefetchRows);
   const lastRow = Math.min(feed.nextRow - 1, Math.max(endIndex, 0) + prefetchRows);
-  for (let pageStart = Math.floor(firstRow / JSON_PAGE_SIZE) * JSON_PAGE_SIZE;
-    pageStart <= lastRow; pageStart += JSON_PAGE_SIZE) {
+  for (
+    let pageStart = Math.floor(firstRow / JSON_PAGE_SIZE) * JSON_PAGE_SIZE;
+    pageStart <= lastRow;
+    pageStart += JSON_PAGE_SIZE
+  ) {
     if (!feed.pages.has(pageStart)) return pageStart;
   }
   if (!feed.endOfResult && endIndex >= feed.nextRow - prefetchRows) return feed.nextRow;
@@ -95,7 +116,9 @@ export function jsonLineAt(feed: JsonFeed, index: number): number {
 }
 
 function _cachePage(
-  current: ReadonlyMap<number, readonly JsonFeedRecord[]>, startRow: number, records: readonly JsonFeedRecord[],
+  current: ReadonlyMap<number, readonly JsonFeedRecord[]>,
+  startRow: number,
+  records: readonly JsonFeedRecord[],
 ): ReadonlyMap<number, readonly JsonFeedRecord[]> {
   const pages = new Map(current);
   pages.delete(startRow);

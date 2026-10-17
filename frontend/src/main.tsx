@@ -16,8 +16,4 @@ const ticket = embedded
   ? takeLaunchTicket(window.location.href, (path) => window.history.replaceState(null, "", path))
   : null;
 
-createRoot(root).render(
-  <StrictMode>
-    {embedded ? <EmbeddedApp ticket={ticket} /> : <App />}
-  </StrictMode>,
-);
+createRoot(root).render(<StrictMode>{embedded ? <EmbeddedApp ticket={ticket} /> : <App />}</StrictMode>);

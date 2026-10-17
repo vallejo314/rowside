@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ResultViewState } from "../api/contracts";
 import { type ExportFormat, type ViewerApi } from "../api/contracts";
 
-export type PreparedExport = { url: string; resultId: string; stateKey: string; format: ExportFormat; expiresAt: number };
+export type PreparedExport = {
+  url: string;
+  resultId: string;
+  stateKey: string;
+  format: ExportFormat;
+  expiresAt: number;
+};
 
 export const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
 
@@ -31,10 +37,13 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
     return () => clearTimeout(timer);
   }, [prepared, expire]);
 
-  useEffect(() => () => {
-    request.current?.abort();
-    preparedRef.current = null;
-  }, []);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      preparedRef.current = null;
+    },
+    [],
+  );
 
   const clearPrepared = useCallback(() => {
     preparedRef.current = null;
@@ -50,33 +59,47 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
     clearPrepared();
   }, [clearPrepared]);
 
-  const prepare = useCallback(async (format: ExportFormat) => {
-    if (!resultId || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setExporting(true);
-    setError(null);
-    clearPrepared();
-    try {
-      const { download_path: path, expires_in_seconds: ttl } = await api.fetchExport(format, resultId, gridState, controller.signal);
-      const receivedAt = Date.now();
-      if (controller.signal.aborted) return;
-      if (!path.startsWith("/api/") || path.startsWith("//")) throw new Error("Invalid download link.");
-      if (!Number.isFinite(ttl) || ttl <= 0) throw new Error("Invalid download link expiry.");
-      const ready = { url: new URL(path, window.location.href).href, resultId, stateKey, format, expiresAt: receivedAt + ttl * 1000 };
-      preparedRef.current = ready;
-      setPrepared(ready);
-    } catch (cause) {
-      if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : `Could not export ${format.toUpperCase()}.`);
+  const prepare = useCallback(
+    async (format: ExportFormat) => {
+      if (!resultId || request.current) return;
+      const controller = new AbortController();
+      request.current = controller;
+      setExporting(true);
+      setError(null);
+      clearPrepared();
+      try {
+        const { download_path: path, expires_in_seconds: ttl } = await api.fetchExport(
+          format,
+          resultId,
+          gridState,
+          controller.signal,
+        );
+        const receivedAt = Date.now();
+        if (controller.signal.aborted) return;
+        if (!path.startsWith("/api/") || path.startsWith("//")) throw new Error("Invalid download link.");
+        if (!Number.isFinite(ttl) || ttl <= 0) throw new Error("Invalid download link expiry.");
+        const ready = {
+          url: new URL(path, window.location.href).href,
+          resultId,
+          stateKey,
+          format,
+          expiresAt: receivedAt + ttl * 1000,
+        };
+        preparedRef.current = ready;
+        setPrepared(ready);
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : `Could not export ${format.toUpperCase()}.`);
+        }
+      } finally {
+        if (request.current === controller) {
+          request.current = null;
+          setExporting(false);
+        }
       }
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        setExporting(false);
-      }
-    }
-  }, [api, clearPrepared, gridState, resultId, stateKey]);
+    },
+    [api, clearPrepared, gridState, resultId, stateKey],
+  );
 
   const current = prepared && prepared.resultId === resultId && prepared.stateKey === stateKey ? prepared : null;
 

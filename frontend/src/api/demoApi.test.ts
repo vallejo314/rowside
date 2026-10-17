@@ -12,7 +12,12 @@ describe("demo viewer API", () => {
   });
 
   it("reads ordered columns from the server", async () => {
-    const schema = { columns: [{ name: "id", data_type: "BIGINT" }, { name: "status", data_type: "VARCHAR" }] };
+    const schema = {
+      columns: [
+        { name: "id", data_type: "BIGINT" },
+        { name: "status", data_type: "VARCHAR" },
+      ],
+    };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(schema), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const controller = new AbortController();
@@ -36,9 +41,14 @@ describe("demo viewer API", () => {
   });
 
   it("surfaces an expired result when loading choices", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({ detail: "SQL result expired; run the query again" }), { status: 410 },
-    )));
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ detail: "SQL result expired; run the query again" }), { status: 410 }),
+        ),
+    );
 
     await expect(fetchQueryValues("a".repeat(32), "status")).rejects.toThrow("SQL result expired; run the query again");
   });
@@ -49,31 +59,45 @@ describe("demo viewer API", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     expect(await fetchQueryRun("SELECT * FROM data")).toEqual(result);
-    expect(fetchMock).toHaveBeenCalledWith("/api/example/query/run", expect.objectContaining({
-      body: JSON.stringify({ sql: "SELECT * FROM data", start_row: 0, end_row: 50, sorts: [], filters: {} }),
-    }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/example/query/run",
+      expect.objectContaining({
+        body: JSON.stringify({ sql: "SELECT * FROM data", start_row: 0, end_row: 50, sorts: [], filters: {} }),
+      }),
+    );
   });
 
   it("surfaces the preview limit when Run is too large", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(
-      JSON.stringify({ detail: "Result exceeds 100,000 rows; add WHERE or LIMIT" }), { status: 413 },
-    )));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "Result exceeds 100,000 rows; add WHERE or LIMIT" }), { status: 413 }),
+      ),
+    );
 
     await expect(fetchQueryRun("SELECT * FROM data")).rejects.toThrow("Result exceeds 100,000 rows");
   });
 
   it("sends the current grid state to the demo JSON route", async () => {
     const request = {
-      result_id: "a".repeat(32), start_row: 25, end_row: 50,
-      sorts: [{ column: "id", direction: "desc" as const }], filters: {},
+      result_id: "a".repeat(32),
+      start_row: 25,
+      end_row: 50,
+      sorts: [{ column: "id", direction: "desc" as const }],
+      filters: {},
     };
     const response = { records: ['{"id":2}'], start_row: 25, end_of_result: true };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(response)));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(await fetchDemoJsonPage(request)).toEqual(response);
-    expect(fetchMock).toHaveBeenCalledWith("/api/example/query/json", expect.objectContaining({
-      method: "POST", body: JSON.stringify(request),
-    }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/example/query/json",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    );
   });
 });

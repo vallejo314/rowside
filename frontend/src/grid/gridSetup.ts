@@ -1,9 +1,21 @@
 import { CellSelectionModule } from "@libregrid/cell-selection";
 import { ClipboardModule } from "@libregrid/clipboard";
-import { ColumnApiModule, CustomFilterModule, InfiniteRowModelModule, ModuleRegistry, RowApiModule, themeQuartz,  } from "ag-grid-community";
+import {
+  ColumnApiModule,
+  CustomFilterModule,
+  InfiniteRowModelModule,
+  ModuleRegistry,
+  RowApiModule,
+  themeQuartz,
+} from "ag-grid-community";
 
 ModuleRegistry.registerModules([
-  InfiniteRowModelModule, CustomFilterModule, ColumnApiModule, RowApiModule, CellSelectionModule, ClipboardModule,
+  InfiniteRowModelModule,
+  CustomFilterModule,
+  ColumnApiModule,
+  RowApiModule,
+  CellSelectionModule,
+  ClipboardModule,
 ]);
 
 export const viewerTheme = themeQuartz.withParams({

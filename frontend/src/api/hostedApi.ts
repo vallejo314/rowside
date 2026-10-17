@@ -1,4 +1,13 @@
-import { INITIAL_ROW_BLOCK_SIZE, type ResultSchema, type HostedSourceInfo, type QueryRunResponse, type QueryRowBlock, type JsonResultPage, type ValueOptionsResult, type ViewerApi } from "./contracts";
+import {
+  INITIAL_ROW_BLOCK_SIZE,
+  type ResultSchema,
+  type HostedSourceInfo,
+  type QueryRunResponse,
+  type QueryRowBlock,
+  type JsonResultPage,
+  type ValueOptionsResult,
+  type ViewerApi,
+} from "./contracts";
 import { readQueryResponse, readExportLink } from "./responses";
 
 /** Bind all hosted viewer requests to one in-memory bearer token. */
@@ -15,22 +24,34 @@ export function createHostedApi(token: string): ViewerApi {
       return readQueryResponse<ResultSchema>(await fetch("/api/viewer/schema", { headers: authorization, signal }));
     },
     async fetchRun(sql, signal) {
-      return readQueryResponse<QueryRunResponse>(await fetch("/api/viewer/query/run", {
-        method: "POST",
-        headers: jsonHeaders,
-        body: JSON.stringify({ sql, start_row: 0, end_row: INITIAL_ROW_BLOCK_SIZE, sorts: [], filters: {} }),
-        signal,
-      }));
+      return readQueryResponse<QueryRunResponse>(
+        await fetch("/api/viewer/query/run", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ sql, start_row: 0, end_row: INITIAL_ROW_BLOCK_SIZE, sorts: [], filters: {} }),
+          signal,
+        }),
+      );
     },
     async fetchRows(request, signal) {
-      return readQueryResponse<QueryRowBlock>(await fetch("/api/viewer/query/rows", {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify(request), signal,
-      }));
+      return readQueryResponse<QueryRowBlock>(
+        await fetch("/api/viewer/query/rows", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify(request),
+          signal,
+        }),
+      );
     },
     async fetchJson(request, signal): Promise<JsonResultPage> {
-      return readQueryResponse<JsonResultPage>(await fetch("/api/viewer/query/json", {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify(request), signal,
-      }));
+      return readQueryResponse<JsonResultPage>(
+        await fetch("/api/viewer/query/json", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify(request),
+          signal,
+        }),
+      );
     },
     async fetchExport(format, resultId, state, signal) {
       const response = await fetch(`/api/viewer/query/export/${format}`, {
@@ -42,9 +63,13 @@ export function createHostedApi(token: string): ViewerApi {
       return readExportLink(response);
     },
     async fetchValues(resultId, column) {
-      return readQueryResponse<ValueOptionsResult>(await fetch("/api/viewer/query/values", {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify({ result_id: resultId, column }),
-      }));
+      return readQueryResponse<ValueOptionsResult>(
+        await fetch("/api/viewer/query/values", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ result_id: resultId, column }),
+        }),
+      );
     },
   };
 }

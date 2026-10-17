@@ -7,7 +7,14 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "lint": "eslint src vite.config.ts",
+    "format": "prettier --write src index.html vite.config.ts eslint.config.mjs package.json",
+    "format-check": "prettier --check src index.html vite.config.ts eslint.config.mjs package.json",
     "preview": "vite preview"
+  },
+  "prettier": {
+    "printWidth": 120,
+    "trailingComma": "all"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

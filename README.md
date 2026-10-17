@@ -18,7 +18,7 @@ pixi run -e dev web-demo
 
 `web-demo` starts the FastAPI and Vite development servers together. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter stores the result in a worker-local DuckDB temporary table. AG Grid loads 50-row blocks, applies sorting and filtering, and loads picker values from that stored result. The View dropdown shows the same SQL result as a table or as bounded, formatted JSON pages; JSON follows the grid's current sorts and filters. The worker keeps at most two results; each expires after ten idle minutes or when LRU eviction removes it. Results above 100,000 rows need a narrower query. The example fixture has 400 orders and is stored under ignored `data/`.
 
-`pixi run -e dev check` builds the worker image, runs the Python checks, builds the frontend, and runs Vitest. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
+`pixi run -e dev check` builds the worker image, runs the Python checks, checks frontend lint and formatting, builds the frontend, and runs Vitest. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
 
 `API_WEB_DEMO_PORT` and `FRONTEND_WEB_DEMO_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
 
@@ -84,10 +84,12 @@ CSV must be comma-delimited and include a header row. DuckDB samples the full, s
 
 Choose **View → JSON** in the side panel to scroll through the current SQL result as formatted JSON. The viewer fetches 25 rows ahead as needed. This rendering reflects SQL and the active grid sorts and filters; it does not reproduce the source file's original JSON text.
 
+Grid copy and CSV export prefix formula-like strings with an apostrophe for spreadsheet safety; numeric cells keep their values. Prepared export links expire after two minutes, and the viewer asks you to export again when a link expires.
+
 If the first card was posted before Work Object Previews was enabled, run the task again after enabling it. The old `--repost` flag is accepted for compatibility but is no longer required.
 
 ## Project layout
 
-`src/slack_parquet_viewer/data` contains DuckDB query and display logic. `worker` contains the typed row protocol, Docker launch, session code, and private supervisor. `hosted` owns the viewer-scoped file and query service. `demo` owns the fixture, local HTTP app, and older Slack message handlers. `frontend` contains the React viewer.
+`src/slack_parquet_viewer/data` contains DuckDB query and display logic. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures`, `demo/web`, and `demo/message` separate synthetic files, the local HTTP app, and the older Slack message handlers. The React viewer groups API, grid, JSON, SQL editor, export, and embed code under `frontend/src`.
 
 `pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.

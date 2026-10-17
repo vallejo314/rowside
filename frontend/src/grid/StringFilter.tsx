@@ -13,9 +13,7 @@ type StringFilterProps = {
 export function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringFilterProps) {
   const inputId = useId();
   const pickerId = useId();
-  const [operator, setOperator] = useState<"contains" | "equals">(
-    model?.kind === "text" ? model.operator : "contains",
-  );
+  const [operator, setOperator] = useState<"contains" | "equals">(model?.kind === "text" ? model.operator : "contains");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [valueResult, setValueResult] = useState<ValueOptionsResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -35,9 +33,11 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
       const result = await loadValues();
       setValueResult(result);
       if (result.kind !== "values") {
-        setMessage(result.kind === "too_many"
-          ? "Too many distinct values to list. Use the text filter."
-          : "Some values are too long to list. Use the text filter.");
+        setMessage(
+          result.kind === "too_many"
+            ? "Too many distinct values to list. Use the text filter."
+            : "Some values are too long to list. Use the text filter.",
+        );
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load values. Try the text filter.");
@@ -91,18 +91,31 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
         Choose values
       </button>
       <div id={pickerId} hidden={!pickerOpen}>
-        {showLoading && loading && <p className="string-filter__message" role="status">Loading values…</p>}
-        {message && <p className="string-filter__message" role="status">{message}</p>}
+        {showLoading && loading && (
+          <p className="string-filter__message" role="status">
+            Loading values…
+          </p>
+        )}
+        {message && (
+          <p className="string-filter__message" role="status">
+            {message}
+          </p>
+        )}
         {options && (
           <div className="string-filter__values" role="group" aria-label={`${columnLabel} values`}>
             <p>Values in the full query result</p>
             {model?.kind === "text" && <p>Choosing a value replaces the text condition.</p>}
             <div className="string-filter__actions">
-              <button type="button" onClick={() => onModelChange(null)}>All</button>
-              <button type="button" onClick={() => onModelChange({ kind: "values", values: [] })}>None</button>
+              <button type="button" onClick={() => onModelChange(null)}>
+                All
+              </button>
+              <button type="button" onClick={() => onModelChange({ kind: "values", values: [] })}>
+                None
+              </button>
             </div>
             {options.map((value) => {
-              const valueLabel = value === null ? "Null (no value)" : value === "" ? "Empty string" : JSON.stringify(value);
+              const valueLabel =
+                value === null ? "Null (no value)" : value === "" ? "Empty string" : JSON.stringify(value);
               return (
                 <div className="string-filter__option" key={value === null ? "null" : `string:${value}`}>
                   <label>

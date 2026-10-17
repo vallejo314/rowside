@@ -9,7 +9,7 @@ let launchExchange: Promise<string> | null = null;
 export function EmbeddedApp({ ticket }: { ticket: string | null }) {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const api = useMemo(() => token ? createHostedApi(token) : null, [token]);
+  const api = useMemo(() => (token ? createHostedApi(token) : null), [token]);
 
   useEffect(() => {
     if (!ticket) {
@@ -17,14 +17,24 @@ export function EmbeddedApp({ ticket }: { ticket: string | null }) {
     }
     let active = true;
     void _exchangeTicket(ticket)
-      .then((sessionToken) => { if (active) setToken(sessionToken); })
-      .catch(() => { if (active) setError("The Slack viewer link expired. Reopen the file card in Slack."); });
-    return () => { active = false; };
+      .then((sessionToken) => {
+        if (active) setToken(sessionToken);
+      })
+      .catch(() => {
+        if (active) setError("The Slack viewer link expired. Reopen the file card in Slack.");
+      });
+    return () => {
+      active = false;
+    };
   }, [ticket]);
 
   if (api) return <App api={api} />;
   const launchError = ticket ? error : "The Slack viewer link is missing. Reopen the file card in Slack.";
-  return <main className="viewer viewer--dark">{launchError ? <p role="alert">{launchError}</p> : <p role="status">Opening Slack file…</p>}</main>;
+  return (
+    <main className="viewer viewer--dark">
+      {launchError ? <p role="alert">{launchError}</p> : <p role="status">Opening Slack file…</p>}
+    </main>
+  );
 }
 
 /** Share one promise across React's development effect replay. */

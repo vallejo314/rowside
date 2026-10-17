@@ -44,7 +44,7 @@ def create_hosted_query_router(
     async def source(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ViewerSourceInfo:
         """Identify the checked Slack file without returning its private path."""
         file = await _execute(manager.source_info(scope))
-        return ViewerSourceInfo(filename=file.filename, size_bytes=file.size_bytes)
+        return ViewerSourceInfo(filename=file.filename, size_bytes=file.size_bytes, reader=file.reader)
 
     @router.get("/schema")
     async def schema(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ResultSchema:

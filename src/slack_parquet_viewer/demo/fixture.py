@@ -8,6 +8,7 @@ from slack_parquet_viewer.domain.file_format import FileFormat
 
 DEFAULT_FIXTURE_PATH = Path("data/example-orders.parquet")
 DEFAULT_CSV_FIXTURE_PATH = Path("data/example-orders.csv")
+DEFAULT_JSON_FIXTURE_PATH = Path("data/example-orders.json")
 
 _ORDERS_SQL = """
     SELECT
@@ -40,6 +41,11 @@ def write_example_csv(path: Path) -> Path:
     return _write_example(path, FileFormat.CSV)
 
 
+def write_example_json(path: Path) -> Path:
+    """Write the same orders as a JSON array for Slack trials."""
+    return _write_example(path, FileFormat.JSON)
+
+
 def main() -> None:
     """Generate the ignored local fixture from the Pixi dev task."""
     path = write_example_parquet(DEFAULT_FIXTURE_PATH)
@@ -56,6 +62,9 @@ def _write_example(path: Path, file_format: FileFormat) -> Path:
             orders.write_parquet(str(path), overwrite=True)
         elif file_format is FileFormat.CSV:
             orders.write_csv(str(path), header=True)
+        elif file_format is FileFormat.JSON:
+            orders.create_view("_example_orders")
+            connection.execute("COPY _example_orders TO ? (FORMAT JSON, ARRAY true)", [str(path)])
         else:
             raise ValueError("Unsupported fixture format")
     finally:

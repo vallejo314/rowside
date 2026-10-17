@@ -6,7 +6,13 @@ from pydantic import TypeAdapter, ValidationError
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader, file_reader_from_filename
+from slack_parquet_viewer.domain.source_reader import (
+    CsvReader,
+    FileReader,
+    JsonReader,
+    ParquetReader,
+    file_reader_from_filename,
+)
 
 
 def test_row_request_can_have_no_user_sort() -> None:
@@ -18,12 +24,20 @@ def test_file_reader_selects_a_format_and_rejects_unrecognized_options() -> None
     reader: TypeAdapter[FileReader] = TypeAdapter(FileReader)
     assert file_reader_from_filename("orders.CSV") == CsvReader()
     assert file_reader_from_filename("orders.parquet") == ParquetReader()
-    assert file_reader_from_filename("orders.json") is None
+    assert file_reader_from_filename("orders.JSON") == JsonReader()
+    assert file_reader_from_filename("orders.jsonl") == JsonReader(layout="newline_delimited")
+    assert file_reader_from_filename("orders.NDJSON") == JsonReader(layout="newline_delimited")
+    assert file_reader_from_filename("orders.json.gz") is None
     assert reader.validate_python({"format": "csv"}) == CsvReader()
+    assert reader.validate_python({"format": "json", "layout": "newline_delimited"}) == JsonReader(
+        layout="newline_delimited"
+    )
     with pytest.raises(ValidationError):
         reader.validate_python({"format": "csv", "sheet_name": "Orders"})
     with pytest.raises(ValidationError):
         reader.validate_python({"format": "xlsx"})
+    with pytest.raises(ValidationError):
+        reader.validate_python({"format": "json", "layout": "unknown"})
 
 
 def test_row_request_is_independent_of_dataset_columns() -> None:

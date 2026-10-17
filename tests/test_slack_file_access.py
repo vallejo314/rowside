@@ -10,7 +10,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
+from slack_parquet_viewer.domain.source_reader import CsvReader, JsonReader, ParquetReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_access import (
@@ -121,6 +121,23 @@ def test_visible_csv_uses_the_csv_reader() -> None:
     authorized = asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
     assert authorized.reader == CsvReader()
+
+
+@pytest.mark.parametrize(
+    ("filename", "reader"),
+    [
+        ("orders.json", JsonReader()),
+        ("orders.jsonl", JsonReader(layout="newline_delimited")),
+        ("orders.ndjson", JsonReader(layout="newline_delimited")),
+    ],
+)
+def test_visible_json_uses_the_checked_layout(filename: str, reader: JsonReader) -> None:
+    client = _client()
+    client.files_info.return_value["file"]["name"] = filename
+
+    authorized = asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    assert authorized.reader == reader
 
 
 def test_oversized_or_unsupported_file_is_rejected() -> None:

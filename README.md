@@ -1,6 +1,6 @@
 # Slack Parquet Viewer
 
-This repository contains a pilot for querying Parquet and headered CSV files shared in Slack. The browser uses CodeMirror and AG Grid Community; FastAPI serves the viewer and DuckDB runs inside a constrained Docker worker. A Work Object card opens the viewer after per-user Slack file authorization. The API downloads a private copy and asks a separate Docker supervisor to run the query.
+This pilot lets you query Parquet, headered CSV, and JSON files shared in Slack. CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. A Work Object card opens the viewer after the app verifies the user's Slack access to that file. The API downloads a private copy and sends queries through a separate Docker supervisor.
 
 The worker image uses the locked Pixi environment and Debian trixie-slim. Each container gets one read-only file, private bounded scratch, no external network, a read-only root filesystem, 1 GiB of memory with no swap, two CPUs, and 64 PIDs. DuckDB has a separate 512 MiB memory limit. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. The two pilot processes still run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
 
@@ -41,7 +41,7 @@ The older Slack message prototype renders a fixed example table and schema. It d
 
 To try it in Slack, copy `.env.example` to `.env` and add development bot and app tokens. Keep `.env` local. The listener does not start with `pixi run demo` or the web demo.
 
-The hosted pilot's `post-example-file-card` task below uploads a synthetic Parquet or CSV fixture and replies to that file post with its Work Object card. Give the bot `files:write` access before running it.
+The `post-example-file-card` task uploads a synthetic Parquet, CSV, or JSON fixture as a new channel post, then replies with its Work Object card. Give the bot `files:write` access before running the task.
 
 ## Hosted Slack pilot
 
@@ -73,9 +73,12 @@ Generate a fixture, upload it as a new channel post, and reply with a Work Objec
 pixi run -e dev post-example-file-card C0123456789 --format parquet --dry-run
 pixi run -e dev post-example-file-card C0123456789 --format parquet
 pixi run -e dev post-example-file-card --format csv
+pixi run -e dev post-example-file-card --format json
 ```
 
-Each run posts a new file and card. The task records uploads by format in ignored `.tools/example-parquet-upload.json` or `.tools/example-csv-upload.json`, and the latest card stage in `.tools/example-file-card.json`. If Slack accepts a post but its response is lost, rerunning can create a duplicate; inspect the conversation when that happens. Clicking the card should open the side-panel viewer. The first click by a user without a grant opens the Slack OAuth flow; click again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token, and the API checks that user's access to the file before downloading it. CSV files must be comma-delimited and have a header row; DuckDB samples the complete bounded file to infer column types and uses `VARCHAR` when a column's values do not share a narrower type. The file copy is capped at 25 MiB; a worker is scoped to that user and file, with an idle limit of ten minutes. Access revocation can take up to that limit to affect a cached worker. Old unowned copies are reaped after an hour. This is a single-workspace local pilot, not a multi-tenant deployment.
+Each run posts a new file and card. The task records uploads in ignored `.tools/example-<format>-upload.json` files; `.tools/example-file-card.json` records the latest card stage. If Slack accepts a post but its response is lost, rerunning may create a duplicate. Check the conversation when that happens. If the user has no grant, the first click starts Slack OAuth; click the card again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token. Before downloading the file, the API checks that the user can access it.
+
+CSV must be comma-delimited and include a header row. DuckDB samples the full, size-limited CSV or JSON file to infer column types. JSON arrays of objects and JSON Lines both use the `data` table view; `.jsonl` and `.ndjson` files contain one complete JSON value per line. The file copy is limited to 25 MiB. Each worker is scoped to one user and file and idles out after ten minutes. A cached worker can take up to ten minutes to reflect revoked access. The service reaps unowned copies after an hour. This pilot serves one Slack workspace.
 
 If the first card was posted before Work Object Previews was enabled, run the task again after enabling it. The old `--repost` flag is accepted for compatibility but is no longer required.
 

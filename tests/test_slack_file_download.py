@@ -7,14 +7,21 @@ from unittest.mock import Mock
 
 import pytest
 
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
+from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
 from slack_parquet_viewer.slack import file_download
 
 
-def test_csv_download_accepts_bounded_text_without_parquet_markers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("filename", "body", "reader"),
+    [
+        ("orders.csv", b"id,status\n1,A\n", CsvReader()),
+        ("orders.json", b'[{"id":1}]', JsonReader()),
+        ("orders.jsonl", b'{"id":1}\n', JsonReader(layout="newline_delimited")),
+    ],
+)
+def test_text_download_keeps_the_original_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str, body: bytes, reader: FileReader
 ) -> None:
-    body = b"id,status\n1,A\n"
     response = Mock(status=200)
     response.read1.side_effect = [body, b""]
     connection = Mock(sock=None)
@@ -23,11 +30,11 @@ def test_csv_download_accepts_bounded_text_without_parquet_markers(
     destination = tmp_path / "source"
 
     result = file_download.download_slack_file(
-        "https://files.slack.com/files-pri/T123-F123/download/orders.csv",
+        f"https://files.slack.com/files-pri/T123-F123/download/{filename}",
         destination,
         token="xoxp-test",
         size_bytes=len(body),
-        reader=CsvReader(),
+        reader=reader,
     )
 
     assert result.read_bytes() == body

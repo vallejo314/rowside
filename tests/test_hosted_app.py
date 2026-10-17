@@ -19,7 +19,7 @@ from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
+from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
@@ -31,6 +31,8 @@ from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
     [
         ("orders.parquet", b"PAR1examplePAR1", ParquetReader()),
         ("orders.csv", b"id,status\n1,A\n", CsvReader()),
+        ("orders.json", b'[{"id":1}]', JsonReader()),
+        ("orders.jsonl", b'{"id":1}\n', JsonReader(layout="newline_delimited")),
     ],
 )
 def test_oauth_click_and_ticket_exchange_share_one_user_scope(
@@ -164,7 +166,11 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert scope.json() == {"team_id": "T123", "user_id": "U123", "file_id": "F123"}
     assert replay.status_code == 401
     assert embed.status_code == 200
-    assert source.json() == {"filename": filename, "size_bytes": len(file_bytes)}
+    assert source.json() == {
+        "filename": filename,
+        "size_bytes": len(file_bytes),
+        "reader": reader.model_dump(mode="json"),
+    }
     assert schema.json()["columns"] == [{"name": "value", "data_type": "BIGINT"}]
     assert query.json()["result_id"] == "0" * 32
     assert supervisor.opened_count == 1

@@ -35,7 +35,7 @@ def test_invalid_public_origin_stops_before_slack_upload(tmp_path: Path, monkeyp
     assert not post_example_file_card.CARD_RECORD.exists()
 
 
-@pytest.mark.parametrize("file_format", ["parquet", "csv"])
+@pytest.mark.parametrize("file_format", ["parquet", "csv", "json"])
 def test_upload_creates_a_new_post_then_replies_with_its_card(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_format: str
 ) -> None:

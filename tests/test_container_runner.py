@@ -20,7 +20,7 @@ from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_request import SortKey
-from slack_parquet_viewer.domain.source_reader import CsvReader
+from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader
 from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
 from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
 from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
@@ -147,10 +147,44 @@ def test_container_queries_csv_with_inferred_string_fallback(tmp_path: Path, con
     asyncio.run(exercise())
 
 
-def test_invalid_csv_fails_as_a_file_error_and_removes_its_worker(tmp_path: Path, container_image: str) -> None:
-    source = tmp_path / "invalid.csv"
-    source.write_bytes(b"id,status\n1,\xff\n")
-    session = ContainerWorkerSession(source, image=container_image, reader=CsvReader())
+def test_container_queries_json_lines_through_the_shared_table(tmp_path: Path, container_image: str) -> None:
+    source = tmp_path / "source"
+    source.write_text('{"id":1,"status":"A"}\n{"id":2,"status":null}\n', encoding="utf-8")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(
+            source, image=container_image, reader=JsonReader(layout="newline_delimited")
+        ) as session:
+            schema = await session.fetch_schema()
+            assert [(column.name, column.data_type) for column in schema.columns] == [
+                ("id", "BIGINT"),
+                ("status", "VARCHAR"),
+            ]
+            result = await session.run_query(
+                QueryRowRequest(sql="SELECT id, status FROM data ORDER BY id", start_row=0, end_row=1)
+            )
+            next_page = await session.fetch_query_rows(
+                SnapshotRowRequest(result_id=result.result_id, start_row=1, end_row=2)
+            )
+            assert result.block.rows == ((1, "A"),)
+            assert next_page.rows == ((2, None),)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("body", "reader"),
+    [
+        (b"id,status\n1,\xff\n", CsvReader()),
+        (b'{"id":1}\nnot-json\n', JsonReader(layout="newline_delimited")),
+    ],
+)
+def test_invalid_file_fails_as_a_source_error_and_removes_its_worker(
+    tmp_path: Path, container_image: str, body: bytes, reader: FileReader
+) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(body)
+    session = ContainerWorkerSession(source, image=container_image, reader=reader)
 
     async def exercise() -> None:
         with pytest.raises(InvalidSourceError):

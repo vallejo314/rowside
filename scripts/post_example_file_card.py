@@ -15,7 +15,9 @@ from slack_sdk.errors import SlackApiError
 from slack_parquet_viewer.demo.fixture import (
     DEFAULT_CSV_FIXTURE_PATH,
     DEFAULT_FIXTURE_PATH,
+    DEFAULT_JSON_FIXTURE_PATH,
     write_example_csv,
+    write_example_json,
     write_example_parquet,
 )
 from slack_parquet_viewer.domain.file_format import FileFormat
@@ -79,7 +81,7 @@ def _channel_id(argument: str | None) -> str:
     """Use an explicit channel or the last recorded test channel."""
     candidate = argument
     if candidate is None:
-        for path in (CARD_RECORD, _upload_record_path(FileFormat.PARQUET), _upload_record_path(FileFormat.CSV)):
+        for path in (CARD_RECORD, *(_upload_record_path(item) for item in FileFormat)):
             record = _read_record(path)
             value = record.get("channel_id")
             if isinstance(value, str):
@@ -169,6 +171,8 @@ def _fixture(file_format: FileFormat) -> Path:
         return write_example_parquet(ROOT / DEFAULT_FIXTURE_PATH)
     if file_format is FileFormat.CSV:
         return write_example_csv(ROOT / DEFAULT_CSV_FIXTURE_PATH)
+    if file_format is FileFormat.JSON:
+        return write_example_json(ROOT / DEFAULT_JSON_FIXTURE_PATH)
     raise ValueError("Unsupported fixture format")
 
 

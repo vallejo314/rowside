@@ -23,7 +23,16 @@ class CsvReader(BaseModel):
     format: Literal[FileFormat.CSV] = FileFormat.CSV
 
 
-type FileReader = Annotated[ParquetReader | CsvReader, Field(discriminator="format")]
+class JsonReader(BaseModel):
+    """Read JSON records using the layout selected from the file extension."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    format: Literal[FileFormat.JSON] = FileFormat.JSON
+    layout: Literal["auto", "newline_delimited"] = "auto"
+
+
+type FileReader = Annotated[ParquetReader | CsvReader | JsonReader, Field(discriminator="format")]
 
 
 def file_reader_from_filename(filename: str) -> FileReader | None:
@@ -33,4 +42,8 @@ def file_reader_from_filename(filename: str) -> FileReader | None:
         return ParquetReader()
     if name.endswith(".csv"):
         return CsvReader()
+    if name.endswith((".jsonl", ".ndjson")):
+        return JsonReader(layout="newline_delimited")
+    if name.endswith(".json"):
+        return JsonReader()
     return None

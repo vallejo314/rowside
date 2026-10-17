@@ -101,7 +101,8 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     sourceLabel = "SLACK FILE TEST";
     sourceDescription = "Downloaded from Slack for this local demo.";
   } else if (sourceInfo?.kind === "viewer_file") {
-    sourceLabel = "SLACK FILE";
+    const jsonLines = sourceInfo.reader.format === "json" && sourceInfo.reader.layout === "newline_delimited";
+    sourceLabel = `SLACK ${jsonLines ? "JSON LINES" : sourceInfo.reader.format.toUpperCase()}`;
     sourceDescription = formatFileSize(sourceInfo.size_bytes);
   } else if (sourceInfo) {
     sourceLabel = "EXAMPLE DATA";

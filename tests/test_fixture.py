@@ -1,12 +1,13 @@
 """Check the generated order fixtures and useful edge cases."""
 
+import json
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import duckdb
 
-from slack_parquet_viewer.demo.fixture import write_example_csv, write_example_parquet
+from slack_parquet_viewer.demo.fixture import write_example_csv, write_example_json, write_example_parquet
 
 
 def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path) -> None:
@@ -58,3 +59,17 @@ def test_example_csv_has_a_header_and_the_same_orders(tmp_path: Path) -> None:
         assert relation.columns == ["id", "status", "amount", "created_at", "note"]
         assert connection.sql("SELECT count(*) FROM read_csv(?)", params=[str(path)]).fetchone() == (400,)
         assert relation.filter("id = 1").project("status, amount").fetchone() == ("active", Decimal("19.75"))
+
+
+def test_example_json_has_the_same_orders_as_an_object_array(tmp_path: Path) -> None:
+    path = tmp_path / "nested" / "example-orders.json"
+    assert write_example_json(path) == path
+    records = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(records, list)
+    assert len(records) == 400
+    assert records[0]["id"] == 1
+    assert records[0]["status"] == "active"
+    assert records[16]["status"] is None
+
+    with duckdb.connect(":memory:") as connection:
+        assert connection.read_json(str(path), sample_size=-1).aggregate("count(*)").fetchone() == (400,)

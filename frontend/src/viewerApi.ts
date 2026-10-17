@@ -3,7 +3,8 @@ import { fetchDemoSource, fetchExampleSchema, fetchQueryValues } from "./apiMeta
 import type { ValueOptionsResult } from "./filterTypes";
 import { fetchQueryRows, fetchQueryRun, readQueryResponse, type QueryRowBlock, type QueryRowsRequest, type QueryRunResponse } from "./queryDatasource";
 
-type HostedSourceInfo = { kind: "viewer_file"; filename: string; size_bytes: number };
+type HostedReader = { format: "parquet" } | { format: "csv" } | { format: "json"; layout: "auto" | "newline_delimited" };
+type HostedSourceInfo = { kind: "viewer_file"; filename: string; size_bytes: number; reader: HostedReader };
 export type ViewerSourceInfo = DemoSourceInfo | HostedSourceInfo;
 
 export type ViewerApi = {
@@ -30,7 +31,7 @@ export function createHostedApi(token: string): ViewerApi {
   return {
     async fetchSource(signal) {
       const response = await fetch("/api/viewer/source", { headers: authorization, signal });
-      const source = await readQueryResponse<{ filename: string; size_bytes: number }>(response);
+      const source = await readQueryResponse<Omit<HostedSourceInfo, "kind">>(response);
       return { kind: "viewer_file", ...source };
     },
     async fetchSchema(signal) {

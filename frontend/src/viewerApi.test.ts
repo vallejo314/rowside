@@ -8,12 +8,12 @@ describe("hosted viewer API", () => {
     const requests: Array<{ url: string; headers: HeadersInit | undefined }> = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       requests.push({ url, headers: init?.headers });
-      if (url.endsWith("/source")) return new Response(JSON.stringify({ filename: "orders.parquet", size_bytes: 15 }));
+      if (url.endsWith("/source")) return new Response(JSON.stringify({ filename: "orders.parquet", size_bytes: 15, reader: { format: "parquet" } }));
       return new Response(JSON.stringify({ result_id: "a".repeat(32), block: { columns: [], rows: [], start_row: 0, end_of_result: true } }));
     }));
     const api = createHostedApi("private-session");
 
-    expect(await api.fetchSource()).toEqual({ kind: "viewer_file", filename: "orders.parquet", size_bytes: 15 });
+    expect(await api.fetchSource()).toEqual({ kind: "viewer_file", filename: "orders.parquet", size_bytes: 15, reader: { format: "parquet" } });
     await api.fetchRun("SELECT 1");
 
     expect(requests.map(({ url }) => url)).toEqual(["/api/viewer/source", "/api/viewer/query/run"]);

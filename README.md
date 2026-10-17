@@ -80,7 +80,7 @@ Each run posts a new file and card. The task records uploads in ignored `.tools/
 
 CSV must be comma-delimited and include a header row. DuckDB samples the full, size-limited CSV or JSON file to infer column types. JSON arrays of objects and JSON Lines both use the `data` table view; `.jsonl` and `.ndjson` files contain one complete JSON value per line. The file copy is limited to 25 MiB. Each worker is scoped to one user and file and idles out after ten minutes. A cached worker can take up to ten minutes to reflect revoked access. The service reaps unowned copies after an hour. This pilot serves one Slack workspace.
 
-Choose **View → JSON** in the side panel to read the current SQL result as formatted JSON, 25 rows at a time. This rendering reflects SQL and the active grid sorts and filters; it does not reproduce the source file's original JSON text.
+Choose **View → JSON** in the side panel to scroll through the current SQL result as formatted JSON. The viewer fetches 25 rows ahead as needed. This rendering reflects SQL and the active grid sorts and filters; it does not reproduce the source file's original JSON text.
 
 If the first card was posted before Work Object Previews was enabled, run the task again after enabling it. The old `--repost` flag is accepted for compatibility but is no longer required.
 

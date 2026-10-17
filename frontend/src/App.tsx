@@ -159,7 +159,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
           </div>
           {jsonOpened && (
             <div className="viewer__result-pane" hidden={resultView !== "json"}>
-              <JsonResultView key={`${queryResult.version}:${JSON.stringify(gridState)}`} resultId={queryResult.resultId} gridState={gridState} mode={mode} visible={resultView === "json"} fetchJson={api.fetchJson} />
+              <JsonResultView key={`${queryResult.version}:${JSON.stringify(gridState)}`} resultId={queryResult.resultId} gridState={gridState} visible={resultView === "json"} fetchJson={api.fetchJson} />
             </div>
           )}
         </>

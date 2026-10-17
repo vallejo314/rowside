@@ -1,19 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchDemoJsonPage, formatJsonPage, validateJsonRecords } from "./jsonResultApi";
+import { fetchDemoJsonPage, validateJsonRecords } from "./jsonResultApi";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("JSON result pages", () => {
-  it("keeps large integer digits while building a valid page array", () => {
-    const text = formatJsonPage([
-      '{\n    "id": 9007199254740993,\n    "status": null\n}',
-      '{\n    "id": 2\n}',
-    ]);
-    expect(text).toContain("9007199254740993");
-    expect(JSON.parse(text)).toHaveLength(2);
+  it("validates records without rounding their displayed digits", () => {
     expect(() => validateJsonRecords(['{"id":9007199254740993}'])).not.toThrow();
     expect(() => validateJsonRecords(['{"reading":NaN}'])).toThrow("values JSON cannot represent");
-    expect(formatJsonPage([])).toBe("[]");
   });
 
   it("sends the current grid state to the demo JSON route", async () => {

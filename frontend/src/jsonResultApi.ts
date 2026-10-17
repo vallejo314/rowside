@@ -20,13 +20,6 @@ export async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: Abor
   }));
 }
 
-/** Join trusted JSON row objects into one valid, bounded page document. */
-export function formatJsonPage(records: string[]): string {
-  if (records.length === 0) return "[]";
-  const indented = records.map((record) => record.split("\n").map((line) => `  ${line}`).join("\n"));
-  return `[\n${indented.join(",\n")}\n]`;
-}
-
 /** Validate records without reserializing or rounding their displayed digits. */
 export function validateJsonRecords(records: string[]): void {
   for (const record of records) {

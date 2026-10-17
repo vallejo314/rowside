@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, jsonLineAt, jsonRecordAt,
-  MAX_CACHED_JSON_PAGES, nextJsonPageStart, restoreJsonPage,
-} from "./jsonResultFeed";
+import { appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, jsonLineAt, jsonRecordAt, MAX_CACHED_JSON_PAGES, nextJsonPageStart, restoreJsonPage,  } from "./jsonResultFeed";
 
 function page(startRow: number, endOfResult: boolean) {
   return {

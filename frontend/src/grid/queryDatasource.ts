@@ -1,57 +1,7 @@
-import type { IDatasource, IGetRowsParams } from "ag-grid-community";
-import type { StringFilterModel } from "./filterTypes";
-
-export type CellValue = string | number | boolean | null;
-
-export type QueryRowBlock = {
-  columns: Array<{ name: string; data_type: string }>;
-  rows: CellValue[][];
-  start_row: number;
-  end_of_result: boolean;
-};
-
-export type QueryRow = Record<string, CellValue>;
-
-export type QueryRowsRequest = {
-  result_id: string;
-  start_row: number;
-  end_row: number;
-  sorts: Array<{ column: string; direction: "asc" | "desc" }>;
-  filters: Record<string, StringFilterModel>;
-};
-
-export type GridState = Pick<QueryRowsRequest, "sorts" | "filters">;
-
-export type QueryRunResponse = {
-  result_id: string;
-  block: QueryRowBlock;
-};
-
-export type FetchQueryRows = (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
-
-export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
-
-/** Store one SQL result and return its first grid block. */
-export async function fetchQueryRun(sql: string, signal?: AbortSignal): Promise<QueryRunResponse> {
-  const response = await fetch("/api/example/query/run", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sql, start_row: 0, end_row: 50, sorts: [], filters: {} }),
-    signal,
-  });
-  return readQueryResponse<QueryRunResponse>(response);
-}
-
-/** Request one SQL result page from the local demo worker. */
-export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
-  const response = await fetch("/api/example/query/rows", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    signal,
-  });
-  return readQueryResponse<QueryRowBlock>(response);
-}
+import { type IDatasource, type IGetRowsParams } from "ag-grid-community";
+import { INITIAL_ROW_BLOCK_SIZE, type StringFilterModel, type ResultViewState, type QueryRow, type QueryRowBlock, type FetchQueryRows } from "../api/contracts";
+import { fetchQueryRows } from "../api/demoApi";
+import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
 
 /** Feed positional SQL results into an infinite grid with stable column keys. */
 export function createQueryDatasource(
@@ -60,7 +10,7 @@ export function createQueryDatasource(
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
   fetchRows: FetchQueryRows = fetchQueryRows,
-  onGridStateChange?: (state: GridState) => void,
+  onResultViewStateChange?: (state: ResultViewState) => void,
 ): IDatasource {
   let activeQuery: string | null = null;
   let revision = 0;
@@ -80,7 +30,7 @@ export function createQueryDatasource(
       const queryKey = JSON.stringify([sorts, filters]);
       if (queryKey !== activeQuery) {
         activeQuery = queryKey;
-        onGridStateChange?.({ sorts, filters: structuredClone(filters) });
+        onResultViewStateChange?.({ sorts, filters: structuredClone(filters) });
         revision += 1;
         activePending = 0;
         for (const controller of pending) controller.abort();
@@ -93,7 +43,7 @@ export function createQueryDatasource(
       onLoading(true);
       const request = { result_id: resultId, start_row: params.startRow, end_row: params.endRow, sorts, filters };
       const unchangedFirstPage = sorts.length === 0 && Object.keys(filters).length === 0
-        && params.startRow === 0 && params.endRow === 50;
+        && params.startRow === 0 && params.endRow === INITIAL_ROW_BLOCK_SIZE;
       const blockPromise = unchangedFirstPage
         ? Promise.resolve(firstBlock)
         : fetchRows(request, controller.signal);
@@ -140,19 +90,3 @@ export function createQueryDatasource(
     },
   };
 }
-
-/** Decode an API response and surface a useful expired-result message. */
-export async function readQueryResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    if (response.status === 410) throw new ExpiredResultError(EXPIRED_RESULT_MESSAGE);
-    if (response.status === 404) {
-      throw new Error("The SQL API is unavailable. Check that the viewer service is running.");
-    }
-    const payload: unknown = await response.json().catch(() => null);
-    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
-    throw new Error(typeof detail === "string" ? detail : `SQL request failed (${response.status}).`);
-  }
-  return response.json() as Promise<T>;
-}
-
-export class ExpiredResultError extends Error {}

@@ -1,5 +1,5 @@
-import type { SQLConfig } from "@codemirror/lang-sql";
-import type { ResultSchema } from "./apiMetadata";
+import { SQLConfig } from "@codemirror/lang-sql";
+import { type ResultSchema } from "../api/contracts";
 
 /** Expose the example file's columns under the editor's data table. */
 export function sqlConfigForSchema(schema: ResultSchema): SQLConfig {

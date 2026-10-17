@@ -2,7 +2,8 @@ import { insertNewlineKeepIndent } from "@codemirror/commands";
 import { sql } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchExampleSchema, type ResultSchema } from "./apiMetadata";
+import { fetchDemoSchema } from "../api/demoApi";
+import { type ResultSchema } from "../api/contracts";
 import { sqlConfigForSchema } from "./sqlCompletion";
 
 const EDITOR_EXTENSIONS = [
@@ -19,12 +20,13 @@ type SqlEditorProps = {
 };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
-export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleSchema }: SqlEditorProps) {
+export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSchema }: SqlEditorProps) {
   const [query, setQuery] = useState(initialSql);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [schema, setSchema] = useState<ResultSchema | null>(null);
   const [schemaError, setSchemaError] = useState(false);
+  const [schemaAttempt, setSchemaAttempt] = useState(0);
   const runningRef = useRef(false);
 
   /** Share the button's loading and error handling with the editor shortcut. */
@@ -45,6 +47,7 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleS
 
   const extensions = useMemo(() => [
     sql(schema ? sqlConfigForSchema(schema) : {}),
+    // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes run on Ctrl+Enter, after render.
     Prec.high(keymap.of([{
       key: "Ctrl-Enter",
       run: (view) => {
@@ -58,12 +61,16 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleS
   useEffect(() => {
     const controller = new AbortController();
     void fetchSchema(controller.signal)
-      .then(setSchema)
+      .then((nextSchema) => {
+        if (controller.signal.aborted) return;
+        setSchema(nextSchema);
+        setSchemaError(false);
+      })
       .catch(() => {
         if (!controller.signal.aborted) setSchemaError(true);
       });
     return () => controller.abort();
-  }, [fetchSchema]);
+  }, [fetchSchema, schemaAttempt]);
 
   return (
     <section className="viewer__query" aria-labelledby="query-heading">
@@ -86,7 +93,10 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchExampleS
       />
       <p role={runError ? "alert" : undefined}>
         {runError ?? "Run a SELECT with Ctrl+Enter. Click column headers to sort the result."}
-        {schemaError && <span role="status"> Column suggestions are unavailable.</span>}
+        {schemaError && <span role="status"> Column suggestions are unavailable. <button type="button" onClick={() => {
+          setSchemaError(false);
+          setSchemaAttempt((attempt) => attempt + 1);
+        }}>Retry suggestions</button></span>}
       </p>
     </section>
   );

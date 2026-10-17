@@ -1,16 +1,21 @@
+import { INITIAL_ROW_BLOCK_SIZE } from "../api/contracts";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { type ColDef, type GridOptions } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { StringFilter } from "./StringFilter";
-import { fetchQueryValues } from "./apiMetadata";
-import { createQueryDatasource, EXPIRED_RESULT_MESSAGE, fetchQueryRows, type FetchQueryRows, type GridState, type QueryRow, type QueryRowBlock } from "./queryDatasource";
+import { fetchQueryValues } from "../api/demoApi";
+import { createQueryDatasource } from "./queryDatasource";
+import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
+import { fetchQueryRows } from "../api/demoApi";
+import { type FetchQueryRows, type ResultViewState, type QueryRow, type QueryRowBlock } from "../api/contracts";
 import { copyIssue, MAX_COPY_ROWS, noticeAfterRangeChange, selectedRowCount, type CopyIssue } from "./rangeCopy";
-import type { ValueOptionsResult } from "./filterTypes";
+import { type ValueOptionsResult } from "../api/contracts";
+import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
 
-const GRID_BLOCK_SIZE = 50;
-const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / GRID_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
+const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / INITIAL_ROW_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
 const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export... for the full query result.`;
 const COPY_UNLOADED_MESSAGE = "Copy was stopped; some selected rows are not loaded. Scroll through the range and try again.";
+const COPY_BLOCKED_MESSAGE = "Copy was blocked by the browser. Allow clipboard access and try again, or use Export... to download the result.";
 
 type QueryGridProps = {
   resultId: string;
@@ -18,16 +23,18 @@ type QueryGridProps = {
   theme: GridOptions<QueryRow>["theme"];
   fetchRows?: FetchQueryRows;
   fetchValues?: (resultId: string, column: string) => Promise<ValueOptionsResult>;
-  onGridStateChange?: (state: GridState) => void;
+  onResultViewStateChange?: (state: ResultViewState) => void;
 };
 
 /** Display arbitrary SQL result columns with paged reads from the active worker. */
-export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryRows, fetchValues = fetchQueryValues, onGridStateChange }: QueryGridProps) {
+export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryRows, fetchValues = fetchQueryValues, onResultViewStateChange }: QueryGridProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copyNoticeKind, setCopyNoticeKind] = useState<CopyIssue>(null);
+  const [copyBlocked, setCopyBlocked] = useState(false);
   const gridRef = useRef<AgGridReact<QueryRow>>(null);
   const selectionKeyRef = useRef<string | null>(null);
+  const copyAttemptRef = useRef(0);
   const columns = useMemo<ColDef<QueryRow>[]>(() => firstBlock.columns.map((column, index) => ({
     field: `c${index}`,
     colId: column.name,
@@ -40,11 +47,11 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
       : undefined,
   })), [firstBlock, resultId, fetchValues]);
   const datasource = useMemo(
-    () => createQueryDatasource(resultId, firstBlock, setError, setLoading, fetchRows, onGridStateChange),
-    [resultId, firstBlock, fetchRows, onGridStateChange],
+    () => createQueryDatasource(resultId, firstBlock, setError, setLoading, fetchRows, onResultViewStateChange),
+    [resultId, firstBlock, fetchRows, onResultViewStateChange],
   );
 
-  function selectionKey() {
+  function _selectionKey() {
     const ranges = gridRef.current?.api.getCellRanges() ?? [];
     return JSON.stringify(ranges.map((range) => [
       range.startRow?.rowIndex, range.endRow?.rowIndex,
@@ -52,20 +59,22 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
     ]));
   }
 
-  function updateCopyNotice() {
+  function _updateCopyNotice() {
     const ranges = gridRef.current?.api.getCellRanges() ?? [];
-    const nextKey = selectionKey();
+    const nextKey = _selectionKey();
     const changed = selectionKeyRef.current !== nextKey;
     selectionKeyRef.current = nextKey;
+    if (changed) setCopyBlocked(false);
     setCopyNoticeKind((current) => noticeAfterRangeChange(current, changed, selectedRowCount(ranges)));
   }
 
-  function guardCopy(event: KeyboardEvent<HTMLElement>) {
+  function _guardCopy(event: KeyboardEvent<HTMLElement>) {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== "c") return;
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
     const api = gridRef.current?.api;
     if (!api) return;
-    selectionKeyRef.current = selectionKey();
+    setCopyBlocked(false);
+    selectionKeyRef.current = _selectionKey();
     const issue = copyIssue(api.getCellRanges() ?? [], (rowIndex) => Boolean(api.getDisplayedRowAtIndex(rowIndex)?.data));
     if (issue) {
       event.preventDefault();
@@ -74,6 +83,16 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
     } else {
       setCopyNoticeKind(null);
     }
+  }
+
+  function _copyText({ data }: { data: string }) {
+    const attempt = ++copyAttemptRef.current;
+    const selectionKey = _selectionKey();
+    void copyGridText(data).then((succeeded) => {
+      if (gridRef.current && attempt === copyAttemptRef.current && selectionKey === _selectionKey()) {
+        setCopyBlocked(!succeeded);
+      }
+    });
   }
 
   const copyNotice = copyNoticeKind === "too_many" ? COPY_LIMIT_MESSAGE
@@ -90,14 +109,15 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
         </p>
       )}
       {copyNotice && <p className="viewer__error" role="alert">{copyNotice}</p>}
-      <section className="viewer__grid" aria-label="SQL query result" onKeyDownCapture={guardCopy}>
+      {copyBlocked && <p className="viewer__error" role="alert">{COPY_BLOCKED_MESSAGE}</p>}
+      <section className="viewer__grid" aria-label="SQL query result" onKeyDownCapture={_guardCopy}>
         <AgGridReact<QueryRow>
           ref={gridRef}
           theme={theme}
           rowModelType="infinite"
           datasource={datasource}
           loading={loading}
-          cacheBlockSize={GRID_BLOCK_SIZE}
+          cacheBlockSize={INITIAL_ROW_BLOCK_SIZE}
           maxBlocksInCache={GRID_CACHE_BLOCKS}
           columnDefs={columns}
           defaultColDef={{ resizable: true, sortable: true, filter: false }}
@@ -105,7 +125,10 @@ export function QueryGrid({ resultId, firstBlock, theme, fetchRows = fetchQueryR
           cellSelection
           suppressClipboardPaste
           suppressCutToClipboard
-          onRangeSelectionChanged={updateCopyNotice}
+          processCellForClipboard={({ value }) => spreadsheetSafeClipboardValue(value)}
+          processHeaderForClipboard={({ column }) => String(spreadsheetSafeClipboardValue(column.getColDef().headerName ?? column.getColId()))}
+          sendToClipboard={_copyText}
+          onRangeSelectionChanged={_updateCopyNotice}
         />
       </section>
     </>

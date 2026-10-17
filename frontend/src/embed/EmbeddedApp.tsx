@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { App } from "./App";
-import { createHostedApi } from "./viewerApi";
+import { App } from "../App";
+import { createHostedApi } from "../api/hostedApi";
 
 type ViewerCredentials = { token: string; expires_at: number };
 let launchExchange: Promise<string> | null = null;
@@ -13,22 +13,22 @@ export function EmbeddedApp({ ticket }: { ticket: string | null }) {
 
   useEffect(() => {
     if (!ticket) {
-      setError("The Slack viewer link is missing. Reopen the file card in Slack.");
       return;
     }
     let active = true;
-    void exchangeTicket(ticket)
+    void _exchangeTicket(ticket)
       .then((sessionToken) => { if (active) setToken(sessionToken); })
       .catch(() => { if (active) setError("The Slack viewer link expired. Reopen the file card in Slack."); });
     return () => { active = false; };
   }, [ticket]);
 
   if (api) return <App api={api} />;
-  return <main className="viewer viewer--dark">{error ? <p role="alert">{error}</p> : <p role="status">Opening Slack file…</p>}</main>;
+  const launchError = ticket ? error : "The Slack viewer link is missing. Reopen the file card in Slack.";
+  return <main className="viewer viewer--dark">{launchError ? <p role="alert">{launchError}</p> : <p role="status">Opening Slack file…</p>}</main>;
 }
 
 /** Share one promise across React's development effect replay. */
-function exchangeTicket(ticket: string): Promise<string> {
+function _exchangeTicket(ticket: string): Promise<string> {
   if (launchExchange === null) {
     launchExchange = fetch("/api/viewer/session", {
       method: "POST",

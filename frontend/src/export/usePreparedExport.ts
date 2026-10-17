@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GridState } from "./queryDatasource";
-import type { ExportFormat, ViewerApi } from "./viewerApi";
+import { type ResultViewState } from "../api/contracts";
+import { type ExportFormat, type ViewerApi } from "../api/contracts";
 
-export type PreparedExport = { url: string; queryId: string; stateKey: string; format: ExportFormat };
+export type PreparedExport = { url: string; resultId: string; stateKey: string; format: ExportFormat; expiresAt: number };
+
+export const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
 
 /** Track a prepared download across query changes and clipboard requests. */
-export function usePreparedExport(api: ViewerApi, resultId: string | undefined, gridState: GridState) {
+export function usePreparedExport(api: ViewerApi, resultId: string | undefined, gridState: ResultViewState) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedExport | null>(null);
@@ -14,6 +16,20 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
   const preparedRef = useRef<PreparedExport | null>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
   const stateKey = JSON.stringify([resultId, gridState]);
+
+  const expire = useCallback((link: PreparedExport) => {
+    if (preparedRef.current !== link) return;
+    preparedRef.current = null;
+    setPrepared(null);
+    setCopied(false);
+    setError(EXPIRED_EXPORT_MESSAGE);
+  }, []);
+
+  useEffect(() => {
+    if (!prepared) return;
+    const timer = setTimeout(() => expire(prepared), Math.max(0, prepared.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [prepared, expire]);
 
   useEffect(() => () => {
     request.current?.abort();
@@ -42,10 +58,12 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
     setError(null);
     clearPrepared();
     try {
-      const path = await api.fetchExport(format, resultId, gridState, controller.signal);
+      const { download_path: path, expires_in_seconds: ttl } = await api.fetchExport(format, resultId, gridState, controller.signal);
+      const receivedAt = Date.now();
       if (controller.signal.aborted) return;
       if (!path.startsWith("/api/") || path.startsWith("//")) throw new Error("Invalid download link.");
-      const ready = { url: new URL(path, window.location.href).href, queryId: resultId, stateKey, format };
+      if (!Number.isFinite(ttl) || ttl <= 0) throw new Error("Invalid download link expiry.");
+      const ready = { url: new URL(path, window.location.href).href, resultId, stateKey, format, expiresAt: receivedAt + ttl * 1000 };
       preparedRef.current = ready;
       setPrepared(ready);
     } catch (cause) {
@@ -60,15 +78,19 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
     }
   }, [api, clearPrepared, gridState, resultId, stateKey]);
 
-  const current = prepared && prepared.queryId === resultId && prepared.stateKey === stateKey ? prepared : null;
+  const current = prepared && prepared.resultId === resultId && prepared.stateKey === stateKey ? prepared : null;
 
   const copyLink = useCallback(async () => {
     if (!current || !linkInputRef.current) return;
+    if (Date.now() >= current.expiresAt) {
+      expire(current);
+      return;
+    }
     const copiedLink = current;
     const input = linkInputRef.current;
     input.focus();
     input.select();
-    let succeeded = false;
+    let succeeded: boolean;
     try {
       succeeded = document.execCommand("copy");
     } catch {
@@ -84,6 +106,10 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
     }
     // Ignore the copy result if a newer query or export replaced this link.
     if (preparedRef.current !== copiedLink) return;
+    if (Date.now() >= copiedLink.expiresAt) {
+      expire(copiedLink);
+      return;
+    }
     if (succeeded) {
       setCopied(true);
       setError(null);
@@ -92,7 +118,7 @@ export function usePreparedExport(api: ViewerApi, resultId: string | undefined, 
       input.select();
       setError("Automatic copy was blocked. The link is selected; press Ctrl+C, then paste it into a browser tab.");
     }
-  }, [current]);
+  }, [current, expire]);
 
   return { exporting, error, prepared: current, copied, linkInputRef, prepare, invalidate, copyLink };
 }

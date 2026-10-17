@@ -1,5 +1,6 @@
+import _ from "lodash";
 import { useId, useState } from "react";
-import type { StringFilterModel, ValueOptionsResult } from "./filterTypes";
+import { type StringFilterModel, type ValueOptionsResult } from "../api/contracts";
 
 type StringFilterProps = {
   columnLabel: string;
@@ -101,7 +102,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
               <button type="button" onClick={() => onModelChange({ kind: "values", values: [] })}>None</button>
             </div>
             {options.map((value) => {
-              const valueLabel = value ?? "(Blank)";
+              const valueLabel = value === null ? "Null (no value)" : value === "" ? "Empty string" : JSON.stringify(value);
               return (
                 <div className="string-filter__option" key={value === null ? "null" : `string:${value}`}>
                   <label>
@@ -110,7 +111,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
                       checked={selected?.includes(value) ?? true}
                       onChange={() => {
                         const values = selected?.includes(value)
-                          ? selected.filter((selectedValue) => selectedValue !== value)
+                          ? _.without(selected, value)
                           : [...(selected ?? []), value];
                         onModelChange(values.length === options.length ? null : { kind: "values", values });
                       }}

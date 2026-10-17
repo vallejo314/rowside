@@ -1,4 +1,4 @@
-import type { JsonResultPage } from "./jsonResultApi";
+import { type JsonResultPage } from "../api/contracts";
 
 export const JSON_PAGE_SIZE = 25;
 export const MAX_CACHED_JSON_PAGES = 8;
@@ -39,7 +39,7 @@ export function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFee
     return record;
   });
   return {
-    pages: cachePage(current.pages, page.start_row, records),
+    pages: _cachePage(current.pages, page.start_row, records),
     pageFirstLines: [...current.pageFirstLines, current.nextLine],
     pageLineCounts: [...current.pageLineCounts, records.map(({ lineCount }) => lineCount)],
     nextRow: current.nextRow + records.length,
@@ -65,7 +65,7 @@ export function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFe
     firstLine += lineCount;
     return record;
   });
-  return { ...current, pages: cachePage(current.pages, page.start_row, records) };
+  return { ...current, pages: _cachePage(current.pages, page.start_row, records) };
 }
 
 /** Choose a missing viewport page before fetching ahead at the result tail. */
@@ -94,7 +94,7 @@ export function jsonLineAt(feed: JsonFeed, index: number): number {
   return line;
 }
 
-function cachePage(
+function _cachePage(
   current: ReadonlyMap<number, readonly JsonFeedRecord[]>, startRow: number, records: readonly JsonFeedRecord[],
 ): ReadonlyMap<number, readonly JsonFeedRecord[]> {
   const pages = new Map(current);

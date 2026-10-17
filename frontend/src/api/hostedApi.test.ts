@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHostedApi } from "./viewerApi";
+import { createHostedApi } from "./hostedApi";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -10,8 +10,8 @@ describe("hosted viewer API", () => {
       requests.push({ url, headers: init?.headers, body: init?.body });
       if (url.endsWith("/source")) return new Response(JSON.stringify({ filename: "orders.parquet", size_bytes: 15, reader: { format: "parquet" } }));
       if (url.endsWith("/query/json")) return new Response(JSON.stringify({ records: ['{"value":1}'], start_row: 0, end_of_result: true }));
-      if (url.endsWith("/query/export/csv")) return new Response(JSON.stringify({ download_path: "/api/viewer/query/download/csv/ticket" }));
-      if (url.endsWith("/query/export/parquet")) return new Response(JSON.stringify({ download_path: "/api/viewer/query/download/parquet/ticket" }));
+      if (url.endsWith("/query/export/csv")) return new Response(JSON.stringify({ download_path: "/api/viewer/query/download/csv/ticket", expires_in_seconds: 120 }));
+      if (url.endsWith("/query/export/parquet")) return new Response(JSON.stringify({ download_path: "/api/viewer/query/download/parquet/ticket", expires_in_seconds: 120 }));
       return new Response(JSON.stringify({ result_id: "a".repeat(32), block: { columns: [], rows: [], start_row: 0, end_of_result: true } }));
     }));
     const api = createHostedApi("private-session");
@@ -19,8 +19,8 @@ describe("hosted viewer API", () => {
     expect(await api.fetchSource()).toEqual({ kind: "viewer_file", filename: "orders.parquet", size_bytes: 15, reader: { format: "parquet" } });
     await api.fetchRun("SELECT 1");
     expect((await api.fetchJson({ result_id: "a".repeat(32), start_row: 0, end_row: 25, sorts: [], filters: {} })).records).toEqual(['{"value":1}']);
-    expect(await api.fetchExport("csv", "a".repeat(32), { sorts: [{ column: "id", direction: "desc" }], filters: {} })).toBe("/api/viewer/query/download/csv/ticket");
-    expect(await api.fetchExport("parquet", "a".repeat(32), { sorts: [], filters: {} })).toBe("/api/viewer/query/download/parquet/ticket");
+    expect(await api.fetchExport("csv", "a".repeat(32), { sorts: [{ column: "id", direction: "desc" }], filters: {} })).toEqual({ download_path: "/api/viewer/query/download/csv/ticket", expires_in_seconds: 120 });
+    expect(await api.fetchExport("parquet", "a".repeat(32), { sorts: [], filters: {} })).toEqual({ download_path: "/api/viewer/query/download/parquet/ticket", expires_in_seconds: 120 });
 
     expect(requests.map(({ url }) => url)).toEqual(["/api/viewer/source", "/api/viewer/query/run", "/api/viewer/query/json", "/api/viewer/query/export/csv", "/api/viewer/query/export/parquet"]);
     expect(JSON.parse(requests[3].body as string)).toEqual({ result_id: "a".repeat(32), sorts: [{ column: "id", direction: "desc" }], filters: {} });

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { JsonFeedRecord } from "./jsonResultFeed";
+import { JsonFeedRecord } from "./jsonResultFeed";
 import { highlightJsonLines, type JsonToken } from "./jsonSyntax";
 
 export type JsonDisplayContext = { endOfResult: boolean; nextLine: number };

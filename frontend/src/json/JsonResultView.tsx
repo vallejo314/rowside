@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
-import { INVALID_JSON_RECORD_MESSAGE, validateJsonRecords, type FetchJsonPage } from "./jsonResultApi";
-import {
-  appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, JSON_ROWS_CHANGED_MESSAGE, jsonLineAt, jsonRecordAt, nextJsonPageStart,
-  restoreJsonPage, type JsonFeedRecord,
-} from "./jsonResultFeed";
-import { EXPIRED_RESULT_MESSAGE, type GridState } from "./queryDatasource";
+import { INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
+import { type FetchJsonPage } from "../api/contracts";
+import { appendJsonPage, EMPTY_JSON_FEED, JSON_PAGE_SIZE, JSON_ROWS_CHANGED_MESSAGE, jsonLineAt, jsonRecordAt, nextJsonPageStart, restoreJsonPage, type JsonFeedRecord,  } from "./jsonResultFeed";
+import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
+import { type ResultViewState } from "../api/contracts";
 
 const PREFETCH_ROWS = 10;
 const JSON_COMPONENTS: Components<JsonFeedRecord, JsonDisplayContext> = {
@@ -16,7 +15,7 @@ const JSON_COMPONENTS: Components<JsonFeedRecord, JsonDisplayContext> = {
 
 type JsonResultViewProps = {
   resultId: string;
-  gridState: GridState;
+  gridState: ResultViewState;
   visible: boolean;
   fetchJson: FetchJsonPage;
 };
@@ -75,7 +74,7 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
     const startRow = nextJsonPageStart(feedRef.current, startIndex, endIndex, PREFETCH_ROWS);
     if (startRow !== null) loadPage(startRow);
   }, [loadPage]);
-  pumpRef.current = pump;
+  useLayoutEffect(() => { pumpRef.current = pump; }, [pump]);
 
   useEffect(() => {
     if (visible) pump();
@@ -106,7 +105,7 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
     );
   }, [feed]);
 
-  const itemKey = useCallback((index: number, _record: JsonFeedRecord) => index, []);
+  const itemKey = useCallback((index: number) => index, []);
   const context = useMemo<JsonDisplayContext>(
     () => ({ endOfResult: feed.endOfResult, nextLine: feed.nextLine }),
     [feed.endOfResult, feed.nextLine],

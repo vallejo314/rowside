@@ -1,48 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CellSelectionModule } from "@libregrid/cell-selection";
-import { ClipboardModule } from "@libregrid/clipboard";
-import {
-  ColumnApiModule,
-  CustomFilterModule,
-  InfiniteRowModelModule,
-  ModuleRegistry,
-  RowApiModule,
-  themeQuartz,
-} from "ag-grid-community";
-import { SqlEditor } from "./SqlEditor";
-import { ExportStatus } from "./ExportStatus";
-import { JsonResultView } from "./JsonResultView";
-import { QueryGrid } from "./QueryGrid";
+import { viewerTheme } from "./grid/gridSetup";
+import { SqlEditor } from "./sql/SqlEditor";
+import { ExportStatus } from "./export/ExportStatus";
+import { JsonResultView } from "./json/JsonResultView";
+import { QueryGrid } from "./grid/QueryGrid";
 import { ResultArea } from "./ResultArea";
 import { formatFileSize } from "./formatFileSize";
-import { type GridState, type QueryRowBlock } from "./queryDatasource";
-import { usePreparedExport } from "./usePreparedExport";
-import { demoApi, EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./viewerApi";
-
-ModuleRegistry.registerModules([
-  InfiniteRowModelModule, CustomFilterModule, ColumnApiModule, RowApiModule, CellSelectionModule, ClipboardModule,
-]);
+import { type ResultViewState, type QueryRowBlock } from "./api/contracts";
+import { usePreparedExport } from "./export/usePreparedExport";
+import { demoApi } from "./api/demoApi";
+import { EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/contracts";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
 const DEFAULT_SQL = "SELECT * FROM data";
-
-const viewerTheme = themeQuartz.withParams({
-  backgroundColor: "var(--viewer-surface)",
-  foregroundColor: "var(--viewer-text)",
-  borderColor: "var(--viewer-border)",
-  browserColorScheme: "var(--viewer-color-scheme)",
-  fontFamily: "var(--viewer-font-family)",
-  fontSize: "var(--viewer-font-size)",
-  spacing: "var(--viewer-space)",
-});
 
 /** Render the selected file with SQL, result views, and export controls. */
 export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [mode, setMode] = useState<ThemeMode>("dark");
   const [resultView, setResultView] = useState<ResultView>("table");
   const [jsonOpened, setJsonOpened] = useState(false);
-  const [gridState, setGridState] = useState<GridState>({ sorts: [], filters: {} });
+  const [gridState, setResultViewState] = useState<ResultViewState>({ sorts: [], filters: {} });
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
@@ -52,13 +30,13 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
   const startupRequest = useRef<AbortController | null>(null);
   const gridStateRef = useRef(gridState);
   const exportFlow = usePreparedExport(api, queryResult?.resultId, gridState);
+  const invalidateExport = exportFlow.invalidate;
 
   /** Retry source identification without interrupting a working SQL result. */
   const refreshSource = useCallback(() => {
     sourceRequest.current?.abort();
     const controller = new AbortController();
     sourceRequest.current = controller;
-    setSourceError(null);
     void api.fetchSource(controller.signal)
       .then((source) => {
         if (!controller.signal.aborted) setSourceInfo(source);
@@ -99,32 +77,35 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     return () => controller.abort();
   }, [api]);
 
-  const updateGridState = useCallback((next: GridState) => {
+  const updateResultViewState = useCallback((next: ResultViewState) => {
     if (JSON.stringify(gridStateRef.current) === JSON.stringify(next)) return;
     gridStateRef.current = next;
-    exportFlow.invalidate();
-    setGridState(next);
-  }, [exportFlow.invalidate]);
+    invalidateExport();
+    setResultViewState(next);
+  }, [invalidateExport]);
 
   /** Replace the active result only after Run succeeds. */
   const runQuery = useCallback(async (sql: string) => {
-    if (!sourceInfo) refreshSource();
+    if (!sourceInfo) {
+      setSourceError(null);
+      refreshSource();
+    }
     startupRequest.current?.abort();
     startupRequest.current = null;
-    exportFlow.invalidate();
+    invalidateExport();
     setStartupLoading(false);
     setStartupError(null);
     const { result_id: resultId, block: firstBlock } = await api.fetchRun(sql);
-    const emptyGridState = { sorts: [], filters: {} };
-    gridStateRef.current = emptyGridState;
-    setGridState(emptyGridState);
+    const emptyResultViewState = { sorts: [], filters: {} };
+    gridStateRef.current = emptyResultViewState;
+    setResultViewState(emptyResultViewState);
     setQueryResult((current) => ({ resultId, firstBlock, version: (current?.version ?? 0) + 1 }));
-  }, [api, exportFlow.invalidate, refreshSource, sourceInfo]);
+  }, [api, invalidateExport, refreshSource, sourceInfo]);
 
-  let sourceLabel = "LOCAL PARQUET DEMO";
+  let sourceLabel = "FILE VIEWER";
   let sourceDescription = sourceError
     ? `${sourceError} Run the query to retry source details.`
-    : "Loading local source…";
+    : "Loading source details…";
   if (sourceInfo?.kind === "slack_file") {
     sourceLabel = "SLACK FILE TEST";
     sourceDescription = "Downloaded from Slack for this local demo.";
@@ -193,7 +174,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       {queryResult && (
         <>
           <div className="viewer__result-pane" hidden={resultView !== "table"}>
-            <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} fetchRows={api.fetchRows} fetchValues={api.fetchValues} onGridStateChange={updateGridState} />
+            <QueryGrid key={queryResult.version} resultId={queryResult.resultId} firstBlock={queryResult.firstBlock} theme={viewerTheme} fetchRows={api.fetchRows} fetchValues={api.fetchValues} onResultViewStateChange={updateResultViewState} />
           </div>
           {jsonOpened && (
             <div className="viewer__result-pane" hidden={resultView !== "json"}>

@@ -1,0 +1,75 @@
+import { INITIAL_ROW_BLOCK_SIZE, type DemoSourceInfo, type ResultSchema, type ValueOptionsResult, type QueryRunResponse, type QueryRowsRequest, type QueryRowBlock, type JsonResultPage, type ExportFormat, type ResultViewState, type ExportLink, type ViewerApi } from "./contracts";
+import { readMetadataResponse, readQueryResponse, readExportLink } from "./responses";
+
+/** Identify which fixed local Parquet source the demo API selected. */
+export async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
+  return readMetadataResponse<DemoSourceInfo>(await fetch("/api/example/source", { signal }));
+}
+
+/** Read ordered Parquet columns for SQL completion, allowing stale requests to be canceled. */
+export async function fetchDemoSchema(signal?: AbortSignal): Promise<ResultSchema> {
+  return readMetadataResponse<ResultSchema>(await fetch("/api/example/schema", { signal }));
+}
+
+/** Load distinct choices from a string column in the current SQL result. */
+export async function fetchQueryValues(resultId: string, column: string): Promise<ValueOptionsResult> {
+  return readMetadataResponse<ValueOptionsResult>(await fetch("/api/example/query/values", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ result_id: resultId, column }),
+  }));
+}
+
+/** Store one SQL result and return its first grid block. */
+export async function fetchQueryRun(sql: string, signal?: AbortSignal): Promise<QueryRunResponse> {
+  const response = await fetch("/api/example/query/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql, start_row: 0, end_row: INITIAL_ROW_BLOCK_SIZE, sorts: [], filters: {} }),
+    signal,
+  });
+  return readQueryResponse<QueryRunResponse>(response);
+}
+
+/** Request one SQL result page from the local demo worker. */
+export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
+  const response = await fetch("/api/example/query/rows", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+    signal,
+  });
+  return readQueryResponse<QueryRowBlock>(response);
+}
+
+/** Fetch one formatted page from the local demo's stored SQL result. */
+export async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> {
+  return readQueryResponse<JsonResultPage>(await fetch("/api/example/query/json", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+    signal,
+  }));
+}
+
+/** Prepare a one-time demo download with the grid's current order and filters. */
+export async function fetchDemoExport(format: ExportFormat, resultId: string, state: ResultViewState, signal?: AbortSignal): Promise<ExportLink> {
+  const response = await fetch(`/api/example/query/export/${format}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ result_id: resultId, ...state }),
+    signal,
+  });
+  return readExportLink(response);
+}
+
+/** Keep the generated-file demo on its existing API routes. */
+export const demoApi: ViewerApi = {
+  fetchSource: fetchDemoSource,
+  fetchSchema: fetchDemoSchema,
+  fetchRun: fetchQueryRun,
+  fetchRows: fetchQueryRows,
+  fetchJson: fetchDemoJsonPage,
+  fetchExport: fetchDemoExport,
+  fetchValues: fetchQueryValues,
+};

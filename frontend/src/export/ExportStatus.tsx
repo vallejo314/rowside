@@ -1,6 +1,6 @@
-import type { RefObject } from "react";
-import type { PreparedExport } from "./usePreparedExport";
-import { EXPORT_FORMATS } from "./viewerApi";
+import { type RefObject } from "react";
+import { PreparedExport } from "./usePreparedExport";
+import { EXPORT_FORMATS } from "../api/contracts";
 
 type ExportStatusProps = {
   prepared: PreparedExport;
@@ -14,7 +14,7 @@ export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportS
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (
     <p className="viewer__export-ready" role="status">
-      {copied ? "Link copied. Paste it into a browser tab within two minutes." : `${format} ready for two minutes. Copy the link and paste it into a browser tab.`}
+      {copied ? "Link copied. Paste it into a browser tab before it expires." : `${format} ready. Copy the link and paste it into a browser tab before it expires.`}
       <input
         ref={linkInputRef}
         className="viewer__export-url"

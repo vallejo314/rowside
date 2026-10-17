@@ -1,3 +1,5 @@
+import _ from "lodash";
+
 export const MAX_COPY_ROWS = 50_000;
 
 export type SelectedRowRange = {
@@ -9,10 +11,10 @@ export type CopyIssue = "too_many" | "unloaded" | null;
 
 /** Count rows across selected ranges, including both ends of each range. */
 export function selectedRowCount(ranges: readonly SelectedRowRange[]): number {
-  return ranges.reduce((total, range) => {
-    if (!range.startRow || !range.endRow) return total;
-    return total + Math.abs(range.endRow.rowIndex - range.startRow.rowIndex) + 1;
-  }, 0);
+  return _.sumBy(ranges, (range) => {
+    if (!range.startRow || !range.endRow) return 0;
+    return Math.abs(range.endRow.rowIndex - range.startRow.rowIndex) + 1;
+  });
 }
 
 /** Keep an unloaded-row warning until the user changes the selected range. */

@@ -1,8 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { EmbeddedApp } from "./EmbeddedApp";
-import { takeLaunchTicket } from "./embedSession";
+import { EmbeddedApp } from "./embed/EmbeddedApp";
+import { takeLaunchTicket } from "./embed/embedSession";
 import "./styles.css";
 
 const root = document.getElementById("root");

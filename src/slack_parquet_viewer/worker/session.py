@@ -13,6 +13,8 @@ from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, Unk
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -24,6 +26,7 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerQueryRunRequest,
     WorkerSchemaRequest,
+    WorkerSnapshotCsvRequest,
     WorkerSnapshotJsonRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
@@ -103,6 +106,16 @@ class WorkerSession(ABC):
         """Fetch formatted JSON rows from a stored SQL result."""
         return await self._request(
             WorkerSnapshotJsonRequest(request=request), SnapshotJsonPage, timeout_seconds=timeout_seconds
+        )
+
+    async def fetch_query_csv(
+        self, request: SnapshotCsvRequest, *, timeout_seconds: float | None = None
+    ) -> SnapshotCsvResult:
+        """Export a complete stored SQL result as bounded CSV."""
+        return await self._request(
+            WorkerSnapshotCsvRequest(request=request),
+            SnapshotCsvResult,
+            timeout_seconds=60.0 if timeout_seconds is None else timeout_seconds,
         )
 
     async def fetch_query_values(

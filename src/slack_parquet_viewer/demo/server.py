@@ -4,16 +4,23 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.session_manager import DemoSessionManager
 from slack_parquet_viewer.demo.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
+from slack_parquet_viewer.domain.csv_download import (
+    CsvDownloadCapacityError,
+    CsvDownloadTickets,
+    CsvExportLink,
+    InvalidCsvDownload,
+)
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -35,6 +42,7 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
         A FastAPI app that serves schema and query results from the source.
     """
     session_manager = DemoSessionManager(source_path)
+    downloads = CsvDownloadTickets()
     source_info = DemoSourceInfo(
         kind=source_kind,
         filename="example-orders.parquet" if source_kind == "slack_file" else source_path.name,
@@ -134,6 +142,42 @@ def create_app(source_path: Path = DEFAULT_FIXTURE_PATH, *, source_kind: DemoSou
             raise HTTPException(status_code=504, detail="JSON page timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+
+    @viewer_app.post("/api/example/query/export/csv")
+    async def export_example_query_csv(request: SnapshotCsvRequest, http_request: Request) -> CsvExportLink:
+        """Prepare a one-time link for the demo result using the current grid state."""
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
+        try:
+            result = await session_manager.fetch_query_csv(request)
+        except UnknownSqlSnapshotError as error:
+            raise HTTPException(status_code=410, detail=str(error)) from error
+        except InvalidSqlError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="CSV export exceeds the 8 MiB limit") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="CSV export timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+        try:
+            ticket = downloads.issue(result.content)
+        except CsvDownloadCapacityError as error:
+            raise HTTPException(status_code=503, detail="Too many pending CSV downloads; retry") from error
+        return CsvExportLink(download_path=http_request.url_for("download_example_csv", ticket=ticket).path)
+
+    @viewer_app.get("/api/example/query/download/csv/{ticket}", name="download_example_csv")
+    async def download_example_csv(ticket: str) -> Response:
+        """Consume a prepared CSV link from the local demo."""
+        try:
+            content = downloads.consume(ticket)
+        except InvalidCsvDownload as error:
+            raise HTTPException(status_code=410, detail="CSV download expired or already used") from error
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="query-result.csv"', "Cache-Control": "no-store"},
+        )
 
     @viewer_app.post("/api/example/query/values")
     async def get_example_query_values(request: SnapshotValuesRequest) -> ValueOptionsResult:

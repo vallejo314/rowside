@@ -13,6 +13,7 @@ from slack_parquet_viewer.data.duckdb_connection import (
 from slack_parquet_viewer.data.file_reader import read_file_relation
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS, RowBlockTooLargeError, columns_for_relation
 from slack_parquet_viewer.data.snapshot_query import (
+    fetch_snapshot_csv,
     fetch_snapshot_json_rows,
     fetch_snapshot_rows,
     fetch_snapshot_values,
@@ -23,11 +24,13 @@ from slack_parquet_viewer.domain.query_session import QueryRunResult
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
+    MAX_WORKER_RESPONSE_BYTES,
     RowWorkerStart,
     WorkerErrorResponse,
     WorkerQueryRunRequest,
     WorkerRequest,
     WorkerSchemaRequest,
+    WorkerSnapshotCsvRequest,
     WorkerSnapshotJsonRequest,
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
@@ -89,6 +92,9 @@ def serve(
                 elif isinstance(command, WorkerSnapshotJsonRequest):
                     snapshot = snapshots.get(command.request.result_id)
                     result = fetch_snapshot_json_rows(command.request, snapshot, connection=connection)
+                elif isinstance(command, WorkerSnapshotCsvRequest):
+                    snapshot = snapshots.get(command.request.result_id)
+                    result = fetch_snapshot_csv(command.request, snapshot, connection=connection)
                 elif isinstance(command, WorkerSnapshotValuesRequest):
                     snapshot = snapshots.get(command.request.result_id)
                     result = WorkerValuesResponse(
@@ -112,7 +118,10 @@ def serve(
                 response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")
             else:
                 response = result.model_dump_json().encode("utf-8")
-                if len(response) > MAX_RESPONSE_BYTES:
+                response_limit = (
+                    MAX_WORKER_RESPONSE_BYTES if isinstance(command, WorkerSnapshotCsvRequest) else MAX_RESPONSE_BYTES
+                )
+                if len(response) > response_limit:
                     response = WorkerErrorResponse(code="response_too_large").model_dump_json().encode("utf-8")
             sys.stdout.buffer.write(response + b"\n")
             sys.stdout.buffer.flush()

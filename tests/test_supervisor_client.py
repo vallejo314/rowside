@@ -7,15 +7,15 @@ import httpx2
 import pytest
 from fastapi import FastAPI, Header, Response
 
+import slack_parquet_viewer.worker.supervisor_client as supervisor_client
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import SnapshotCsvRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError
 from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
 from slack_parquet_viewer.worker.supervisor_client import (
-    MAX_SUPERVISOR_RESPONSE_BYTES,
     SupervisorHttpClient,
     SupervisorOpenRejected,
     SupervisorSourceRejected,
@@ -65,6 +65,12 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         seen.append(("json", worker_id))
         return {"records": ['{"value":1}'], "start_row": 0, "end_of_result": True}
 
+    @app.post("/internal/workers/{worker_id}/query/csv")
+    async def csv_export(worker_id: str, request: SnapshotCsvRequest) -> dict[str, str]:
+        assert request.result_id == "0" * 32
+        seen.append(("csv", worker_id))
+        return {"content": "value\r\n1\r\n"}
+
     @app.post("/internal/workers/{worker_id}/query/values")
     async def values(worker_id: str) -> dict[str, object]:
         seen.append(("values", worker_id))
@@ -86,6 +92,9 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         row_request = SnapshotRowRequest(result_id="0" * 32, start_row=0, end_row=1)
         assert (await client.fetch_query_rows(opened, row_request)).rows == ((1,),)
         assert (await client.fetch_query_json(opened, row_request)).records == ('{"value":1}',)
+        assert (
+            await client.fetch_query_csv(opened, SnapshotCsvRequest(result_id="0" * 32))
+        ).content == "value\r\n1\r\n"
         values_request = SnapshotValuesRequest(result_id="0" * 32, column="value")
         assert (await client.fetch_query_values(opened, values_request)).kind == "too_many"
         await client.close(opened)
@@ -99,6 +108,7 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         ("run", session_id),
         ("rows", session_id),
         ("json", session_id),
+        ("csv", session_id),
         ("values", session_id),
         ("close", session_id),
     ]
@@ -129,12 +139,13 @@ def test_client_maps_supervisor_failures(status: int, code: str, error: type[Exc
     asyncio.run(exercise())
 
 
-def test_client_rejects_oversized_internal_response() -> None:
+def test_client_rejects_oversized_internal_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(supervisor_client, "MAX_SUPERVISOR_RESPONSE_BYTES", 32)
     app = FastAPI()
 
     @app.get("/internal/workers/{worker_id}/schema")
     async def oversized(worker_id: str) -> Response:
-        return Response(content=b"x" * (MAX_SUPERVISOR_RESPONSE_BYTES + 1))
+        return Response(content=b"x" * 33)
 
     client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
 

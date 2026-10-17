@@ -18,6 +18,8 @@ from slack_sdk.web.async_client import AsyncWebClient
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -166,6 +168,7 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
             ).status_code
             == 401
         )
+        assert client.post("/api/viewer/query/export/csv", json={"result_id": "0" * 32}).status_code == 401
         source = client.get("/api/viewer/source", headers=bearer)
         schema = client.get("/api/viewer/schema", headers=bearer)
         query = client.post(
@@ -178,6 +181,14 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
             headers=bearer,
             json={"result_id": "0" * 32, "start_row": 0, "end_row": 1},
         )
+        csv_export = client.post(
+            "/api/viewer/query/export/csv",
+            headers=bearer,
+            json={"result_id": "0" * 32, "sorts": [{"column": "value", "direction": "desc"}]},
+        )
+        csv_download_path = csv_export.json()["download_path"]
+        csv_download = client.get(csv_download_path)
+        csv_reused = client.get(csv_download_path)
 
     assert scope.json() == {"team_id": "T123", "user_id": "U123", "file_id": "F123"}
     assert replay.status_code == 401
@@ -190,6 +201,12 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert schema.json()["columns"] == [{"name": "value", "data_type": "BIGINT"}]
     assert query.json()["result_id"] == "0" * 32
     assert json_page.json() == {"records": ['{"value":1}'], "start_row": 0, "end_of_result": True}
+    assert csv_export.status_code == 200
+    assert csv_download_path.startswith("/api/viewer/query/download/csv/")
+    assert csv_download.content == b"value\r\n1\r\n"
+    assert csv_download.headers["content-disposition"] == 'attachment; filename="query-result.csv"'
+    assert csv_download.headers["cache-control"] == "no-store"
+    assert csv_reused.status_code == 410
     assert supervisor.opened_count == 1
     assert supervisor.closed
     assert user.auth_test.await_count == 2
@@ -198,6 +215,9 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert "xoxb-test" not in repr(config)
     assert "viewer_http route=embed method=GET status=200" in caplog.text
     assert "viewer_http route=session method=POST status=200" in caplog.text
+    assert "viewer_http route=csv_export method=POST status=200" in caplog.text
+    assert "viewer_http route=csv_download method=GET status=200" in caplog.text
+    assert csv_download_path.split("/")[-1] not in caplog.text
     assert ticket not in caplog.text
     assert token not in caplog.text
 
@@ -257,6 +277,11 @@ class _FakeSupervisor:
 
     async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
         return SnapshotJsonPage(records=('{"value":1}',), start_row=request.start_row, end_of_result=True)
+
+    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        assert request.result_id == "0" * 32
+        assert request.sorts[0].column == "value"
+        return SnapshotCsvResult(content="value\r\n1\r\n")
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         return TooManyValues()

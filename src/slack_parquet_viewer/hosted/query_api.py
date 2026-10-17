@@ -3,15 +3,22 @@
 from collections.abc import Awaitable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
 from slack_parquet_viewer.auth.api import viewer_scope_from_authorization
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.csv_download import (
+    CsvDownloadCapacityError,
+    CsvDownloadTickets,
+    CsvExportLink,
+    InvalidCsvDownload,
+)
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -40,6 +47,7 @@ def create_hosted_query_router(
 ) -> APIRouter:
     """Bind each query route to the bearer session's Slack user and file."""
     router = APIRouter(prefix=prefix, tags=["viewer-data"])
+    downloads = CsvDownloadTickets()
 
     def viewer_scope(authorization: str | None = Header(default=None)) -> ViewerScope:
         """Reject requests without a live, scoped viewer bearer token."""
@@ -75,6 +83,38 @@ def create_hosted_query_router(
         """Page formatted JSON inside the assigned worker."""
         return await _execute(manager.fetch_query_json(scope, request))
 
+    @router.post("/query/export/csv")
+    async def export_csv(
+        request: SnapshotCsvRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)], http_request: Request
+    ) -> CsvExportLink:
+        """Prepare a one-time link for the scoped result using the current grid state."""
+        result = await _execute(
+            manager.fetch_query_csv(scope, request), large_result_detail="CSV export exceeds the 8 MiB limit"
+        )
+        try:
+            ticket = downloads.issue(result.content)
+        except CsvDownloadCapacityError as error:
+            raise HTTPException(status_code=503, detail="Too many pending CSV downloads; retry") from error
+        return CsvExportLink(download_path=http_request.url_for("download_csv", ticket=ticket).path)
+
+    @router.get("/query/download/csv/{ticket}", name="download_csv")
+    async def download_csv(ticket: str) -> Response:
+        """Consume a prepared CSV link without requiring a viewer bearer in the URL."""
+        try:
+            content = downloads.consume(ticket)
+        except InvalidCsvDownload as error:
+            raise HTTPException(status_code=410, detail="CSV download expired or already used") from error
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="query-result.csv"',
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @router.post("/query/values")
     async def values(
         request: SnapshotValuesRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)]
@@ -85,7 +125,9 @@ def create_hosted_query_router(
     return router
 
 
-async def _execute[Result](operation: Awaitable[Result]) -> Result:
+async def _execute[Result](
+    operation: Awaitable[Result], *, large_result_detail: str = "Query result exceeds the preview limit"
+) -> Result:
     """Translate host-only failures without disclosing private file paths."""
     try:
         return await operation
@@ -98,7 +140,7 @@ async def _execute[Result](operation: Awaitable[Result]) -> Result:
     except SupervisorSourceRejected as error:
         raise HTTPException(status_code=415, detail="Slack file cannot be previewed") from error
     except (WorkerOutputTooLargeError, SqlSnapshotTooLargeError) as error:
-        raise HTTPException(status_code=413, detail="Query result exceeds the preview limit") from error
+        raise HTTPException(status_code=413, detail=large_result_detail) from error
     except InvalidSqlError as error:
         raise HTTPException(status_code=422, detail="Invalid SQL or column") from error
     except (UnknownSupervisorSession, UnknownSqlSnapshotError) as error:

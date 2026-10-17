@@ -18,7 +18,7 @@ from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.demo.fixture import write_example_parquet
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import SnapshotCsvRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_request import SortKey
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader
 from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
@@ -48,11 +48,12 @@ def test_attached_stream_preserves_split_and_following_lines(tmp_path: Path) -> 
     asyncio.run(exercise())
 
 
-def test_attached_stream_rejects_an_oversized_line(tmp_path: Path) -> None:
+def test_attached_stream_rejects_an_oversized_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(container_runner, "MAX_WORKER_RESPONSE_BYTES", 32)
     source = tmp_path / "rows.parquet"
     source.write_bytes(b"example")
     session = ContainerWorkerSession(source, image="worker:test")
-    session._stream = cast(Stream, _ChunkStream([Message(1, b"x" * (MAX_RESPONSE_BYTES + 2))]))
+    session._stream = cast(Stream, _ChunkStream([Message(1, b"x" * 34)]))
 
     async def exercise() -> None:
         with pytest.raises(WorkerOutputTooLargeError):
@@ -114,6 +115,13 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
                 )
             )
             assert [json.loads(record)["id"] for record in json_page.records] == [10, 9]
+            csv_export = await session.fetch_query_csv(
+                SnapshotCsvRequest(
+                    result_id=sorted_first.result_id,
+                    sorts=(SortKey(column="id", direction="desc"),),
+                )
+            )
+            assert csv_export.content == "id\r\n10\r\n9\r\n8\r\n7\r\n6\r\n5\r\n4\r\n3\r\n2\r\n1\r\n"
             limits = await session.run_query(
                 QueryRowRequest(
                     sql="SELECT current_setting('memory_limit'), current_setting('max_temp_directory_size')",
@@ -259,6 +267,8 @@ def test_container_truncates_large_cells_and_remains_usable(tmp_path: Path, cont
             assert (
                 await session.fetch_query_rows(SnapshotRowRequest(result_id=result.result_id, start_row=1, end_row=2))
             ).rows == ()
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session.fetch_query_csv(SnapshotCsvRequest(result_id=result.result_id))
             assert session.is_running
 
     asyncio.run(exercise())

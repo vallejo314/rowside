@@ -10,6 +10,8 @@ from typing import Protocol
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -45,6 +47,9 @@ class PrivateWorkerClient(Protocol):
 
     async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON from a stored SQL result."""
+
+    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        """Export a complete stored SQL result as CSV."""
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker values from a stored SQL result."""
@@ -104,6 +109,10 @@ class HostedQueryManager:
     async def fetch_query_json(self, scope: ViewerScope, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON in the worker assigned to this scope."""
         return await self._call(scope, lambda session_id: self._supervisor.fetch_query_json(session_id, request))
+
+    async def fetch_query_csv(self, scope: ViewerScope, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        """Export the scoped worker's stored result as CSV."""
+        return await self._call(scope, lambda session_id: self._supervisor.fetch_query_csv(session_id, request))
 
     async def fetch_query_values(self, scope: ViewerScope, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read choices in the worker assigned to this scope."""

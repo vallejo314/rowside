@@ -10,19 +10,22 @@ from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, Unk
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
 )
-from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
+from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.worker.protocol import MAX_WORKER_RESPONSE_BYTES
 from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
 from slack_parquet_viewer.worker.supervisor_models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
 
-MAX_SUPERVISOR_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES + 1024  # Allow 1 KiB for the API envelope.
+MAX_SUPERVISOR_RESPONSE_BYTES = MAX_WORKER_RESPONSE_BYTES + 1024  # Allow 1 KiB for the API envelope.
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
 
 
@@ -82,6 +85,13 @@ class SupervisorHttpClient:
         body = await self._send("POST", f"/internal/workers/{session_id}/query/json", payload=request)
         return self._parse(SnapshotJsonPage, body)
 
+    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        """Export a complete stored query result as CSV."""
+        body = await self._send(
+            "POST", f"/internal/workers/{session_id}/query/csv", payload=request, timeout_seconds=90.0
+        )
+        return self._parse(SnapshotCsvResult, body)
+
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read string choices from a stored query result."""
         body = await self._send("POST", f"/internal/workers/{session_id}/query/values", payload=request)
@@ -98,11 +108,16 @@ class SupervisorHttpClient:
         """Close the internal HTTP connection pool."""
         await self._client.aclose()
 
-    async def _send(self, method: str, path: str, *, payload: BaseModel | None = None) -> bytes:
+    async def _send(
+        self, method: str, path: str, *, payload: BaseModel | None = None, timeout_seconds: float | None = None
+    ) -> bytes:
         """Bound one response and map private supervisor failures."""
         try:
             async with self._client.stream(
-                method, path, json=payload.model_dump(mode="json") if payload is not None else None
+                method,
+                path,
+                json=payload.model_dump(mode="json") if payload is not None else None,
+                timeout=30.0 if timeout_seconds is None else timeout_seconds,
             ) as response:
                 body = bytearray()
                 async for chunk in response.aiter_bytes():

@@ -2,7 +2,7 @@ import type { ResultSchema, DemoSourceInfo } from "./apiMetadata";
 import { fetchDemoSource, fetchExampleSchema, fetchQueryValues } from "./apiMetadata";
 import type { ValueOptionsResult } from "./filterTypes";
 import { fetchDemoJsonPage, type FetchJsonPage, type JsonResultPage } from "./jsonResultApi";
-import { fetchQueryRows, fetchQueryRun, readQueryResponse, type QueryRowBlock, type QueryRowsRequest, type QueryRunResponse } from "./queryDatasource";
+import { fetchQueryRows, fetchQueryRun, readQueryResponse, type GridState, type QueryRowBlock, type QueryRowsRequest, type QueryRunResponse } from "./queryDatasource";
 
 type HostedReader = { format: "parquet" } | { format: "csv" } | { format: "json"; layout: "auto" | "newline_delimited" };
 type HostedSourceInfo = { kind: "viewer_file"; filename: string; size_bytes: number; reader: HostedReader };
@@ -14,8 +14,20 @@ export type ViewerApi = {
   fetchRun: (sql: string, signal?: AbortSignal) => Promise<QueryRunResponse>;
   fetchRows: (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
   fetchJson: FetchJsonPage;
+  fetchCsv: (resultId: string, state: GridState, signal?: AbortSignal) => Promise<string>;
   fetchValues: (resultId: string, column: string) => Promise<ValueOptionsResult>;
 };
+
+/** Prepare a one-time demo download with the grid's current order and filters. */
+export async function fetchDemoCsv(resultId: string, state: GridState, signal?: AbortSignal): Promise<string> {
+  const response = await fetch("/api/example/query/export/csv", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ result_id: resultId, ...state }),
+    signal,
+  });
+  return readCsvExportLink(response);
+}
 
 /** Keep the generated-file demo on its existing API routes. */
 export const demoApi: ViewerApi = {
@@ -24,6 +36,7 @@ export const demoApi: ViewerApi = {
   fetchRun: fetchQueryRun,
   fetchRows: fetchQueryRows,
   fetchJson: fetchDemoJsonPage,
+  fetchCsv: fetchDemoCsv,
   fetchValues: fetchQueryValues,
 };
 
@@ -58,10 +71,26 @@ export function createHostedApi(token: string): ViewerApi {
         method: "POST", headers: jsonHeaders, body: JSON.stringify(request), signal,
       }));
     },
+    async fetchCsv(resultId, state, signal) {
+      const response = await fetch("/api/viewer/query/export/csv", {
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ result_id: resultId, ...state }),
+        signal,
+      });
+      return readCsvExportLink(response);
+    },
     async fetchValues(resultId, column) {
       return readQueryResponse<ValueOptionsResult>(await fetch("/api/viewer/query/values", {
         method: "POST", headers: jsonHeaders, body: JSON.stringify({ result_id: resultId, column }),
       }));
     },
   };
+}
+
+async function readCsvExportLink(response: Response): Promise<string> {
+  if (response.ok && response.headers.get("Content-Type")?.toLowerCase().startsWith("text/csv")) {
+    throw new Error("Restart hosted-demo to enable CSV downloads, then reopen the file card.");
+  }
+  return (await readQueryResponse<{ download_path: string }>(response)).download_path;
 }

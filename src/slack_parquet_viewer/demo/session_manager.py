@@ -7,6 +7,8 @@ from pathlib import Path
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -52,6 +54,11 @@ class DemoSessionManager:
         """Read formatted JSON from a stored demo query result."""
         session = await self._get_session()
         return await session.fetch_query_json(request)
+
+    async def fetch_query_csv(self, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        """Export a stored demo query result as CSV."""
+        session = await self._get_session()
+        return await session.fetch_query_csv(request)
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker choices from a stored demo query result."""

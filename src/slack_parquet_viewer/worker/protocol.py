@@ -6,12 +6,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import SnapshotCsvRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
+MAX_WORKER_RESPONSE_BYTES = 24 * 1024 * 1024
 
 
 class RowWorkerSource(BaseModel):
@@ -67,6 +68,15 @@ class WorkerSnapshotJsonRequest(BaseModel):
     request: SnapshotRowRequest
 
 
+class WorkerSnapshotCsvRequest(BaseModel):
+    """Ask the worker for a complete bounded CSV export."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["snapshot_csv"] = "snapshot_csv"
+    request: SnapshotCsvRequest
+
+
 class WorkerSnapshotValuesRequest(BaseModel):
     """Ask the worker for choices in one stored SQL result column."""
 
@@ -88,6 +98,7 @@ type WorkerRequest = Annotated[
     WorkerQueryRunRequest
     | WorkerSnapshotRowsRequest
     | WorkerSnapshotJsonRequest
+    | WorkerSnapshotCsvRequest
     | WorkerSnapshotValuesRequest
     | WorkerSchemaRequest,
     Field(discriminator="kind"),

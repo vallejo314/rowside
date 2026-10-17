@@ -1,5 +1,6 @@
 """Page and filter one materialized SQL result without rerunning its SELECT."""
 
+import csv
 import re
 from typing import cast
 
@@ -16,12 +17,18 @@ from slack_parquet_viewer.data.row_display import (
 from slack_parquet_viewer.data.sql_query import InvalidSqlError
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot
 from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
-from slack_parquet_viewer.domain.query_session import SnapshotJsonPage
+from slack_parquet_viewer.domain.query_session import (
+    MAX_CSV_EXPORT_BYTES,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
+    SnapshotJsonPage,
+)
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
-from slack_parquet_viewer.domain.row_request import RowRequest
+from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
     MAX_PICKER_VALUE_CHARACTERS,
+    StringFilter,
     TooManyValues,
     ValueChoices,
     ValueOptionsResult,
@@ -104,6 +111,28 @@ def fetch_snapshot_json_rows(
     return page
 
 
+def fetch_snapshot_csv(
+    request: SnapshotCsvRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
+) -> SnapshotCsvResult:
+    """Export all rows from the stored SQL result with the grid's sorts and filters.
+
+    CSV fields retain their full values. Exports over the byte limit raise an
+    error; the caller never receives a partial file.
+    """
+    projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
+    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
+    output = _BoundedCsv()
+    writer = csv.writer(output)
+    writer.writerow(column.name for column in snapshot.columns)
+    try:
+        cursor = connection.execute(query, parameters)
+        while rows := cursor.fetchmany(200):
+            writer.writerows(rows)
+    except duckdb.Error as error:
+        raise InvalidSqlError(str(error)[:1024]) from error
+    return SnapshotCsvResult(content=output.content())
+
+
 def fetch_snapshot_values(
     column: str, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
 ) -> ValueOptionsResult:
@@ -159,29 +188,62 @@ def _fetch_page(
     Raises:
         InvalidSqlError: If a column is invalid or DuckDB rejects the page.
     """
-    names = {column.name for column in snapshot.columns}
-    if any(sort.column not in names for sort in request.sorts):
-        raise InvalidSqlError("Unknown query result sort column")
-    try:
-        predicate, parameters = string_filter_sql(
-            request.filters, {column.name: column.data_type for column in snapshot.columns}, alias="result"
-        )
-    except InvalidColumnError as error:
-        raise InvalidSqlError(str(error)) from error
-    order_clauses = [
-        f"{column_sql(sort.column, alias='result')} {sort.direction.upper()} NULLS LAST" for sort in request.sorts
-    ]
-    order_clauses.append(f"{column_sql(snapshot.order_column, alias='result')} ASC")
-    order_sql = ", ".join(order_clauses)
+    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
     block_size = request.end_row - request.start_row
     try:
         return connection.execute(
-            f"SELECT {projection} FROM {quoted_identifier(snapshot.table_name)} AS result "
-            f"WHERE {predicate} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+            f"{query} LIMIT ? OFFSET ?",
             [*parameters, block_size + 1, request.start_row],
         ).fetchall()
     except duckdb.Error as error:
         raise InvalidSqlError(str(error)[:1024]) from error
+
+
+def _ordered_result_query(
+    sorts: tuple[SortKey, ...],
+    filters: dict[str, StringFilter],
+    snapshot: SqlSnapshot,
+    projection: str,
+) -> tuple[str, list[object]]:
+    """Build the filtered, sorted query used by display pages and CSV exports."""
+    names = {column.name for column in snapshot.columns}
+    if any(sort.column not in names for sort in sorts):
+        raise InvalidSqlError("Unknown query result sort column")
+    try:
+        predicate, parameters = string_filter_sql(
+            filters, {column.name: column.data_type for column in snapshot.columns}, alias="result"
+        )
+    except InvalidColumnError as error:
+        raise InvalidSqlError(str(error)) from error
+    order_clauses = [f"{column_sql(sort.column, alias='result')} {sort.direction.upper()} NULLS LAST" for sort in sorts]
+    order_clauses.append(f"{column_sql(snapshot.order_column, alias='result')} ASC")
+    order_sql = ", ".join(order_clauses)
+    return (
+        f"SELECT {projection} FROM {quoted_identifier(snapshot.table_name)} AS result "
+        f"WHERE {predicate} ORDER BY {order_sql}",
+        list(parameters),
+    )
+
+
+class _BoundedCsv:
+    """Collect CSV chunks up to the UTF-8 byte limit."""
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+        self._size = 0
+
+    def write(self, value: str) -> int:
+        """Add a CSV chunk, raising an error if it exceeds the byte limit."""
+        size = len(value.encode("utf-8"))
+        if self._size + size > MAX_CSV_EXPORT_BYTES:
+            raise RowBlockTooLargeError("CSV export exceeds the 8 MiB limit")
+        self._parts.append(value)
+        self._size += size
+        return len(value)
+
+    def content(self) -> str:
+        """Join the CSV chunks after the query finishes."""
+        return "".join(self._parts)
 
 
 def _quote_nonfinite_json_tokens(record: str) -> str:

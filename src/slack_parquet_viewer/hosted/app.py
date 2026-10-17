@@ -133,6 +133,10 @@ def _viewer_route_category(path: str) -> str | None:
         return "embed"
     if path == "/api/viewer/session":
         return "session"
+    if path == "/api/viewer/query/export/csv":
+        return "csv_export"
+    if path.startswith("/api/viewer/query/download/csv/"):
+        return "csv_download"
     if path.startswith("/assets/"):
         return "asset"
     return None

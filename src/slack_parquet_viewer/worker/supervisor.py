@@ -13,6 +13,8 @@ from typing import Protocol
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
+    SnapshotCsvRequest,
+    SnapshotCsvResult,
     SnapshotJsonPage,
     SnapshotRowRequest,
     SnapshotValuesRequest,
@@ -60,6 +62,9 @@ class SupervisorWorker(Protocol):
 
     async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON from a materialized SQL result."""
+
+    async def fetch_query_csv(self, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        """Export a complete materialized SQL result as CSV."""
 
     async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read picker values from a materialized result."""
@@ -157,6 +162,14 @@ class WorkerSupervisor:
             self._require_running(entry)
             entry.last_used = self._clock()
             return await entry.worker.fetch_query_json(request)
+
+    async def fetch_query_csv(self, session_id: str, request: SnapshotCsvRequest) -> SnapshotCsvResult:
+        """Export one stored result from its assigned worker."""
+        entry = await self._get(session_id)
+        async with entry.lock:
+            self._require_running(entry)
+            entry.last_used = self._clock()
+            return await entry.worker.fetch_query_csv(request)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read choices from one stored result column."""

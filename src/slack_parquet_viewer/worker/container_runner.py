@@ -19,7 +19,7 @@ from slack_parquet_viewer.worker.container_runtime import (
     CONTAINER_SOURCE_PATH,
     docker_worker_config,
 )
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
+from slack_parquet_viewer.worker.protocol import MAX_WORKER_RESPONSE_BYTES, WorkerErrorResponse
 from slack_parquet_viewer.worker.session import (
     DEFAULT_TIMEOUT_SECONDS,
     InvalidSourceError,
@@ -228,7 +228,7 @@ class ContainerWorkerSession(WorkerSession):
                 return b""
             if message.stream == 1:
                 self._read_buffer.extend(message.data)
-            if len(self._read_buffer) > MAX_RESPONSE_BYTES + 1:
+            if len(self._read_buffer) > MAX_WORKER_RESPONSE_BYTES + 1:
                 raise WorkerOutputTooLargeError("Worker response exceeds the byte limit")
         line, _, rest = self._read_buffer.partition(b"\n")
         self._read_buffer = bytearray(rest)

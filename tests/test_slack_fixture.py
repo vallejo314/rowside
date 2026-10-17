@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from slack_parquet_viewer.demo import slack_fixture
+import slack_parquet_viewer.demo.fixtures.slack_download as slack_fixture
 from slack_parquet_viewer.slack import file_download
 
 

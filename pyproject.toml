@@ -16,6 +16,7 @@ dependencies = [
     "cachetools>=7.2,<8",
     "aiodocker>=0.27,<0.28",
     "httpx2>=2.9,<3",
+    "aiohttp>=3.12,<4",
 ]
 
 [tool.pixi.workspace]
@@ -26,8 +27,8 @@ platforms = ["win-64", "linux-64", "osx-arm64"]
 slack-parquet-viewer = { path = ".", editable = true }
 
 [tool.pixi.tasks]
-demo = "python -m slack_parquet_viewer.demo.cli"
-socket = "python -m slack_parquet_viewer.demo.socket"
+demo = "python -m slack_parquet_viewer.demo.message.cli"
+socket = "python -m slack_parquet_viewer.demo.message.socket"
 
 [tool.pixi.feature.dev.dependencies]
 nodejs = ">=24,<25"
@@ -40,9 +41,9 @@ ipykernel = ">=7.4.0,<8"
 [tool.pixi.feature.dev.tasks]
 worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t slack-parquet-worker:local ."
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"] }
-fixture-parquet = "python -m slack_parquet_viewer.demo.fixture"
+fixture-parquet = "python -m slack_parquet_viewer.demo.fixtures.orders"
 post-example-file-card = "python -m scripts.post_example_file_card"
-download-example-slack-file = "python -m slack_parquet_viewer.demo.slack_fixture"
+download-example-slack-file = "python -m slack_parquet_viewer.demo.fixtures.slack_download"
 frontend-install = "npm --prefix frontend ci"
 frontend-web-demo = "python -m scripts.web_demo frontend"
 web-demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"] }

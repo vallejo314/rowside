@@ -9,9 +9,8 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.export import ExportFormat
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -24,14 +23,16 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.session import (
+from slack_parquet_viewer.worker.errors import (
     InvalidSourceError,
+    SupervisorCapacityError,
+    UnknownSupervisorSession,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
 )
-from slack_parquet_viewer.worker.supervisor import SupervisorCapacityError, UnknownSupervisorSession, WorkerSupervisor
-from slack_parquet_viewer.worker.supervisor_models import OpenWorkerRequest, OpenWorkerResponse
+from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
+from slack_parquet_viewer.worker.supervisor.models import OpenWorkerRequest, OpenWorkerResponse
 
 _LOGGER = logging.getLogger(__name__)
 _REAP_INTERVAL_SECONDS = 30

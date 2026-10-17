@@ -2924,6 +2924,7 @@ packages:
   - cachetools>=7.2,<8
   - aiodocker>=0.27,<0.28
   - httpx2>=2.9,<3
+  - aiohttp>=3.12,<4
   requires_python: '>=3.12,<3.14'
 - pypi: https://files.pythonhosted.org/packages/01/bc/e0a7b84af04ec02d73a48aa71f091e1e4a2107e3074b7ce12195b66901f4/propcache-0.5.4-cp313-cp313-win_amd64.whl
   name: propcache

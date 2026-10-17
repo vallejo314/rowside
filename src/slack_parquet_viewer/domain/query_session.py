@@ -6,7 +6,7 @@ from typing import Self
 from pydantic import Base64Bytes, BaseModel, ConfigDict, Field, model_validator
 
 from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
+from slack_parquet_viewer.domain.row_request import MAX_SORT_KEYS, RowRequest, SortKey, validate_sort_columns
 from slack_parquet_viewer.domain.string_filter import StringFilter
 
 RESULT_ID_PATTERN = r"^[0-9a-f]{32}$"
@@ -43,15 +43,13 @@ class SnapshotExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     result_id: str = Field(pattern=RESULT_ID_PATTERN)
-    sorts: tuple[SortKey, ...] = Field(default=(), max_length=10)
+    sorts: tuple[SortKey, ...] = Field(default=(), max_length=MAX_SORT_KEYS)
     filters: dict[str, StringFilter] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_sorts(self) -> Self:
         """Reject duplicate sort columns before building the export query."""
-        columns = [sort.column for sort in self.sorts]
-        if len(columns) != len(set(columns)):
-            raise ValueError("Each sort column may appear only once")
+        validate_sort_columns(self.sorts)
         return self
 
 

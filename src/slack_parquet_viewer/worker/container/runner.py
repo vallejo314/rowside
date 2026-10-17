@@ -13,23 +13,22 @@ from aiodocker.exceptions import DockerError
 from aiodocker.stream import Stream
 from pydantic import ValidationError
 
-from slack_parquet_viewer.domain.export import WorkerLimits
 from slack_parquet_viewer.domain.source_reader import FileReader, ParquetReader
-from slack_parquet_viewer.worker.container_runtime import (
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.container.runtime import (
     CONTAINER_EXPORT_PATH,
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
     docker_worker_config,
 )
-from slack_parquet_viewer.worker.protocol import WorkerErrorResponse
-from slack_parquet_viewer.worker.session import (
-    DEFAULT_TIMEOUT_SECONDS,
+from slack_parquet_viewer.worker.errors import (
     InvalidSourceError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
-    WorkerSession,
     WorkerTimeoutError,
 )
+from slack_parquet_viewer.worker.protocol import WorkerErrorResponse
+from slack_parquet_viewer.worker.session import DEFAULT_TIMEOUT_SECONDS, WorkerSession
 
 _STARTUP_TIMEOUT_SECONDS = 20.0
 _DOCKER_CONTROL_TIMEOUT_SECONDS = 5.0

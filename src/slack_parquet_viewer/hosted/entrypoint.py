@@ -5,7 +5,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, worker_limits_from_env
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB
+from slack_parquet_viewer.domain.worker_limits import worker_limits_from_env
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.logging_config import configure_console_logging

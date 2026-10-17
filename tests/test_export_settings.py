@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from slack_parquet_viewer.domain.export import MIB, WorkerLimits, worker_limits_from_env
+from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits, worker_limits_from_env
 
 
 def test_worker_limits_scale_export_transport_and_duckdb_budget() -> None:

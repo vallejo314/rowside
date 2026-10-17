@@ -5,18 +5,18 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
-MAX_WORKER_RESPONSE_BYTES = WorkerLimits().max_response_bytes
 
 
-class RowWorkerSource(BaseModel):
+class WorkerSource(BaseModel):
     """Bind a worker session to one caller-trusted file."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -25,12 +25,12 @@ class RowWorkerSource(BaseModel):
     reader: FileReader
 
 
-class RowWorkerStart(BaseModel):
+class WorkerStart(BaseModel):
     """Assign one data source and scratch directory to the child."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    source: RowWorkerSource
+    source: WorkerSource
     scratch_directory: Path
     export_directory: Path
     limits: WorkerLimits

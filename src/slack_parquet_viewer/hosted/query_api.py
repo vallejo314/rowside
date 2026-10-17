@@ -8,9 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
 from slack_parquet_viewer.auth.api import viewer_identity_from_authorization
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessionIdentity, ViewerSessions
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, MIB, ExportFormat, WorkerLimits
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from slack_parquet_viewer.domain.export_download import (
     ExportDownloadCapacityError,
     ExportDownloadTickets,
@@ -19,6 +17,7 @@ from slack_parquet_viewer.domain.export_download import (
     ExportTooLargeError,
     InvalidExportDownload,
 )
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -31,6 +30,7 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
 from slack_parquet_viewer.export_response import export_download_response
 from slack_parquet_viewer.hosted.file_source import MissingSlackUserToken
 from slack_parquet_viewer.hosted.models import ViewerSourceInfo
@@ -42,9 +42,14 @@ from slack_parquet_viewer.slack.file_access import (
     UnsupportedSlackFile,
 )
 from slack_parquet_viewer.slack.file_download import SlackFileDownloadError
-from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
-from slack_parquet_viewer.worker.supervisor import SupervisorCapacityError, UnknownSupervisorSession
-from slack_parquet_viewer.worker.supervisor_client import SupervisorSourceRejected
+from slack_parquet_viewer.worker.errors import (
+    SupervisorCapacityError,
+    SupervisorSourceRejected,
+    UnknownSupervisorSession,
+    WorkerOutputTooLargeError,
+    WorkerProcessError,
+    WorkerTimeoutError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,19 +69,18 @@ def create_hosted_query_router(
         max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
     )
 
-    def viewer_identity(authorization: str | None = Header(default=None)) -> ViewerSessionIdentity:
+    async def viewer_identity(authorization: str | None = Header(default=None)) -> ViewerSessionIdentity:
         """Require a live viewer session with an assigned file scope."""
         return viewer_identity_from_authorization(authorization, sessions)
 
-    def viewer_scope(identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]) -> ViewerScope:
+    async def viewer_scope(identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]) -> ViewerScope:
         """Return the checked file scope for query routes."""
         return identity.scope
 
     @router.get("/source")
     async def source(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ViewerSourceInfo:
         """Identify the checked Slack file without returning its private path."""
-        file = await _execute(manager.source_info(scope))
-        return ViewerSourceInfo(filename=file.filename, size_bytes=file.size_bytes, reader=file.reader)
+        return await _execute(manager.source_info(scope))
 
     @router.get("/schema")
     async def schema(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ResultSchema:
@@ -133,7 +137,10 @@ def create_hosted_query_router(
         except ExportSuperseded as error:
             raise HTTPException(status_code=409, detail="Query or export was replaced; retry") from error
         _LOGGER.info("%s_export_ready result_id=%s", format, request.result_id)
-        return ExportLink(download_path=http_request.url_for("download_export", format=format, ticket=ticket).path)
+        return ExportLink(
+            download_path=http_request.url_for("download_export", format=format, ticket=ticket).path,
+            expires_in_seconds=downloads.ttl_seconds,
+        )
 
     @router.get("/query/download/{format}/{ticket}", name="download_export")
     async def download_export(format: ExportFormat, ticket: str) -> Response:

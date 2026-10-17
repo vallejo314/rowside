@@ -2,9 +2,7 @@
 
 import duckdb
 
-
-class InvalidSqlError(ValueError):
-    """Report a non-SELECT statement or a query DuckDB cannot execute."""
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError as InvalidSqlError
 
 
 def query_relation(sql: str, connection: duckdb.DuckDBPyConnection) -> duckdb.DuckDBPyRelation:

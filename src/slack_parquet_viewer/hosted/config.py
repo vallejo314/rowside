@@ -5,7 +5,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, SecretBytes, SecretStr, model_validator
 
-from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, WorkerLimits
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 
 
 class HostedPilotConfig(BaseModel):

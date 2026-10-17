@@ -6,6 +6,7 @@ from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from aiohttp import ClientConnectionError, ClientPayloadError, ServerTimeoutError
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
@@ -156,6 +157,31 @@ def test_slack_outage_is_not_reported_as_permission_denial(status: int, code: st
     client.files_info.side_effect = SlackApiError("Slack error", response)  # type: ignore[no-untyped-call]
 
     with pytest.raises(SlackFileLookupUnavailable):
+        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+
+@pytest.mark.parametrize("method", ["auth_test", "files_info"])
+@pytest.mark.parametrize("error_type", [ClientConnectionError, ClientPayloadError, ServerTimeoutError, TimeoutError])
+def test_slack_transport_errors_are_unavailable(method: str, error_type: type[Exception]) -> None:
+    client = _client()
+    error = error_type("private transport detail")
+    getattr(client, method).side_effect = error
+
+    with pytest.raises(SlackFileLookupUnavailable, match="Could not check Slack file access") as raised:
+        asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
+
+    assert raised.value.__cause__ is error
+    assert "private transport detail" not in str(raised.value)
+    if method == "auth_test":
+        client.files_info.assert_not_awaited()
+
+
+@pytest.mark.parametrize("method", ["auth_test", "files_info"])
+def test_cancellation_during_slack_lookup_propagates(method: str) -> None:
+    client = _client()
+    getattr(client, method).side_effect = asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 

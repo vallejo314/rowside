@@ -6,15 +6,29 @@ from typing import cast
 
 import pytest
 
-from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_session import SnapshotRowRequest
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader, ParquetReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.file_source import PreparedSlackFile, SlackFilePreparer
+from slack_parquet_viewer.hosted.models import ViewerSourceInfo
 from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
-from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
-from slack_parquet_viewer.worker.supervisor_client import SupervisorOpenRejected
+from slack_parquet_viewer.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession
+
+
+def test_source_info_returns_only_public_metadata(tmp_path: Path) -> None:
+    preparer = _Preparer(tmp_path)
+    supervisor = _Supervisor()
+    manager = HostedQueryManager(cast(SlackFilePreparer, preparer), cast(PrivateWorkerClient, supervisor))
+
+    async def exercise() -> None:
+        metadata = await manager.source_info(_scope("F1"))
+        assert metadata == ViewerSourceInfo(filename="test.parquet", size_bytes=12, reader=ParquetReader())
+        assert set(metadata.model_dump()) == {"filename", "size_bytes", "reader"}
+        await manager.close_all()
+
+    asyncio.run(exercise())
 
 
 def test_expired_supervisor_session_is_replaced_on_next_request(tmp_path: Path) -> None:

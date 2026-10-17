@@ -4,7 +4,7 @@ import asyncio
 import os
 from pathlib import Path
 
-from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -17,9 +17,10 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
-from slack_parquet_viewer.worker.session import WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.worker.errors import WorkerProcessError, WorkerTimeoutError
 
 
 class DemoSessionManager:

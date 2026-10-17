@@ -8,20 +8,19 @@ import httpx2
 import pytest
 from fastapi import FastAPI, Header, Response
 
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.export import MIB
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
-from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError
-from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
-from slack_parquet_viewer.worker.supervisor_client import (
-    SupervisorHttpClient,
+from slack_parquet_viewer.domain.worker_limits import MIB
+from slack_parquet_viewer.worker.errors import (
     SupervisorOpenRejected,
     SupervisorSourceRejected,
+    UnknownSupervisorSession,
+    WorkerOutputTooLargeError,
 )
-from slack_parquet_viewer.worker.supervisor_models import OpenWorkerRequest
+from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
+from slack_parquet_viewer.worker.supervisor.models import OpenWorkerRequest
 
 
 def test_client_sends_private_token_and_validates_query_responses() -> None:
@@ -229,7 +228,7 @@ def test_client_requires_a_plain_loopback_url(url: str) -> None:
 
 def test_internal_token_ignores_environment_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     constructor = Mock()
-    monkeypatch.setattr("slack_parquet_viewer.worker.supervisor_client.httpx2.AsyncClient", constructor)
+    monkeypatch.setattr("slack_parquet_viewer.worker.supervisor.client.httpx2.AsyncClient", constructor)
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:8080")
 
     SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32)

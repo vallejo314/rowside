@@ -24,4 +24,4 @@ ENV PYTHONDONTWRITEBYTECODE=1
 # The launcher must give this unprivileged UID access to its source and scratch mounts.
 USER 65532:65532
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["python", "-I", "-B", "-m", "slack_parquet_viewer.worker.container_main"]
+CMD ["python", "-I", "-B", "-m", "slack_parquet_viewer.worker.container.main"]

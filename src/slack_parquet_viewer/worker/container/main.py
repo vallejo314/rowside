@@ -3,13 +3,13 @@
 import sys
 from pathlib import Path
 
-from slack_parquet_viewer.worker.container_runtime import (
+from slack_parquet_viewer.worker.container.runtime import (
     CONTAINER_EXPORT_PATH,
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
 )
-from slack_parquet_viewer.worker.protocol import RowWorkerStart
-from slack_parquet_viewer.worker.serve import serve
+from slack_parquet_viewer.worker.container.serve import serve
+from slack_parquet_viewer.worker.protocol import WorkerStart
 
 CONTAINER_SOURCE = Path(CONTAINER_SOURCE_PATH)
 CONTAINER_SCRATCH = Path(CONTAINER_SCRATCH_PATH)
@@ -23,7 +23,7 @@ def main() -> None:
         ValueError: If the parent assigns different in-container paths.
         FileNotFoundError: If either expected mount is missing.
     """
-    start = RowWorkerStart.model_validate_json(sys.stdin.buffer.readline())
+    start = WorkerStart.model_validate_json(sys.stdin.buffer.readline())
     if (
         start.source.path != CONTAINER_SOURCE
         or start.scratch_directory != CONTAINER_SCRATCH

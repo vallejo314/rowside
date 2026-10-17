@@ -10,7 +10,7 @@ from pathlib import Path
 from time import monotonic, time
 from typing import Protocol
 
-from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -24,22 +24,17 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.worker.errors import SupervisorCapacityError as SupervisorCapacityError
+from slack_parquet_viewer.worker.errors import UnknownSupervisorSession as UnknownSupervisorSession
 
 DEFAULT_MAX_SUPERVISED_WORKERS = 4
 DEFAULT_WORKER_IDLE_SECONDS = 600
 DEFAULT_ORPHAN_FILE_AGE_SECONDS = 3600
 _SOURCE_KEY = re.compile(r"[0-9a-f]{32}")
 _LOGGER = logging.getLogger(__name__)
-
-
-class SupervisorCapacityError(RuntimeError):
-    """Report that all supervised worker slots are occupied."""
-
-
-class UnknownSupervisorSession(ValueError):
-    """Report an unknown, expired, or stopped worker session."""
 
 
 class SupervisorWorker(Protocol):

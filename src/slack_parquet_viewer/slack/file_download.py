@@ -26,7 +26,7 @@ def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: 
     Args:
         url: Private Slack file URL returned by a checked `files.info` call.
         destination: Host-owned path, never supplied by a browser request.
-        token: Slack user token used only on the host.
+        token: Checked Slack user or development bot token used only on the host.
         size_bytes: File size reported by the checked `files.info` response.
         reader: Reader selected from the checked file metadata.
 

@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import NoReturn
 
+from aiohttp import ClientError
 from pydantic import BaseModel, Field, ValidationError
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
@@ -104,6 +105,8 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         )
     except SlackApiError as error:
         _raise_slack_lookup_error(error)
+    except (ClientError, TimeoutError) as error:
+        raise SlackFileLookupUnavailable("Could not check Slack file access") from error
     except ValidationError as error:
         _LOGGER.warning("viewer_file_access denied reason=identity_metadata")
         raise SlackFileAccessDenied("Slack file access denied") from error
@@ -114,6 +117,8 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         file_response = await client.files_info(file=scope.file_id)
     except SlackApiError as error:
         _raise_slack_lookup_error(error)
+    except (ClientError, TimeoutError) as error:
+        raise SlackFileLookupUnavailable("Could not check Slack file access") from error
     try:
         file = _SlackFile.model_validate(file_response.get("file"))
     except ValidationError as error:

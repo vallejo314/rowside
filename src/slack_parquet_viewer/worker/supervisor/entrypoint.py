@@ -5,11 +5,11 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from slack_parquet_viewer.domain.export import worker_limits_from_env
+from slack_parquet_viewer.domain.worker_limits import worker_limits_from_env
 from slack_parquet_viewer.logging_config import configure_console_logging
-from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
-from slack_parquet_viewer.worker.supervisor import WorkerSupervisor
-from slack_parquet_viewer.worker.supervisor_api import create_supervisor_app
+from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.worker.supervisor.api import create_supervisor_app
+from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
 
 
 def create_app_from_env() -> FastAPI:

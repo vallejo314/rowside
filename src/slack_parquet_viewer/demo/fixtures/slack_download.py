@@ -9,12 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from slack_parquet_viewer.demo.fixtures.paths import DOWNLOADED_FIXTURE_PATH as DOWNLOADED_FIXTURE_PATH
+from slack_parquet_viewer.demo.fixtures.paths import UPLOAD_RECORD_PATH as UPLOAD_RECORD_PATH
 from slack_parquet_viewer.domain.file_info import MAX_PREVIEW_FILE_BYTES
 from slack_parquet_viewer.domain.source_reader import ParquetReader
 from slack_parquet_viewer.slack.file_download import download_slack_file
-
-UPLOAD_RECORD_PATH = Path(".tools/example-parquet-upload.json")
-DOWNLOADED_FIXTURE_PATH = Path("data/slack-example-orders.parquet")
 
 
 def download_example_slack_file(record_path: Path, destination: Path, *, token: str) -> Path:

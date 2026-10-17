@@ -1,1 +1,1 @@
-"""Short-lived viewer launch and session credentials."""
+"""Manage Slack OAuth and short-lived viewer credentials."""

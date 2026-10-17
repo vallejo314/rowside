@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from slack_parquet_viewer.domain.export import WorkerLimits
-from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container_runtime import docker_worker_config
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.container.runtime import docker_worker_config
 from slack_parquet_viewer.worker.session import MAX_TIMEOUT_SECONDS
 
 

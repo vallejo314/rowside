@@ -2,8 +2,8 @@
 
 import json
 
-from slack_parquet_viewer.demo.preview import render_example_preview
-from slack_parquet_viewer.demo.sample import example_inspection
+from slack_parquet_viewer.demo.message.preview import render_example_preview
+from slack_parquet_viewer.demo.message.sample import example_inspection
 
 
 def main() -> None:

@@ -8,8 +8,8 @@ from typing import Self
 import pytest
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.data.sql_snapshot import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.export import ExportFormat
+from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -23,9 +23,9 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
-from slack_parquet_viewer.worker.session import InvalidSourceError
-from slack_parquet_viewer.worker.supervisor import SupervisorCapacityError, UnknownSupervisorSession, WorkerSupervisor
-from slack_parquet_viewer.worker.supervisor_api import create_supervisor_app
+from slack_parquet_viewer.worker.errors import InvalidSourceError, SupervisorCapacityError, UnknownSupervisorSession
+from slack_parquet_viewer.worker.supervisor.api import create_supervisor_app
+from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
 
 
 def test_supervisor_runs_one_worker_and_removes_its_private_file(tmp_path: Path) -> None:

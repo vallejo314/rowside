@@ -7,6 +7,9 @@ from uuid import UUID
 
 import duckdb
 
+from slack_parquet_viewer.data.sql_identifiers import column_sql as column_sql
+from slack_parquet_viewer.data.sql_identifiers import quoted_identifier as quoted_identifier
+from slack_parquet_viewer.domain.query_errors import RowBlockTooLargeError as RowBlockTooLargeError
 from slack_parquet_viewer.domain.query_result import CellValue
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.schema import Column
@@ -35,28 +38,12 @@ _NATIVE_SCALAR_TYPES = frozenset(
 )
 
 
-class RowBlockTooLargeError(ValueError):
-    """Report a schema too wide to materialize as one bounded row block."""
-
-
 def columns_for_relation(relation: duckdb.DuckDBPyRelation) -> tuple[Column, ...]:
     """Pair relation column names and types in order."""
     return tuple(
         Column(name=name, data_type=str(data_type))
         for name, data_type in zip(relation.columns, relation.types, strict=True)
     )
-
-
-def column_sql(name: str, *, alias: str | None = "data") -> str:
-    """Quote a column name that has already been checked against the schema."""
-    prefix = f"{alias}." if alias is not None else ""
-    return f"{prefix}{quoted_identifier(name)}"
-
-
-def quoted_identifier(name: str) -> str:
-    """Escape one DuckDB identifier without changing its spelling."""
-    escaped = name.replace('"', '""')
-    return f'"{escaped}"'
 
 
 def display_char_limit(block_size: int, column_count: int) -> int:

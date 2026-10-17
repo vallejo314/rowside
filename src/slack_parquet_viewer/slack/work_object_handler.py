@@ -23,7 +23,7 @@ type UserClientFactory = Callable[[str], AsyncWebClient]
 _LOGGER = logging.getLogger(__name__)
 
 
-def make_work_object_handler(
+def create_work_object_handler(
     *,
     user_token_for: UserTokenLookup,
     auth_url_for: AuthUrlBuilder,

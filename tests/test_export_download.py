@@ -145,5 +145,30 @@ def test_in_flight_export_reserves_pending_memory() -> None:
     asyncio.run(exercise())
 
 
+def test_cancelled_export_releases_its_slot_and_memory() -> None:
+    downloads = ExportDownloadTickets(max_pending=1, max_export_bytes=5, max_pending_bytes=5)
+    downloads.activate_result("a", "a" * 32)
+    downloads.activate_result("b", "b" * 32)
+
+    async def exercise() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocked() -> bytes:
+            started.set()
+            await release.wait()
+            return b"first"
+
+        pending = asyncio.create_task(downloads.prepare("a", "a" * 32, "csv", blocked))
+        await started.wait()
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        ticket = await downloads.prepare("b", "b" * 32, "csv", lambda: _content(b"next"))
+        assert downloads.consume(ticket, format="csv") == ("b" * 32, b"next")
+
+    asyncio.run(exercise())
+
+
 async def _content(value: bytes) -> bytes:
     return value

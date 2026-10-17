@@ -12,13 +12,11 @@ from dotenv import dotenv_values
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
-from slack_parquet_viewer.demo.fixture import (
+from slack_parquet_viewer.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
+from slack_parquet_viewer.demo.fixtures.paths import (
     DEFAULT_CSV_FIXTURE_PATH,
     DEFAULT_FIXTURE_PATH,
     DEFAULT_JSON_FIXTURE_PATH,
-    write_example_csv,
-    write_example_json,
-    write_example_parquet,
 )
 from slack_parquet_viewer.domain.file_format import FileFormat
 from slack_parquet_viewer.slack.work_object_details import file_card_metadata, file_entity_url

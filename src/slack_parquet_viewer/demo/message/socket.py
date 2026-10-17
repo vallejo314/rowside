@@ -5,7 +5,7 @@ import os
 from dotenv import dotenv_values
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
-from slack_parquet_viewer.demo.bolt import create_demo_app
+from slack_parquet_viewer.demo.message.bolt import create_demo_app
 
 
 def main() -> None:

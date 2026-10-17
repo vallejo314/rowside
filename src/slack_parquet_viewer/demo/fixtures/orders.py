@@ -4,11 +4,10 @@ from pathlib import Path
 
 import duckdb
 
+from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_CSV_FIXTURE_PATH as DEFAULT_CSV_FIXTURE_PATH
+from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_FIXTURE_PATH as DEFAULT_FIXTURE_PATH
+from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_JSON_FIXTURE_PATH as DEFAULT_JSON_FIXTURE_PATH
 from slack_parquet_viewer.domain.file_format import FileFormat
-
-DEFAULT_FIXTURE_PATH = Path("data/example-orders.parquet")
-DEFAULT_CSV_FIXTURE_PATH = Path("data/example-orders.csv")
-DEFAULT_JSON_FIXTURE_PATH = Path("data/example-orders.json")
 
 _ORDERS_SQL = """
     SELECT
@@ -53,7 +52,7 @@ def main() -> None:
 
 
 def _write_example(path: Path, file_format: FileFormat) -> Path:
-    """Keep both fixture formats on one deterministic SQL dataset."""
+    """Keep all three fixture formats on one deterministic SQL dataset."""
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = duckdb.connect(":memory:")
     try:

@@ -15,25 +15,25 @@ import pytest
 from aiodocker.containers import DockerContainer, DockerContainers
 from aiodocker.stream import Message, Stream
 
-import slack_parquet_viewer.worker.container_runner as container_runner
+import slack_parquet_viewer.worker.container.runner as container_runner
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.demo.fixture import write_example_parquet
-from slack_parquet_viewer.domain.export import WorkerLimits
+from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.row_request import SortKey
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader
 from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
-from slack_parquet_viewer.worker.container_runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container_runtime import DEFAULT_WORKER_IMAGE
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
-from slack_parquet_viewer.worker.session import (
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from slack_parquet_viewer.worker.errors import (
     InvalidSourceError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
 )
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
 
 _SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
 

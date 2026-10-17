@@ -55,6 +55,7 @@ def _run(client: TestClient, headers: dict[str, str]) -> str:
 def _prepare(client: TestClient, headers: dict[str, str], result_id: str) -> str:
     response = client.post("/api/viewer/query/export/csv", headers=headers, json={"result_id": result_id})
     assert response.status_code == 200
+    assert response.json()["expires_in_seconds"] == 120
     return cast(str, response.json()["download_path"])
 
 

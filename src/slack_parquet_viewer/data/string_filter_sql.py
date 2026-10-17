@@ -1,6 +1,6 @@
 """Compile validated string filters into bound DuckDB predicates."""
 
-from slack_parquet_viewer.data.row_display import column_sql
+from slack_parquet_viewer.data.sql_identifiers import column_sql
 from slack_parquet_viewer.domain.string_filter import StringFilter, TextFilter
 
 

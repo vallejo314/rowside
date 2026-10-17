@@ -7,18 +7,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
-from slack_parquet_viewer.demo.session_manager import DemoSessionManager
-from slack_parquet_viewer.demo.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
-from slack_parquet_viewer.domain.export import (
-    DEFAULT_PENDING_EXPORT_MIB,
-    MIB,
-    ExportFormat,
-    WorkerLimits,
-    worker_limits_from_env,
-)
+from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_FIXTURE_PATH
+from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
+from slack_parquet_viewer.demo.web.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from slack_parquet_viewer.domain.export_download import (
     ExportDownloadCapacityError,
     ExportDownloadTickets,
@@ -27,6 +19,7 @@ from slack_parquet_viewer.domain.export_download import (
     ExportTooLargeError,
     InvalidExportDownload,
 )
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -38,8 +31,9 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits, worker_limits_from_env
 from slack_parquet_viewer.export_response import export_download_response
-from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 def create_app(
@@ -182,7 +176,8 @@ def create_app(
         try:
             ticket = await downloads.prepare("demo", request.result_id, format, produce)
             return ExportLink(
-                download_path=http_request.url_for("download_example_export", format=format, ticket=ticket).path
+                download_path=http_request.url_for("download_example_export", format=format, ticket=ticket).path,
+                expires_in_seconds=downloads.ttl_seconds,
             )
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error

@@ -3,6 +3,7 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from slack_parquet_viewer.domain.query_session import SnapshotExportRequest
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
 from slack_parquet_viewer.domain.schema import Column
@@ -18,6 +19,18 @@ from slack_parquet_viewer.domain.source_reader import (
 def test_row_request_can_have_no_user_sort() -> None:
     request = RowRequest(start_row=0, end_row=1)
     assert request.sorts == ()
+
+
+@pytest.mark.parametrize("export", [False, True])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_paging_and_export_enforce_the_same_sort_rules(export: bool, duplicate: bool) -> None:
+    columns = ["same", "same"] if duplicate else [f"column-{index}" for index in range(11)]
+    sorts = tuple(SortKey(column=column, direction="asc") for column in columns)
+    with pytest.raises(ValidationError):
+        if export:
+            SnapshotExportRequest(result_id="0" * 32, sorts=sorts)
+        else:
+            RowRequest(start_row=0, end_row=1, sorts=sorts)
 
 
 def test_file_reader_selects_a_format_and_rejects_unrecognized_options() -> None:

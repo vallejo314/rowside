@@ -54,7 +54,7 @@ def main() -> int:
     try:
         processes.append(
             _start_service(
-                "slack_parquet_viewer.worker.supervisor_entrypoint:create_app_from_env",
+                "slack_parquet_viewer.worker.supervisor.entrypoint:create_app_from_env",
                 supervisor_port,
                 _supervisor_environment(env),
             )

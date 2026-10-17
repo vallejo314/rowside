@@ -11,7 +11,8 @@ from time import monotonic
 from cachetools import LRUCache, TTLCache
 from pydantic import BaseModel, ConfigDict, Field
 
-from slack_parquet_viewer.domain.export import DEFAULT_MAX_EXPORT_MIB, DEFAULT_PENDING_EXPORT_MIB, MIB, ExportFormat
+from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
+from slack_parquet_viewer.domain.worker_limits import DEFAULT_MAX_EXPORT_MIB, MIB
 
 DEFAULT_EXPORT_DOWNLOAD_TTL_SECONDS = 120
 DEFAULT_MAX_PENDING_EXPORT_DOWNLOADS = 8
@@ -25,6 +26,7 @@ class ExportLink(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     download_path: str = Field(min_length=1)
+    expires_in_seconds: int = Field(default=DEFAULT_EXPORT_DOWNLOAD_TTL_SECONDS, ge=1)
 
 
 class InvalidExportDownload(ValueError):
@@ -43,16 +45,6 @@ class ExportTooLargeError(ValueError):
     """Report export content that exceeds the configured file size."""
 
 
-@dataclass(frozen=True)
-class _PendingExport:
-    """Associate one prepared file with its viewer and SQL result."""
-
-    owner: str
-    result_id: str
-    format: ExportFormat
-    content: bytes = field(repr=False)
-
-
 class ExportDownloadTickets:
     """Keep prepared exports in a bounded, expiring memory cache."""
 
@@ -69,6 +61,7 @@ class ExportDownloadTickets:
         if ttl_seconds < 1 or max_pending < 1 or max_export_bytes < 1 or max_pending_bytes < max_export_bytes:
             raise ValueError("Export download limits must be positive")
         self._max_export_bytes = max_export_bytes
+        self._ttl_seconds = ttl_seconds
         self._max_pending_bytes = max_pending_bytes
         self._pending: TTLCache[str, _PendingExport] = TTLCache(maxsize=max_pending, ttl=ttl_seconds, timer=clock)
         self._active_results: LRUCache[str, str] = LRUCache(maxsize=DEFAULT_MAX_ACTIVE_RESULTS)
@@ -109,6 +102,11 @@ class ExportDownloadTickets:
                 raise InvalidExportDownload("Invalid or expired export download")
             del self._pending[digest]
         return pending.result_id, pending.content
+
+    @property
+    def ttl_seconds(self) -> int:
+        """Return the lifetime advertised with each prepared link."""
+        return self._ttl_seconds
 
     def _begin_export(self, owner: str, result_id: str) -> object:
         """Start an export only for this viewer launch's active result."""
@@ -169,3 +167,13 @@ class ExportDownloadTickets:
     def _digest(ticket: str) -> str:
         """Store only a SHA-256 digest of each ticket."""
         return hashlib.sha256(ticket.encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True)
+class _PendingExport:
+    """Associate one prepared file with its viewer and SQL result."""
+
+    owner: str
+    result_id: str
+    format: ExportFormat
+    content: bytes = field(repr=False)

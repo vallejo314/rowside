@@ -6,13 +6,12 @@ import duckdb
 import pytest
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import (
-    SqlSnapshot,
-    SqlSnapshotCache,
-    SqlSnapshotTooLargeError,
-    UnknownSqlSnapshotError,
-)
+from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows
+from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot, SqlSnapshotCache
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.query_request import QueryRowRequest
+from slack_parquet_viewer.domain.row_request import SortKey
+from slack_parquet_viewer.domain.string_filter import ValuesFilter
 
 
 def test_snapshot_freezes_volatile_sql_across_pages(tmp_path: Path) -> None:
@@ -116,6 +115,66 @@ def test_rejected_run_keeps_existing_snapshots(tmp_path: Path) -> None:
         assert cache.get(second.result_id) == second
         assert _page_ids(connection, first, 0, 1) == [0]
         assert _page_ids(connection, second, 0, 1) == [4]
+        cache.close()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        QueryRowRequest(
+            sql="SELECT 'candidate' AS id", start_row=0, end_row=1, sorts=(SortKey(column="missing", direction="asc"),)
+        ),
+        QueryRowRequest(
+            sql="SELECT 'candidate' AS id",
+            start_row=0,
+            end_row=1,
+            filters={"missing": ValuesFilter(kind="values", values=("candidate",))},
+        ),
+    ],
+)
+def test_rejected_first_page_drops_candidate_and_preserves_live_results(query: QueryRowRequest) -> None:
+    with duckdb.connect(":memory:") as connection:
+        cache = SqlSnapshotCache(connection)
+        first = cache.create("SELECT 'first' AS id")
+        second = cache.create("SELECT 'second' AS id")
+        candidate: SqlSnapshot | None = None
+
+        with pytest.raises(InvalidSqlError):
+            with cache.stage(query.sql) as candidate:
+                with pytest.raises(UnknownSqlSnapshotError):
+                    cache.get(candidate.result_id)
+                fetch_snapshot_rows(query, candidate, connection=connection)
+
+        assert candidate is not None
+        with pytest.raises(UnknownSqlSnapshotError):
+            cache.get(candidate.result_id)
+        with pytest.raises(duckdb.CatalogException):
+            connection.table(candidate.table_name)
+        assert cache.get(first.result_id) == first
+        assert cache.get(second.result_id) == second
+        assert connection.table(first.table_name).fetchall()[0][1] == "first"
+        assert connection.table(second.table_name).fetchall()[0][1] == "second"
+        assert connection.execute("SELECT count(*) FROM duckdb_tables() WHERE temporary").fetchone() == (2,)
+        cache.close()
+
+
+def test_accepted_candidate_publishes_and_evicts_the_oldest_result() -> None:
+    with duckdb.connect(":memory:") as connection:
+        cache = SqlSnapshotCache(connection)
+        first = cache.create("SELECT 1 AS id")
+        second = cache.create("SELECT 2 AS id")
+
+        with cache.stage("SELECT 3 AS id") as candidate:
+            with pytest.raises(UnknownSqlSnapshotError):
+                cache.get(candidate.result_id)
+            assert connection.table(first.table_name).fetchall()[0][1] == 1
+
+        assert cache.get(candidate.result_id) == candidate
+        assert cache.get(second.result_id) == second
+        with pytest.raises(UnknownSqlSnapshotError):
+            cache.get(first.result_id)
+        with pytest.raises(duckdb.CatalogException):
+            connection.table(first.table_name)
         cache.close()
 
 

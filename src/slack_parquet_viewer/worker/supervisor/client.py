@@ -5,9 +5,8 @@ from urllib.parse import urlsplit
 import httpx2
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.export import ExportFormat, WorkerLimits
+from slack_parquet_viewer.domain.export import ExportFormat
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -21,19 +20,18 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.session import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
-from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
-from slack_parquet_viewer.worker.supervisor_models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.errors import SupervisorOpenRejected as SupervisorOpenRejected
+from slack_parquet_viewer.worker.errors import SupervisorSourceRejected as SupervisorSourceRejected
+from slack_parquet_viewer.worker.errors import (
+    UnknownSupervisorSession,
+    WorkerOutputTooLargeError,
+    WorkerProcessError,
+    WorkerTimeoutError,
+)
+from slack_parquet_viewer.worker.supervisor.models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
-
-
-class SupervisorOpenRejected(WorkerProcessError):
-    """Report a worker open that the supervisor explicitly declined."""
-
-
-class SupervisorSourceRejected(SupervisorOpenRejected):
-    """Report a file that its isolated worker could not read."""
 
 
 class SupervisorHttpClient:

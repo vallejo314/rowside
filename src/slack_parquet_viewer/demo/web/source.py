@@ -6,8 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from slack_parquet_viewer.demo.fixture import DEFAULT_FIXTURE_PATH
-from slack_parquet_viewer.demo.slack_fixture import DOWNLOADED_FIXTURE_PATH
+from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_FIXTURE_PATH, DOWNLOADED_FIXTURE_PATH
 
 type DemoSourceKind = Literal["generated", "slack_file"]
 

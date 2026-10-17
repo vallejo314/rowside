@@ -1,1 +1,1 @@
-"""Example data and local entry points for evaluating the Slack UI."""
+"""Provide synthetic fixtures, a local web viewer, and confirmed Slack message demos."""

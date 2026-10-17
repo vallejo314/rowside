@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from slack_parquet_viewer.domain.export import MIB, WorkerLimits
+from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
 
 CONTAINER_SOURCE_PATH = "/input/source"
 CONTAINER_SCRATCH_PATH = "/scratch"

@@ -9,6 +9,7 @@ from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from aiohttp import ClientConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slack_sdk.errors import SlackApiError
@@ -23,7 +24,7 @@ from slack_parquet_viewer.slack.events_api import create_slack_events_router
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 from slack_parquet_viewer.slack.present_file_details import present_checked_file_details
 from slack_parquet_viewer.slack.work_object_details import InvalidFileCard
-from slack_parquet_viewer.slack.work_object_handler import UserTokenLookup, make_work_object_handler
+from slack_parquet_viewer.slack.work_object_handler import UserTokenLookup, create_work_object_handler
 
 
 def test_missing_user_token_prompts_auth_without_presenting_a_file(
@@ -124,6 +125,26 @@ def test_expired_user_token_prompts_reauthorization(tmp_path: Path) -> None:
     user.files_info.assert_not_awaited()
 
 
+@pytest.mark.parametrize("method", ["auth_test", "files_info"])
+def test_slack_transport_failure_presents_unavailable(method: str, tmp_path: Path) -> None:
+    bot = AsyncMock(spec=AsyncWebClient)
+    user = _user_client()
+    getattr(user, method).side_effect = ClientConnectionError("private transport detail")
+
+    async def token_for(_team: str, _user: str) -> str:
+        return "xoxp-test"
+
+    client, verifier = _app(tmp_path, bot, user, token_for)
+    body = _body()
+    with client:
+        result = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
+
+    assert result.status_code == 200
+    bot.api_call.assert_awaited_once_with(
+        "entity.presentDetails", json={"trigger_id": "trigger-123", "error": {"status": "internal_error"}}
+    )
+
+
 @pytest.mark.parametrize("has_token", [False, True])
 def test_other_card_is_rejected_before_auth_or_file_lookup(has_token: bool, tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
@@ -186,7 +207,7 @@ def test_auth_prompt_rejects_a_non_https_url() -> None:
     async def bad_auth_url(_opened: WorkObjectOpen) -> str:
         return "http://viewer.example.com/slack/auth/start"
 
-    handler = make_work_object_handler(
+    handler = create_work_object_handler(
         user_token_for=missing_token,
         auth_url_for=bad_auth_url,
         bot_client=cast(AsyncWebClient, bot),
@@ -223,7 +244,7 @@ def _app(
         viewer_origin="https://viewer.example.com",
         database=tmp_path / "oauth.sqlite3",
     )
-    handler = make_work_object_handler(
+    handler = create_work_object_handler(
         user_token_for=token_for,
         auth_url_for=oauth.auth_url_for,
         bot_client=cast(AsyncWebClient, bot),

@@ -7,17 +7,11 @@ from typing import cast
 
 import duckdb
 
-from slack_parquet_viewer.data.row_display import (
-    RowBlockTooLargeError,
-    column_sql,
-    display_char_limit,
-    display_column_sql,
-    display_value,
-    quoted_identifier,
-)
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
+from slack_parquet_viewer.data.row_display import display_char_limit, display_column_sql, display_value
+from slack_parquet_viewer.data.sql_identifiers import column_sql, quoted_identifier
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot
 from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
 from slack_parquet_viewer.domain.query_session import (
     SnapshotExportRequest,
     SnapshotExportResult,

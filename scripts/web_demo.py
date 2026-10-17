@@ -70,7 +70,7 @@ def _start_api(port: int) -> subprocess.Popen[bytes]:
             sys.executable,
             "-m",
             "uvicorn",
-            "slack_parquet_viewer.demo.server:app",
+            "slack_parquet_viewer.demo.web.server:app",
             "--host",
             "127.0.0.1",
             "--port",

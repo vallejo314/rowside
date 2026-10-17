@@ -10,6 +10,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from slack_parquet_viewer.hosted.models import ViewerSourceInfo
 from slack_parquet_viewer.slack.file_access import authorize_viewer_file
 from slack_parquet_viewer.slack.file_download import download_slack_file_async
 
@@ -39,10 +40,23 @@ class PreparedSlackFile:
     reader: FileReader
     path: Path = field(repr=False)
 
+    @property
+    def source_key(self) -> str:
+        """Identify this copy to the supervisor without exposing its storage layout."""
+        return self.path.parent.name
+
+    @property
+    def metadata(self) -> ViewerSourceInfo:
+        """Return the source details that may leave the private-file boundary."""
+        return ViewerSourceInfo(filename=self.filename, size_bytes=self.size_bytes, reader=self.reader)
+
     def remove(self) -> None:
         """Delete the private copy after its worker has stopped."""
         self.path.unlink(missing_ok=True)
-        self.path.parent.rmdir()
+        try:
+            self.path.parent.rmdir()
+        except FileNotFoundError:
+            pass
 
 
 class SlackFilePreparer:

@@ -4,13 +4,12 @@ import asyncio
 import math
 from abc import ABC, abstractmethod
 from types import TracebackType
-from typing import Self
+from typing import Self, assert_never
 
 from pydantic import BaseModel, ValidationError
 
-from slack_parquet_viewer.data.sql_query import InvalidSqlError
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.export import DEFAULT_EXPORT_TIMEOUT_SECONDS, ExportFormat
+from slack_parquet_viewer.domain.export import ExportFormat
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
     QueryRunResult,
@@ -23,6 +22,11 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.worker_limits import DEFAULT_EXPORT_TIMEOUT_SECONDS
+from slack_parquet_viewer.worker.errors import InvalidSourceError as InvalidSourceError
+from slack_parquet_viewer.worker.errors import WorkerOutputTooLargeError as WorkerOutputTooLargeError
+from slack_parquet_viewer.worker.errors import WorkerProcessError as WorkerProcessError
+from slack_parquet_viewer.worker.errors import WorkerTimeoutError as WorkerTimeoutError
 from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
     WorkerQueryRunRequest,
@@ -36,22 +40,6 @@ from slack_parquet_viewer.worker.protocol import (
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 MAX_TIMEOUT_SECONDS = 600.0
-
-
-class WorkerTimeoutError(TimeoutError):
-    """Signal that worker startup or a request exceeded its deadline."""
-
-
-class WorkerProcessError(RuntimeError):
-    """Signal that the worker failed or returned an invalid response."""
-
-
-class WorkerOutputTooLargeError(WorkerProcessError):
-    """Signal that a worker response cannot fit within the byte limit."""
-
-
-class InvalidSourceError(WorkerProcessError):
-    """Signal that DuckDB could not read the assigned file format."""
 
 
 class WorkerSession(ABC):
@@ -198,7 +186,9 @@ class WorkerSession(ABC):
                     raise UnknownSqlSnapshotError(
                         worker_error.detail or "SQL result expired; run the query again"
                     ) from error
-                raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from error
+                if worker_error.code == "response_too_large":
+                    raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from error
+                assert_never(worker_error.code)
         finally:
             self._lock.release()
 

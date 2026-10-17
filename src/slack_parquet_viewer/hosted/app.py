@@ -23,8 +23,8 @@ from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, Privat
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
 from slack_parquet_viewer.slack.file_download import download_slack_file_async
-from slack_parquet_viewer.slack.work_object_handler import UserClientFactory, make_work_object_handler
-from slack_parquet_viewer.worker.supervisor_client import SupervisorHttpClient
+from slack_parquet_viewer.slack.work_object_handler import UserClientFactory, create_work_object_handler
+from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def create_hosted_app(
     )
     sessions = ViewerSessions(config.viewer_signing_key.get_secret_value())
     bot_token = config.bot_token.get_secret_value()
-    handler = make_work_object_handler(
+    handler = create_work_object_handler(
         user_token_for=oauth.user_token_for,
         auth_url_for=oauth.auth_url_for,
         bot_client=bot_client if bot_client is not None else AsyncWebClient(token=bot_token),

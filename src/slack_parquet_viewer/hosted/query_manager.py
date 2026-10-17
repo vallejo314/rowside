@@ -23,8 +23,8 @@ from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.file_source import PreparedSlackFile, SlackFilePreparer
-from slack_parquet_viewer.worker.supervisor import UnknownSupervisorSession
-from slack_parquet_viewer.worker.supervisor_client import SupervisorOpenRejected
+from slack_parquet_viewer.hosted.models import ViewerSourceInfo
+from slack_parquet_viewer.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession
 
 DEFAULT_MAX_VIEWER_WORKERS = 4
 DEFAULT_VIEWER_WORKER_IDLE_SECONDS = 600
@@ -93,9 +93,9 @@ class HostedQueryManager:
         self._lock = asyncio.Lock()
         self._closed = False
 
-    async def source_info(self, scope: ViewerScope) -> PreparedSlackFile:
+    async def source_info(self, scope: ViewerScope) -> ViewerSourceInfo:
         """Return checked source metadata without exposing its private path."""
-        return (await self._get(scope)).file
+        return (await self._get(scope)).file.metadata
 
     async def fetch_schema(self, scope: ViewerScope) -> ResultSchema:
         """Read columns from this viewer's assigned file."""
@@ -182,7 +182,7 @@ class HostedQueryManager:
                 released = True
             file = await self._preparer.prepare(scope)
             try:
-                session_id = await self._supervisor.open(file.path.parent.name, file.reader)
+                session_id = await self._supervisor.open(file.source_key, file.reader)
             except SupervisorOpenRejected:
                 file.remove()
                 raise
@@ -214,11 +214,10 @@ class HostedQueryManager:
     async def _release(self, session: "_ScopedWorker") -> None:
         """Close a worker, including its file after a supervisor restart."""
         await self._supervisor.close(session.session_id)
-        if session.file.path.parent.exists():
-            try:
-                session.file.remove()
-            except OSError:
-                _LOGGER.exception("Could not remove a released private source")
+        try:
+            session.file.remove()
+        except OSError:
+            _LOGGER.exception("Could not remove a released private source")
 
 
 @dataclass

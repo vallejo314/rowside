@@ -2,13 +2,11 @@
 
 import argparse
 import json
-import os
 import re
 from pathlib import Path
 from time import sleep
 from typing import Any
 
-from dotenv import dotenv_values
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
@@ -21,22 +19,29 @@ from rowside.demo.fixtures.paths import (
 )
 from rowside.demo.fixtures.workbook import write_example_workbook
 from rowside.domain.file_format import FileFormat
+from rowside.runtime_environment import load_environment, runtime_path
 from rowside.slack.work_object_details import file_card_metadata, file_entity_url
 
 ROOT = Path(__file__).resolve().parent.parent
-CARD_RECORD = ROOT / ".tools" / "example-file-card.json"
+CARD_RECORD = ROOT / ".tools" / "rowside" / "example-file-card.json"
 _COMMENT = "Synthetic example orders for testing the viewer. No real Slack data is included."
 _SHARE_RETRY_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)
 
 
 def main() -> None:
     """Upload a new fixture as a Slack post and reply with its Work Object card."""
+    global CARD_RECORD
     parser = argparse.ArgumentParser(description="Post a synthetic file and its Work Object card")
     parser.add_argument("channel_id", nargs="?", help="Slack channel ID; defaults to the last recorded channel")
     parser.add_argument("--format", type=FileFormat, choices=list(FileFormat), default=FileFormat.PARQUET)
     parser.add_argument("--dry-run", action="store_true", help="Generate the fixture without contacting Slack")
     parser.add_argument("--repost", action="store_true", help="Compatibility flag; every run posts a new file")
+    parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
     args = parser.parse_args()
+    environment = load_environment(ROOT, args.env_file)
+    CARD_RECORD = (
+        runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside") / "example-file-card.json"
+    )
     channel_id = _channel_id(args.channel_id)
     file_format: FileFormat = args.format
     path = _fixture(file_format)
@@ -44,9 +49,9 @@ def main() -> None:
         print(f"Ready to post {path.name} ({path.stat().st_size} bytes) in {channel_id}, then reply with its card")
         return
 
-    origin = _value("ROWSIDE_PUBLIC_ORIGIN")
+    origin = _value("ROWSIDE_PUBLIC_ORIGIN", environment)
     file_entity_url(origin, "F0")  # Check the origin before uploading a new Slack file.
-    bot_token = _value("SLACK_BOT_TOKEN")
+    bot_token = _value("SLACK_BOT_TOKEN", environment)
     if not bot_token.startswith("xoxb-"):
         raise ValueError("SLACK_BOT_TOKEN must be a bot token")
     client = WebClient(token=bot_token)
@@ -180,7 +185,7 @@ def _fixture(file_format: FileFormat) -> Path:
 
 def _upload_record_path(file_format: FileFormat) -> Path:
     """Keep the latest upload for each fixture format."""
-    return ROOT / ".tools" / f"example-{file_format.value}-upload.json"
+    return CARD_RECORD.parent / f"example-{file_format.value}-upload.json"
 
 
 def _previous_file_ids(path: Path, channel_id: str) -> list[str]:
@@ -209,9 +214,9 @@ def _previous_posts(channel_id: str) -> list[str]:
     return previous
 
 
-def _value(name: str) -> str:
+def _value(name: str, environment: dict[str, str]) -> str:
     """Read one configured value without printing credentials."""
-    value = os.environ.get(name) or dotenv_values(ROOT / ".env").get(name)
+    value = environment.get(name)
     if not isinstance(value, str) or not value:
         raise ValueError(f"{name} is required")
     return value

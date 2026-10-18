@@ -37,10 +37,10 @@ The workbook has two Tables on the Orders sheet, a loose cell block at `B30:D35`
 
 ## Local Slack-file test
 
-If `post-example-file-card --format parquet` has posted the synthetic fixture, put a development bot token with `files:read` in ignored `.env`. The download task uses the file ID in `.tools/example-parquet-upload.json` to select that upload. Run:
+If `post-example-file-card --format parquet` has posted the synthetic fixture, use its Rowside profile with a bot token that has `files:read`. The download task uses the file ID in `.tools/rowside/example-parquet-upload.json`, or the selected profile's record directory. Run:
 
 ```bash
-pixi run -e dev download-example-slack-file
+pixi run -e dev download-example-slack-file --env-file .tools/rowside.env
 ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev web-demo
 ```
 
@@ -58,41 +58,63 @@ The `post-example-file-card` task uploads a synthetic Parquet, CSV, JSON, or Exc
 
 ## Hosted Slack pilot
 
-The hosted pilot requires Docker Desktop, the development Slack app, and an HTTPS origin reachable by Slack and the browser. For a stable development hostname, install [Tailscale](https://tailscale.com/docs/install/windows), enable [Funnel](https://tailscale.com/docs/features/tailscale-funnel/), then expose the API port:
+The hosted pilot uses a new Rowside Slack app, Docker with Linux containers, and a public HTTPS origin. It receives events over HTTP and does not need a Socket Mode app token. Existing apps, user grants, and posted cards remain separate from the new app.
+
+Create an ignored profile from the example and set `ROWSIDE_PUBLIC_ORIGIN` to your public HTTPS origin:
 
 ```bash
-tailscale funnel --bg 8000
+mkdir -p .tools/rowside
+cp .env.example .tools/rowside.env
 ```
 
-Copy the printed `https://...ts.net` origin to `ROWSIDE_PUBLIC_ORIGIN` in your shell or ignored `.env`. Public Funnel DNS can take several minutes to appear. Cloudflare Tunnel is another option for a development HTTPS origin. Start the pilot before setting Slack's Events request URL so Slack can verify the running endpoint:
+The profile contains literal values. With `--env-file`, Slack credentials and `ROWSIDE_*` settings come only from that file; they cannot fall back to an older `.env` or shell values. Paths are relative to the checkout. Defaults keep OAuth grants, saved views, and downloaded files under `data/rowside/`, with posting records under `.tools/rowside/`. Obsolete `SPV_*` settings are rejected so configured limits are not silently lost.
+
+For a development HTTPS origin, [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel/) can expose the chosen API port. For example, `tailscale funnel --bg 8000` exposes the default API port. If another pilot is running, select unused API and supervisor ports and schedule the public tunnel switch separately. Reusing a hostname does not transfer old Slack cards to Rowside.
+
+Render a bootstrap manifest before creating the app:
 
 ```bash
-pixi install --locked -e dev
-pixi run -e dev frontend-install
-pixi run -e dev hosted-demo
+pixi run -e dev slack-manifest --env-file .tools/rowside.env --bootstrap --output .tools/rowside/bootstrap-manifest.json
 ```
 
-`hosted-demo` builds the frontend and worker image, then starts the public-facing FastAPI service on loopback port 8000 and the private supervisor on loopback port 8010. `ROWSIDE_API_PORT` and `ROWSIDE_SUPERVISOR_PORT` override these defaults; point the tunnel at the chosen API port. The launcher reads `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, and `ROWSIDE_PUBLIC_ORIGIN` from the environment or ignored `.env`. It derives the workspace ID from the bot token unless `ROWSIDE_TEAM_ID` is set. Keep the tunnel and both services running while testing.
+At [Your Apps](https://api.slack.com/apps), create a new app from this generated manifest in the development workspace. Bootstrap mode omits event subscriptions until Rowside's backend can verify Slack's requests. Install the app and put its bot token, signing secret, client ID, and client secret in the profile. Users will authorize `files:read` through this new app when opening a card. The manifest requests bot `chat:write` and `files:read`, plus `files:write` for the synthetic upload task. If fixtures are uploaded manually, remove that development-only upload scope. See Slack's [manifest configuration guide](https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests/).
+
+Inspect the selected profile without contacting Slack or starting services, then start the hosted pilot:
+
+```bash
+pixi run -e dev python -m scripts.hosted_demo --env-file .tools/rowside.env --dry-run
+pixi run -e dev hosted-demo --env-file .tools/rowside.env
+```
+
+The dry run reports paths, ports, and missing setting names without printing credential values. `hosted-demo` builds the frontend and worker image, then starts the API and private supervisor on loopback. `ROWSIDE_API_PORT` and `ROWSIDE_SUPERVISOR_PORT` default to 8000 and 8010. The launcher checks the bot's workspace; an optional `ROWSIDE_TEAM_ID` must match. Keep both services and the public tunnel running during Slack validation.
+
+Once the public origin reaches Rowside, render the full manifest:
+
+```bash
+pixi run -e dev slack-manifest --env-file .tools/rowside.env --output .tools/rowside/manifest.json
+```
+
+Apply it to the new app. Confirm that Slack verifies `<origin>/slack/events`, that the bot subscribes to `entity_details_requested`, and that the OAuth redirect is `<origin>/slack/oauth_redirect`. Socket Mode stays disabled. The JSON template lives in `slack/manifest.json`; the renderer substitutes deployment URLs without credentials.
 
 Exports default to 32 MiB per file. `ROWSIDE_MAX_EXPORT_MIB` sets the server-side limit. Larger exports may need more worker memory; set `ROWSIDE_WORKER_MEMORY_MIB` for that (default 1332 MiB). `ROWSIDE_DUCKDB_MEMORY_MIB` sets DuckDB's separate limit (default 512 MiB). `ROWSIDE_WORKER_SCRATCH_MIB` sets shared scratch space for DuckDB and Excel writing (default 256 MiB). Parquet and Excel output use a separate size-limited mount. `ROWSIDE_PENDING_EXPORT_MIB` caps the API's prepared download bytes and reserves room for in-flight exports (default 64 MiB; enough for at least one export). `ROWSIDE_EXPORT_TIMEOUT_SECONDS` defaults to 60. Set these values in the environment or ignored `.env` before starting `hosted-demo`. The launcher passes worker settings to the private supervisor.
 
 The `hosted-demo` terminal prints timestamped project logs, including Slack event delivery, Work Object handler outcomes, Slack API error codes, and status codes for the iframe, assets, and session exchange. It does not print event bodies, credentials, file IDs, or launch URLs. Uvicorn access logs stay off because request URLs can contain OAuth codes or viewer tickets. The pilot does not write a log file.
 
-In the [Slack app settings](https://api.slack.com/apps), turn off Socket Mode if it is enabled; this pilot receives events over HTTP. Under Event Subscriptions, set the request URL to `<origin>/slack/events` and subscribe to the `entity_details_requested` bot event. Under OAuth & Permissions, add `<origin>/slack/oauth_redirect` to Redirect URLs, give the bot `chat:write` and `files:read` scopes, and add `files:read` as a user scope. Invite the bot to the test conversation. Under Work Object Previews, enable the File entity type and allowlist the tunnel's exact domain for embeds. Keep Slack's default opaque iframe origin. Reinstall the app after changing scopes. See Slack's [Work Objects embed setup](https://docs.slack.dev/messaging/work-objects-embeds/).
+In Work Object Previews, enable the File entity type and allowlist the exact public domain for embeds. These settings need checking in Slack's UI in addition to the manifest. Keep Slack's default opaque iframe origin and invite the Rowside bot to the test conversation. Reinstall after changing scopes. See Slack's [Work Objects embed setup](https://docs.slack.dev/messaging/work-objects-embeds/).
 
 If the public hostname changes, update `ROWSIDE_PUBLIC_ORIGIN`, Slack's Events and OAuth URLs, and the embed allowlist before posting another card.
 
 Generate a fixture, upload it as a new channel post, and reply with a Work Object card. Pass the channel ID the first time; later runs reuse the recorded channel:
 
 ```bash
-pixi run -e dev post-example-file-card C0123456789 --format parquet --dry-run
-pixi run -e dev post-example-file-card C0123456789 --format parquet
-pixi run -e dev post-example-file-card --format csv
-pixi run -e dev post-example-file-card --format json
-pixi run -e dev post-example-file-card --format xlsx
+pixi run -e dev post-example-file-card C0123456789 --env-file .tools/rowside.env --format parquet --dry-run
+pixi run -e dev post-example-file-card C0123456789 --env-file .tools/rowside.env --format parquet
+pixi run -e dev post-example-file-card --env-file .tools/rowside.env --format csv
+pixi run -e dev post-example-file-card --env-file .tools/rowside.env --format json
+pixi run -e dev post-example-file-card --env-file .tools/rowside.env --format xlsx
 ```
 
-Each run posts a new file and card. The task records uploads in ignored `.tools/example-<format>-upload.json` files; `.tools/example-file-card.json` records the latest card stage. If Slack accepts a post but its response is lost, rerunning may create a duplicate. Check the conversation when that happens. If the user has no grant, the first click starts Slack OAuth; click the card again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token. Before downloading the file, the API checks that the user can access it.
+Each run posts a new file and card. The task records uploads in ignored `.tools/rowside/example-<format>-upload.json` files; `.tools/rowside/example-file-card.json` records the latest card stage. `ROWSIDE_POST_RECORD_DIRECTORY` overrides that directory for a separate profile. If Slack accepts a post but its response is lost, rerunning may create a duplicate. Check the conversation when that happens. If the user has no grant, the first click starts Slack OAuth; click the card again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token. Before downloading the file, the API checks that the user can access it.
 
 CSV must be comma-delimited and include a header row. DuckDB samples the full, size-limited CSV or JSON file to infer column types. JSON arrays of objects and JSON Lines both use the `data` table view; `.jsonl` and `.ndjson` files contain one complete JSON value per line. The file copy is limited to 25 MiB. Each worker is scoped to one user and file and idles out after ten minutes. A cached worker can take up to ten minutes to reflect revoked access. The service reaps unowned copies after an hour. This pilot serves one Slack workspace.
 

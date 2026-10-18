@@ -1,12 +1,14 @@
 """Run the local demo servers and stop their process groups together."""
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from rowside.settings import reject_legacy_settings
 from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +27,7 @@ def main() -> int:
     parser.add_argument("server", choices=("api", "frontend", "both"))
     server = parser.parse_args().server
     try:
+        reject_legacy_settings(os.environ)
         api_port = port_from_env("ROWSIDE_DEMO_API_PORT", DEFAULT_API_PORT)
         frontend_port = port_from_env("ROWSIDE_DEMO_FRONTEND_PORT", DEFAULT_FRONTEND_PORT)
     except ValueError as error:

@@ -1,10 +1,9 @@
 """Download the recorded synthetic Parquet upload for the local demo."""
 
-import os
+import argparse
 from pathlib import Path
 from typing import Literal
 
-from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -13,6 +12,7 @@ from rowside.demo.fixtures.paths import DOWNLOADED_FIXTURE_PATH as DOWNLOADED_FI
 from rowside.demo.fixtures.paths import UPLOAD_RECORD_PATH as UPLOAD_RECORD_PATH
 from rowside.domain.file_info import MAX_PREVIEW_FILE_BYTES
 from rowside.domain.source_reader import ParquetReader
+from rowside.runtime_environment import load_environment, runtime_path
 from rowside.slack.file_download import download_slack_file
 
 
@@ -64,10 +64,18 @@ def download_example_slack_file(record_path: Path, destination: Path, *, token: 
 
 def main() -> None:
     """Download the recorded synthetic fixture using the local bot token."""
-    token = os.environ.get("SLACK_BOT_TOKEN") or dotenv_values(".env").get("SLACK_BOT_TOKEN")
-    if not isinstance(token, str):
+    parser = argparse.ArgumentParser(description="Download the recorded synthetic Rowside fixture")
+    parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
+    args = parser.parse_args()
+    root = Path.cwd()
+    environment = load_environment(root, args.env_file)
+    token = environment.get("SLACK_BOT_TOKEN")
+    if not token:
         raise ValueError("SLACK_BOT_TOKEN is required")
-    path = download_example_slack_file(UPLOAD_RECORD_PATH, DOWNLOADED_FIXTURE_PATH, token=token)
+    record = (
+        runtime_path(root, environment, "ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside") / UPLOAD_RECORD_PATH.name
+    )
+    path = download_example_slack_file(record, DOWNLOADED_FIXTURE_PATH, token=token)
     print(f"Downloaded the posted example Parquet to {path.resolve()}")
     print("Run: ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev web-demo")
 

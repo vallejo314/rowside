@@ -5,6 +5,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from rowside.settings import reject_legacy_settings
+
 MIB = 1024 * 1024
 DEFAULT_MAX_EXPORT_MIB = 32
 DEFAULT_WORKER_MEMORY_MIB = 1332  # Nearest whole MiB above 1.3 GiB.
@@ -59,6 +61,7 @@ class WorkerLimits(BaseModel):
 
 def worker_limits_from_env(environ: Mapping[str, str]) -> WorkerLimits:
     """Read server-owned worker and export settings at startup."""
+    reject_legacy_settings(environ)
     return WorkerLimits.model_validate(
         {
             "max_export_mib": environ.get("ROWSIDE_MAX_EXPORT_MIB", DEFAULT_MAX_EXPORT_MIB),

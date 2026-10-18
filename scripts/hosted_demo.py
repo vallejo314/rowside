@@ -1,21 +1,31 @@
 """Run the hosted-flow pilot API and Docker supervisor on loopback."""
 
-import os
+import argparse
+import json
 import secrets
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from dotenv import dotenv_values
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from rowside.domain.worker_limits import worker_limits_from_env
+from rowside.runtime_environment import load_environment, runtime_path
+from rowside.slack.work_object_details import file_entity_url
 from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_API_PORT = 8000
 DEFAULT_SUPERVISOR_PORT = 8010
+_REQUIRED_KEYS = (
+    "SLACK_BOT_TOKEN",
+    "SLACK_SIGNING_SECRET",
+    "SLACK_CLIENT_ID",
+    "SLACK_CLIENT_SECRET",
+    "ROWSIDE_PUBLIC_ORIGIN",
+)
 _SUPERVISOR_HOST_KEYS = (
     "PATH",
     "SYSTEMROOT",
@@ -33,22 +43,29 @@ _SUPERVISOR_HOST_KEYS = (
 
 def main() -> int:
     """Start both pilot services until interrupted or one process exits."""
-    env = _environment()
+    parser = argparse.ArgumentParser(description="Run the hosted Rowside pilot")
+    parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Show paths and missing settings without starting services"
+    )
+    args = parser.parse_args()
+    env = _environment(args.env_file, require_credentials=not args.dry_run)
     api_port = port_from_env("ROWSIDE_API_PORT", DEFAULT_API_PORT, env)
     supervisor_port = port_from_env("ROWSIDE_SUPERVISOR_PORT", DEFAULT_SUPERVISOR_PORT, env)
-    if api_port == supervisor_port:
-        raise ValueError("ROWSIDE_API_PORT and ROWSIDE_SUPERVISOR_PORT must differ")
-    env["ROWSIDE_SUPERVISOR_URL"] = f"http://127.0.0.1:{supervisor_port}"
-    env["ROWSIDE_PRIVATE_FILE_ROOT"] = str(ROOT / "data" / "hosted-files")
-    env["ROWSIDE_OAUTH_DATABASE"] = str(ROOT / "data" / "hosted-oauth.sqlite3")
-    env["ROWSIDE_FRONTEND_DIST"] = str(ROOT / "frontend" / "dist")
-    Path(env["ROWSIDE_PRIVATE_FILE_ROOT"]).mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.dry_run:
+        print(json.dumps(_environment_summary(env, args.env_file), indent=2))
+        return 0
     if not Path(env["ROWSIDE_FRONTEND_DIST"], "index.html").is_file():
         raise ValueError("Build the frontend before starting the hosted demo")
-    env.setdefault("ROWSIDE_VIEWER_SIGNING_KEY_HEX", secrets.token_hex(32))
-    env.setdefault("ROWSIDE_SUPERVISOR_API_TOKEN", secrets.token_urlsafe(32))
-    if "ROWSIDE_TEAM_ID" not in env:
-        env["ROWSIDE_TEAM_ID"] = _bot_team_id(env["SLACK_BOT_TOKEN"])
+    for name in ("ROWSIDE_PRIVATE_FILE_ROOT", "ROWSIDE_STATE_DIRECTORY"):
+        Path(env[name]).mkdir(mode=0o700, parents=True, exist_ok=True)
+    Path(env["ROWSIDE_OAUTH_DATABASE"]).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env["ROWSIDE_VIEWER_SIGNING_KEY_HEX"] = env.get("ROWSIDE_VIEWER_SIGNING_KEY_HEX") or secrets.token_hex(32)
+    env["ROWSIDE_SUPERVISOR_API_TOKEN"] = env.get("ROWSIDE_SUPERVISOR_API_TOKEN") or secrets.token_urlsafe(32)
+    team_id = _bot_team_id(env["SLACK_BOT_TOKEN"])
+    if env.get("ROWSIDE_TEAM_ID", team_id) != team_id:
+        raise ValueError("The bot token belongs to another workspace than ROWSIDE_TEAM_ID")
+    env["ROWSIDE_TEAM_ID"] = team_id
 
     processes: list[subprocess.Popen[bytes]] = []
     try:
@@ -75,23 +92,52 @@ def main() -> int:
         stop(processes)
 
 
-def _environment() -> dict[str, str]:
+def _environment(env_file: Path | None = None, *, require_credentials: bool = True) -> dict[str, str]:
     """Load local development values without printing credentials."""
-    env = os.environ.copy()
-    for name, value in dotenv_values(ROOT / ".env").items():
-        if isinstance(value, str) and name not in env:
-            env[name] = value
-    for name in (
-        "SLACK_BOT_TOKEN",
-        "SLACK_SIGNING_SECRET",
-        "SLACK_CLIENT_ID",
-        "SLACK_CLIENT_SECRET",
-        "ROWSIDE_PUBLIC_ORIGIN",
-    ):
-        if not env.get(name):
+    env = load_environment(ROOT, env_file)
+    for name in _REQUIRED_KEYS:
+        if require_credentials and not env.get(name):
             raise ValueError(f"{name} is required for the hosted Slack demo")
-    env["ROWSIDE_PUBLIC_ORIGIN"] = env["ROWSIDE_PUBLIC_ORIGIN"].rstrip("/")
+    if env.get("ROWSIDE_PUBLIC_ORIGIN"):
+        origin = env["ROWSIDE_PUBLIC_ORIGIN"].rstrip("/")
+        file_entity_url(origin, "F0")
+        env["ROWSIDE_PUBLIC_ORIGIN"] = origin
+    api_port = port_from_env("ROWSIDE_API_PORT", DEFAULT_API_PORT, env)
+    supervisor_port = port_from_env("ROWSIDE_SUPERVISOR_PORT", DEFAULT_SUPERVISOR_PORT, env)
+    if api_port == supervisor_port:
+        raise ValueError("ROWSIDE_API_PORT and ROWSIDE_SUPERVISOR_PORT must differ")
+    env["ROWSIDE_SUPERVISOR_URL"] = f"http://127.0.0.1:{supervisor_port}"
+    for name, default in (
+        ("ROWSIDE_PRIVATE_FILE_ROOT", "data/rowside/private-files"),
+        ("ROWSIDE_OAUTH_DATABASE", "data/rowside/oauth.sqlite3"),
+        ("ROWSIDE_STATE_DIRECTORY", "data/rowside/viewer-state"),
+        ("ROWSIDE_FRONTEND_DIST", "frontend/dist"),
+        ("ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside"),
+    ):
+        env[name] = str(runtime_path(ROOT, env, name, default))
+    limits = worker_limits_from_env(env)
+    if int(env.get("ROWSIDE_PENDING_EXPORT_MIB", "64")) < limits.max_export_mib:
+        raise ValueError("Pending export memory must cover one configured export")
     return env
+
+
+def _environment_summary(env: dict[str, str], env_file: Path | None) -> dict[str, object]:
+    """Describe the selected profile without returning credential values."""
+    return {
+        "profile": str((ROOT / env_file.expanduser()).resolve())
+        if env_file is not None
+        else "process environment and .env",
+        "public_origin": env.get("ROWSIDE_PUBLIC_ORIGIN") or None,
+        "api_port": port_from_env("ROWSIDE_API_PORT", DEFAULT_API_PORT, env),
+        "supervisor_url": env["ROWSIDE_SUPERVISOR_URL"],
+        "oauth_database": env["ROWSIDE_OAUTH_DATABASE"],
+        "state_directory": env["ROWSIDE_STATE_DIRECTORY"],
+        "private_file_root": env["ROWSIDE_PRIVATE_FILE_ROOT"],
+        "frontend_dist": env["ROWSIDE_FRONTEND_DIST"],
+        "post_record_directory": env["ROWSIDE_POST_RECORD_DIRECTORY"],
+        "worker_image": env.get("ROWSIDE_WORKER_IMAGE", "rowside-worker:local"),
+        "missing_values": [name for name in _REQUIRED_KEYS if not env.get(name)],
+    }
 
 
 def _bot_team_id(bot_token: str) -> str:

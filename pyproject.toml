@@ -47,6 +47,7 @@ api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-i
 fixture-parquet = "python -m rowside.demo.fixtures.orders"
 fixture-excel = "python -m rowside.demo.fixtures.workbook"
 post-example-file-card = "python -m scripts.post_example_file_card"
+slack-manifest = "python -m scripts.slack_manifest"
 download-example-slack-file = "python -m rowside.demo.fixtures.slack_download"
 frontend-install = "npm --prefix frontend ci"
 frontend-web-demo = "python -m scripts.web_demo frontend"

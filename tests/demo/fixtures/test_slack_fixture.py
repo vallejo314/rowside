@@ -1,6 +1,7 @@
 """Check the bounded local download of the already posted Slack fixture."""
 
 import json
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -51,6 +52,27 @@ def test_failed_download_preserves_previous_file(
 
     assert destination.read_bytes() == b"previous complete file"
     assert list(destination.parent.glob(".slack-file-*")) == []
+
+
+def test_download_command_uses_the_selected_apps_token_and_record_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile = tmp_path / "new.env"
+    profile.write_text("SLACK_BOT_TOKEN=xoxb-new\nROWSIDE_POST_RECORD_DIRECTORY=.tools/new-app\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-old")
+    monkeypatch.setattr(sys, "argv", ["download-example-slack-file", "--env-file", str(profile)])
+    calls: list[tuple[Path, str]] = []
+
+    def download(record_path: Path, destination: Path, *, token: str) -> Path:
+        calls.append((record_path, token))
+        return destination
+
+    monkeypatch.setattr(slack_fixture, "download_example_slack_file", download)
+
+    slack_fixture.main()
+
+    assert calls == [(tmp_path / ".tools/new-app/example-parquet-upload.json", "xoxb-new")]
 
 
 def _record(tmp_path: Path) -> Path:

@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from rowside.demo.fixtures.paths import DEFAULT_FIXTURE_PATH, DOWNLOADED_FIXTURE_PATH
+from rowside.settings import reject_legacy_settings
 
 type DemoSourceKind = Literal["generated", "slack_file"]
 
@@ -26,6 +27,7 @@ def selected_demo_source() -> tuple[Path, DemoSourceKind]:
     Raises:
         ValueError: If ``ROWSIDE_DEMO_USE_SLACK_FILE`` is neither ``0`` nor ``1``.
     """
+    reject_legacy_settings(os.environ)
     configured = os.environ.get("ROWSIDE_DEMO_FILE")
     if configured:
         return Path(configured).expanduser().resolve(), "generated"

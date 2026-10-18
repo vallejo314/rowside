@@ -1,6 +1,10 @@
-# Slack Parquet Viewer
+# Rowside
 
-This pilot lets you query Parquet, headered CSV, JSON, and Excel (`.xlsx`) files shared in Slack. CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. A Work Object card opens the viewer after the app verifies the user's Slack access to that file. The API downloads a private copy and sends queries through a separate Docker supervisor.
+Rowside lets you explore and query Parquet, headered CSV, JSON, and Excel (`.xlsx`) files shared in Slack. Open a Work Object card to inspect the file, run SQL, sort and filter the result, and export it as Parquet, CSV, or Excel.
+
+Save private views for your own work. Sharing a view copies its saved definition into a separate shared view and posts a card in the Slack thread where you opened the viewer. Teammates with access to the source file can open the shared view, update it, or copy it to their private views. Shared cards open the latest saved definition. Views retain the source or Excel selection, last successful SQL, filters, sorts, column layout, and Table/JSON mode. Theme stays personal.
+
+CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. The hosted pilot verifies the user's Slack access before opening a file. The API downloads a private copy and sends queries through a separate Docker supervisor.
 
 The worker image uses the locked Pixi environment and Debian trixie-slim. Each container mounts one read-only file and gets private, bounded scratch space. It has no external network, a read-only root filesystem, two CPUs, and 64 PIDs. Worker memory defaults to about 1.3 GiB with no swap. DuckDB has a separate 512 MiB memory limit by default. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. Both pilot processes run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
 
@@ -46,7 +50,7 @@ Open the URL printed by `web-demo` in a browser. Slack's **Preview Parquet** mes
 
 ## Slack message demo
 
-The older Slack message prototype renders a fixed example table and schema. It does not read Slack files. `pixi run demo` prints its message payload locally. With `pixi run socket` running, the **Preview Parquet** shortcut asks for confirmation before **Post demo** shares the example in the message thread. This path will be retired after the real-file Work Object flow works.
+The older Slack message prototype renders a fixed example table and schema. It does not read Slack files. `pixi run demo` prints its message payload locally. With `pixi run socket` running, the **Preview Parquet** shortcut asks for confirmation before **Post Demo** shares the example in the message thread. This path will be retired after the real-file Work Object flow works.
 
 To try it in Slack, copy `.env.example` to `.env` and add development bot and app tokens. Keep `.env` local. The listener does not start with `pixi run demo` or the web demo.
 

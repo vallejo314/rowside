@@ -29,7 +29,7 @@ def test_confirmation_explains_example_data_shared_post() -> None:
     payload = view.to_dict()
     assert payload["type"] == "modal"
     assert payload["callback_id"] == "post_synthetic_preview"
-    assert payload["submit"] == {"type": "plain_text", "text": "Post demo"}
+    assert payload["submit"] == {"type": "plain_text", "text": "Post Demo"}
     source = SourceContext.model_validate_json(payload["private_metadata"])
     assert source.channel_id == channel_id
     assert source.message_ts == message_ts

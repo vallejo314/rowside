@@ -7,7 +7,7 @@ from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 
-_PRODUCT_NAME = "Slack Parquet Viewer"
+_PRODUCT_NAME = "Rowside"
 _EMBED_MIME_TYPE = "application/vnd.slack-embed"
 
 

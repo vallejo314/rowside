@@ -121,7 +121,7 @@ def create_app(
             finally:
                 await state_store.close()
 
-    viewer_app = FastAPI(title="Slack Parquet Viewer example API", lifespan=lifespan)
+    viewer_app = FastAPI(title="Rowside Example API", lifespan=lifespan)
     shared_publisher = DemoViewPublisher()
 
     def demo_launch(request: Request) -> ViewerLaunchContext:

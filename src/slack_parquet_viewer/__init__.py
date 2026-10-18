@@ -1,1 +1,1 @@
-"""Slack Parquet Viewer prototype."""
+"""Query and share data files in Slack with Rowside."""

@@ -154,7 +154,7 @@ def create_hosted_app(
             finally:
                 await state_store.close()
 
-    app = FastAPI(title="Slack Parquet Viewer", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Rowside", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def log_viewer_http(request: Request, call_next: RequestResponseEndpoint) -> Response:

@@ -24,8 +24,8 @@ def confirmation_view(channel_id: SlackChannelId, message_ts: SlackMessageTs) ->
     return SlackView(
         type="modal",
         callback_id="post_synthetic_preview",
-        title=PlainTextObject(text="Parquet demo"),
-        submit=PlainTextObject(text="Post demo"),
+        title=PlainTextObject(text="Rowside Demo"),
+        submit=PlainTextObject(text="Post Demo"),
         close=PlainTextObject(text="Cancel"),
         private_metadata=source.model_dump_json(),
         blocks=[
@@ -33,7 +33,7 @@ def confirmation_view(channel_id: SlackChannelId, message_ts: SlackMessageTs) ->
                 text=MarkdownTextObject(
                     text=(
                         "*Example data only.* This demo does not read the selected file. "
-                        "*Post demo* shares an example table and schema in this message's thread. "
+                        "*Post Demo* shares an example table and schema in this message's thread. "
                         "People in this conversation can see it."
                     ),
                 ),

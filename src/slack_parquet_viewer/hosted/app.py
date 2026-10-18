@@ -5,16 +5,21 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Header, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from slack_sdk.web.async_client import AsyncWebClient
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.cors import CORSMiddleware
 
-from slack_parquet_viewer.auth.api import create_viewer_auth_router, viewer_scope_from_authorization
+from slack_parquet_viewer.auth.api import (
+    create_viewer_auth_router,
+    viewer_identity_from_authorization,
+    viewer_scope_from_authorization,
+)
 from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
 from slack_parquet_viewer.auth.slack_oauth_api import create_slack_oauth_router
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.domain.export import EXPORT_FILE_SPECS
+from slack_parquet_viewer.domain.viewer_launch import ViewerLaunchContext
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.hosted.embed import create_embed_assets_app, create_embed_router
@@ -24,10 +29,19 @@ from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, Privat
 from slack_parquet_viewer.hosted.request_limits import ViewerRequestLimitsMiddleware
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
-from slack_parquet_viewer.slack.file_access import UserClientFactory
+from slack_parquet_viewer.slack.file_access import (
+    SlackFileAccessDenied,
+    SlackFileLookupUnavailable,
+    SlackUserReauthorizationRequired,
+    UnsupportedSlackFile,
+    UserClientFactory,
+    authorize_viewer_file,
+)
 from slack_parquet_viewer.slack.file_download import download_slack_file_async
+from slack_parquet_viewer.slack.shared_views import SlackViewPublisher
 from slack_parquet_viewer.slack.work_object_handler import create_work_object_handler
 from slack_parquet_viewer.viewer_state.api import create_state_router
+from slack_parquet_viewer.viewer_state.publishing import ViewSharing
 from slack_parquet_viewer.viewer_state.store import ViewerStateStore
 from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
 
@@ -66,6 +80,7 @@ def create_hosted_app(
         slack_client=oauth_client,
     )
     sessions = ViewerSessions(config.viewer_signing_key.get_secret_value())
+    state_store = ViewerStateStore(config.state_directory)
     bot_token = config.bot_token.get_secret_value()
     handler = create_work_object_handler(
         user_token_for=oauth.user_token_for,
@@ -74,6 +89,7 @@ def create_hosted_app(
         sessions=sessions,
         viewer_origin=config.viewer_origin,
         user_client_factory=user_client_factory,
+        state_store=state_store,
     )
     bolt_app = create_work_object_bolt_app(
         signing_secret=config.signing_secret.get_secret_value(),
@@ -98,11 +114,34 @@ def create_hosted_app(
         download=download,
     )
     manager = HostedQueryManager(preparer, supervisor)
-    state_store = ViewerStateStore(config.state_directory)
+    sharing = ViewSharing(
+        state_store,
+        SlackViewPublisher(
+            bot_client if bot_client is not None else AsyncWebClient(token=bot_token, retry_handlers=[]),
+            config.viewer_origin,
+        ),
+    )
 
-    def state_scope(authorization: str | None = Header(default=None)) -> ViewerScope:
+    async def state_scope(authorization: str | None = Header(default=None)) -> ViewerScope:
         """Derive metadata ownership from the live bearer session."""
-        return viewer_scope_from_authorization(authorization, sessions)
+        scope = viewer_scope_from_authorization(authorization, sessions)
+        user_token = await oauth.user_token_for(scope.team_id, scope.user_id)
+        if user_token is None:
+            raise HTTPException(status_code=401, detail="Reopen the file in Slack to authorize access.")
+        try:
+            await authorize_viewer_file(scope, user_client_factory(user_token))
+        except SlackUserReauthorizationRequired as error:
+            raise HTTPException(status_code=401, detail="Reopen the file in Slack to authorize access.") from error
+        except SlackFileAccessDenied as error:
+            raise HTTPException(status_code=403, detail="You cannot access this source file.") from error
+        except UnsupportedSlackFile as error:
+            raise HTTPException(status_code=415, detail=str(error)) from error
+        except SlackFileLookupUnavailable as error:
+            raise HTTPException(status_code=503, detail="Could not check source access. Retry shortly.") from error
+        return scope
+
+    def launch_context(request: Request) -> ViewerLaunchContext:
+        return viewer_identity_from_authorization(request.headers.get("authorization"), sessions).launch
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -138,7 +177,9 @@ def create_hosted_app(
         allow_credentials=False,
     )
     viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
-    viewer_api.include_router(create_state_router(state_store, state_scope))
+    viewer_api.include_router(
+        create_state_router(state_store, state_scope, sharing=sharing, launch_context_for=launch_context)
+    )
     viewer_api.include_router(
         create_hosted_query_router(
             sessions,

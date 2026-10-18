@@ -1,6 +1,7 @@
 """Serve the selected local source file through the demo API."""
 
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from hashlib import sha256
@@ -11,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
+from slack_parquet_viewer.demo.web.shared_views import DemoViewPublisher
 from slack_parquet_viewer.demo.web.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
 from slack_parquet_viewer.domain.excel_export import ExcelExportError
 from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
@@ -33,9 +35,10 @@ from slack_parquet_viewer.domain.query_session import (
     SnapshotValuesRequest,
 )
 from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.saved_view import SavedViewDefinition
+from slack_parquet_viewer.domain.saved_view import VIEW_ID_PATTERN, SavedViewDefinition
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.viewer_launch import SlackThread, ViewerLaunchContext
 from slack_parquet_viewer.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.workbook import (
@@ -51,6 +54,7 @@ from slack_parquet_viewer.domain.workbook import (
 from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits, worker_limits_from_env
 from slack_parquet_viewer.export_response import export_download_response
 from slack_parquet_viewer.viewer_state.api import create_state_router
+from slack_parquet_viewer.viewer_state.publishing import ViewSharing
 from slack_parquet_viewer.viewer_state.store import ViewerStateStore
 from slack_parquet_viewer.worker.errors import (
     InvalidSourceError,
@@ -118,7 +122,29 @@ def create_app(
                 await state_store.close()
 
     viewer_app = FastAPI(title="Slack Parquet Viewer example API", lifespan=lifespan)
-    viewer_app.include_router(create_state_router(state_store, state_scope, prefix="/api/example"))
+    shared_publisher = DemoViewPublisher()
+
+    def demo_launch(request: Request) -> ViewerLaunchContext:
+        """Allow local reply previews to reopen a selected shared record."""
+        view_id = request.query_params.get("shared_view")
+        if view_id is not None and re.fullmatch(VIEW_ID_PATTERN, view_id) is None:
+            raise HTTPException(status_code=422, detail="Invalid shared view ID")
+        return ViewerLaunchContext(thread=SlackThread(channel_id="demo", thread_ts="1.0"), shared_view_id=view_id)
+
+    viewer_app.include_router(
+        create_state_router(
+            state_store,
+            state_scope,
+            prefix="/api/example",
+            sharing=ViewSharing(state_store, shared_publisher),
+            launch_context_for=demo_launch,
+        )
+    )
+
+    @viewer_app.get("/api/example/shared-replies")
+    async def shared_replies() -> list[dict[str, object]]:
+        """Show the synthetic reply payloads for the current demo session."""
+        return list(shared_publisher.replies.values())
 
     async def workbook_worker_error(_request: Request, error: Exception) -> JSONResponse:
         """Translate workbook-route worker failures into safe retry guidance."""

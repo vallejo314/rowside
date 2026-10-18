@@ -12,6 +12,7 @@ from time import monotonic, time
 from cachetools import TTLCache
 
 from slack_parquet_viewer.auth.models import ViewerSessionCredentials
+from slack_parquet_viewer.domain.viewer_launch import ViewerLaunchContext
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 
 DEFAULT_LAUNCH_TTL_SECONDS = 120
@@ -39,18 +40,21 @@ class ViewerSessionIdentity:
 
     session_id: str
     scope: ViewerScope
+    launch: ViewerLaunchContext = ViewerLaunchContext()
 
 
 @dataclass(frozen=True)
 class _PendingLaunch:
     scope: ViewerScope
     expires_at: int
+    launch: ViewerLaunchContext = ViewerLaunchContext()
 
 
 @dataclass(frozen=True)
 class _ActiveSession:
     scope: ViewerScope
     expires_at: int
+    launch: ViewerLaunchContext = ViewerLaunchContext()
 
 
 class ViewerSessions:
@@ -105,11 +109,12 @@ class ViewerSessions:
             maxsize=max_sessions, ttl=session_ttl_seconds, timer=cache_clock
         )
 
-    def issue_launch(self, scope: ViewerScope) -> str:
+    def issue_launch(self, scope: ViewerScope, launch: ViewerLaunchContext | None = None) -> str:
         """Issue a signed opaque ticket after the caller authorizes file access.
 
         Args:
             scope: Slack user and file whose access the caller has checked.
+            launch: Verified message destination and optional shared-view target.
 
         Returns:
             An HMAC-signed, one-time ticket for the Work Object preview URL.
@@ -126,7 +131,9 @@ class ViewerSessions:
             expires_at = int(self._wall_clock()) + self._launch_ttl
             signed_part = f"v1.{nonce}.{expires_at}"
             signature = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
-            self._pending[nonce] = _PendingLaunch(scope=scope, expires_at=expires_at)
+            self._pending[nonce] = _PendingLaunch(
+                scope=scope, expires_at=expires_at, launch=launch or ViewerLaunchContext()
+            )
             return f"{signed_part}.{signature}"
 
     def exchange(self, ticket: str) -> ViewerSessionCredentials:
@@ -148,7 +155,9 @@ class ViewerSessions:
             while _token_digest(session_token) in self._sessions:
                 session_token = secrets.token_urlsafe(32)
             expires_at = int(self._wall_clock()) + self._session_ttl
-            self._sessions[_token_digest(session_token)] = _ActiveSession(scope=pending.scope, expires_at=expires_at)
+            self._sessions[_token_digest(session_token)] = _ActiveSession(
+                scope=pending.scope, expires_at=expires_at, launch=pending.launch
+            )
             return ViewerSessionCredentials(token=session_token, expires_at=expires_at)
 
     def inspect_launch(self, ticket: str) -> ViewerScope:
@@ -182,7 +191,7 @@ class ViewerSessions:
             if session is None or self._wall_clock() >= session.expires_at:
                 self._sessions.pop(key, None)
                 raise InvalidViewerSession("Invalid or expired viewer session")
-            return ViewerSessionIdentity(session_id=key, scope=session.scope)
+            return ViewerSessionIdentity(session_id=key, scope=session.scope, launch=session.launch)
 
     def revoke(self, session_token: str) -> None:
         """Forget one bearer credential when its viewer session closes."""

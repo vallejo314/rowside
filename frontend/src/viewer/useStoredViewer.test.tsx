@@ -81,6 +81,7 @@ describe("metadata read ordering", () => {
       vi.useFakeTimers();
       vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
       const view: SavedView = {
+        kind: "private",
         id: "saved",
         name: "Old",
         revision: 1,

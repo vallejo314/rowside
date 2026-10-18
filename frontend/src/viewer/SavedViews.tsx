@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
-import type { SavedView } from "./contracts";
+import type { SavedView, ViewOperationOutcome } from "./contracts";
+import { ShareViewMenu } from "./ShareViewMenu";
 
 type SavedViewsProps = {
   viewer: ViewerController;
@@ -11,51 +12,112 @@ type SavedViewsProps = {
   children: (controls: ReactNode, feedback: ReactNode, viewName: string | null) => ReactNode;
 };
 
-/** Save the last successful query and its display state, or reopen a private view for this file. */
+/** Select private or shared records and make the current update target explicit. */
 export function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsProps) {
-  const [selectedId, setSelectedId] = useState("");
-  const [name, setName] = useState("");
+  const { activeView: selected } = useSyncExternalStore(viewer.subscribe, viewer.getSnapshot);
+  const key = selected ? `${selected.kind}:${selected.id}:${selected.revision}` : "new";
+  const [nameDraft, setNameDraft] = useState<{ key: string; value: string } | null>(null);
+  const name = nameDraft?.key === key ? nameDraft.value : (selected?.name ?? "");
   const [error, setError] = useState<string | null>(null);
-  const selected = stored.data?.views.find((view) => view.id === selectedId);
-  const saving = stored.saveView.isPending;
-  const deleting = stored.deleteView.isPending;
-  const busy = saving || deleting;
+  const [opening, setOpening] = useState(false);
+  const [shareAttempt, setShareAttempt] = useState<{ signature: string; id: string } | null>(null);
+  const selector = useRef<HTMLSelectElement>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const completedFocusRequest = useRef(0);
+  const busy =
+    opening ||
+    stored.saveView.isPending ||
+    stored.deleteView.isPending ||
+    stored.shareView.isPending ||
+    stored.copyToPrivate.isPending ||
+    stored.updateShared.isPending;
+
+  useEffect(() => {
+    if (focusRequest === completedFocusRequest.current || disabled || busy) return;
+    completedFocusRequest.current = focusRequest;
+    if (document.activeElement === document.body) selector.current?.focus();
+  }, [focusRequest, disabled, busy]);
+
+  function showOutcome(result: ViewOperationOutcome) {
+    if (result.status === "error") setError(result.message);
+    else if (result.status === "conflict") setError("The view changed. Open it again before continuing.");
+  }
 
   async function save() {
-    const definition = viewer.getDefinition();
-    if (!definition) return;
     setError(null);
-    try {
-      const result = await stored.saveView.mutateAsync({
-        name: name.trim(),
-        definition,
-        ...(selected ? { view_id: selected.id, expected_revision: selected.revision } : {}),
-      });
-      setSelectedId(result.id);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save the view.");
-    }
+    showOutcome(
+      await viewer.saveView(
+        (active, title, definition) =>
+          active?.kind === "shared"
+            ? stored.updateShared.mutateAsync({
+                name: title,
+                definition,
+                view_id: active.id,
+                expected_revision: active.revision,
+              })
+            : stored.saveView.mutateAsync({
+                name: title,
+                definition,
+                ...(active ? { view_id: active.id, expected_revision: active.revision } : {}),
+              }),
+        name.trim(),
+      ),
+    );
   }
 
   async function open(view: SavedView) {
     setError(null);
-    const result = await viewer.applyView(view.definition, viewer.getViewState().revision);
-    if (result.status === "success") {
-      setSelectedId(view.id);
-      setName(view.name);
-    } else if (result.status === "error") setError(result.message);
-    else if (result.status === "conflict") setError("The view changed. Open the saved view again.");
+    setOpening(true);
+    const revision = viewer.getSnapshot().revision;
+    try {
+      const target = view.kind === "shared" && stored.getShared ? await stored.getShared(view.id) : null;
+      const result =
+        target?.view === null
+          ? await viewer.openDeletedView(target.source, revision)
+          : await viewer.applySavedView(target?.view ?? view, revision);
+      showOutcome(result);
+    } catch (cause) {
+      setError(_message(cause));
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  async function share(shareName: string): Promise<boolean> {
+    if (!selected) return false;
+    setError(null);
+    const signature = JSON.stringify([selected.id, selected.revision, shareName.trim()]);
+    const attempt = shareAttempt?.signature === signature ? shareAttempt : { signature, id: _operationId() };
+    setShareAttempt(attempt);
+    const outcome = await viewer.shareView(stored.shareView.mutateAsync, shareName.trim(), attempt.id);
+    showOutcome(outcome);
+    if (outcome.status === "success") {
+      setShareAttempt(null);
+      setFocusRequest((request) => request + 1);
+    }
+    return outcome.status === "success";
+  }
+
+  async function copy() {
+    setError(null);
+    const outcome = await viewer.copyToPrivate(stored.copyToPrivate.mutateAsync);
+    showOutcome(outcome);
+    if (outcome.status === "success") setFocusRequest((request) => request + 1);
   }
 
   async function deleteView() {
-    if (!selected) return;
     setError(null);
-    try {
-      await stored.deleteView.mutateAsync({ view_id: selected.id, expected_revision: selected.revision });
-      setSelectedId("");
-      setName("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete the view.");
+    const outcome = await viewer.deleteView((active) =>
+      stored.deleteView.mutateAsync({
+        kind: active.kind,
+        view_id: active.id,
+        expected_revision: active.revision,
+      }),
+    );
+    showOutcome(outcome);
+    if (outcome.status === "success") {
+      setNameDraft(null);
+      setFocusRequest((request) => request + 1);
     }
   }
 
@@ -65,26 +127,36 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
         <label>
           Saved Views
           <select
+            ref={selector}
             aria-label="Saved Views"
-            value={selectedId}
+            value={selected ? `${selected.kind}:${selected.id}` : ""}
             disabled={!stored.data || disabled || busy}
             onChange={(event) => {
-              const id = event.target.value;
-              const view = stored.data?.views.find((view) => view.id === id);
+              const value = event.target.value;
+              const view = stored.data?.views.find((item) => `${item.kind}:${item.id}` === value);
               if (view) {
                 void open(view);
                 return;
               }
-              setSelectedId("");
-              setName("");
+              viewer.clearSavedView();
+              setNameDraft(null);
               setError(null);
             }}
           >
             <option value="">New View</option>
-            {stored.data?.views.map((view) => (
-              <option key={view.id} value={view.id}>
-                {view.name}
-              </option>
+            {selected && !stored.data?.views.some((item) => item.id === selected.id && item.kind === selected.kind) && (
+              <option value={`${selected.kind}:${selected.id}`}>{selected.name}</option>
+            )}
+            {(["private", "shared"] as const).map((kind) => (
+              <optgroup key={kind} label={kind === "private" ? "Private Views" : "Shared Views"}>
+                {stored.data?.views
+                  .filter((view) => view.kind === kind)
+                  .map((view) => (
+                    <option key={view.id} value={`${kind}:${view.id}`}>
+                      {view.name}
+                    </option>
+                  ))}
+              </optgroup>
             ))}
           </select>
         </label>
@@ -97,7 +169,7 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
             value={name}
             maxLength={100}
             disabled={!stored.data || disabled || busy}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => setNameDraft({ key, value: event.target.value })}
           />
         </label>
         <button
@@ -105,11 +177,36 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
           title="Save the last successful SQL with the current filters, sorts, and column layout."
           onClick={() => void save()}
         >
-          {saving ? "Saving…" : selected ? "Update View" : "Save View"}
+          {stored.saveView.isPending || stored.updateShared.isPending
+            ? "Saving…"
+            : selected
+              ? `Update ${selected.kind === "shared" ? "Shared" : "Private"} View`
+              : "Save View"}
         </button>
         {selected && (
           <button className="saved-views__delete" disabled={disabled || busy} onClick={() => void deleteView()}>
-            {deleting ? "Deleting…" : "Delete View"}
+            {stored.deleteView.isPending
+              ? "Deleting…"
+              : `Delete ${selected.kind === "shared" ? "Shared" : "Private"} View`}
+          </button>
+        )}
+        {selected?.kind === "private" && stored.supportsSharing && (
+          <ShareViewMenu
+            key={key}
+            name={selected.name}
+            disabled={disabled || busy}
+            canShare={stored.canShare}
+            sharing={stored.shareView.isPending}
+            onShare={share}
+          />
+        )}
+        {selected?.kind === "shared" && stored.canCopy && (
+          <button
+            disabled={disabled || busy}
+            title="Copy the saved shared definition, replacing your private view with the same name. Current editor changes stay available."
+            onClick={() => void copy()}
+          >
+            Copy to Private
           </button>
         )}
       </div>
@@ -126,5 +223,17 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
       )}
     </p>
   );
-  return children(controls, feedback, selected?.name ?? null);
+  return children(
+    controls,
+    feedback,
+    selected ? `${selected.name} · ${selected.kind === "shared" ? "Shared" : "Private"}` : null,
+  );
+}
+
+function _message(error: unknown): string {
+  return error instanceof Error ? error.message : "Could not open the view.";
+}
+
+function _operationId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

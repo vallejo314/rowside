@@ -48,6 +48,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     startupError,
   } = state;
   const stored = useStoredViewer(api.state);
+  const viewBusy = state.operation !== null && state.operation !== "run";
   const [themeDraft, setThemeDraft] = useState<ThemeMode | null>(null);
   const mode = themeDraft ?? stored.data?.preferences.theme ?? "dark";
   const [jsonOpened, setJsonOpened] = useState(false);
@@ -62,10 +63,16 @@ function ViewerApp({ api }: { api: ViewerApi }) {
   const fileId = stored.data?.scope.file_id;
   const savePreferences = stored.savePreferences.mutate;
   const persistedTheme = stored.data?.preferences.theme;
+  const initialViewStarted = useRef(false);
 
   useEffect(() => {
     if (fileId) viewer.bindSource(fileId);
   }, [fileId, viewer]);
+  useEffect(() => {
+    if (initialViewStarted.current || (api.state && !stored.data)) return;
+    initialViewStarted.current = true;
+    void viewer.initializeView(stored.data?.initial_view ?? null);
+  }, [api.state, stored.data, viewer]);
   useEffect(() => {
     if (!api.state || !persistedTheme || mode === persistedTheme) return;
     const timer = setTimeout(() => savePreferences(mode), 400);
@@ -82,9 +89,10 @@ function ViewerApp({ api }: { api: ViewerApi }) {
   const startupLoading =
     !queryResult &&
     !sourceError &&
+    !stored.error &&
     !startupError &&
     state.operation !== "restore" &&
-    (!sourceInfo || state.operation === "run");
+    (!sourceInfo || state.operation === "run" || !state.initialViewResolved);
   const observeGridState = useCallback(
     (grid: typeof gridState) => viewer.observeGridState(grid, state.gridGeneration, queryResult!.resultId),
     [viewer, state.gridGeneration, queryResult],
@@ -139,15 +147,17 @@ function ViewerApp({ api }: { api: ViewerApi }) {
   useEffect(() => {
     if (
       !sourceInfo ||
+      !state.initialViewResolved ||
+      viewer.getSnapshot().startupError ||
       (isWorkbook && (!dataset || dataset.row_count > 100_000)) ||
       viewer.getSnapshot().queryResult ||
-      ["restore", "select"].includes(viewer.getSnapshot().operation ?? "")
+      (viewer.getSnapshot().operation !== null && viewer.getSnapshot().operation !== "run")
     )
       return;
     const controller = new AbortController();
     void viewer.loadDefaultQuery(controller.signal);
     return () => controller.abort();
-  }, [viewer, sourceInfo, isWorkbook, dataset]);
+  }, [viewer, sourceInfo, isWorkbook, dataset, state.initialViewResolved]);
 
   useEffect(() => () => viewer.disconnect(), [viewer]);
 
@@ -224,7 +234,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
                 <span className="viewer__control-label">View</span>
                 <select
                   value={resultView}
-                  disabled={!queryResult || state.operation === "restore" || state.operation === "select"}
+                  disabled={!queryResult || viewBusy || !state.initialViewResolved}
                   onChange={(event) => {
                     const next = event.target.value as ResultView;
                     viewer.setResultView(next);
@@ -246,6 +256,11 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           </div>
         </header>
         {feedback}
+        {state.viewNotice && (
+          <p className="viewer__error" role="alert">
+            {state.viewNotice}
+          </p>
+        )}
         {stored.savePreferences.error && (
           <p className="viewer__error" role="alert">
             Could not save theme: {stored.savePreferences.error.message}
@@ -266,7 +281,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           </p>
         )}
         {selectingWorkbook && workbookApi && (
-          <div inert={state.operation === "restore"}>
+          <div className="viewer__workbook-slot" inert={viewBusy}>
             <WorkbookPicker
               api={workbookApi}
               onSelect={() => {
@@ -296,11 +311,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
                 {dataset.sheet_name}!{rangeAddress(dataset.rectangle)}
               </strong>
               <span>{dataset.row_count.toLocaleString()} data rows</span>
-              <button
-                ref={changeDatasetButton}
-                disabled={state.operation === "restore"}
-                onClick={() => viewer.setDatasetChooser(true)}
-              >
+              <button ref={changeDatasetButton} disabled={viewBusy} onClick={() => viewer.setDatasetChooser(true)}>
                 Change Dataset
               </button>
             </div>
@@ -329,7 +340,11 @@ function ViewerApp({ api }: { api: ViewerApi }) {
               focusOnMount={isWorkbook}
               onRun={runQuery}
               fetchSchema={fetchSchema}
-              disabled={selectingWorkbook || state.operation === "restore"}
+              disabled={
+                selectingWorkbook ||
+                !state.initialViewResolved ||
+                (state.operation !== null && state.operation !== "run")
+              }
             />
           </div>
         )}
@@ -363,11 +378,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
         </ResultArea>
         {queryResult && (
           <>
-            <div
-              className="viewer__result-pane"
-              hidden={selectingWorkbook || resultView !== "table"}
-              inert={state.operation === "restore"}
-            >
+            <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "table"} inert={viewBusy}>
               <QueryGrid
                 key={`${queryResult.resultId}:${state.gridGeneration}`}
                 resultId={queryResult.resultId}
@@ -403,7 +414,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     <SavedViews
       viewer={viewer}
       stored={stored}
-      disabled={state.operation !== null || !state.fileId}
+      disabled={state.operation !== null || !state.fileId || !state.initialViewResolved}
       canSave={!selectingWorkbook}
     >
       {renderViewer}

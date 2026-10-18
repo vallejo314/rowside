@@ -1,7 +1,17 @@
 import _ from "lodash";
 import type { QueryRunResponse, ResultSchema, ResultViewState, ViewerApi } from "../api/contracts";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
-import type { ColumnLayout, SavedViewDefinition, ViewOperationOutcome } from "./contracts";
+import type {
+  ColumnLayout,
+  CopyToPrivateRequest,
+  DeletedView,
+  SavedSource,
+  SavedView,
+  SavedViewDefinition,
+  SharedViewTarget,
+  ShareViewRequest,
+  ViewOperationOutcome,
+} from "./contracts";
 import { createViewerQueryState, viewerQueryReducer, type ViewerQueryState } from "./queryState";
 import {
   validateColumnLayout,
@@ -22,14 +32,17 @@ export type ViewerSnapshot = ViewerQueryState & {
   grid: ResultViewState;
   columns: ColumnLayout[];
   resultView: "table" | "json";
-  operation: "run" | "restore" | "select" | null;
+  operation: "run" | "restore" | "select" | "save" | "share" | "copy" | "delete" | null;
   gridGeneration: number;
   firstBlockState: ResultViewState;
   choosingDataset: boolean;
   startupError: string | null;
+  activeView: SavedView | null;
+  initialViewResolved: boolean;
+  viewNotice: string | null;
 };
 
-/** Coordinate viewer actions independently of React controls and persistence. */
+/** Coordinate query execution, saved-record actions, and active-view state. */
 export class ViewerController {
   private _state: ViewerSnapshot = {
     ...createViewerQueryState(DEFAULT_SQL),
@@ -45,12 +58,17 @@ export class ViewerController {
     firstBlockState: EMPTY_GRID,
     choosingDataset: false,
     startupError: null,
+    activeView: null,
+    initialViewResolved: false,
+    viewNotice: null,
   };
   private _listeners = new Set<() => void>();
   private _request: AbortController | null = null;
   private _attempt = 0;
 
-  constructor(private readonly _api: ViewerApi) {}
+  constructor(private readonly _api: ViewerApi) {
+    this._state.initialViewResolved = !_api.state;
+  }
 
   subscribe = (listener: () => void) => {
     this._listeners.add(listener);
@@ -71,6 +89,13 @@ export class ViewerController {
       grid,
       columns,
       resultView,
+      activeView: this._state.activeView
+        ? {
+            kind: this._state.activeView.kind,
+            id: this._state.activeView.id,
+            revision: this._state.activeView.revision,
+          }
+        : null,
     });
   };
 
@@ -85,6 +110,96 @@ export class ViewerController {
       columns,
       result_view: resultView,
     });
+  };
+
+  clearSavedView = (): ViewOperationOutcome => {
+    if (this._exclusive()) return this._busy();
+    this._commit({ activeView: null, viewNotice: null });
+    return this._success();
+  };
+
+  saveView = async (
+    persist: (active: SavedView | null, name: string, definition: SavedViewDefinition) => Promise<SavedView>,
+    name: string,
+  ): Promise<ViewOperationOutcome> => {
+    const definition = this.getDefinition();
+    if (!definition) return { status: "error", message: "Run a query before saving a view." };
+    const active = structuredClone(this._state.activeView);
+    return this._changeRecord("save", () => persist(active, name, definition));
+  };
+
+  shareView = async (
+    publish: (request: ShareViewRequest) => Promise<SavedView>,
+    name: string,
+    operationId: string,
+  ): Promise<ViewOperationOutcome> => {
+    const active = this._state.activeView;
+    if (!active || active.kind !== "private") return { status: "error", message: "Select a private view to share." };
+    if (!this._definitionMatches(active.definition) || this._state.sqlDraft !== active.definition.sql)
+      return { status: "error", message: "Run and update your private view before sharing its changes." };
+    const request: ShareViewRequest = {
+      private_view_id: active.id,
+      expected_revision: active.revision,
+      name,
+      operation_id: operationId,
+    };
+    return this._changeRecord("share", () => publish(request));
+  };
+
+  copyToPrivate = async (
+    copy: (request: CopyToPrivateRequest) => Promise<SavedView>,
+  ): Promise<ViewOperationOutcome> => {
+    const active = this._state.activeView;
+    if (!active || active.kind !== "shared") return { status: "error", message: "Select a shared view to copy." };
+    const request = { shared_view_id: active.id, expected_revision: active.revision };
+    return this._changeRecord("copy", () => copy(request));
+  };
+
+  deleteView = async (remove: (view: SavedView) => Promise<DeletedView>): Promise<ViewOperationOutcome> => {
+    const active = structuredClone(this._state.activeView);
+    if (!active) return { status: "error", message: "Select a saved view to delete." };
+    return this._changeRecord("delete", async () => {
+      await remove(active);
+      return null;
+    });
+  };
+
+  applySavedView = (view: SavedView, expectedRevision?: number) =>
+    this.applyView(view.definition, expectedRevision, view);
+
+  initializeView = async (target: SharedViewTarget | null) => {
+    if (this._state.initialViewResolved) return;
+    let outcome: ViewOperationOutcome = this._success();
+    if (target?.view) outcome = await this.applySavedView(target.view);
+    else if (target) outcome = await this.openDeletedView(target.source);
+    if (outcome.status !== "cancelled")
+      this._publish({
+        initialViewResolved: true,
+        ...(outcome.status === "error" ? { startupError: outcome.message } : {}),
+      });
+  };
+
+  openDeletedView = async (source: SavedSource, expectedRevision?: number): Promise<ViewOperationOutcome> => {
+    if (!this._matches(expectedRevision)) return this._conflict();
+    if (this._exclusive()) return this._busy();
+    if (source.file_id !== this._state.fileId)
+      return { status: "error", message: "This view belongs to a different file." };
+    this._cancel();
+    this._commit({
+      ...createViewerQueryState(DEFAULT_SQL),
+      activeView: null,
+      dataset: null,
+      selection: null,
+      grid: EMPTY_GRID,
+      columns: [],
+      firstBlockState: EMPTY_GRID,
+      resultView: "table",
+      choosingDataset: false,
+      viewNotice: "This shared view was deleted.",
+    });
+    const outcome = source.workbook ? await this.importDataset(source.workbook) : await this.runQuery(DEFAULT_SQL);
+    this._publish({ viewNotice: "This shared view was deleted." });
+    return outcome;
   };
 
   bindSource = (fileId: string) => {
@@ -234,12 +349,19 @@ export class ViewerController {
     }
   };
 
-  applyView = async (definition: SavedViewDefinition, expectedRevision?: number): Promise<ViewOperationOutcome> => {
+  applyView = async (
+    definition: SavedViewDefinition,
+    expectedRevision?: number,
+    activeView: SavedView | null = null,
+  ): Promise<ViewOperationOutcome> => {
     if (!this._matches(expectedRevision)) return this._conflict();
     if (this._exclusive()) return this._busy();
     try {
       definition = structuredClone(definition);
+      activeView = structuredClone(activeView);
       validateDefinition(definition);
+      if (activeView && !_.isEqual(activeView.definition, definition))
+        throw new Error("Saved view does not match its definition.");
     } catch (error) {
       return { status: "error", message: _errorMessage(error) };
     }
@@ -255,6 +377,8 @@ export class ViewerController {
         selection: structuredClone(definition.source.workbook),
         resultView: definition.result_view,
         choosingDataset: false,
+        activeView,
+        viewNotice: null,
       });
       return this._success();
     } catch (error) {
@@ -272,7 +396,7 @@ export class ViewerController {
     return { status: "error", message: "Wait for the current view operation to finish." };
   }
   private _exclusive() {
-    return this._state.operation === "restore" || this._state.operation === "select";
+    return this._state.operation !== null && this._state.operation !== "run";
   }
   private _observing(generation: number, resultId: string) {
     return (
@@ -291,7 +415,7 @@ export class ViewerController {
   private _conflict(): ViewOperationOutcome {
     return { status: "conflict", revision: this._state.revision };
   }
-  private _begin(operation: "run" | "restore" | "select") {
+  private _begin(operation: NonNullable<ViewerSnapshot["operation"]>) {
     this._cancel();
     const controller = new AbortController();
     this._request = controller;
@@ -342,10 +466,52 @@ export class ViewerController {
       firstBlockState: EMPTY_GRID,
       choosingDataset: false,
       startupError: null,
+      activeView: null,
     });
+  }
+  private async _changeRecord(
+    operation: "save" | "share" | "copy" | "delete",
+    change: () => Promise<SavedView | null>,
+  ): Promise<ViewOperationOutcome> {
+    if (this._state.operation !== null) return this._busy();
+    const request = this._begin(operation);
+    try {
+      const activeView = await change();
+      if (!this._current(request)) return { status: "cancelled" };
+      if (operation === "share" && activeView && !this._definitionMatches(activeView.definition)) {
+        const definition = structuredClone(activeView.definition);
+        validateDefinition(definition);
+        const response = await this._api.fetchApply(definition, request.controller.signal);
+        if (!this._current(request)) return { status: "cancelled" };
+        this._accept(response, definition.sql, response.dataset, definition.grid, definition.columns, {
+          sqlDraft: definition.sql,
+          selection: definition.source.workbook,
+          resultView: definition.result_view,
+          activeView: structuredClone(activeView),
+          choosingDataset: false,
+        });
+      }
+      this._commit({ activeView: structuredClone(activeView), viewNotice: activeView?.reply_warning ?? null });
+      return this._success();
+    } catch (error) {
+      return this._current(request) ? { status: "error", message: _errorMessage(error) } : { status: "cancelled" };
+    } finally {
+      this._finish(request);
+    }
   }
   private _commit(next: Partial<ViewerSnapshot>) {
     this._publish({ ...next, revision: this._state.revision + 1 });
+  }
+  private _definitionMatches(definition: SavedViewDefinition): boolean {
+    const saved = structuredClone(definition);
+    saved.columns = reconcileColumnLayout(saved.columns, this._state.queryResult?.firstBlock ?? { columns: [] });
+    const current = this.getDefinition();
+    if (current) {
+      // Flex widths follow the viewport rather than a saved column resize.
+      for (const columns of [saved.columns, current.columns])
+        for (const column of columns) if (column.flex !== null && column.flex > 0) column.width = 0;
+    }
+    return _.isEqual(saved, current);
   }
   private _publish(next: Partial<ViewerSnapshot>) {
     this._state = { ...this._state, ...next };

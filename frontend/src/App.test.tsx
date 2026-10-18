@@ -278,6 +278,250 @@ describe("SQL draft and result lifecycle", () => {
 });
 
 describe("private saved views", () => {
+  it.each([false, true])("shares, updates, copies, and deletes views (focus moved=%s)", async (focusMoved) => {
+    const api = fakeApi();
+    vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
+    const original: SavedView = {
+      kind: "private",
+      id: "a".repeat(32),
+      name: "Orders",
+      revision: 1,
+      definition: {
+        version: 1,
+        source: { file_id: "F1", workbook: null },
+        sql: "SELECT id FROM data",
+        grid: { sorts: [], filters: {} },
+        columns: [],
+        result_view: "table",
+      },
+    };
+    let records = [original];
+    let finishShare!: () => void;
+    const shareReady = new Promise<void>((resolve) => {
+      finishShare = resolve;
+    });
+    api.state = {
+      sessionKey: "shared-actions",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: records,
+        launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
+      })),
+      saveView: vi.fn(),
+      deleteView: vi.fn(async (request) => {
+        records = records.filter((view) => view.id !== request.view_id);
+        return { id: request.view_id };
+      }),
+      savePreferences: vi.fn(),
+      getShared: vi.fn(async (id) => ({
+        source: original.definition.source,
+        view: records.find((view) => view.id === id)!,
+      })),
+      shareView: vi.fn(async (request) => {
+        await shareReady;
+        const view: SavedView = { ...original, kind: "shared", id: "b".repeat(32), name: request.name };
+        records = [...records, view];
+        return view;
+      }),
+      updateShared: vi.fn(async (request) => {
+        const view: SavedView = {
+          kind: "shared",
+          id: request.view_id,
+          revision: request.expected_revision + 1,
+          name: request.name,
+          definition: request.definition,
+        };
+        records = records.map((item) => (item.id === view.id ? view : item));
+        return view;
+      }),
+      copyToPrivate: vi.fn(async () => {
+        const shared = records.find((view) => view.kind === "shared")!;
+        const copied: SavedView = { ...shared, kind: "private", id: original.id, revision: 2 };
+        records = records.map((item) => (item.id === original.id ? copied : item));
+        return copied;
+      }),
+    };
+    const ui = await mount(api);
+    try {
+      await flushMetadata();
+      const dropdown = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      expect([...dropdown.options].map((option) => option.value)).toContain(`private:${original.id}`);
+      await act(async () => {
+        dropdown.value = `private:${original.id}`;
+        dropdown.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(ui.container.textContent).toContain("Share View");
+      await click(ui.container, "Share View");
+      await act(async () => {
+        ui.container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      const otherControl = ui.container.querySelector<HTMLOptionElement>('option[value="dark"]')!.parentElement!;
+      if (focusMoved) await act(async () => otherControl.focus());
+      await act(async () => finishShare());
+      await flushMetadata();
+      expect(api.state.shareView).toHaveBeenCalledWith({
+        private_view_id: original.id,
+        expected_revision: 1,
+        name: "Orders",
+        operation_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+      });
+      expect(dropdown.value).toBe(`shared:${"b".repeat(32)}`);
+      expect(document.activeElement).toBe(focusMoved ? otherControl : dropdown);
+      expect(button(ui.container, "Update Shared View")).toBeDefined();
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Orders · Shared");
+      expect(ui.container.querySelectorAll('optgroup[label="Private Views"] option')).toHaveLength(1);
+      expect(ui.container.querySelectorAll('optgroup[label="Shared Views"] option')).toHaveLength(1);
+      await click(ui.container, "Update Shared View");
+      await flushMetadata();
+      expect(api.state.updateShared).toHaveBeenCalledWith(
+        expect.objectContaining({ view_id: "b".repeat(32), expected_revision: 1 }),
+      );
+      expect(api.state.saveView).not.toHaveBeenCalled();
+      await editSql(ui.container, "SELECT count(*) FROM data");
+      const result = ui.container.querySelector(".viewer__result-pane");
+      await click(ui.container, "Copy to Private");
+      await flushMetadata();
+      expect(api.state.copyToPrivate).toHaveBeenCalledWith({ shared_view_id: "b".repeat(32), expected_revision: 2 });
+      expect(dropdown.value).toBe(`private:${original.id}`);
+      expect(document.activeElement).toBe(dropdown);
+      expect(button(ui.container, "Update Private View")).toBeDefined();
+      expect(ui.container.querySelector<HTMLTextAreaElement>('[aria-label="SQL query"]')?.value).toBe(
+        "SELECT count(*) FROM data",
+      );
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(records).toHaveLength(2);
+      await click(ui.container, "Delete Private View");
+      await flushMetadata();
+      expect(dropdown.value).toBe("");
+      expect(document.activeElement).toBe(dropdown);
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(records).toHaveLength(1);
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])(
+    "opens the shared launch or deleted fallback before default startup (deleted=%s, retry=%s)",
+    async (deleted, retry) => {
+      const api = fakeApi();
+      vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
+      const view: SavedView = {
+        kind: "shared",
+        id: "a".repeat(32),
+        name: "Shared Orders",
+        revision: 3,
+        definition: {
+          version: 1,
+          source: { file_id: "F1", workbook: null },
+          sql: "SELECT id FROM data LIMIT 1",
+          grid: { sorts: [], filters: {} },
+          columns: [],
+          result_view: "table",
+        },
+      };
+      api.state = {
+        sessionKey: `initial-shared-${deleted}`,
+        load: vi.fn(async () => ({
+          scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+          preferences: { theme: "dark" as const, revision: 0 },
+          views: deleted ? [] : [view],
+          launch: { thread: null, shared_view_id: view.id },
+          initial_view: { source: view.definition.source, view: deleted ? null : view },
+        })),
+        saveView: vi.fn(),
+        deleteView: vi.fn(),
+        savePreferences: vi.fn(),
+      };
+      let metadataAvailable = !retry;
+      if (retry) {
+        const load = vi.mocked(api.state.load).getMockImplementation()!;
+        vi.mocked(api.state.load).mockImplementation(async (signal) => {
+          if (!metadataAvailable) throw new Error("Temporary metadata outage");
+          return load(signal);
+        });
+      }
+      const ui = await mount(api, true);
+      try {
+        await flushMetadata();
+        if (retry) {
+          expect(ui.container.textContent).toContain("Temporary metadata outage");
+          expect(ui.container.textContent).not.toContain("Loading data…");
+          expect(api.fetchRun).not.toHaveBeenCalled();
+          expect(api.fetchApply).not.toHaveBeenCalled();
+          metadataAvailable = true;
+          await click(ui.container, "Retry Saved Views");
+          await flushMetadata();
+          expect(ui.container.textContent).not.toContain("Temporary metadata outage");
+        }
+        if (deleted) {
+          expect(api.fetchApply).not.toHaveBeenCalled();
+          expect(api.fetchRun).toHaveBeenCalledExactlyOnceWith(
+            "SELECT * FROM data",
+            expect.any(AbortSignal),
+            undefined,
+          );
+          expect(ui.container.textContent).toContain("This shared view was deleted.");
+          expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
+        } else {
+          expect(api.fetchRun).not.toHaveBeenCalled();
+          expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(view.definition, expect.any(AbortSignal));
+          expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Shared Orders · Shared");
+        }
+        expect(ui.container.querySelector(".viewer__result-pane")?.hasAttribute("hidden")).toBe(false);
+      } finally {
+        act(() => ui.root.unmount());
+      }
+    },
+  );
+
+  it.each([2, 100_001])(
+    "restores a deleted workbook view's dataset with normal startup limits (%s rows)",
+    async (rowCount) => {
+      const next = { ...selected, row_count: rowCount };
+      const api = fakeApi(next);
+      api.state = {
+        sessionKey: `deleted-excel-${rowCount}`,
+        load: vi.fn(async () => ({
+          scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+          preferences: { theme: "dark" as const, revision: 0 },
+          views: [],
+          initial_view: {
+            source: { file_id: "F1", workbook: { sheet_id: "1", table_name: "OrdersData", has_headers: true } },
+            view: null,
+          },
+        })),
+        saveView: vi.fn(),
+        deleteView: vi.fn(),
+        savePreferences: vi.fn(),
+      };
+      const ui = await mount(api);
+      try {
+        await flushMetadata();
+        expect(api.workbook!.select).toHaveBeenCalledOnce();
+        expect(ui.container.querySelector(".workbook-picker")).toBeNull();
+        expect(ui.container.textContent).toContain("This shared view was deleted.");
+        if (rowCount > 100_000) {
+          expect(api.fetchRun).not.toHaveBeenCalled();
+          expect(ui.container.textContent).toContain("Selection imported.");
+        } else
+          expect(api.fetchRun).toHaveBeenCalledExactlyOnceWith(
+            "SELECT * FROM data",
+            expect.any(AbortSignal),
+            next.dataset_id,
+          );
+      } finally {
+        act(() => ui.root.unmount());
+      }
+    },
+  );
+
   it("completes direct controller restoration while the workbook chooser is open", async () => {
     const api = fakeApi();
     const ui = await mount(api);
@@ -324,6 +568,7 @@ describe("private saved views", () => {
   it("suppresses the default query when source identification finishes during restoration", async () => {
     const api = fakeApi();
     const view: SavedView = {
+      kind: "private",
       id: "saved",
       name: "Saved Orders",
       revision: 1,
@@ -367,7 +612,7 @@ describe("private saved views", () => {
       const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
       expect(views.disabled).toBe(false);
       await act(async () => {
-        views.value = view.id;
+        views.value = `private:${view.id}`;
         views.dispatchEvent(new Event("change", { bubbles: true }));
       });
       expect(button(ui.container, "Open View")).toBeUndefined();
@@ -382,7 +627,7 @@ describe("private saved views", () => {
         }),
       );
       expect(api.fetchRun).not.toHaveBeenCalled();
-      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Saved Orders");
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Saved Orders · Private");
       expect(ui.container.textContent).not.toContain("Opened “Saved Orders”.");
       expect(ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')?.value).toBe(
         view.definition.sql,
@@ -404,7 +649,13 @@ describe("private saved views", () => {
         views: records,
       })),
       saveView: vi.fn(async (request) => {
-        const view = { id: "view-1", name: request.name, definition: request.definition, revision: 1 };
+        const view: SavedView = {
+          kind: "private",
+          id: "view-1",
+          name: request.name,
+          definition: request.definition,
+          revision: 1,
+        };
         records = [view];
         return view;
       }),
@@ -437,7 +688,7 @@ describe("private saved views", () => {
       expect(api.fetchRun).not.toHaveBeenCalled();
       const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
       await act(async () => {
-        views.value = records[0].id;
+        views.value = `private:${records[0].id}`;
         views.dispatchEvent(new Event("change", { bubbles: true }));
       });
       expect(api.workbook!.select).not.toHaveBeenCalled();
@@ -447,9 +698,9 @@ describe("private saved views", () => {
         "SELECT * FROM data",
       );
       expect(ui.container.querySelector("main")?.classList.contains("viewer--light")).toBe(true);
-      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Orders View");
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Orders View · Private");
       const activeViews = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
-      expect(activeViews.value).toBe(records[0].id);
+      expect(activeViews.value).toBe(`private:${records[0].id}`);
 
       const result = ui.container.querySelector(".viewer__result-pane");
       await act(async () => {
@@ -463,7 +714,7 @@ describe("private saved views", () => {
 
       vi.mocked(api.fetchApply).mockRejectedValueOnce(new Error("Saved filter column is missing"));
       await act(async () => {
-        activeViews.value = records[0].id;
+        activeViews.value = `private:${records[0].id}`;
         activeViews.dispatchEvent(new Event("change", { bubbles: true }));
       });
       expect(ui.container.textContent).toContain("Saved filter column is missing");
@@ -482,6 +733,7 @@ describe("private saved views", () => {
     const view: SavedView = {
       id: "a".repeat(32),
       name: "Active Orders",
+      kind: "private",
       revision: 3,
       definition: {
         version: 1,
@@ -510,29 +762,31 @@ describe("private saved views", () => {
     const ui = await mount(api);
     try {
       await flushMetadata();
-      expect(button(ui.container, "Delete View")).toBeUndefined();
+      expect(button(ui.container, "Delete Private View")).toBeUndefined();
       const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
       await act(async () => {
-        views.value = view.id;
+        views.value = `private:${view.id}`;
         views.dispatchEvent(new Event("change", { bubbles: true }));
       });
-      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders");
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders · Private");
       expect(ui.container.textContent).not.toContain("Opened “Active Orders”.");
-      expect(button(ui.container, "Update View")).toBeDefined();
-      const deleteButton = button(ui.container, "Delete View")!;
-      expect(deleteButton.previousElementSibling?.textContent).toBe("Update View");
+      expect(button(ui.container, "Update Private View")).toBeDefined();
+      const deleteButton = button(ui.container, "Delete Private View")!;
+      expect(deleteButton.previousElementSibling?.textContent).toBe("Update Private View");
       const result = ui.container.querySelector(".viewer__result-pane");
 
       vi.mocked(api.state!.deleteView).mockRejectedValueOnce(new Error("Saved view changed; reload before deleting"));
-      await click(ui.container, "Delete View");
+      await click(ui.container, "Delete Private View");
       await flushMetadata();
       expect(ui.container.textContent).toContain("Saved view changed; reload before deleting");
-      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders");
-      expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe(view.id);
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders · Private");
+      expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe(
+        `private:${view.id}`,
+      );
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(records).toEqual([view]);
 
-      await click(ui.container, "Delete View");
+      await click(ui.container, "Delete Private View");
       await flushMetadata();
       expect(api.state!.deleteView).toHaveBeenLastCalledWith({ view_id: view.id, expected_revision: 3 });
       expect(records).toEqual([]);
@@ -540,7 +794,7 @@ describe("private saved views", () => {
       expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe("");
       expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
       expect(ui.container.querySelectorAll('select[aria-label="Saved Views"] option')).toHaveLength(1);
-      expect(button(ui.container, "Delete View")).toBeUndefined();
+      expect(button(ui.container, "Delete Private View")).toBeUndefined();
       expect(button(ui.container, "Save View")).toBeDefined();
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(api.fetchApply).toHaveBeenCalledOnce();

@@ -46,7 +46,13 @@ it("resets the real editor after editing, saving, and deleting a view", async ()
         views: records,
       })),
       saveView: vi.fn(async (request) => {
-        const view = { id: "saved", name: request.name, definition: request.definition, revision: 1 };
+        const view: SavedView = {
+          kind: "private",
+          id: "saved",
+          name: request.name,
+          definition: request.definition,
+          revision: 1,
+        };
         records = [view];
         return view;
       }),
@@ -83,7 +89,7 @@ it("resets the real editor after editing, saving, and deleting a view", async ()
     await act(async () => button("Save View").click());
     await flush();
     expect(records[0].definition.sql).toBe(sql);
-    await act(async () => button("Delete View").click());
+    await act(async () => button("Delete Private View").click());
     await flush();
     expect(records).toEqual([]);
     expect(editor.state.doc.toString()).toBe(sql);

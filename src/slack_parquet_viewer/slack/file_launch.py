@@ -8,6 +8,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
+from slack_parquet_viewer.domain.viewer_launch import SlackThread, ViewerLaunchContext
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 from slack_parquet_viewer.slack.file_access import authorize_work_object_file
 from slack_parquet_viewer.slack.work_object_open import parse_verified_work_object_open
@@ -66,4 +67,11 @@ async def issue_file_launch(
         ViewerCapacityError: If the launch cache is full.
     """
     file = await authorize_work_object_file(opened, user_client)
-    return AuthorizedFileLaunch(opened=opened, file=file, ticket=sessions.issue_launch(file.scope))
+    thread = (
+        SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)
+        if opened.channel_id and opened.message_ts
+        else None
+    )
+    return AuthorizedFileLaunch(
+        opened=opened, file=file, ticket=sessions.issue_launch(file.scope, ViewerLaunchContext(thread=thread))
+    )

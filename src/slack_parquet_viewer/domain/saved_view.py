@@ -1,8 +1,8 @@
 """Validate durable viewer definitions and personal preferences."""
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
 from slack_parquet_viewer.domain.query_request import MAX_SQL_CHARACTERS
 from slack_parquet_viewer.domain.query_session import QueryApplyRequest
@@ -10,6 +10,26 @@ from slack_parquet_viewer.domain.row_request import MAX_SORT_KEYS, SortKey, vali
 from slack_parquet_viewer.domain.string_filter import StringFilter
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.workbook import WorkbookSelection
+
+MAX_VIEW_NAME_CHARACTERS = 100
+VIEW_ID_PATTERN = r"^[0-9a-f]{32}$"
+
+type ViewKind = Literal["private", "shared"]
+type ViewId = Annotated[str, Field(pattern=VIEW_ID_PATTERN)]
+type ViewName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_VIEW_NAME_CHARACTERS)
+]
+
+_VIEW_NAME_ADAPTER: TypeAdapter[str] = TypeAdapter(ViewName)
+
+
+def normalize_view_name(name: str) -> str:
+    """Trim and casefold a valid name for uniqueness comparisons.
+
+    Raises:
+        ValueError: If the trimmed name is empty or exceeds the name limit.
+    """
+    return _VIEW_NAME_ADAPTER.validate_python(name).casefold()
 
 
 class StateModel(BaseModel):
@@ -82,12 +102,22 @@ class SavedViewDefinition(StateModel):
 
 
 class SavedView(StateModel):
-    """Return one private saved definition and its write revision."""
+    """Return a private or shared definition and its write revision."""
 
-    id: str
-    name: str
-    revision: int
+    id: ViewId
+    name: ViewName
+    revision: int = Field(ge=1)
     definition: SavedViewDefinition
+    kind: ViewKind = "private"
+    reply_warning: str | None = None
+
+
+class ViewReference(StateModel):
+    """Identify an active record within the authenticated file scope."""
+
+    kind: ViewKind
+    id: ViewId
+    revision: int = Field(ge=1)
 
 
 class DeletedView(StateModel):
@@ -99,16 +129,16 @@ class DeletedView(StateModel):
 class DeleteViewRequest(StateModel):
     """Delete a saved view only if its stored revision still matches."""
 
-    view_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    view_id: ViewId
     expected_revision: int = Field(ge=1)
 
 
 class SaveViewRequest(StateModel):
     """Create a view or replace the explicitly named revision."""
 
-    name: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    name: ViewName
     definition: SavedViewDefinition
-    view_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    view_id: ViewId | None = None
     expected_revision: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
@@ -117,6 +147,31 @@ class SaveViewRequest(StateModel):
         if (self.view_id is None) != (self.expected_revision is None):
             raise ValueError("An update requires both view ID and expected revision")
         return self
+
+
+class ShareViewRequest(StateModel):
+    """Copy a private revision under a shared name using one publication key."""
+
+    private_view_id: ViewId
+    expected_revision: int = Field(ge=1)
+    name: ViewName
+    operation_id: str = Field(pattern=VIEW_ID_PATTERN)
+
+
+class CopyToPrivateRequest(StateModel):
+    """Copy a shared revision, replacing a private view with the same name."""
+
+    shared_view_id: ViewId
+    expected_revision: int = Field(ge=1)
+
+
+class UpdateSharedViewRequest(StateModel):
+    """Replace an existing shared revision without creating another record."""
+
+    view_id: ViewId
+    expected_revision: int = Field(ge=1)
+    name: ViewName
+    definition: SavedViewDefinition
 
 
 class Preferences(StateModel):

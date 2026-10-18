@@ -80,6 +80,7 @@ def _to_open(envelope: _EventEnvelope) -> WorkObjectOpen:
             entity_url=envelope.event.entity_url,
             channel_id=envelope.event.channel,
             message_ts=envelope.event.message_ts,
+            thread_ts=envelope.event.thread_ts,
             trigger_id=envelope.event.trigger_id,
         )
     except ValidationError as error:
@@ -96,8 +97,9 @@ class _DetailsEvent(BaseModel):
     user: str
     external_ref: _ExternalRef
     entity_url: str
-    channel: str
-    message_ts: str
+    channel: str | None = None
+    message_ts: str | None = None
+    thread_ts: str | None = None
     trigger_id: str
 
 

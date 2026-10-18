@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { EmbeddedApp } from "./embed/EmbeddedApp";
 import { takeLaunchTicket } from "./embed/embedSession";
+import { DemoThread } from "./viewer/DemoThread";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -16,4 +17,14 @@ const ticket = embedded
   ? takeLaunchTicket(window.location.href, (path) => window.history.replaceState(null, "", path))
   : null;
 
-createRoot(root).render(<StrictMode>{embedded ? <EmbeddedApp ticket={ticket} /> : <App />}</StrictMode>);
+createRoot(root).render(
+  <StrictMode>
+    {embedded ? (
+      <EmbeddedApp ticket={ticket} />
+    ) : window.location.pathname === "/demo-thread" ? (
+      <DemoThread />
+    ) : (
+      <App />
+    )}
+  </StrictMode>,
+);

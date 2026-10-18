@@ -38,9 +38,11 @@ def test_state_routes_derive_ownership_from_live_bearer_credentials(tmp_path: Pa
         payload = {"name": "Saved", "definition": {"source": {"file_id": "F1"}, "sql": "SELECT 1"}}
         saved = client.post("/views", headers=headers, json=payload)
         assert saved.status_code == 200
+        assert saved.json()["kind"] == "private"
         assert len(client.get("/state", headers=headers).json()["views"]) == 1
         assert client.get("/state", headers={"Authorization": f"Bearer {second.token}"}).json()["views"] == []
         assert client.post("/views", headers=headers, json={**payload, "user_id": "U2"}).status_code == 422
+        assert client.post("/views", headers=headers, json={**payload, "kind": "shared"}).status_code == 422
         wrong_source = {"name": "Wrong", "definition": {"source": {"file_id": "F2"}, "sql": "SELECT 1"}}
         assert client.post("/views", headers=headers, json=wrong_source).status_code == 422
         delete_request = {"view_id": saved.json()["id"], "expected_revision": 1}

@@ -19,12 +19,25 @@ export type SavedViewDefinition = {
   columns: ColumnLayout[];
   result_view: "table" | "json";
 };
-export type SavedView = { id: string; name: string; revision: number; definition: SavedViewDefinition };
+export type ViewKind = "private" | "shared";
+export type ViewReference = { kind: ViewKind; id: string; revision: number };
+export type SavedView = ViewReference & {
+  name: string;
+  definition: SavedViewDefinition;
+  reply_warning?: string | null;
+};
+export type SharedViewTarget = { source: SavedSource; view: SavedView | null };
+export type ViewerLaunchContext = {
+  thread: { channel_id: string; thread_ts: string } | null;
+  shared_view_id: string | null;
+};
 export type Preferences = { theme: "dark" | "light"; revision: number };
 export type StoredViewerState = {
   scope: { team_id: string; user_id: string; file_id: string };
   preferences: Preferences;
   views: SavedView[];
+  launch?: ViewerLaunchContext;
+  initial_view?: SharedViewTarget | null;
 };
 export type SaveViewRequest = {
   name: string;
@@ -33,12 +46,30 @@ export type SaveViewRequest = {
   expected_revision?: number;
 };
 export type DeleteViewRequest = { view_id: string; expected_revision: number };
+export type ShareViewRequest = {
+  private_view_id: string;
+  expected_revision: number;
+  name: string;
+  operation_id: string;
+};
+export type CopyToPrivateRequest = { shared_view_id: string; expected_revision: number };
+export type UpdateSharedViewRequest = {
+  view_id: string;
+  expected_revision: number;
+  name: string;
+  definition: SavedViewDefinition;
+};
 export type DeletedView = { id: string };
 export type ViewerStateApi = {
   sessionKey: string;
   load: (signal?: AbortSignal) => Promise<StoredViewerState>;
   saveView: (request: SaveViewRequest) => Promise<SavedView>;
   deleteView: (request: DeleteViewRequest) => Promise<DeletedView>;
+  getShared?: (id: string, signal?: AbortSignal) => Promise<SharedViewTarget>;
+  shareView?: (request: ShareViewRequest) => Promise<SavedView>;
+  updateShared?: (request: UpdateSharedViewRequest) => Promise<SavedView>;
+  deleteShared?: (request: DeleteViewRequest) => Promise<DeletedView>;
+  copyToPrivate?: (request: CopyToPrivateRequest) => Promise<SavedView>;
   savePreferences: (theme: Preferences["theme"], expectedRevision: number) => Promise<Preferences>;
 };
 

@@ -17,7 +17,9 @@ from slack_parquet_viewer.slack.file_access import (
     UserTokenLookup,
 )
 from slack_parquet_viewer.slack.present_file_details import present_checked_file_details
+from slack_parquet_viewer.slack.shared_views import SHARED_VIEW_REF_TYPE, present_shared_details, require_shared_card
 from slack_parquet_viewer.slack.work_object_details import InvalidFileCard, require_file_card
+from slack_parquet_viewer.viewer_state.store import StateNotFound, ViewerStateStore
 
 type AuthUrlBuilder = Callable[[WorkObjectOpen], Awaitable[str]]
 _LOGGER = logging.getLogger(__name__)
@@ -31,6 +33,7 @@ def create_work_object_handler(
     sessions: ViewerSessions,
     viewer_origin: str,
     user_client_factory: UserClientFactory = AsyncWebClient,
+    state_store: ViewerStateStore | None = None,
 ) -> Callable[[WorkObjectOpen], Awaitable[None]]:
     """Build a callback that prompts for user auth or presents checked file details.
 
@@ -41,8 +44,12 @@ def create_work_object_handler(
     async def on_open(opened: WorkObjectOpen) -> None:
         """Show an auth prompt or a checked file preview to the clicking user."""
         try:
-            require_file_card(opened, viewer_origin)
-        except InvalidFileCard:
+            if opened.entity_type == SHARED_VIEW_REF_TYPE and state_store is not None:
+                source = await state_store.locate_shared_source(opened.team_id, opened.entity_id)
+                require_shared_card(opened, viewer_origin, source.file_id)
+            else:
+                require_file_card(opened, viewer_origin)
+        except (InvalidFileCard, StateNotFound):
             await _present_error(bot_client, opened.trigger_id, "not_found")
             _LOGGER.info("work_object_open card_mismatch_presented")
             return
@@ -52,13 +59,23 @@ def create_work_object_handler(
             _LOGGER.info("work_object_open auth_prompt_presented")
             return
         try:
-            await present_checked_file_details(
-                opened,
-                user_client=user_client_factory(user_token),
-                bot_client=bot_client,
-                sessions=sessions,
-                viewer_origin=viewer_origin,
-            )
+            if opened.entity_type == SHARED_VIEW_REF_TYPE and state_store is not None:
+                await present_shared_details(
+                    opened,
+                    store=state_store,
+                    user_client=user_client_factory(user_token),
+                    bot_client=bot_client,
+                    sessions=sessions,
+                    viewer_origin=viewer_origin,
+                )
+            else:
+                await present_checked_file_details(
+                    opened,
+                    user_client=user_client_factory(user_token),
+                    bot_client=bot_client,
+                    sessions=sessions,
+                    viewer_origin=viewer_origin,
+                )
             _LOGGER.info("work_object_open preview_presented")
         except SlackFileAccessDenied:
             await _present_error(bot_client, opened.trigger_id, "restricted")

@@ -102,7 +102,11 @@ export async function fetchDemoExport(
 
 /** Keep the generated-file demo on its existing API routes. */
 export const demoApi: ViewerApi = {
-  state: createViewerStateApi("/api/example"),
+  state: createViewerStateApi(
+    "/api/example",
+    {},
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("shared_view"),
+  ),
   workbook: createWorkbookApi("/api/example"),
   fetchSource: fetchDemoSource,
   fetchSchema: fetchDemoSchema,

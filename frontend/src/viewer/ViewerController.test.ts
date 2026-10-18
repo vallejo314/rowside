@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryRunResponse, ViewerApi } from "../api/contracts";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
-import type { SavedViewDefinition } from "./contracts";
+import type { SavedView, SavedViewDefinition } from "./contracts";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
 
 const block = {
@@ -29,6 +29,83 @@ const definition: SavedViewDefinition = {
 };
 
 describe("shared viewer operations", () => {
+  it("keeps record mutations exclusive and publishes the selected update target", async () => {
+    const { viewer } = setup();
+    await viewer.runQuery();
+    const record: SavedView = {
+      kind: "private",
+      id: "a".repeat(32),
+      revision: 1,
+      name: "Orders",
+      definition: viewer.getDefinition()!,
+    };
+    let finish!: (view: SavedView) => void;
+    const saving = viewer.saveView(
+      async () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      "Orders",
+    );
+    expect(viewer.setSqlDraft("SELECT 99").status).toBe("error");
+    expect(viewer.setResultView("json").status).toBe("error");
+    expect((await viewer.runQuery()).status).toBe("error");
+    finish(record);
+    expect((await saving).status).toBe("success");
+    expect(viewer.getViewState().activeView).toEqual({ kind: "private", id: record.id, revision: 1 });
+    viewer.setSqlDraft("SELECT unfinished");
+    const publisher = vi.fn();
+    expect((await viewer.shareView(publisher, "Orders", "b".repeat(32))).status).toBe("error");
+    expect(publisher).not.toHaveBeenCalled();
+  });
+
+  it("allows sharing after flex widths change with the viewport", async () => {
+    const { viewer } = setup();
+    const flexible = { ...definition, columns: [{ ...definition.columns[0], flex: 1, width: 120 }] };
+    const record: SavedView = {
+      kind: "private",
+      id: "a".repeat(32),
+      revision: 1,
+      name: "Orders",
+      definition: flexible,
+    };
+    await viewer.applySavedView(record);
+    const snapshot = viewer.getSnapshot();
+    viewer.observeColumnLayout(
+      [{ ...flexible.columns[0], width: 500 }],
+      snapshot.gridGeneration,
+      snapshot.queryResult!.resultId,
+    );
+    const publisher = vi.fn(async () => ({ ...record, kind: "shared" as const, id: "b".repeat(32) }));
+    expect((await viewer.shareView(publisher, "Orders", "c".repeat(32))).status).toBe("success");
+    expect(viewer.getSnapshot().activeView?.kind).toBe("shared");
+  });
+
+  it("opens a newer shared definition returned by a confirmed publication retry", async () => {
+    const { api, viewer } = setup();
+    const original: SavedView = { kind: "private", id: "a".repeat(32), revision: 1, name: "Orders", definition };
+    await viewer.applySavedView(original);
+    const newer: SavedView = {
+      ...original,
+      kind: "shared",
+      id: "b".repeat(32),
+      revision: 3,
+      definition: { ...definition, sql: "SELECT status FROM data LIMIT 1" },
+    };
+    expect(
+      (
+        await viewer.shareView(
+          vi.fn(async () => newer),
+          "Orders",
+          "c".repeat(32),
+        )
+      ).status,
+    ).toBe("success");
+    expect(viewer.getSnapshot().queryResult?.sql).toBe(newer.definition.sql);
+    expect(viewer.getSnapshot().activeView).toEqual(newer);
+    expect(api.fetchApply).toHaveBeenCalledTimes(2);
+  });
+
   it("saves executed SQL independently of later draft edits and returns an isolated snapshot", async () => {
     const { viewer } = setup();
     await viewer.runQuery();

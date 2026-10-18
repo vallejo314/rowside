@@ -1,3 +1,11 @@
+.viewer__workbook-slot {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
 .workbook-picker {
   display: flex;
   flex: 1 0 auto;

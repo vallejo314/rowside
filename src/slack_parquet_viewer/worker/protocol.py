@@ -11,6 +11,12 @@ from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, Sna
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    DATASET_ID_PATTERN,
+    WorkbookFailure,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
@@ -42,6 +48,38 @@ class WorkerSchemaRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["schema"] = "schema"
+    dataset_id: str | None = Field(default=None, pattern=DATASET_ID_PATTERN)
+
+
+class WorkerWorkbookCatalogRequest(BaseModel):
+    """Discover worksheets and native Tables before choosing data."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["workbook_catalog"] = "workbook_catalog"
+
+
+class WorkerWorkbookPreviewRequest(BaseModel):
+    """Read a bounded coordinate window from the assigned workbook."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["workbook_preview"] = "workbook_preview"
+    request: WorkbookPreviewRequest
+
+
+class WorkerWorkbookInspectRequest(BaseModel):
+    """Inspect types before consuming a dataset slot or committing a selection."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["workbook_inspect"] = "workbook_inspect"
+    request: WorkbookSelection
+
+
+class WorkerWorkbookImportRequest(BaseModel):
+    """Create an immutable dataset without changing another card's selection."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["workbook_import"] = "workbook_import"
+    request: WorkbookSelection
 
 
 class WorkerQueryRunRequest(BaseModel):
@@ -104,7 +142,11 @@ type WorkerRequest = Annotated[
     | WorkerSnapshotJsonRequest
     | WorkerSnapshotExportRequest
     | WorkerSnapshotValuesRequest
-    | WorkerSchemaRequest,
+    | WorkerSchemaRequest
+    | WorkerWorkbookCatalogRequest
+    | WorkerWorkbookPreviewRequest
+    | WorkerWorkbookInspectRequest
+    | WorkerWorkbookImportRequest,
     Field(discriminator="kind"),
 ]
 
@@ -116,6 +158,13 @@ class WorkerErrorResponse(BaseModel):
 
     kind: Literal["error"] = "error"
     code: Literal[
-        "response_too_large", "result_too_large", "unknown_result", "invalid_sql", "invalid_source", "invalid_export"
+        "response_too_large",
+        "result_too_large",
+        "unknown_result",
+        "invalid_sql",
+        "invalid_source",
+        "invalid_export",
+        "invalid_workbook",
     ]
     detail: str | None = None
+    workbook_failure: WorkbookFailure | None = None

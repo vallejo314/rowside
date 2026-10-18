@@ -17,7 +17,9 @@ from slack_parquet_viewer.demo.fixtures.paths import (
     DEFAULT_CSV_FIXTURE_PATH,
     DEFAULT_FIXTURE_PATH,
     DEFAULT_JSON_FIXTURE_PATH,
+    DEFAULT_XLSX_FIXTURE_PATH,
 )
+from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
 from slack_parquet_viewer.domain.file_format import FileFormat
 from slack_parquet_viewer.slack.work_object_details import file_card_metadata, file_entity_url
 
@@ -171,6 +173,8 @@ def _fixture(file_format: FileFormat) -> Path:
         return write_example_csv(ROOT / DEFAULT_CSV_FIXTURE_PATH)
     if file_format is FileFormat.JSON:
         return write_example_json(ROOT / DEFAULT_JSON_FIXTURE_PATH)
+    if file_format is FileFormat.XLSX:
+        return write_example_workbook(ROOT / DEFAULT_XLSX_FIXTURE_PATH)
     raise ValueError("Unsupported fixture format")
 
 

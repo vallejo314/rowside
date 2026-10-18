@@ -23,6 +23,17 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    WORKBOOK_IMPORT_TIMEOUT,
+    WORKBOOK_PREVIEW_TIMEOUT,
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookError,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import DEFAULT_EXPORT_TIMEOUT_SECONDS
 from slack_parquet_viewer.worker.errors import InvalidSourceError as InvalidSourceError
 from slack_parquet_viewer.worker.errors import WorkerOutputTooLargeError as WorkerOutputTooLargeError
@@ -37,6 +48,10 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerSnapshotRowsRequest,
     WorkerSnapshotValuesRequest,
     WorkerValuesResponse,
+    WorkerWorkbookCatalogRequest,
+    WorkerWorkbookImportRequest,
+    WorkerWorkbookInspectRequest,
+    WorkerWorkbookPreviewRequest,
 )
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
@@ -79,9 +94,37 @@ class WorkerSession(ABC):
         """Close the worker when the async context exits."""
         await self.close()
 
-    async def fetch_schema(self, *, timeout_seconds: float | None = None) -> ResultSchema:
+    async def fetch_schema(
+        self, *, dataset_id: str | None = None, timeout_seconds: float | None = None
+    ) -> ResultSchema:
         """Read the assigned source's columns through the worker."""
-        return await self._request(WorkerSchemaRequest(), ResultSchema, timeout_seconds=timeout_seconds)
+        return await self._request(
+            WorkerSchemaRequest(dataset_id=dataset_id), ResultSchema, timeout_seconds=timeout_seconds
+        )
+
+    async def workbook_catalog(self) -> WorkbookCatalog:
+        """Discover workbook choices without creating data."""
+        return await self._request(
+            WorkerWorkbookCatalogRequest(), WorkbookCatalog, timeout_seconds=WORKBOOK_PREVIEW_TIMEOUT
+        )
+
+    async def workbook_preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Read a small coordinate window under the preview deadline."""
+        return await self._request(
+            WorkerWorkbookPreviewRequest(request=request), WorkbookPreview, timeout_seconds=WORKBOOK_PREVIEW_TIMEOUT
+        )
+
+    async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
+        """Validate and materialize a complete bounded selection."""
+        return await self._request(
+            WorkerWorkbookImportRequest(request=request), WorkbookDataset, timeout_seconds=WORKBOOK_IMPORT_TIMEOUT
+        )
+
+    async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect the full selected range before user confirmation."""
+        return await self._request(
+            WorkerWorkbookInspectRequest(request=request), WorkbookInspection, timeout_seconds=WORKBOOK_IMPORT_TIMEOUT
+        )
 
     async def run_query(self, request: QueryRowRequest, *, timeout_seconds: float | None = None) -> QueryRunResult:
         """Run a SELECT once and return its result ID with the first block."""
@@ -177,6 +220,11 @@ class WorkerSession(ABC):
                     raise WorkerProcessError("Row worker returned an invalid block") from error
                 if worker_error.code == "invalid_sql":
                     raise InvalidSqlError(worker_error.detail or "Could not run SQL") from error
+                if worker_error.code == "invalid_workbook":
+                    failure = worker_error.workbook_failure
+                    if failure is None:
+                        raise WorkerProcessError("Row worker returned an invalid workbook failure") from error
+                    raise WorkbookError(failure.reason, failure.detail) from error
                 if worker_error.code == "invalid_export":
                     try:
                         reason = ExcelExportReason(worker_error.detail or "")

@@ -29,6 +29,14 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
@@ -301,9 +309,21 @@ class _FakeSupervisor:
         assert self.source.read_bytes() == self.expected_bytes
         return "a" * 32
 
-    async def fetch_schema(self, session_id: str) -> ResultSchema:
+    async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         assert session_id == "a" * 32
         return ResultSchema(columns=(Column(name="value", data_type="BIGINT"),))
+
+    async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
+        raise AssertionError("This fixture is not an Excel workbook")
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         assert session_id == "a" * 32

@@ -1,4 +1,4 @@
-"""Select the fixed Parquet source for the local web demo."""
+"""Select the fixed source file for the local web demo."""
 
 import os
 from pathlib import Path
@@ -26,6 +26,9 @@ def selected_demo_source() -> tuple[Path, DemoSourceKind]:
     Raises:
         ValueError: If ``SPV_DEMO_USE_SLACK_FILE`` is neither ``0`` nor ``1``.
     """
+    configured = os.environ.get("SPV_DEMO_FILE")
+    if configured:
+        return Path(configured).expanduser().resolve(), "generated"
     setting = os.environ.get("SPV_DEMO_USE_SLACK_FILE", "0")
     if setting == "0":
         return DEFAULT_FIXTURE_PATH, "generated"

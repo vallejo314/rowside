@@ -22,6 +22,14 @@ from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from slack_parquet_viewer.domain.workbook import (
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.hosted.file_source import PreparedSlackFile, SlackFilePreparer
 from slack_parquet_viewer.hosted.models import ViewerSourceInfo
 from slack_parquet_viewer.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession
@@ -37,8 +45,20 @@ class PrivateWorkerClient(Protocol):
     async def open(self, source_key: str, reader: FileReader) -> str:
         """Create a worker for a host-owned source copy."""
 
-    async def fetch_schema(self, session_id: str) -> ResultSchema:
+    async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         """Read the assigned file schema."""
+
+    async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
+        """Discover worksheets and Tables."""
+
+    async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Read one coordinate window."""
+
+    async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
+        """Create an immutable selected dataset."""
+
+    async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect a selected range before confirmation."""
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Materialize one SQL result."""
@@ -97,9 +117,29 @@ class HostedQueryManager:
         """Return checked source metadata without exposing its private path."""
         return (await self._get(scope)).file.metadata
 
-    async def fetch_schema(self, scope: ViewerScope) -> ResultSchema:
+    async def fetch_schema(self, scope: ViewerScope, *, dataset_id: str | None = None) -> ResultSchema:
         """Read columns from this viewer's assigned file."""
-        return await self._call(scope, self._supervisor.fetch_schema)
+        if dataset_id is None:
+            return await self._call(scope, self._supervisor.fetch_schema)
+        return await self._call(
+            scope, lambda session_id: self._supervisor.fetch_schema(session_id, dataset_id=dataset_id)
+        )
+
+    async def workbook_catalog(self, scope: ViewerScope) -> WorkbookCatalog:
+        """Discover workbook choices in the authorized source worker."""
+        return await self._call(scope, self._supervisor.workbook_catalog)
+
+    async def workbook_preview(self, scope: ViewerScope, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Read a coordinate preview in the authorized source worker."""
+        return await self._call(scope, lambda session_id: self._supervisor.workbook_preview(session_id, request))
+
+    async def workbook_import(self, scope: ViewerScope, request: WorkbookSelection) -> WorkbookDataset:
+        """Create a dataset while retaining the shared source worker."""
+        return await self._call(scope, lambda session_id: self._supervisor.workbook_import(session_id, request))
+
+    async def workbook_inspect(self, scope: ViewerScope, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect selected types without committing viewer state."""
+        return await self._call(scope, lambda session_id: self._supervisor.workbook_inspect(session_id, request))
 
     async def run_query(self, scope: ViewerScope, request: QueryRowRequest) -> QueryRunResult:
         """Run SQL only in the worker assigned to this scope."""

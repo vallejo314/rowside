@@ -76,6 +76,13 @@ class ExportDownloadTickets:
             self._active_exports.pop(owner, None)
             self._remove_owner(owner)
 
+    def clear_result(self, owner: str) -> None:
+        """Revoke a card's downloads after its dataset changes successfully."""
+        with self._lock:
+            self._active_results.pop(owner, None)
+            self._active_exports.pop(owner, None)
+            self._remove_owner(owner)
+
     async def prepare(
         self,
         owner: str,

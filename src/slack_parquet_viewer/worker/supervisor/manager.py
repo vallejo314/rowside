@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, time
@@ -24,11 +24,22 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    WORKBOOK_IMPORT_TIMEOUT,
+    WORKBOOK_PREVIEW_TIMEOUT,
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
 from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
 from slack_parquet_viewer.worker.errors import SupervisorCapacityError as SupervisorCapacityError
 from slack_parquet_viewer.worker.errors import UnknownSupervisorSession as UnknownSupervisorSession
+from slack_parquet_viewer.worker.errors import WorkerTimeoutError
 
 DEFAULT_MAX_SUPERVISED_WORKERS = 4
 DEFAULT_WORKER_IDLE_SECONDS = 600
@@ -47,8 +58,20 @@ class SupervisorWorker(Protocol):
     async def start(self) -> "SupervisorWorker":
         """Start the worker before the supervisor publishes its session ID."""
 
-    async def fetch_schema(self) -> ResultSchema:
+    async def fetch_schema(self, *, dataset_id: str | None = None) -> ResultSchema:
         """Read the assigned source's columns."""
+
+    async def workbook_catalog(self) -> WorkbookCatalog:
+        """Discover worksheets and Tables."""
+
+    async def workbook_preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Read one coordinate window."""
+
+    async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
+        """Create an immutable selected dataset."""
+
+    async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect a selected range before confirmation."""
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         """Materialize one bounded SQL result."""
@@ -129,13 +152,39 @@ class WorkerSupervisor:
             self._source_sessions[source_key] = session_id
             return session_id
 
-    async def fetch_schema(self, session_id: str) -> ResultSchema:
+    async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         """Read schema from one running private worker."""
         entry = await self._get(session_id)
         async with entry.lock:
             self._require_running(entry)
             entry.last_used = self._clock()
-            return await entry.worker.fetch_schema()
+            return (
+                await entry.worker.fetch_schema()
+                if dataset_id is None
+                else await entry.worker.fetch_schema(dataset_id=dataset_id)
+            )
+
+    async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
+        """Discover the assigned workbook under its session lock."""
+        return await self._workbook_call(session_id, lambda worker: worker.workbook_catalog(), WORKBOOK_PREVIEW_TIMEOUT)
+
+    async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Preview one worksheet window under its session lock."""
+        return await self._workbook_call(
+            session_id, lambda worker: worker.workbook_preview(request), WORKBOOK_PREVIEW_TIMEOUT
+        )
+
+    async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect types without allocating a dataset slot."""
+        return await self._workbook_call(
+            session_id, lambda worker: worker.workbook_inspect(request), WORKBOOK_IMPORT_TIMEOUT
+        )
+
+    async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
+        """Create a dataset without setting a shared active selection."""
+        return await self._workbook_call(
+            session_id, lambda worker: worker.workbook_import(request), WORKBOOK_IMPORT_TIMEOUT
+        )
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Run SQL inside the worker assigned to this session."""
@@ -205,6 +254,23 @@ class WorkerSupervisor:
         async with self._open_lock:
             await self._close_expired()
             self._reap_orphan_files()
+
+    async def _workbook_call[Result](
+        self,
+        session_id: str,
+        operation: Callable[[SupervisorWorker], Awaitable[Result]],
+        timeout_seconds: float,
+    ) -> Result:
+        """Include shared-worker queue time in workbook operation deadlines."""
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                entry = await self._get(session_id)
+                async with entry.lock:
+                    self._require_running(entry)
+                    entry.last_used = self._clock()
+                    return await operation(entry.worker)
+        except TimeoutError as error:
+            raise WorkerTimeoutError("Workbook operation exceeded its deadline") from error
 
     async def _get(self, session_id: str) -> "_ManagedWorker":
         entry = self._sessions.get(session_id)

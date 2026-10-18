@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportFailure
@@ -24,6 +24,16 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    DATASET_ID_PATTERN,
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookError,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
@@ -90,9 +100,35 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         return OpenWorkerResponse(session_id=session_id)
 
     @router.get("/{session_id}/schema")
-    async def schema(session_id: str) -> ResultSchema:
+    async def schema(
+        session_id: str, dataset_id: str | None = Query(default=None, pattern=DATASET_ID_PATTERN, max_length=32)
+    ) -> ResultSchema:
         """Return schema from the assigned worker."""
-        return await supervisor.fetch_schema(session_id)
+        return (
+            await supervisor.fetch_schema(session_id)
+            if dataset_id is None
+            else await supervisor.fetch_schema(session_id, dataset_id=dataset_id)
+        )
+
+    @router.get("/{session_id}/workbook")
+    async def workbook_catalog(session_id: str) -> WorkbookCatalog:
+        """List sheets and Tables before data exists."""
+        return await supervisor.workbook_catalog(session_id)
+
+    @router.post("/{session_id}/workbook/preview")
+    async def workbook_preview(session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Return a bounded source window."""
+        return await supervisor.workbook_preview(session_id, request)
+
+    @router.post("/{session_id}/workbook/select")
+    async def workbook_import(session_id: str, request: WorkbookSelection) -> WorkbookDataset:
+        """Validate and create an immutable dataset."""
+        return await supervisor.workbook_import(session_id, request)
+
+    @router.post("/{session_id}/workbook/inspect")
+    async def workbook_inspect(session_id: str, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect the full range before confirmation."""
+        return await supervisor.workbook_inspect(session_id, request)
 
     @router.post("/{session_id}/query/run")
     async def run_query(session_id: str, request: QueryRowRequest) -> QueryRunResult:
@@ -138,6 +174,7 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         SqlSnapshotTooLargeError,
         UnknownSqlSnapshotError,
         ExcelExportError,
+        WorkbookError,
     ):
         app.add_exception_handler(error_type, _worker_error_response)
     return app
@@ -155,6 +192,8 @@ async def _reap_idle(supervisor: WorkerSupervisor) -> None:
 
 async def _worker_error_response(_request: Request, error: Exception) -> JSONResponse:
     """Map worker failures to responses without exposing host paths."""
+    if isinstance(error, WorkbookError):
+        return JSONResponse(status_code=error.status_code, content=error.failure.model_dump(mode="json"))
     if isinstance(error, ExcelExportError):
         return JSONResponse(
             status_code=error.status_code,

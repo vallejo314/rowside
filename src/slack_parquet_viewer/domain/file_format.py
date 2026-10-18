@@ -4,8 +4,9 @@ from enum import StrEnum
 
 
 class FileFormat(StrEnum):
-    """Select the DuckDB reader for an authorized file."""
+    """Select source handling for an authorized file."""
 
     PARQUET = "parquet"
     CSV = "csv"
     JSON = "json"
+    XLSX = "xlsx"

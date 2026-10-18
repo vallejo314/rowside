@@ -6,12 +6,14 @@ export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query ag
 /** Decode an API response and surface a useful expired-result message. */
 export async function readQueryResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    if (response.status === 410) throw new ExpiredResultError(EXPIRED_RESULT_MESSAGE);
     if (response.status === 404) {
       throw new Error("The SQL API is unavailable. Check that the viewer service is running.");
     }
     const payload: unknown = await response.json().catch(() => null);
-    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
+    if (response.status === 410 && _.get(payload, "detail.kind") !== "excel_import") {
+      throw new ExpiredResultError(EXPIRED_RESULT_MESSAGE);
+    }
+    const detail = _errorDetail(payload);
     throw new Error(typeof detail === "string" ? detail : `SQL request failed (${response.status}).`);
   }
   return response.json() as Promise<T>;
@@ -23,7 +25,7 @@ export class ExpiredResultError extends Error {}
 export async function readMetadataResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
+    const detail = _errorDetail(payload);
     throw new Error(typeof detail === "string" ? detail : `Metadata request failed (${response.status}).`);
   }
   return response.json() as Promise<T>;
@@ -45,6 +47,13 @@ export async function readExportLink(response: Response): Promise<ExportLink> {
     throw new Error("Restart hosted-demo to enable this export format, then reopen the file card.");
   }
   return readQueryResponse<ExportLink>(response);
+}
+
+function _errorDetail(payload: unknown): string | null {
+  const detail: unknown = _.get(payload, "detail");
+  if (typeof detail === "string") return detail;
+  const workbookDetail: unknown = _.get(detail, "kind") === "excel_import" ? _.get(detail, "detail") : null;
+  return typeof workbookDetail === "string" ? workbookDetail : null;
 }
 
 function isUnsupportedExportFormat(payload: unknown): boolean {

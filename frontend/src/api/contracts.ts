@@ -1,3 +1,5 @@
+import type { WorkbookApi } from "../workbook/contracts";
+
 export type CellValue = string | number | boolean | null;
 
 export type QueryRowBlock = {
@@ -50,14 +52,18 @@ export type JsonResultPage = {
 export type FetchJsonPage = (request: QueryRowsRequest, signal?: AbortSignal) => Promise<JsonResultPage>;
 
 export type HostedReader =
-  { format: "parquet" } | { format: "csv" } | { format: "json"; layout: "auto" | "newline_delimited" };
+  | { format: "parquet" }
+  | { format: "csv" }
+  | { format: "json"; layout: "auto" | "newline_delimited" }
+  | { format: "xlsx" };
 export type HostedSourceInfo = { kind: "viewer_file"; filename: string; size_bytes: number; reader: HostedReader };
 export type ViewerSourceInfo = DemoSourceInfo | HostedSourceInfo;
 
 export type ViewerApi = {
   fetchSource: (signal?: AbortSignal) => Promise<ViewerSourceInfo>;
-  fetchSchema: (signal?: AbortSignal) => Promise<ResultSchema>;
-  fetchRun: (sql: string, signal?: AbortSignal) => Promise<QueryRunResponse>;
+  fetchSchema: (signal?: AbortSignal, datasetId?: string) => Promise<ResultSchema>;
+  fetchRun: (sql: string, signal?: AbortSignal, datasetId?: string) => Promise<QueryRunResponse>;
+  workbook?: WorkbookApi;
   fetchRows: (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
   fetchJson: FetchJsonPage;
   fetchExport: (

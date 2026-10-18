@@ -1,11 +1,12 @@
-"""Serve the selected local Parquet file through the demo API."""
+"""Serve the selected local source file through the demo API."""
 
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 
 from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
@@ -32,9 +33,25 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
+from slack_parquet_viewer.domain.workbook import (
+    DATASET_ID_PATTERN,
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookError,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits, worker_limits_from_env
 from slack_parquet_viewer.export_response import export_download_response
-from slack_parquet_viewer.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from slack_parquet_viewer.worker.errors import (
+    InvalidSourceError,
+    WorkerOutputTooLargeError,
+    WorkerProcessError,
+    WorkerTimeoutError,
+)
 
 
 def create_app(
@@ -44,10 +61,10 @@ def create_app(
     limits: WorkerLimits | None = None,
     pending_export_mib: int = DEFAULT_PENDING_EXPORT_MIB,
 ) -> FastAPI:
-    """Build a local demo API for one fixed Parquet source.
+    """Build a local demo API for one fixed source file.
 
     Args:
-        source_path: Local Parquet path selected at startup, never from a request.
+        source_path: Local file selected at startup, never from a request.
         source_kind: Whether the source is generated locally or downloaded from Slack.
         limits: Worker memory, scratch, export size, and deadline settings.
         pending_export_mib: API memory reserved for prepared download links.
@@ -60,6 +77,7 @@ def create_app(
     downloads = ExportDownloadTickets(
         max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
     )
+    publication = ViewerPublication()
     source_info = DemoSourceInfo(
         kind=source_kind,
         filename="example-orders.parquet" if source_kind == "slack_file" else source_path.name,
@@ -69,6 +87,8 @@ def create_app(
         if source_kind == "slack_file"
         else "Run 'pixi run -e dev fixture-parquet' to create example data"
     )
+    if source_path.suffix.casefold() == ".xlsx":
+        missing_source_message = "Run 'pixi run -e dev fixture-excel' to create the example workbook"
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -80,14 +100,63 @@ def create_app(
 
     viewer_app = FastAPI(title="Slack Parquet Viewer example API", lifespan=lifespan)
 
+    async def workbook_worker_error(_request: Request, error: Exception) -> JSONResponse:
+        """Translate workbook-route worker failures into safe retry guidance."""
+        if isinstance(error, WorkerTimeoutError):
+            return JSONResponse(status_code=504, content={"detail": "Workbook request timed out; reopen the file"})
+        if isinstance(error, WorkerOutputTooLargeError):
+            return JSONResponse(status_code=413, content={"detail": "Workbook response exceeds the preview limit"})
+        if isinstance(error, InvalidSourceError):
+            return JSONResponse(status_code=415, content={"detail": "Workbook cannot be read"})
+        return JSONResponse(status_code=503, content={"detail": "Workbook worker unavailable; retry"})
+
+    for error_type in (WorkerTimeoutError, WorkerOutputTooLargeError, WorkerProcessError, InvalidSourceError):
+        viewer_app.add_exception_handler(error_type, workbook_worker_error)
+
+    @viewer_app.exception_handler(WorkbookError)
+    async def workbook_error(_request: Request, error: WorkbookError) -> JSONResponse:
+        """Keep known workbook guidance visible without exposing parser exceptions."""
+        return JSONResponse(status_code=error.status_code, content={"detail": error.failure.model_dump(mode="json")})
+
+    @viewer_app.exception_handler(ViewerOperationSuperseded)
+    async def superseded(_request: Request, error: ViewerOperationSuperseded) -> JSONResponse:
+        """Discard stale query and selection responses."""
+        return JSONResponse(status_code=409, content={"detail": str(error)})
+
+    @viewer_app.get("/api/example/workbook")
+    async def workbook_catalog() -> WorkbookCatalog:
+        """Discover the fixed local workbook."""
+        return await session_manager.workbook_catalog()
+
+    @viewer_app.post("/api/example/workbook/preview")
+    async def workbook_preview(request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Preview source coordinates without changing the active dataset."""
+        return await session_manager.workbook_preview(request)
+
+    @viewer_app.post("/api/example/workbook/select")
+    async def workbook_select(request: WorkbookSelection) -> WorkbookDataset:
+        """Commit a complete, validated dataset before resetting the result."""
+        attempt = publication.begin_selection("demo")
+        result = await session_manager.workbook_import(request)
+        publication.publish_selection("demo", attempt, result.dataset_id)
+        downloads.clear_result("demo")
+        return result
+
+    @viewer_app.post("/api/example/workbook/inspect")
+    async def workbook_inspect(request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect selected column names and types before confirmation."""
+        return await session_manager.workbook_inspect(request)
+
     @viewer_app.get("/api/example/source")
     async def get_example_source() -> DemoSourceInfo:
         """Identify the selected local source without exposing its host path."""
         return source_info
 
     @viewer_app.get("/api/example/schema")
-    async def get_example_schema() -> ResultSchema:
-        """Return columns from the selected Parquet file in source order.
+    async def get_example_schema(
+        dataset_id: str | None = Query(default=None, pattern=DATASET_ID_PATTERN, max_length=32),
+    ) -> ResultSchema:
+        """Return the selected source's columns in order.
 
         Returns:
             Column names and DuckDB types for this example dataset.
@@ -98,7 +167,11 @@ def create_app(
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
         try:
-            return await session_manager.fetch_schema()
+            return (
+                await session_manager.fetch_schema()
+                if dataset_id is None
+                else await session_manager.fetch_schema(dataset_id=dataset_id)
+            )
         except WorkerOutputTooLargeError as error:
             raise HTTPException(status_code=413, detail="Schema is too large to preview") from error
         except WorkerTimeoutError as error:
@@ -111,6 +184,7 @@ def create_app(
         """Store one SQL SELECT over the source and return its first block."""
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
+        attempt = publication.begin_query("demo", request.dataset_id)
         try:
             result = await session_manager.run_query(request)
         except InvalidSqlError as error:
@@ -123,6 +197,7 @@ def create_app(
             raise HTTPException(status_code=504, detail="SQL query timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+        publication.publish_query("demo", attempt)
         downloads.activate_result("demo", result.result_id)
         return result
 

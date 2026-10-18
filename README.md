@@ -1,6 +1,6 @@
 # Slack Parquet Viewer
 
-This pilot lets you query Parquet, headered CSV, and JSON files shared in Slack. CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. A Work Object card opens the viewer after the app verifies the user's Slack access to that file. The API downloads a private copy and sends queries through a separate Docker supervisor.
+This pilot lets you query Parquet, headered CSV, JSON, and Excel (`.xlsx`) files shared in Slack. CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. A Work Object card opens the viewer after the app verifies the user's Slack access to that file. The API downloads a private copy and sends queries through a separate Docker supervisor.
 
 The worker image uses the locked Pixi environment and Debian trixie-slim. Each container mounts one read-only file and gets private, bounded scratch space. It has no external network, a read-only root filesystem, two CPUs, and 64 PIDs. Worker memory defaults to about 1.3 GiB with no swap. DuckDB has a separate 512 MiB memory limit by default. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. Both pilot processes run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
 
@@ -22,6 +22,15 @@ pixi run -e dev web-demo
 
 `API_WEB_DEMO_PORT` and `FRONTEND_WEB_DEMO_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
 
+To use the synthetic Excel workbook in the local demo:
+
+```bash
+pixi run -e dev fixture-excel
+SPV_DEMO_FILE=data/example-workbook.xlsx pixi run -e dev web-demo
+```
+
+The workbook has two Tables on the Orders sheet, a loose cell block at `B30:D35`, another visible sheet, and a hidden sheet. `SPV_DEMO_FILE` selects a local file at server startup; requests cannot change that path.
+
 ## Local Slack-file test
 
 If `post-example-file-card --format parquet` has posted the synthetic fixture, put a development bot token with `files:read` in ignored `.env`. The download task uses the file ID in `.tools/example-parquet-upload.json` to select that upload. Run:
@@ -41,7 +50,7 @@ The older Slack message prototype renders a fixed example table and schema. It d
 
 To try it in Slack, copy `.env.example` to `.env` and add development bot and app tokens. Keep `.env` local. The listener does not start with `pixi run demo` or the web demo.
 
-The `post-example-file-card` task uploads a synthetic Parquet, CSV, or JSON fixture as a new channel post, then replies with its Work Object card. Give the bot `files:write` access before running the task.
+The `post-example-file-card` task uploads a synthetic Parquet, CSV, JSON, or Excel fixture as a new channel post, then replies with its Work Object card. Give the bot `files:write` access before running the task.
 
 ## Hosted Slack pilot
 
@@ -76,11 +85,24 @@ pixi run -e dev post-example-file-card C0123456789 --format parquet --dry-run
 pixi run -e dev post-example-file-card C0123456789 --format parquet
 pixi run -e dev post-example-file-card --format csv
 pixi run -e dev post-example-file-card --format json
+pixi run -e dev post-example-file-card --format xlsx
 ```
 
 Each run posts a new file and card. The task records uploads in ignored `.tools/example-<format>-upload.json` files; `.tools/example-file-card.json` records the latest card stage. If Slack accepts a post but its response is lost, rerunning may create a duplicate. Check the conversation when that happens. If the user has no grant, the first click starts Slack OAuth; click the card again after authorization. The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token. Before downloading the file, the API checks that the user can access it.
 
 CSV must be comma-delimited and include a header row. DuckDB samples the full, size-limited CSV or JSON file to infer column types. JSON arrays of objects and JSON Lines both use the `data` table view; `.jsonl` and `.ndjson` files contain one complete JSON value per line. The file copy is limited to 25 MiB. Each worker is scoped to one user and file and idles out after ten minutes. A cached worker can take up to ten minutes to reflect revoked access. The service reaps unowned copies after an hour. This pilot serves one Slack workspace.
+
+### Excel import
+
+Choose a worksheet and a native Excel Table, or choose **Custom range**. Drag across the loaded cells or enter an A1 rectangle such as `B30:D35`. Use **Jump to cell** and the navigation buttons to browse other windows. The preview loads at most 50 rows and 20 columns at a time and marks truncated values. For a custom range, choose whether the first selected row contains headers.
+
+Click **Preview selection** to inspect the complete selected range and review its SQL column names, types, and row count. Then click **Use selection** to import it as `data`. Consistent columns retain numeric, boolean, date, time, or text types; incompatible mixtures become text with a notice. Blank or duplicate headers receive unique names. Text identifiers such as `001` retain their leading zeros. Blank rows and hidden/filter-hidden rows remain in the selection; native Table totals are excluded. Merged cells require choosing an unmerged range. Hidden worksheets are available through **Show hidden worksheets**.
+
+The viewer displays **Uses saved formula results. Recalculate and save the workbook before uploading.** It reads cached values with openpyxl and does not recalculate formulas or refresh external data. Saved results may be stale or placeholders. Missing formula results and Excel error cells reject the selection with cell coordinates; valid cached empty strings are preserved. Import supports ordinary, unencrypted `.xlsx` files. Named ranges and automatic block suggestions are deferred.
+
+Each selection is limited to 500,000 cells including headers and blanks, 200 columns, and 16 MiB of cell content. One user/file worker keeps at most eight selections, one million aggregate cells, and 32 MiB aggregate content until it expires. Repeating an identical selection reuses its dataset. Browsing and inspecting candidates do not consume selection slots. ZIP/XML admission limits also apply.
+
+Different cards can choose different datasets from the same workbook. A failed selection or **Cancel** preserves the previous dataset and SQL. A successful switch resets SQL to `SELECT * FROM data` and clears the previous result, sorts, filters, JSON view, and download link. Imports may exceed 100,000 rows within the cell/content limits; those selections wait for you to narrow the query instead of running an unrestricted startup query. Query results retain their separate 100,000-row cap.
 
 Choose **View → JSON** in the side panel to scroll through the current SQL result as formatted JSON. The viewer fetches 25 rows ahead as needed. This rendering reflects SQL and the active grid sorts and filters; it does not reproduce the source file's original JSON text.
 
@@ -94,6 +116,6 @@ If the first card was posted before Work Object Previews was enabled, run the ta
 
 ## Project layout
 
-`src/slack_parquet_viewer/data` contains DuckDB query and display logic. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures`, `demo/web`, and `demo/message` separate synthetic files, the local HTTP app, and the older Slack message handlers. The React viewer groups API, grid, JSON, SQL editor, export, and embed code under `frontend/src`.
+`src/slack_parquet_viewer/data` contains DuckDB query and display logic; `data/excel` owns workbook admission, metadata, and typed imports behind the reader interface. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures`, `demo/web`, and `demo/message` separate synthetic files, the local HTTP app, and the older Slack message handlers. The React viewer groups API, grid, JSON, SQL editor, export, workbook selection, and embed code under `frontend/src`.
 
 `pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.

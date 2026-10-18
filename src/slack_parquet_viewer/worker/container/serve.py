@@ -8,6 +8,7 @@ import duckdb
 from pydantic import BaseModel, TypeAdapter
 
 from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
+from slack_parquet_viewer.data.excel.reader import ExcelReader, open_excel_reader
 from slack_parquet_viewer.data.file_reader import read_file_relation
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS, columns_for_relation
 from slack_parquet_viewer.data.snapshot_query import (
@@ -28,6 +29,8 @@ from slack_parquet_viewer.domain.query_errors import (
 )
 from slack_parquet_viewer.domain.query_session import QueryRunResult
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
+from slack_parquet_viewer.domain.source_reader import XlsxReader
+from slack_parquet_viewer.domain.workbook import WorkbookError
 from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
@@ -41,6 +44,10 @@ from slack_parquet_viewer.worker.protocol import (
     WorkerSnapshotValuesRequest,
     WorkerStart,
     WorkerValuesResponse,
+    WorkerWorkbookCatalogRequest,
+    WorkerWorkbookImportRequest,
+    WorkerWorkbookInspectRequest,
+    WorkerWorkbookPreviewRequest,
 )
 
 _REQUEST_ADAPTER: TypeAdapter[WorkerRequest] = TypeAdapter(WorkerRequest)
@@ -61,12 +68,17 @@ def serve(start: WorkerStart) -> None:
         memory_limit=start.limits.duckdb_memory_limit,
         temp_limit=start.limits.duckdb_temp_limit,
     )
+    workbook: ExcelReader | None = None
     try:
-        relation = read_file_relation(source.path, source.reader, connection=connection)
-        relation.create_view("data", replace=True)
-        columns = columns_for_relation(relation)
+        columns: tuple[Column, ...] = ()
+        if isinstance(source.reader, XlsxReader):
+            workbook = open_excel_reader(source.path, connection)
+        else:
+            relation = read_file_relation(source.path, source.reader, connection=connection)
+            relation.create_view("data", replace=True)
+            columns = columns_for_relation(relation)
         snapshots = SqlSnapshotCache(connection)
-    except duckdb.Error:
+    except (duckdb.Error, WorkbookError):
         sys.stdout.buffer.write(WorkerErrorResponse(code="invalid_source").model_dump_json().encode("utf-8") + b"\n")
         sys.stdout.buffer.flush()
         connection.close()
@@ -87,6 +99,13 @@ def serve(start: WorkerStart) -> None:
                     connection=connection,
                     export_path=export_path,
                     limits=start.limits,
+                    workbook=workbook,
+                )
+            except WorkbookError as error:
+                response = (
+                    WorkerErrorResponse(code="invalid_workbook", workbook_failure=error.failure)
+                    .model_dump_json()
+                    .encode("utf-8")
                 )
             except ExcelExportError as error:
                 response = (
@@ -112,7 +131,11 @@ def serve(start: WorkerStart) -> None:
         try:
             snapshots.close()
         finally:
-            connection.close()
+            try:
+                if workbook is not None:
+                    workbook.close()
+            finally:
+                connection.close()
 
 
 def _answer_command(
@@ -123,10 +146,33 @@ def _answer_command(
     connection: duckdb.DuckDBPyConnection,
     export_path: Path,
     limits: WorkerLimits,
+    workbook: ExcelReader | None = None,
 ) -> bytes:
     """Dispatch a request and encode its bounded response before publishing a snapshot."""
     result: BaseModel
+    if isinstance(
+        command,
+        (
+            WorkerWorkbookCatalogRequest,
+            WorkerWorkbookPreviewRequest,
+            WorkerWorkbookImportRequest,
+            WorkerWorkbookInspectRequest,
+        ),
+    ):
+        if workbook is None:
+            raise WorkbookError("invalid_selection", "This file is not an Excel workbook")
+        if isinstance(command, WorkerWorkbookCatalogRequest):
+            result = workbook.catalog()
+        elif isinstance(command, WorkerWorkbookPreviewRequest):
+            result = workbook.preview(command.request)
+        elif isinstance(command, WorkerWorkbookInspectRequest):
+            result = workbook.inspect(command.request)
+        else:
+            result = workbook.materialize(command.request)
+        return _encode_response(result, 1024 * 1024)
     if isinstance(command, WorkerQueryRunRequest):
+        if workbook is not None:
+            workbook.bind(command.request.dataset_id)
         with snapshots.stage(command.request.sql) as snapshot:
             result = QueryRunResult(
                 result_id=snapshot.result_id,
@@ -169,6 +215,8 @@ def _answer_command(
             result=fetch_snapshot_values(command.request.column, snapshot, connection=connection)
         )
     elif isinstance(command, WorkerSchemaRequest):
+        if workbook is not None:
+            columns = workbook.bind(command.dataset_id).columns
         if len(columns) > MAX_DISPLAY_COLUMNS:
             raise RowBlockTooLargeError("Source has too many columns")
         result = ResultSchema(columns=columns)

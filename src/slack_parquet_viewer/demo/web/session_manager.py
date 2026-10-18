@@ -16,7 +16,16 @@ from slack_parquet_viewer.domain.query_session import (
 )
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
+from slack_parquet_viewer.domain.source_reader import file_reader_from_filename
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
 from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
@@ -38,10 +47,30 @@ class DemoSessionManager:
         self._start_lock = asyncio.Lock()
         self._session: ContainerWorkerSession | None = None
 
-    async def fetch_schema(self) -> ResultSchema:
+    async def fetch_schema(self, *, dataset_id: str | None = None) -> ResultSchema:
         """Read the selected source's columns from the reusable worker."""
         session = await self._get_session()
-        return await session.fetch_schema()
+        return await session.fetch_schema() if dataset_id is None else await session.fetch_schema(dataset_id=dataset_id)
+
+    async def workbook_catalog(self) -> WorkbookCatalog:
+        """Discover the selected local workbook."""
+        session = await self._get_session()
+        return await session.workbook_catalog()
+
+    async def workbook_preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Preview a bounded source window."""
+        session = await self._get_session()
+        return await session.workbook_preview(request)
+
+    async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
+        """Import an immutable workbook selection."""
+        session = await self._get_session()
+        return await session.workbook_import(request)
+
+    async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
+        """Inspect a candidate without allocating a dataset slot."""
+        session = await self._get_session()
+        return await session.workbook_inspect(request)
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         """Store one SQL result over the selected source and return its first block."""
@@ -82,7 +111,9 @@ class DemoSessionManager:
                 return self._session
             if self._session is not None:
                 await self._session.close()
-            session = ContainerWorkerSession(self._path, image=self._image, limits=self._limits)
+            session = ContainerWorkerSession(
+                self._path, image=self._image, limits=self._limits, reader=file_reader_from_filename(self._path.name)
+            )
             try:
                 await session.start()
             except (WorkerProcessError, WorkerTimeoutError):

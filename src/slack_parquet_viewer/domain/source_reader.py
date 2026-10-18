@@ -32,7 +32,15 @@ class JsonReader(BaseModel):
     layout: Literal["auto", "newline_delimited"] = "auto"
 
 
-type FileReader = Annotated[ParquetReader | CsvReader | JsonReader, Field(discriminator="format")]
+class XlsxReader(BaseModel):
+    """Discover a workbook before choosing the dataset to query."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    format: Literal[FileFormat.XLSX] = FileFormat.XLSX
+
+
+type FileReader = Annotated[ParquetReader | CsvReader | JsonReader | XlsxReader, Field(discriminator="format")]
 
 
 def file_reader_from_filename(filename: str) -> FileReader | None:
@@ -46,4 +54,6 @@ def file_reader_from_filename(filename: str) -> FileReader | None:
         return JsonReader(layout="newline_delimited")
     if name.endswith(".json"):
         return JsonReader()
+    if name.endswith(".xlsx"):
+        return XlsxReader()
     return None

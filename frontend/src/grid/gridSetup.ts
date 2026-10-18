@@ -2,6 +2,7 @@ import { CellSelectionModule } from "@libregrid/cell-selection";
 import { ClipboardModule } from "@libregrid/clipboard";
 import {
   ColumnApiModule,
+  ClientSideRowModelModule,
   CustomFilterModule,
   InfiniteRowModelModule,
   ModuleRegistry,
@@ -10,6 +11,7 @@ import {
 } from "ag-grid-community";
 
 ModuleRegistry.registerModules([
+  ClientSideRowModelModule,
   InfiniteRowModelModule,
   CustomFilterModule,
   ColumnApiModule,

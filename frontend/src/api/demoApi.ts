@@ -13,15 +13,17 @@ import {
   type ViewerApi,
 } from "./contracts";
 import { readMetadataResponse, readQueryResponse, readExportLink } from "./responses";
+import { createWorkbookApi } from "./workbookApi";
 
-/** Identify which fixed local Parquet source the demo API selected. */
+/** Identify the fixed source file selected by the demo API. */
 export async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
   return readMetadataResponse<DemoSourceInfo>(await fetch("/api/example/source", { signal }));
 }
 
-/** Read ordered Parquet columns for SQL completion, allowing stale requests to be canceled. */
-export async function fetchDemoSchema(signal?: AbortSignal): Promise<ResultSchema> {
-  return readMetadataResponse<ResultSchema>(await fetch("/api/example/schema", { signal }));
+/** Read source columns for SQL completion, allowing stale requests to be canceled. */
+export async function fetchDemoSchema(signal?: AbortSignal, datasetId?: string): Promise<ResultSchema> {
+  const suffix = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
+  return readMetadataResponse<ResultSchema>(await fetch(`/api/example/schema${suffix}`, { signal }));
 }
 
 /** Load distinct choices from a string column in the current SQL result. */
@@ -36,11 +38,18 @@ export async function fetchQueryValues(resultId: string, column: string): Promis
 }
 
 /** Store one SQL result and return its first grid block. */
-export async function fetchQueryRun(sql: string, signal?: AbortSignal): Promise<QueryRunResponse> {
+export async function fetchQueryRun(sql: string, signal?: AbortSignal, datasetId?: string): Promise<QueryRunResponse> {
   const response = await fetch("/api/example/query/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sql, start_row: 0, end_row: INITIAL_ROW_BLOCK_SIZE, sorts: [], filters: {} }),
+    body: JSON.stringify({
+      sql,
+      start_row: 0,
+      end_row: INITIAL_ROW_BLOCK_SIZE,
+      sorts: [],
+      filters: {},
+      ...(datasetId ? { dataset_id: datasetId } : {}),
+    }),
     signal,
   });
   return readQueryResponse<QueryRunResponse>(response);
@@ -87,6 +96,7 @@ export async function fetchDemoExport(
 
 /** Keep the generated-file demo on its existing API routes. */
 export const demoApi: ViewerApi = {
+  workbook: createWorkbookApi("/api/example"),
   fetchSource: fetchDemoSource,
   fetchSchema: fetchDemoSchema,
   fetchRun: fetchQueryRun,

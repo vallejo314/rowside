@@ -24,6 +24,14 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
 from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.worker.errors import InvalidSourceError, SupervisorCapacityError, UnknownSupervisorSession
 from slack_parquet_viewer.worker.supervisor.api import create_supervisor_app
 from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
@@ -297,6 +305,33 @@ def _source(root: Path, key: str) -> Path:
     return source
 
 
+def test_workbook_deadline_includes_waiting_for_the_shared_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import slack_parquet_viewer.worker.supervisor.manager as supervisor_module
+    from slack_parquet_viewer.worker.errors import WorkerTimeoutError
+
+    monkeypatch.setattr(supervisor_module, "WORKBOOK_PREVIEW_TIMEOUT", 0.01)
+    source = tmp_path / ("a" * 32) / "source"
+    source.parent.mkdir()
+    source.write_bytes(b"source")
+
+    async def exercise() -> None:
+        supervisor = WorkerSupervisor(tmp_path, worker_factory=_FakeWorker)
+        session_id = await supervisor.open("a" * 32, ParquetReader())
+        entry = await supervisor._get(session_id)
+        await entry.lock.acquire()
+        try:
+            with pytest.raises(WorkerTimeoutError, match="deadline"):
+                await supervisor.workbook_catalog(session_id)
+        finally:
+            entry.lock.release()
+        assert (await supervisor.fetch_schema(session_id)).columns == ()
+        await supervisor.close_all()
+
+    asyncio.run(exercise())
+
+
 class _FakeWorker:
     def __init__(self, path: Path, reader: FileReader) -> None:
         self.path = path
@@ -313,8 +348,20 @@ class _FakeWorker:
         self.started = True
         return self
 
-    async def fetch_schema(self) -> ResultSchema:
+    async def fetch_schema(self, *, dataset_id: str | None = None) -> ResultSchema:
         return ResultSchema(columns=())
+
+    async def workbook_catalog(self) -> WorkbookCatalog:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
+        raise AssertionError("This fixture is not an Excel workbook")
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         return QueryRunResult(

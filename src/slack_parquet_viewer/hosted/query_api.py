@@ -4,7 +4,7 @@ import logging
 from collections.abc import Awaitable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from slack_parquet_viewer.auth.api import viewer_identity_from_authorization
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessionIdentity, ViewerSessions
@@ -30,7 +30,18 @@ from slack_parquet_viewer.domain.query_session import (
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
 from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from slack_parquet_viewer.domain.workbook import (
+    DATASET_ID_PATTERN,
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookError,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
 from slack_parquet_viewer.export_response import export_download_response
 from slack_parquet_viewer.hosted.file_source import MissingSlackUserToken
@@ -69,6 +80,7 @@ def create_hosted_query_router(
     downloads = ExportDownloadTickets(
         max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
     )
+    publication = ViewerPublication()
 
     async def viewer_identity(authorization: str | None = Header(default=None)) -> ViewerSessionIdentity:
         """Require a live viewer session with an assigned file scope."""
@@ -84,16 +96,62 @@ def create_hosted_query_router(
         return await _execute(manager.source_info(scope))
 
     @router.get("/schema")
-    async def schema(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ResultSchema:
+    async def schema(
+        scope: Annotated[ViewerScope, Depends(viewer_scope)],
+        dataset_id: str | None = Query(default=None, pattern=DATASET_ID_PATTERN, max_length=32),
+    ) -> ResultSchema:
         """Read the assigned file's ordered columns."""
-        return await _execute(manager.fetch_schema(scope))
+        return await _execute(
+            manager.fetch_schema(scope) if dataset_id is None else manager.fetch_schema(scope, dataset_id=dataset_id)
+        )
+
+    @router.get("/workbook")
+    async def workbook_catalog(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> WorkbookCatalog:
+        """Discover workbook choices after checking viewer authorization."""
+        return await _execute(manager.workbook_catalog(scope))
+
+    @router.post("/workbook/preview")
+    async def workbook_preview(
+        request: WorkbookPreviewRequest, scope: Annotated[ViewerScope, Depends(viewer_scope)]
+    ) -> WorkbookPreview:
+        """Preview source coordinates without changing the active dataset."""
+        return await _execute(manager.workbook_preview(scope, request))
+
+    @router.post("/workbook/select")
+    async def workbook_select(
+        request: WorkbookSelection, identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]
+    ) -> WorkbookDataset:
+        """Publish a successful selection only to this viewer launch."""
+        attempt = publication.begin_selection(identity.session_id)
+        result = await _execute(manager.workbook_import(identity.scope, request))
+        try:
+            publication.publish_selection(identity.session_id, attempt, result.dataset_id)
+        except ViewerOperationSuperseded as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        downloads.clear_result(identity.session_id)
+        return result
+
+    @router.post("/workbook/inspect")
+    async def workbook_inspect(
+        request: WorkbookSelection, scope: Annotated[ViewerScope, Depends(viewer_scope)]
+    ) -> WorkbookInspection:
+        """Inspect all selected values without replacing a usable dataset."""
+        return await _execute(manager.workbook_inspect(scope, request))
 
     @router.post("/query/run")
     async def run_query(
         request: QueryRowRequest, identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]
     ) -> QueryRunResult:
         """Run SQL once in the worker assigned to this viewer scope."""
+        try:
+            attempt = publication.begin_query(identity.session_id, request.dataset_id)
+        except WorkbookError as error:
+            raise HTTPException(status_code=error.status_code, detail=error.failure.model_dump(mode="json")) from error
         result = await _execute(manager.run_query(identity.scope, request))
+        try:
+            publication.publish_query(identity.session_id, attempt)
+        except ViewerOperationSuperseded as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
         downloads.activate_result(identity.session_id, result.result_id)
         _LOGGER.info("viewer_query_ready result_id=%s", result.result_id)
         return result
@@ -169,6 +227,8 @@ async def _execute[Result](
     """Translate host-only failures without disclosing private file paths."""
     try:
         return await operation
+    except WorkbookError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.failure.model_dump(mode="json")) from error
     except ExcelExportError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
     except (MissingSlackUserToken, SlackUserReauthorizationRequired) as error:

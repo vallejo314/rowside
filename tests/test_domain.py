@@ -47,8 +47,10 @@ def test_file_reader_selects_a_format_and_rejects_unrecognized_options() -> None
     )
     with pytest.raises(ValidationError):
         reader.validate_python({"format": "csv", "sheet_name": "Orders"})
+    assert reader.validate_python({"format": "xlsx"}).format == "xlsx"
+    assert file_reader_from_filename("orders.XLSX") == reader.validate_python({"format": "xlsx"})
     with pytest.raises(ValidationError):
-        reader.validate_python({"format": "xlsx"})
+        reader.validate_python({"format": "xlsx", "sheet_name": "Orders"})
     with pytest.raises(ValidationError):
         reader.validate_python({"format": "json", "layout": "unknown"})
 

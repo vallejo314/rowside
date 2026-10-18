@@ -18,6 +18,8 @@ dependencies = [
     "httpx2>=2.9,<3",
     "aiohttp>=3.12,<4",
     "xlsxwriter>=3.2.9,<4",
+    "openpyxl>=3.1.5,<4",
+    "defusedxml>=0.7.1,<1",
 ]
 
 [tool.pixi.workspace]
@@ -43,6 +45,7 @@ ipykernel = ">=7.4.0,<8"
 worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t slack-parquet-worker:local ."
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"] }
 fixture-parquet = "python -m slack_parquet_viewer.demo.fixtures.orders"
+fixture-excel = "python -m slack_parquet_viewer.demo.fixtures.workbook"
 post-example-file-card = "python -m scripts.post_example_file_card"
 download-example-slack-file = "python -m slack_parquet_viewer.demo.fixtures.slack_download"
 frontend-install = "npm --prefix frontend ci"
@@ -90,5 +93,5 @@ strict = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["xlsxwriter", "xlsxwriter.*"]
+module = ["xlsxwriter", "xlsxwriter.*", "openpyxl", "openpyxl.*", "defusedxml", "defusedxml.*"]
 ignore_missing_imports = true

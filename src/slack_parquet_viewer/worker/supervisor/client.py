@@ -21,6 +21,17 @@ from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
+from slack_parquet_viewer.domain.workbook import (
+    WORKBOOK_IMPORT_TIMEOUT,
+    WorkbookCatalog,
+    WorkbookDataset,
+    WorkbookError,
+    WorkbookFailure,
+    WorkbookInspection,
+    WorkbookPreview,
+    WorkbookPreviewRequest,
+    WorkbookSelection,
+)
 from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 from slack_parquet_viewer.worker.errors import SupervisorOpenRejected as SupervisorOpenRejected
 from slack_parquet_viewer.worker.errors import SupervisorSourceRejected as SupervisorSourceRejected
@@ -66,10 +77,41 @@ class SupervisorHttpClient:
         body = await self._send("POST", "/internal/workers", payload=request)
         return self._parse(OpenWorkerResponse, body).session_id
 
-    async def fetch_schema(self, session_id: str) -> ResultSchema:
+    async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         """Read columns from a supervised worker."""
-        body = await self._send("GET", f"/internal/workers/{session_id}/schema")
+        suffix = "" if dataset_id is None else f"?dataset_id={dataset_id}"
+        body = await self._send("GET", f"/internal/workers/{session_id}/schema{suffix}")
         return self._parse(ResultSchema, body)
+
+    async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
+        """Discover worksheets and native Tables."""
+        body = await self._send("GET", f"/internal/workers/{session_id}/workbook")
+        return self._parse(WorkbookCatalog, body)
+
+    async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        """Read a bounded worksheet window."""
+        body = await self._send("POST", f"/internal/workers/{session_id}/workbook/preview", payload=request)
+        return self._parse(WorkbookPreview, body)
+
+    async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
+        """Allow the full import deadline plus HTTP transport margin."""
+        body = await self._send(
+            "POST",
+            f"/internal/workers/{session_id}/workbook/select",
+            payload=request,
+            timeout_seconds=WORKBOOK_IMPORT_TIMEOUT + 30,
+        )
+        return self._parse(WorkbookDataset, body)
+
+    async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
+        """Allow a full selection scan before confirmation."""
+        body = await self._send(
+            "POST",
+            f"/internal/workers/{session_id}/workbook/inspect",
+            payload=request,
+            timeout_seconds=WORKBOOK_IMPORT_TIMEOUT + 30,
+        )
+        return self._parse(WorkbookInspection, body)
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Materialize SQL once inside the assigned worker."""
@@ -173,6 +215,12 @@ def _raise_for_status(status: int, body: bytes) -> None:
     """Translate private HTTP failures into worker-facing error types."""
     if status < 400:
         return
+    try:
+        workbook_failure = WorkbookFailure.model_validate_json(body)
+    except ValidationError:
+        pass
+    else:
+        raise WorkbookError(workbook_failure.reason, workbook_failure.detail)
     if status in (413, 422):
         try:
             failure = ExcelExportFailure.model_validate_json(body)

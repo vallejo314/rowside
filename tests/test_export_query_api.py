@@ -1,6 +1,7 @@
 """Keep export links isolated across viewer launches of one Slack file."""
 
 from typing import cast
+from unittest.mock import AsyncMock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -40,6 +41,43 @@ def test_cards_keep_separate_links_and_reject_a_delayed_old_export() -> None:
         assert client.get(latest_link).content == latest_result.encode()
         assert client.get(second_link).content == second_result.encode()
         assert manager.exported == [first_result, second_result, latest_result]
+
+
+def test_xlsx_download_has_attachment_headers_and_a_single_use_ticket() -> None:
+    sessions = ViewerSessions(b"s" * 32)
+    scope = ViewerScope(team_id="T1", user_id="U1", file_id="F1")
+    token = sessions.exchange(sessions.issue_launch(scope)).token
+    headers = {"Authorization": f"Bearer {token}"}
+    manager = _ExportManager()
+    payload = b"PK-complete-workbook-bytes"
+    export = AsyncMock(return_value=SnapshotExportResult.from_bytes(payload))
+    manager.fetch_query_export = export  # type: ignore[method-assign]
+    app = FastAPI()
+    app.include_router(create_hosted_query_router(sessions, cast(HostedQueryManager, manager)))
+
+    with TestClient(app) as client:
+        result_id = _run(client, headers)
+        request = {
+            "result_id": result_id,
+            "sorts": [{"column": "id", "direction": "desc"}],
+            "filters": {"status": {"kind": "values", "values": ["A"]}},
+        }
+        prepared = client.post("/api/viewer/query/export/xlsx", headers=headers, json=request)
+        assert prepared.status_code == 200
+        link = prepared.json()["download_path"]
+        assert "/xlsx/" in link
+        assert token not in link
+        assert client.get(link.replace("/xlsx/", "/csv/")).status_code == 410
+        downloaded = client.get(link)
+        assert downloaded.content == payload
+        assert downloaded.headers["content-type"] == (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        assert downloaded.headers["content-disposition"] == 'attachment; filename="query-result.xlsx"'
+        assert downloaded.headers["cache-control"] == "no-store"
+        assert downloaded.headers["x-content-type-options"] == "nosniff"
+        assert client.get(link).status_code == 410
+        export.assert_awaited_once_with(scope, "xlsx", SnapshotExportRequest.model_validate(request))
 
 
 def _run(client: TestClient, headers: dict[str, str]) -> str:

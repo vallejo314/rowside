@@ -1,14 +1,17 @@
 """Check worker command failures without starting a container."""
 
+import io
 import json
 from pathlib import Path
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import duckdb
 import pytest
 
 import slack_parquet_viewer.worker.container.serve as worker_serve
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
+from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
@@ -97,14 +100,15 @@ def test_run_encoding_failure_drops_candidate_before_eviction(
         cache.close()
 
 
-def test_export_uses_its_own_wire_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("format", ["csv", "xlsx"])
+def test_export_uses_its_own_wire_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format: ExportFormat) -> None:
     monkeypatch.setattr(worker_serve, "MAX_RESPONSE_BYTES", 1)
     with duckdb.connect(":memory:") as connection:
         cache = SqlSnapshotCache(connection)
         snapshot = cache.create("SELECT 1 AS id")
 
         response = worker_serve._answer_command(
-            WorkerSnapshotExportRequest(format="csv", request=SnapshotExportRequest(result_id=snapshot.result_id)),
+            WorkerSnapshotExportRequest(format=format, request=SnapshotExportRequest(result_id=snapshot.result_id)),
             cache,
             (),
             connection=connection,
@@ -113,7 +117,12 @@ def test_export_uses_its_own_wire_limit(tmp_path: Path, monkeypatch: pytest.Monk
         )
 
         assert len(response) > 1
-        assert SnapshotExportResult.model_validate_json(response).content == b'"id"\r\n"1"\r\n'
+        content = SnapshotExportResult.model_validate_json(response).content
+        if format == "csv":
+            assert content == b'"id"\r\n"1"\r\n'
+        else:
+            with ZipFile(io.BytesIO(content)) as workbook:
+                assert "xl/tables/table1.xml" in workbook.namelist()
         cache.close()
 
 

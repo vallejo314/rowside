@@ -8,6 +8,7 @@ from typing import Self, assert_never
 
 from pydantic import BaseModel, ValidationError
 
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -176,6 +177,12 @@ class WorkerSession(ABC):
                     raise WorkerProcessError("Row worker returned an invalid block") from error
                 if worker_error.code == "invalid_sql":
                     raise InvalidSqlError(worker_error.detail or "Could not run SQL") from error
+                if worker_error.code == "invalid_export":
+                    try:
+                        reason = ExcelExportReason(worker_error.detail or "")
+                    except ValueError as invalid_reason:
+                        raise WorkerProcessError("Row worker returned an invalid export failure") from invalid_reason
+                    raise ExcelExportError(reason) from error
                 if worker_error.code == "invalid_source":
                     raise InvalidSourceError("Assigned file cannot be previewed") from error
                 if worker_error.code == "result_too_large":

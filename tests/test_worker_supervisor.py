@@ -8,6 +8,7 @@ from typing import Self
 import pytest
 from fastapi.testclient import TestClient
 
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -147,6 +148,43 @@ def test_missing_result_has_a_distinct_internal_error_code(tmp_path: Path) -> No
         )
         assert expired.status_code == 410
         assert expired.json()["code"] == "unknown_result"
+        assert client.get(f"/internal/workers/{session_id}/schema", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        (ExcelExportReason.CELL_COUNT, 413),
+        (ExcelExportReason.CONTENT_SIZE, 413),
+        (ExcelExportReason.RESOURCES, 413),
+        (ExcelExportReason.CELL_LENGTH, 422),
+        (ExcelExportReason.HEADER, 422),
+        (ExcelExportReason.CHARACTERS, 422),
+        (ExcelExportReason.DIMENSIONS, 422),
+    ],
+)
+def test_private_api_preserves_excel_failure_and_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: ExcelExportReason, status: int
+) -> None:
+    key = "a" * 32
+    _source(tmp_path, key)
+
+    async def fail(self: _FakeWorker, format: ExportFormat, request: SnapshotExportRequest) -> SnapshotExportResult:
+        assert format == "xlsx"
+        raise ExcelExportError(reason)
+
+    monkeypatch.setattr(_FakeWorker, "fetch_query_export", fail)
+    supervisor = WorkerSupervisor(tmp_path, worker_factory=_FakeWorker)
+    headers = {"Authorization": f"Bearer {'s' * 32}"}
+    with TestClient(create_supervisor_app(supervisor, api_token="s" * 32)) as client:
+        session_id = client.post(
+            "/internal/workers", json={"source_key": key, "reader": {"format": "parquet"}}, headers=headers
+        ).json()["session_id"]
+        response = client.post(
+            f"/internal/workers/{session_id}/query/export/xlsx", json={"result_id": "0" * 32}, headers=headers
+        )
+        assert response.status_code == status
+        assert response.json() == {"code": "excel_export_rejected", "reason": reason.value}
         assert client.get(f"/internal/workers/{session_id}/schema", headers=headers).status_code == 200
 
 

@@ -2,6 +2,7 @@
 
 import csv
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
@@ -11,6 +12,14 @@ from slack_parquet_viewer.data.row_display import display_char_limit, display_co
 from slack_parquet_viewer.data.sql_identifiers import column_sql, quoted_identifier
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot
 from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
+from slack_parquet_viewer.data.xlsx_export import write_xlsx
+from slack_parquet_viewer.domain.excel_export import (
+    MAX_EXCEL_CELL_CHARACTERS,
+    MAX_EXCEL_CELLS,
+    MAX_EXCEL_CONTENT_BYTES,
+    ExcelExportError,
+    ExcelExportReason,
+)
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
 from slack_parquet_viewer.domain.query_session import (
     SnapshotExportRequest,
@@ -19,6 +28,7 @@ from slack_parquet_viewer.domain.query_session import (
 )
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
 from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
+from slack_parquet_viewer.domain.schema import Column
 from slack_parquet_viewer.domain.string_filter import (
     MAX_DISTINCT_VALUES,
     MAX_PICKER_VALUE_CHARACTERS,
@@ -45,6 +55,23 @@ text inside strings untouched.
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
 _IGNORED_FORMULA_LEADING = " \t\r\n\v\f\u00a0\ufeff\x00"
+_XLSX_NATIVE_TYPES = frozenset(
+    {
+        "BOOLEAN",
+        "TINYINT",
+        "SMALLINT",
+        "INTEGER",
+        "BIGINT",
+        "HUGEINT",
+        "UTINYINT",
+        "USMALLINT",
+        "UINTEGER",
+        "UBIGINT",
+        "UHUGEINT",
+        "FLOAT",
+        "DOUBLE",
+    }
+)
 
 
 def fetch_snapshot_rows(
@@ -161,6 +188,39 @@ def fetch_snapshot_parquet(
         output_path.unlink(missing_ok=True)
 
 
+def fetch_snapshot_xlsx(
+    request: SnapshotExportRequest,
+    snapshot: SqlSnapshot,
+    *,
+    connection: duckdb.DuckDBPyConnection,
+    output_path: Path,
+    max_bytes: int,
+    temp_directory: Path | None = None,
+) -> SnapshotExportResult:
+    """Export the complete ordered result as a typed Excel table.
+
+    Check cell count and text sizes in DuckDB before fetching values into Python.
+    Convert temporal and unsupported values to text in DuckDB before deciding
+    whether Excel can store them natively. This preserves timezone, nanosecond,
+    interval, and out-of-range date details.
+    """
+    projection = ", ".join(_xlsx_column_sql(column) for column in snapshot.columns)
+    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
+    try:
+        _validate_xlsx_size(query, parameters, snapshot.columns, connection=connection)
+        connection.execute(query, parameters)
+        content = write_xlsx(
+            snapshot.columns,
+            _xlsx_rows(connection),
+            output_path=output_path,
+            max_bytes=max_bytes,
+            temp_directory=temp_directory,
+        )
+    except duckdb.Error as error:
+        raise InvalidSqlError(str(error)[:1024]) from error
+    return SnapshotExportResult.from_bytes(content)
+
+
 def fetch_snapshot_values(
     column: str, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
 ) -> ValueOptionsResult:
@@ -194,6 +254,46 @@ def fetch_snapshot_values(
     if any(value is not None and len(value) > MAX_PICKER_VALUE_CHARACTERS for (value,) in rows):
         return ValuesTooLong()
     return ValueChoices(values=tuple(row[0] for row in rows))
+
+
+def _xlsx_column_sql(column: Column) -> str:
+    """Keep native numeric types and preserve other values as DuckDB text."""
+    reference = column_sql(column.name, alias="result")
+    if column.data_type in _XLSX_NATIVE_TYPES or column.data_type.startswith("DECIMAL("):
+        return reference
+    return f"CAST({reference} AS VARCHAR) AS {quoted_identifier(column.name)}"
+
+
+def _validate_xlsx_size(
+    query: str,
+    parameters: list[object],
+    columns: tuple[Column, ...],
+    *,
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    """Reject oversized cell content before Python or the workbook buffers it."""
+    text = [f"CAST({column_sql(column.name, alias='checked')} AS VARCHAR)" for column in columns]
+    byte_lengths = ", ".join(f"octet_length(encode({expression}))" for expression in text)
+    character_lengths = ", ".join(f"length({expression})" for expression in text)
+    size = connection.execute(
+        f"SELECT count(*), coalesce(sum(list_sum([{byte_lengths}])), 0), "
+        f"coalesce(max(list_max([{character_lengths}])), 0) FROM ({query}) AS checked",
+        parameters,
+    ).fetchone()
+    assert size is not None
+    if (size[0] + 1) * len(columns) > MAX_EXCEL_CELLS:
+        raise ExcelExportError(ExcelExportReason.CELL_COUNT)
+    if size[2] > MAX_EXCEL_CELL_CHARACTERS:
+        raise ExcelExportError(ExcelExportReason.CELL_LENGTH)
+    header_bytes = sum(len(column.name.encode("utf-8")) for column in columns)
+    if size[1] + header_bytes > MAX_EXCEL_CONTENT_BYTES:
+        raise ExcelExportError(ExcelExportReason.CONTENT_SIZE)
+
+
+def _xlsx_rows(connection: duckdb.DuckDBPyConnection) -> Iterator[tuple[object, ...]]:
+    """Fetch one preflight-bounded row at a time for the workbook writer."""
+    while (row := connection.fetchone()) is not None:
+        yield row
 
 
 def _fetch_page(

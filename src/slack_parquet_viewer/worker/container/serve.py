@@ -16,8 +16,10 @@ from slack_parquet_viewer.data.snapshot_query import (
     fetch_snapshot_parquet,
     fetch_snapshot_rows,
     fetch_snapshot_values,
+    fetch_snapshot_xlsx,
 )
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
+from slack_parquet_viewer.domain.excel_export import ExcelExportError
 from slack_parquet_viewer.domain.query_errors import (
     InvalidSqlError,
     RowBlockTooLargeError,
@@ -86,6 +88,12 @@ def serve(start: WorkerStart) -> None:
                     export_path=export_path,
                     limits=start.limits,
                 )
+            except ExcelExportError as error:
+                response = (
+                    WorkerErrorResponse(code="invalid_export", detail=error.reason.value)
+                    .model_dump_json()
+                    .encode("utf-8")
+                )
             except InvalidSqlError as error:
                 response = WorkerErrorResponse(code="invalid_sql", detail=str(error)).model_dump_json().encode("utf-8")
             except SqlSnapshotTooLargeError as error:
@@ -143,6 +151,14 @@ def _answer_command(
                 snapshot,
                 connection=connection,
                 output_path=export_path,
+                max_bytes=limits.max_export_bytes,
+            )
+        elif command.format == "xlsx":
+            result = fetch_snapshot_xlsx(
+                command.request,
+                snapshot,
+                connection=connection,
+                output_path=export_path.with_suffix(".xlsx"),
                 max_bytes=limits.max_export_bytes,
             )
         else:

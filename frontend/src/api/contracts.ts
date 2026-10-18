@@ -72,6 +72,7 @@ export type ViewerApi = {
 export const EXPORT_FORMATS = [
   { value: "csv", label: "CSV" },
   { value: "parquet", label: "Parquet" },
+  { value: "xlsx", label: "Excel (.xlsx)" },
 ] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
 

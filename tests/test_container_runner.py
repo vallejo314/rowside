@@ -8,7 +8,10 @@ import os
 import subprocess
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import uuid4
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import duckdb
 import pytest
@@ -18,6 +21,7 @@ from aiodocker.stream import Message, Stream
 import slack_parquet_viewer.worker.container.runner as container_runner
 from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
 from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
@@ -33,7 +37,7 @@ from slack_parquet_viewer.worker.errors import (
     WorkerProcessError,
     WorkerTimeoutError,
 )
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES
+from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
 
 _SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
 
@@ -61,6 +65,60 @@ def test_attached_stream_rejects_an_oversized_line(tmp_path: Path, monkeypatch: 
     async def exercise() -> None:
         with pytest.raises(WorkerOutputTooLargeError):
             await session._read_line()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("reason", list(ExcelExportReason))
+def test_worker_session_preserves_excel_reason_without_closing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: ExcelExportReason
+) -> None:
+    source = tmp_path / "rows.parquet"
+    source.write_bytes(b"example")
+    session = ContainerWorkerSession(source, image="worker:test")
+    session._ready = True
+    write = AsyncMock()
+    monkeypatch.setattr(session, "_write_line", write)
+    monkeypatch.setattr(
+        session,
+        "_read_line",
+        AsyncMock(
+            return_value=WorkerErrorResponse(code="invalid_export", detail=reason.value).model_dump_json().encode()
+        ),
+    )
+    stop = AsyncMock()
+    monkeypatch.setattr(session, "_stop", stop)
+
+    async def exercise() -> None:
+        with pytest.raises(ExcelExportError) as raised:
+            await session.fetch_query_export("xlsx", SnapshotExportRequest(result_id="a" * 32))
+        assert raised.value.reason is reason
+        assert session.is_running
+        stop.assert_not_awaited()
+        assert json.loads(write.call_args.args[0])["format"] == "xlsx"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("detail", [None, "private-path-and-token"])
+def test_worker_session_rejects_an_unknown_excel_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, detail: str | None
+) -> None:
+    source = tmp_path / "rows.parquet"
+    source.write_bytes(b"example")
+    session = ContainerWorkerSession(source, image="worker:test")
+    session._ready = True
+    monkeypatch.setattr(session, "_write_line", AsyncMock())
+    monkeypatch.setattr(
+        session,
+        "_read_line",
+        AsyncMock(return_value=WorkerErrorResponse(code="invalid_export", detail=detail).model_dump_json().encode()),
+    )
+
+    async def exercise() -> None:
+        with pytest.raises(WorkerProcessError) as raised:
+            await session.fetch_query_export("xlsx", SnapshotExportRequest(result_id="a" * 32))
+        assert "private-path-and-token" not in str(raised.value)
 
     asyncio.run(exercise())
 
@@ -152,6 +210,122 @@ def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, containe
         _assert_removed(name)
 
     asyncio.run(exercise())
+
+
+def test_container_exports_raw_typed_source_as_a_filtered_sorted_excel_table(
+    tmp_path: Path, container_image: str
+) -> None:
+    source = tmp_path / "typed.parquet"
+    with duckdb.connect(":memory:") as writer:
+        writer.sql("""
+            SELECT i AS id, CASE WHEN i % 2 = 0 THEN 'A' ELSE 'B' END AS status,
+                1234567890123456789::BIGINT AS exact_id, 12.34::DECIMAL(8,2) AS amount,
+                DATE '2024-01-02' AS day, TIMESTAMP '2024-01-02 03:04:05.123456' AS precise_time,
+                true AS active, '=1+1' AS formula_text, repeat('x', 1200) AS note, NULL::VARCHAR AS missing
+            FROM range(4) AS t(i)
+        """).write_parquet(str(source))
+
+    async def exercise() -> bytes:
+        async with ContainerWorkerSession(source, image=container_image) as session:
+            result = await session.run_query(QueryRowRequest(sql="SELECT * FROM data", start_row=0, end_row=1))
+            assert len(result.block.rows) == 1
+            assert result.block.rows[0][8] == "x" * 1024 + "…"
+            exported = await session.fetch_query_export(
+                "xlsx",
+                SnapshotExportRequest(
+                    result_id=result.result_id,
+                    sorts=(SortKey(column="id", direction="desc"),),
+                    filters={"status": ValuesFilter(kind="values", values=("A",))},
+                ),
+            )
+            unrepresentable = await session.run_query(
+                QueryRowRequest(sql="SELECT repeat('x', 32768) AS note", start_row=0, end_row=1)
+            )
+            with pytest.raises(ExcelExportError) as rejected:
+                await session.fetch_query_export("xlsx", SnapshotExportRequest(result_id=unrepresentable.result_id))
+            assert rejected.value.reason is ExcelExportReason.CELL_LENGTH
+            assert rejected.value.status_code == 422
+            assert (
+                await session.fetch_query_rows(SnapshotRowRequest(result_id=result.result_id, start_row=0, end_row=1))
+            ).rows[0][0] == 0
+            assert session.is_running
+            return exported.content
+
+    content = asyncio.run(exercise())
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(io.BytesIO(content)) as workbook:
+        assert workbook.testzip() is None
+        table = ET.fromstring(workbook.read("xl/tables/table1.xml"))
+        assert table.attrib["ref"] == "A1:J3"
+        assert [column.attrib["name"] for column in table.findall("s:tableColumns/s:tableColumn", ns)] == [
+            "id",
+            "status",
+            "exact_id",
+            "amount",
+            "day",
+            "precise_time",
+            "active",
+            "formula_text",
+            "note",
+            "missing",
+        ]
+        sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        cells = {cell.attrib["r"]: cell for cell in sheet.findall("s:sheetData/s:row/s:c", ns)}
+        assert [cells[ref].findtext("s:v", namespaces=ns) for ref in ("A2", "A3")] == ["2", "0"]
+        assert cells["C2"].attrib["t"] == "s"
+        assert cells["D2"].findtext("s:v", namespaces=ns) == "12.34"
+        assert cells["G2"].attrib["t"] == "b"
+        assert cells["G2"].findtext("s:v", namespaces=ns) == "1"
+        assert cells["J2"].find("s:v", ns) is None
+        assert sheet.find(".//s:f", ns) is None
+        strings = [
+            "".join(item.itertext())
+            for item in ET.fromstring(workbook.read("xl/sharedStrings.xml")).findall("s:si", ns)
+        ]
+        for ref, expected in (
+            ("C2", "1234567890123456789"),
+            ("F2", "2024-01-02 03:04:05.123456"),
+            ("H2", "=1+1"),
+            ("I2", "x" * 1200),
+        ):
+            assert strings[int(cells[ref].findtext("s:v", default="-1", namespaces=ns))] == expected
+        styles = ET.fromstring(workbook.read("xl/styles.xml"))
+        formats = {
+            item.attrib["numFmtId"]: item.attrib["formatCode"] for item in styles.findall("s:numFmts/s:numFmt", ns)
+        }
+        date_style = styles.findall("s:cellXfs/s:xf", ns)[int(cells["E2"].attrib["s"])]
+        assert formats[date_style.attrib["numFmtId"]] == "yyyy-mm-dd"
+        assert cells["E2"].findtext("s:v", namespaces=ns) == "45293"
+
+
+def test_excel_cell_budget_fits_the_constrained_worker(tmp_path: Path, container_image: str) -> None:
+    source = write_example_parquet(tmp_path / "orders.parquet")
+
+    async def exercise() -> bytes:
+        async with ContainerWorkerSession(source, image=container_image) as session:
+            result = await session.run_query(
+                QueryRowRequest(
+                    sql="SELECT i AS id, i % 2 = 0 AS active, (i * 1.25)::DECIMAL(12,2) AS amount, "
+                    "DATE '2026-10-17' AS day, md5(i::VARCHAR) || repeat('x', 80) AS note "
+                    "FROM range(99999) AS source(i)",
+                    start_row=0,
+                    end_row=1,
+                )
+            )
+            exported = await session.fetch_query_export("xlsx", SnapshotExportRequest(result_id=result.result_id))
+            assert session.is_running
+            assert (
+                await session.fetch_query_rows(
+                    SnapshotRowRequest(result_id=result.result_id, start_row=99998, end_row=99999)
+                )
+            ).rows[0][0] == 99998
+            return exported.content
+
+    with ZipFile(io.BytesIO(asyncio.run(exercise()))) as workbook:
+        assert workbook.testzip() is None
+        table = ET.fromstring(workbook.read("xl/tables/table1.xml"))
+        assert table.attrib["ref"] == "A1:E100000"
+        assert workbook.read("xl/worksheets/sheet1.xml").count(b"<row ") == 100000
 
 
 def test_parquet_export_hits_its_own_file_quota_without_killing_worker(tmp_path: Path, container_image: str) -> None:

@@ -13,7 +13,7 @@ from slack_parquet_viewer.domain.worker_limits import WorkerLimits as WorkerLimi
 from slack_parquet_viewer.domain.worker_limits import worker_limits_from_env as worker_limits_from_env
 
 DEFAULT_PENDING_EXPORT_MIB = 64
-type ExportFormat = Literal["csv", "parquet"]
+type ExportFormat = Literal["csv", "parquet", "xlsx"]
 
 
 @dataclass(frozen=True)
@@ -27,4 +27,7 @@ class ExportFileSpec:
 EXPORT_FILE_SPECS: dict[ExportFormat, ExportFileSpec] = {
     "csv": ExportFileSpec(extension="csv", media_type="text/csv; charset=utf-8"),
     "parquet": ExportFileSpec(extension="parquet", media_type="application/vnd.apache.parquet"),
+    "xlsx": ExportFileSpec(
+        extension="xlsx", media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ),
 }

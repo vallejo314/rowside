@@ -24,6 +24,10 @@ describe("hosted viewer API", () => {
           return new Response(
             JSON.stringify({ download_path: "/api/viewer/query/download/parquet/ticket", expires_in_seconds: 120 }),
           );
+        if (url.endsWith("/query/export/xlsx"))
+          return new Response(
+            JSON.stringify({ download_path: "/api/viewer/query/download/xlsx/ticket", expires_in_seconds: 120 }),
+          );
         return new Response(
           JSON.stringify({
             result_id: "a".repeat(32),
@@ -51,6 +55,10 @@ describe("hosted viewer API", () => {
       download_path: "/api/viewer/query/download/parquet/ticket",
       expires_in_seconds: 120,
     });
+    expect(await api.fetchExport("xlsx", "a".repeat(32), { sorts: [], filters: {} })).toEqual({
+      download_path: "/api/viewer/query/download/xlsx/ticket",
+      expires_in_seconds: 120,
+    });
 
     expect(requests.map(({ url }) => url)).toEqual([
       "/api/viewer/source",
@@ -58,6 +66,7 @@ describe("hosted viewer API", () => {
       "/api/viewer/query/json",
       "/api/viewer/query/export/csv",
       "/api/viewer/query/export/parquet",
+      "/api/viewer/query/export/xlsx",
     ]);
     expect(JSON.parse(requests[3].body as string)).toEqual({
       result_id: "a".repeat(32),

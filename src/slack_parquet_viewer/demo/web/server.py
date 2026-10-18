@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from slack_parquet_viewer.demo.fixtures.paths import DEFAULT_FIXTURE_PATH
 from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
 from slack_parquet_viewer.demo.web.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
+from slack_parquet_viewer.domain.excel_export import ExcelExportError
 from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from slack_parquet_viewer.domain.export_download import (
     ExportDownloadCapacityError,
@@ -191,6 +192,8 @@ def create_app(
             raise HTTPException(status_code=504, detail=f"{format.title()} export timed out") from error
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+        except ExcelExportError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
         except ExportDownloadCapacityError as error:
             raise HTTPException(status_code=503, detail="Too many pending downloads; retry") from error
         except ExportTooLargeError as error:

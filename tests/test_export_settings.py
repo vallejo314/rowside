@@ -34,3 +34,9 @@ def test_worker_limits_reject_export_larger_than_memory_budget() -> None:
         WorkerLimits(max_export_mib=128)
     with pytest.raises(ValidationError):
         WorkerLimits(export_timeout_seconds=601)
+
+
+def test_small_file_cap_still_reserves_excel_workbook_memory() -> None:
+    with pytest.raises(ValidationError, match="Worker memory is too small"):
+        WorkerLimits(max_export_mib=1, memory_mib=1024)
+    assert WorkerLimits(max_export_mib=1, memory_mib=1152).max_export_bytes == MIB

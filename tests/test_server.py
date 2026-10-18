@@ -6,6 +6,9 @@ import json
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import AsyncMock
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import duckdb
 import pytest
@@ -14,6 +17,9 @@ from fastapi.testclient import TestClient
 from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
 from slack_parquet_viewer.demo.web.server import create_app
 from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
+from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotExportResult
+from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
 from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
@@ -82,6 +88,26 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         assert len(parquet_rows) == 400
         assert parquet_rows[0][0] == 400
         assert parquet_rows[-1][0] == 1
+        xlsx_response = client.post(
+            "/api/example/query/export/xlsx",
+            json={"result_id": run.json()["result_id"], "sorts": [{"column": "id", "direction": "desc"}]},
+        )
+        assert xlsx_response.status_code == 200
+        xlsx_link = xlsx_response.json()["download_path"]
+        xlsx_download = client.get(xlsx_link)
+        assert xlsx_download.headers["content-type"] == (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        assert xlsx_download.headers["content-disposition"] == 'attachment; filename="query-result.xlsx"'
+        ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        with ZipFile(io.BytesIO(xlsx_download.content)) as workbook:
+            table = ET.fromstring(workbook.read("xl/tables/table1.xml"))
+            assert table.attrib["ref"] == "A1:E401"
+            sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+            cells = {cell.attrib["r"]: cell for cell in sheet.findall("s:sheetData/s:row/s:c", ns)}
+            assert cells["A2"].findtext("s:v", namespaces=ns) == "400"
+            assert cells["A401"].findtext("s:v", namespaces=ns) == "1"
+        assert client.get(xlsx_link).status_code == 410
         values_run = client.post(
             "/api/example/query/run", json={"sql": "SELECT status FROM data", "start_row": 0, "end_row": 1}
         )
@@ -219,3 +245,50 @@ def test_missing_slack_copy_names_its_download_task(tmp_path: Path) -> None:
         response = client.get("/api/example/schema")
         assert response.status_code == 503
         assert "download-example-slack-file" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("reason", list(ExcelExportReason))
+def test_demo_excel_rejection_keeps_public_status_and_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: ExcelExportReason
+) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(b"source")
+    result = QueryRunResult(result_id="a" * 32, block=RowBlock(columns=(), rows=(), start_row=0, end_of_result=True))
+    monkeypatch.setattr(DemoSessionManager, "run_query", AsyncMock(return_value=result))
+    monkeypatch.setattr(DemoSessionManager, "fetch_query_export", AsyncMock(side_effect=ExcelExportError(reason)))
+    with TestClient(create_app(source)) as client:
+        assert (
+            client.post("/api/example/query/run", json={"sql": "SELECT 1", "start_row": 0, "end_row": 1}).status_code
+            == 200
+        )
+        response = client.post("/api/example/query/export/xlsx", json={"result_id": result.result_id})
+
+    expected = ExcelExportError(reason)
+    assert response.status_code == expected.status_code
+    assert response.json() == {"detail": str(expected)}
+
+
+def test_demo_xlsx_download_consumes_its_ticket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(b"source")
+    result = QueryRunResult(result_id="a" * 32, block=RowBlock(columns=(), rows=(), start_row=0, end_of_result=True))
+    payload = b"PK-complete-workbook-bytes"
+    monkeypatch.setattr(DemoSessionManager, "run_query", AsyncMock(return_value=result))
+    monkeypatch.setattr(
+        DemoSessionManager, "fetch_query_export", AsyncMock(return_value=SnapshotExportResult.from_bytes(payload))
+    )
+    with TestClient(create_app(source)) as client:
+        assert (
+            client.post("/api/example/query/run", json={"sql": "SELECT 1", "start_row": 0, "end_row": 1}).status_code
+            == 200
+        )
+        prepared = client.post("/api/example/query/export/xlsx", json={"result_id": result.result_id})
+        assert prepared.status_code == 200
+        link = prepared.json()["download_path"]
+        downloaded = client.get(link)
+        assert downloaded.content == payload
+        assert downloaded.headers["content-type"] == (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        assert downloaded.headers["content-disposition"] == 'attachment; filename="query-result.xlsx"'
+        assert client.get(link).status_code == 410

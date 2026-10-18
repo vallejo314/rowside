@@ -115,5 +115,7 @@ class WorkerErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["error"] = "error"
-    code: Literal["response_too_large", "result_too_large", "unknown_result", "invalid_sql", "invalid_source"]
+    code: Literal[
+        "response_too_large", "result_too_large", "unknown_result", "invalid_sql", "invalid_source", "invalid_export"
+    ]
     detail: str | None = None

@@ -1,3 +1,4 @@
+import _ from "lodash";
 import type { ExportLink } from "./contracts";
 
 export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
@@ -32,5 +33,27 @@ export async function readExportLink(response: Response): Promise<ExportLink> {
   if (response.ok && response.headers.get("Content-Type")?.toLowerCase().startsWith("text/csv")) {
     throw new Error("Restart hosted-demo to enable export downloads, then reopen the file card.");
   }
+  if (
+    response.status === 422 &&
+    isUnsupportedExportFormat(
+      await response
+        .clone()
+        .json()
+        .catch(() => null),
+    )
+  ) {
+    throw new Error("Restart hosted-demo to enable this export format, then reopen the file card.");
+  }
   return readQueryResponse<ExportLink>(response);
+}
+
+function isUnsupportedExportFormat(payload: unknown): boolean {
+  const details: unknown = _.get(payload, "detail");
+  return (
+    Array.isArray(details) &&
+    details.some(
+      (issue: unknown) =>
+        _.get(issue, "type") === "literal_error" && _.isEqual(_.get(issue, "loc"), ["path", "format"]),
+    )
+  );
 }

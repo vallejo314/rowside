@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ExpiredResultError, EXPIRED_RESULT_MESSAGE, readMetadataResponse, readQueryResponse } from "./responses";
+import {
+  ExpiredResultError,
+  EXPIRED_RESULT_MESSAGE,
+  readExportLink,
+  readMetadataResponse,
+  readQueryResponse,
+} from "./responses";
 
 describe("API response errors", () => {
   it("keeps metadata's 410 detail and query's expired-result identity distinct", async () => {
@@ -20,5 +26,41 @@ describe("API response errors", () => {
     await expect(readQueryResponse(new Response("missing", { status: 404 }))).rejects.toThrow(
       "The SQL API is unavailable.",
     );
+  });
+
+  it("explains an older backend rejecting the Excel export format", async () => {
+    const response = new Response(
+      JSON.stringify({
+        detail: [
+          {
+            type: "literal_error",
+            loc: ["path", "format"],
+            msg: "Input should be 'csv' or 'parquet'",
+            input: "xlsx",
+            ctx: { expected: "'csv' or 'parquet'" },
+          },
+        ],
+      }),
+      { status: 422 },
+    );
+
+    await expect(readExportLink(response)).rejects.toThrow(
+      "Restart hosted-demo to enable this export format, then reopen the file card.",
+    );
+  });
+
+  it("preserves Excel content-limit errors", async () => {
+    const message = "An Excel cell supports at most 32,767 characters. Shorten the values or use CSV or Parquet.";
+    const response = new Response(JSON.stringify({ detail: message }), { status: 422 });
+
+    await expect(readExportLink(response)).rejects.toThrow(message);
+  });
+
+  it("does not mistake a rejected request body for an unsupported export format", async () => {
+    const response = new Response(JSON.stringify({ detail: [{ type: "literal_error", loc: ["body", "format"] }] }), {
+      status: 422,
+    });
+
+    await expect(readExportLink(response)).rejects.toThrow("SQL request failed (422).");
   });
 });

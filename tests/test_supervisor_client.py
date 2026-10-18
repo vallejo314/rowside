@@ -8,7 +8,8 @@ import httpx2
 import pytest
 from fastapi import FastAPI, Header, Response
 
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError, UnknownSqlSnapshotError
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
@@ -161,6 +162,54 @@ def test_client_maps_supervisor_failures(status: int, code: str, error: type[Exc
     async def exercise() -> None:
         with pytest.raises(error):
             await client.fetch_schema("a" * 32)
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("reason", list(ExcelExportReason))
+def test_client_preserves_excel_export_reason(reason: ExcelExportReason) -> None:
+    app = FastAPI()
+    expected = ExcelExportError(reason)
+
+    @app.post("/internal/workers/{worker_id}/query/export/xlsx")
+    async def fail(worker_id: str) -> Response:
+        return Response(
+            status_code=expected.status_code,
+            content=f'{{"code":"excel_export_rejected","reason":"{reason.value}"}}',
+            media_type="application/json",
+        )
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        with pytest.raises(ExcelExportError) as raised:
+            await client.fetch_query_export("a" * 32, "xlsx", SnapshotExportRequest(result_id="0" * 32))
+        assert raised.value.reason is reason
+        assert raised.value.status_code == expected.status_code
+        await client.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("status, error", [(413, SqlSnapshotTooLargeError), (422, InvalidSqlError)])
+def test_client_sanitizes_malformed_excel_export_reason(status: int, error: type[Exception]) -> None:
+    app = FastAPI()
+
+    @app.post("/internal/workers/{worker_id}/query/export/xlsx")
+    async def fail(worker_id: str) -> Response:
+        return Response(
+            status_code=status,
+            content='{"code":"excel_export_rejected","reason":"private-path-and-token"}',
+        )
+
+    client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
+
+    async def exercise() -> None:
+        with pytest.raises(error) as raised:
+            await client.fetch_query_export("a" * 32, "xlsx", SnapshotExportRequest(result_id="0" * 32))
+        assert not isinstance(raised.value, ExcelExportError)
+        assert "private-path-and-token" not in str(raised.value)
         await client.aclose()
 
     asyncio.run(exercise())

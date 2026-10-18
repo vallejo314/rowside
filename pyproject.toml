@@ -17,6 +17,7 @@ dependencies = [
     "aiodocker>=0.27,<0.28",
     "httpx2>=2.9,<3",
     "aiohttp>=3.12,<4",
+    "xlsxwriter>=3.2.9,<4",
 ]
 
 [tool.pixi.workspace]
@@ -87,3 +88,7 @@ convention = "google"
 python_version = "3.12"
 strict = true
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["xlsxwriter", "xlsxwriter.*"]
+ignore_missing_imports = true

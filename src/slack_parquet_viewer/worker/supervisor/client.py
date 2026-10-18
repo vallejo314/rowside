@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 import httpx2
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportFailure
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -172,6 +173,13 @@ def _raise_for_status(status: int, body: bytes) -> None:
     """Translate private HTTP failures into worker-facing error types."""
     if status < 400:
         return
+    if status in (413, 422):
+        try:
+            failure = ExcelExportFailure.model_validate_json(body)
+        except ValidationError:
+            pass
+        else:
+            raise ExcelExportError(failure.reason)
     if status == 410:
         try:
             code = ExpiredWorkerResource.model_validate_json(body).code

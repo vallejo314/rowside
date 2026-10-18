@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportFailure
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
@@ -136,6 +137,7 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         InvalidSqlError,
         SqlSnapshotTooLargeError,
         UnknownSqlSnapshotError,
+        ExcelExportError,
     ):
         app.add_exception_handler(error_type, _worker_error_response)
     return app
@@ -153,6 +155,11 @@ async def _reap_idle(supervisor: WorkerSupervisor) -> None:
 
 async def _worker_error_response(_request: Request, error: Exception) -> JSONResponse:
     """Map worker failures to responses without exposing host paths."""
+    if isinstance(error, ExcelExportError):
+        return JSONResponse(
+            status_code=error.status_code,
+            content=ExcelExportFailure(reason=error.reason).model_dump(mode="json"),
+        )
     if isinstance(error, InvalidSourceError):
         status, detail = 415, "File cannot be previewed"
     elif isinstance(error, (UnknownSupervisorSession, UnknownSqlSnapshotError)):

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
 from slack_parquet_viewer.auth.api import viewer_identity_from_authorization
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessionIdentity, ViewerSessions
+from slack_parquet_viewer.domain.excel_export import ExcelExportError
 from slack_parquet_viewer.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from slack_parquet_viewer.domain.export_download import (
     ExportDownloadCapacityError,
@@ -168,6 +169,8 @@ async def _execute[Result](
     """Translate host-only failures without disclosing private file paths."""
     try:
         return await operation
+    except ExcelExportError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
     except (MissingSlackUserToken, SlackUserReauthorizationRequired) as error:
         raise HTTPException(status_code=401, detail="Slack user authorization is required") from error
     except SlackFileAccessDenied as error:

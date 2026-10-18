@@ -12,6 +12,7 @@ DEFAULT_WORKER_SCRATCH_MIB = 256
 DEFAULT_DUCKDB_MEMORY_MIB = 512
 DEFAULT_EXPORT_TIMEOUT_SECONDS = 60
 _EXPORT_MEMORY_MULTIPLIER = 8  # Allow for file bytes, base64, JSON, and response buffers.
+_MIN_EXPORT_MEMORY_MIB = 256  # Bounded Excel workbooks need room even when the ZIP cap is small.
 
 
 class WorkerLimits(BaseModel):
@@ -27,8 +28,9 @@ class WorkerLimits(BaseModel):
 
     @model_validator(mode="after")
     def reserve_export_memory(self) -> Self:
-        """Reserve memory for DuckDB and the in-memory JSON export exchange."""
-        reserved = self.scratch_mib + _EXPORT_MEMORY_MULTIPLIER * self.max_export_mib + 128
+        """Reserve memory for DuckDB, bounded Excel writing, and export transport."""
+        export_memory = max(_EXPORT_MEMORY_MULTIPLIER * self.max_export_mib, _MIN_EXPORT_MEMORY_MIB)
+        reserved = self.scratch_mib + export_memory + 128
         if self.memory_mib < reserved + self.duckdb_memory_mib:
             raise ValueError("Worker memory is too small for the configured export and scratch limits")
         return self

@@ -124,8 +124,8 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
   const controls = (
     <div className="saved-views__controls" role="group" aria-label="Saved Views">
       <div className="saved-views__group">
-        <label>
-          Saved Views
+        <label className="saved-views__field">
+          <span className="viewer__control-label">Saved Views</span>
           <select
             ref={selector}
             aria-label="Saved Views"
@@ -162,8 +162,8 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
         </label>
       </div>
       <div className="saved-views__group">
-        <label>
-          View Name
+        <label className="saved-views__field">
+          <span className="viewer__control-label">View Name</span>
           <input
             aria-label="View Name"
             value={name}

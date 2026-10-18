@@ -246,6 +246,11 @@ body,
   font-size: 0.75rem;
 }
 
+.saved-views__field {
+  position: relative;
+  margin-block-start: 0.375rem;
+}
+
 .saved-views__controls input,
 .saved-views__controls select {
   inline-size: 100%;

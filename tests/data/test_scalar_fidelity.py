@@ -11,17 +11,17 @@ from zipfile import ZipFile
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data import snapshot_query
-from slack_parquet_viewer.data.snapshot_query import (
+from rowside.data import snapshot_query
+from rowside.data.snapshot_query import (
     fetch_snapshot_csv,
     fetch_snapshot_json_rows,
     fetch_snapshot_rows,
     fetch_snapshot_xlsx,
 )
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
-from slack_parquet_viewer.domain.query_errors import RowBlockTooLargeError
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest
-from slack_parquet_viewer.domain.row_request import RowRequest
+from rowside.data.sql_snapshot import SqlSnapshotCache
+from rowside.domain.query_errors import RowBlockTooLargeError
+from rowside.domain.query_session import SnapshotExportRequest
+from rowside.domain.row_request import RowRequest
 
 
 @pytest.mark.parametrize(

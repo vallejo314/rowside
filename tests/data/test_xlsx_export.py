@@ -18,10 +18,10 @@ from xlsxwriter import Workbook
 from xlsxwriter.exceptions import FileCreateError
 from xlsxwriter.xmlwriter import XMLwriter
 
-import slack_parquet_viewer.data.xlsx_export as module
-from slack_parquet_viewer.data.xlsx_export import write_xlsx
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.schema import Column
+import rowside.data.xlsx_export as module
+from rowside.data.xlsx_export import write_xlsx
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.schema import Column
 
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 

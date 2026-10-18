@@ -14,10 +14,10 @@ from fastapi.testclient import TestClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
-from slack_parquet_viewer.auth.bolt_oauth import BoltUserOAuth, create_bolt_user_oauth
-from slack_parquet_viewer.auth.slack_oauth_api import create_slack_oauth_router
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
+from rowside.auth.bolt_oauth import BoltUserOAuth, create_bolt_user_oauth
+from rowside.auth.slack_oauth_api import create_slack_oauth_router
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.file_access import APP_FILE_REF_TYPE
 
 
 def test_bolt_stores_the_user_grant_after_browser_state_validation(tmp_path: Path) -> None:
@@ -189,7 +189,7 @@ def test_failed_exchange_does_not_log_oauth_code(tmp_path: Path, caplog: pytest.
     with TestClient(app, base_url="https://viewer.example.com") as client:
         start = client.get(_local_path(asyncio.run(oauth.auth_url_for(_opened()))), follow_redirects=False)
         state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        with caplog.at_level(logging.WARNING, logger="slack_parquet_viewer.auth.bolt_oauth"):
+        with caplog.at_level(logging.WARNING, logger="rowside.auth.bolt_oauth"):
             callback = client.get(
                 "/slack/oauth_redirect", params={"state": state, "code": "private-oauth-code"}, follow_redirects=False
             )

@@ -11,8 +11,8 @@ from slack_bolt.oauth.async_oauth_flow import AsyncOAuthFlow
 from slack_bolt.response import BoltResponse
 from starlette.types import Message, Scope
 
-from slack_parquet_viewer.auth.bolt_oauth import BoltUserOAuth
-from slack_parquet_viewer.auth.slack_oauth_api import create_slack_oauth_router
+from rowside.auth.bolt_oauth import BoltUserOAuth
+from rowside.auth.slack_oauth_api import create_slack_oauth_router
 
 
 @pytest.mark.parametrize("path", ["/slack/install", "/slack/oauth_redirect"])

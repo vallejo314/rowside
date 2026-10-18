@@ -16,15 +16,15 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
-from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
-from slack_parquet_viewer.slack.events_api import create_slack_events_router
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE, UserTokenLookup
-from slack_parquet_viewer.slack.present_file_details import present_checked_file_details
-from slack_parquet_viewer.slack.work_object_details import InvalidFileCard
-from slack_parquet_viewer.slack.work_object_handler import create_work_object_handler
+from rowside.auth.bolt_oauth import create_bolt_user_oauth
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.bolt_events import create_work_object_bolt_app
+from rowside.slack.events_api import create_slack_events_router
+from rowside.slack.file_access import APP_FILE_REF_TYPE, UserTokenLookup
+from rowside.slack.present_file_details import present_checked_file_details
+from rowside.slack.work_object_details import InvalidFileCard
+from rowside.slack.work_object_handler import create_work_object_handler
 
 
 def test_missing_user_token_prompts_auth_without_presenting_a_file(
@@ -37,7 +37,7 @@ def test_missing_user_token_prompts_auth_without_presenting_a_file(
         return None
 
     client, verifier = _app(tmp_path, bot, user, missing_token)
-    with caplog.at_level(logging.INFO, logger="slack_parquet_viewer"), client:
+    with caplog.at_level(logging.INFO, logger="rowside"), client:
         response = client.post("/slack/events", content=_body(), headers=_signed_headers(verifier, _body()))
 
     assert response.status_code == 200

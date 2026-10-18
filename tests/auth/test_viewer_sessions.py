@@ -4,14 +4,14 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.api import create_viewer_auth_router, viewer_scope_from_authorization
-from slack_parquet_viewer.auth.viewer_sessions import (
+from rowside.auth.api import create_viewer_auth_router, viewer_scope_from_authorization
+from rowside.auth.viewer_sessions import (
     InvalidLaunchTicket,
     InvalidViewerSession,
     ViewerCapacityError,
     ViewerSessions,
 )
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
+from rowside.domain.viewer_scope import ViewerScope
 
 
 def test_launch_is_opaque_one_time_and_returns_its_assigned_scope() -> None:

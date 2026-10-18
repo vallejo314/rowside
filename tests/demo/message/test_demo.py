@@ -13,13 +13,13 @@ from slack_bolt import App, BoltRequest
 from slack_sdk import WebClient
 from slack_sdk.web import SlackResponse
 
-import slack_parquet_viewer.demo.message.bolt as demo_bolt
-from slack_parquet_viewer.demo.message.bolt import create_demo_app
-from slack_parquet_viewer.demo.message.confirm import confirmation_view
-from slack_parquet_viewer.demo.message.preview import render_example_preview
-from slack_parquet_viewer.demo.message.sample import example_inspection
-from slack_parquet_viewer.demo.message.socket import load_socket_tokens
-from slack_parquet_viewer.ui.context import SlackChannelId, SlackMessageTs, SourceContext
+import rowside.demo.message.bolt as demo_bolt
+from rowside.demo.message.bolt import create_demo_app
+from rowside.demo.message.confirm import confirmation_view
+from rowside.demo.message.preview import render_example_preview
+from rowside.demo.message.sample import example_inspection
+from rowside.demo.message.socket import load_socket_tokens
+from rowside.ui.context import SlackChannelId, SlackMessageTs, SourceContext
 
 
 def test_confirmation_explains_example_data_shared_post() -> None:

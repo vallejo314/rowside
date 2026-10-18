@@ -11,14 +11,14 @@ import duckdb
 import pytest
 import xlsxwriter
 
-from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryApplyRequest, SnapshotExportRequest, SnapshotRowRequest
-from slack_parquet_viewer.domain.source_reader import XlsxReader
-from slack_parquet_viewer.domain.workbook import CellRectangle, WorkbookError, WorkbookPreviewRequest, WorkbookSelection
-from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from rowside.demo.fixtures.workbook import write_example_workbook
+from rowside.domain.query_errors import InvalidSqlError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import QueryApplyRequest, SnapshotExportRequest, SnapshotRowRequest
+from rowside.domain.source_reader import XlsxReader
+from rowside.domain.workbook import CellRectangle, WorkbookError, WorkbookPreviewRequest, WorkbookSelection
+from rowside.worker.container.runner import ContainerWorkerSession
+from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
 
 
 def test_workbook_ready_selection_independence_and_export(tmp_path: Path) -> None:
@@ -26,7 +26,7 @@ def test_workbook_ready_selection_independence_and_export(tmp_path: Path) -> Non
 
     async def exercise() -> None:
         async with ContainerWorkerSession(
-            path, reader=XlsxReader(), image=os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+            path, reader=XlsxReader(), image=os.environ.get("ROWSIDE_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
         ) as session:
             catalog = await session.workbook_catalog()
             assert [table.name for table in catalog.sheets[0].tables] == ["OrdersData", "Rates"]
@@ -80,7 +80,7 @@ def test_tall_narrow_workbook_import_is_not_limited_to_query_snapshot_rows(tmp_p
 
     async def exercise() -> None:
         async with ContainerWorkerSession(
-            path, reader=XlsxReader(), image=os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+            path, reader=XlsxReader(), image=os.environ.get("ROWSIDE_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
         ) as session:
             dataset = await session.workbook_import(
                 WorkbookSelection(sheet_id="1", rectangle=CellRectangle(top=1, left=1, bottom=100_006, right=1))
@@ -101,7 +101,7 @@ def test_failed_applies_reclaim_new_selections_and_keep_reused_datasets(tmp_path
 
     async def exercise() -> None:
         async with ContainerWorkerSession(
-            path, reader=XlsxReader(), image=os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+            path, reader=XlsxReader(), image=os.environ.get("ROWSIDE_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
         ) as session:
             selection = WorkbookSelection(sheet_id="1", table_name="OrdersData")
             original = await session.workbook_import(selection)
@@ -142,7 +142,7 @@ def test_original_dates_and_text_survive_worker_queries_and_export(tmp_path: Pat
 
     async def exercise() -> None:
         async with ContainerWorkerSession(
-            path, reader=XlsxReader(), image=os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+            path, reader=XlsxReader(), image=os.environ.get("ROWSIDE_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
         ) as session:
             preview = await session.workbook_preview(WorkbookPreviewRequest(sheet_id="1", top=2, rows=1, columns=5))
             expected_display = ("1904-01-01", "1904-01-01 12:30:00", "12:30:00", "a\r\nb", "_x000D_")

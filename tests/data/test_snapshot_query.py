@@ -8,8 +8,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.snapshot_query import (
+from rowside.data.duckdb_connection import open_restricted_source_connection
+from rowside.data.snapshot_query import (
     _quote_nonfinite_json_tokens,
     fetch_snapshot_csv,
     fetch_snapshot_json_rows,
@@ -17,14 +17,14 @@ from slack_parquet_viewer.data.snapshot_query import (
     fetch_snapshot_rows,
     fetch_snapshot_values,
 )
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
-from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest
-from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
-from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
-from slack_parquet_viewer.domain.string_filter import ValueChoices, ValuesFilter
-from slack_parquet_viewer.domain.worker_limits import DEFAULT_MAX_EXPORT_MIB, MIB
+from rowside.data.sql_snapshot import SqlSnapshotCache
+from rowside.demo.fixtures.orders import write_example_parquet
+from rowside.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
+from rowside.domain.query_session import SnapshotExportRequest
+from rowside.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
+from rowside.domain.row_request import RowRequest, SortKey
+from rowside.domain.string_filter import ValueChoices, ValuesFilter
+from rowside.domain.worker_limits import DEFAULT_MAX_EXPORT_MIB, MIB
 
 DEFAULT_EXPORT_BYTES = DEFAULT_MAX_EXPORT_MIB * MIB
 

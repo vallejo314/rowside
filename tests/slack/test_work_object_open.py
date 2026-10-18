@@ -6,8 +6,8 @@ from time import time
 import pytest
 from slack_sdk.signature import SignatureVerifier
 
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.work_object_open import (
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.work_object_open import (
     InvalidWorkObjectEvent,
     UntrustedSlackRequest,
     parse_verified_work_object_open,

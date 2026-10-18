@@ -4,15 +4,15 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.domain.saved_view import (
+from rowside.domain.saved_view import (
     DeleteViewRequest,
     PreferenceUpdate,
     SavedSource,
     SavedViewDefinition,
     SaveViewRequest,
 )
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.viewer_state.store import StateConflict, StateNotFound, ViewerStateStore
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.viewer_state.store import StateConflict, StateNotFound, ViewerStateStore
 
 
 def test_definitions_and_preferences_survive_restart_and_keep_scopes_separate(tmp_path: Path) -> None:

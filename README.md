@@ -24,16 +24,16 @@ pixi run -e dev web-demo
 
 `pixi run -e dev check` builds the worker image, runs the Python checks, checks frontend lint and formatting, builds the frontend, and runs Vitest. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
 
-`API_WEB_DEMO_PORT` and `FRONTEND_WEB_DEMO_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
+`ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
 
 To use the synthetic Excel workbook in the local demo:
 
 ```bash
 pixi run -e dev fixture-excel
-SPV_DEMO_FILE=data/example-workbook.xlsx pixi run -e dev web-demo
+ROWSIDE_DEMO_FILE=data/example-workbook.xlsx pixi run -e dev web-demo
 ```
 
-The workbook has two Tables on the Orders sheet, a loose cell block at `B30:D35`, another visible sheet, and a hidden sheet. `SPV_DEMO_FILE` selects a local file at server startup; requests cannot change that path.
+The workbook has two Tables on the Orders sheet, a loose cell block at `B30:D35`, another visible sheet, and a hidden sheet. `ROWSIDE_DEMO_FILE` selects a local file at server startup; requests cannot change that path.
 
 ## Local Slack-file test
 
@@ -41,7 +41,7 @@ If `post-example-file-card --format parquet` has posted the synthetic fixture, p
 
 ```bash
 pixi run -e dev download-example-slack-file
-SPV_DEMO_USE_SLACK_FILE=1 pixi run -e dev web-demo
+ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev web-demo
 ```
 
 The download task accepts only the recorded `example-orders.parquet`, enforces a 25 MiB file-size cap, and downloads only from `files.slack.com`; it rejects redirects. It saves a complete Parquet copy under ignored `data/`, which the Docker worker mounts read-only. The browser labels this source **Slack file test** while SQL, sorting, filtering, and paging use it in the local worker. The demo API binds to loopback and does not authenticate Slack viewers or grant access to other Slack files. Use the hosted pilot below for the Work Object path. Stop the demo before refreshing the downloaded copy on Windows.
@@ -64,7 +64,7 @@ The hosted pilot requires Docker Desktop, the development Slack app, and an HTTP
 tailscale funnel --bg 8000
 ```
 
-Copy the printed `https://...ts.net` origin to `SPV_PUBLIC_ORIGIN` in your shell or ignored `.env`. Public Funnel DNS can take several minutes to appear. Cloudflare Tunnel is another option for a development HTTPS origin. Start the pilot before setting Slack's Events request URL so Slack can verify the running endpoint:
+Copy the printed `https://...ts.net` origin to `ROWSIDE_PUBLIC_ORIGIN` in your shell or ignored `.env`. Public Funnel DNS can take several minutes to appear. Cloudflare Tunnel is another option for a development HTTPS origin. Start the pilot before setting Slack's Events request URL so Slack can verify the running endpoint:
 
 ```bash
 pixi install --locked -e dev
@@ -72,15 +72,15 @@ pixi run -e dev frontend-install
 pixi run -e dev hosted-demo
 ```
 
-`hosted-demo` builds the frontend and worker image, then starts the public-facing FastAPI service on loopback port 8000 and the private supervisor on loopback port 8010. `SPV_API_PORT` and `SPV_SUPERVISOR_PORT` override these defaults; point the tunnel at the chosen API port. The launcher reads `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, and `SPV_PUBLIC_ORIGIN` from the environment or ignored `.env`. It derives the workspace ID from the bot token unless `SPV_TEAM_ID` is set. Keep the tunnel and both services running while testing.
+`hosted-demo` builds the frontend and worker image, then starts the public-facing FastAPI service on loopback port 8000 and the private supervisor on loopback port 8010. `ROWSIDE_API_PORT` and `ROWSIDE_SUPERVISOR_PORT` override these defaults; point the tunnel at the chosen API port. The launcher reads `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, and `ROWSIDE_PUBLIC_ORIGIN` from the environment or ignored `.env`. It derives the workspace ID from the bot token unless `ROWSIDE_TEAM_ID` is set. Keep the tunnel and both services running while testing.
 
-Exports default to 32 MiB per file. `SPV_MAX_EXPORT_MIB` sets the server-side limit. Larger exports may need more worker memory; set `SPV_WORKER_MEMORY_MIB` for that (default 1332 MiB). `SPV_DUCKDB_MEMORY_MIB` sets DuckDB's separate limit (default 512 MiB). `SPV_WORKER_SCRATCH_MIB` sets shared scratch space for DuckDB and Excel writing (default 256 MiB). Parquet and Excel output use a separate size-limited mount. `SPV_PENDING_EXPORT_MIB` caps the API's prepared download bytes and reserves room for in-flight exports (default 64 MiB; enough for at least one export). `SPV_EXPORT_TIMEOUT_SECONDS` defaults to 60. Set these values in the environment or ignored `.env` before starting `hosted-demo`. The launcher passes worker settings to the private supervisor.
+Exports default to 32 MiB per file. `ROWSIDE_MAX_EXPORT_MIB` sets the server-side limit. Larger exports may need more worker memory; set `ROWSIDE_WORKER_MEMORY_MIB` for that (default 1332 MiB). `ROWSIDE_DUCKDB_MEMORY_MIB` sets DuckDB's separate limit (default 512 MiB). `ROWSIDE_WORKER_SCRATCH_MIB` sets shared scratch space for DuckDB and Excel writing (default 256 MiB). Parquet and Excel output use a separate size-limited mount. `ROWSIDE_PENDING_EXPORT_MIB` caps the API's prepared download bytes and reserves room for in-flight exports (default 64 MiB; enough for at least one export). `ROWSIDE_EXPORT_TIMEOUT_SECONDS` defaults to 60. Set these values in the environment or ignored `.env` before starting `hosted-demo`. The launcher passes worker settings to the private supervisor.
 
 The `hosted-demo` terminal prints timestamped project logs, including Slack event delivery, Work Object handler outcomes, Slack API error codes, and status codes for the iframe, assets, and session exchange. It does not print event bodies, credentials, file IDs, or launch URLs. Uvicorn access logs stay off because request URLs can contain OAuth codes or viewer tickets. The pilot does not write a log file.
 
 In the [Slack app settings](https://api.slack.com/apps), turn off Socket Mode if it is enabled; this pilot receives events over HTTP. Under Event Subscriptions, set the request URL to `<origin>/slack/events` and subscribe to the `entity_details_requested` bot event. Under OAuth & Permissions, add `<origin>/slack/oauth_redirect` to Redirect URLs, give the bot `chat:write` and `files:read` scopes, and add `files:read` as a user scope. Invite the bot to the test conversation. Under Work Object Previews, enable the File entity type and allowlist the tunnel's exact domain for embeds. Keep Slack's default opaque iframe origin. Reinstall the app after changing scopes. See Slack's [Work Objects embed setup](https://docs.slack.dev/messaging/work-objects-embeds/).
 
-If the public hostname changes, update `SPV_PUBLIC_ORIGIN`, Slack's Events and OAuth URLs, and the embed allowlist before posting another card.
+If the public hostname changes, update `ROWSIDE_PUBLIC_ORIGIN`, Slack's Events and OAuth URLs, and the embed allowlist before posting another card.
 
 Generate a fixture, upload it as a new channel post, and reply with a Work Object card. Pass the channel ID the first time; later runs reuse the recorded channel:
 
@@ -124,7 +124,7 @@ If the first card was posted before Work Object Previews was enabled, run the ta
 
 ## Project layout
 
-`src/slack_parquet_viewer/data` contains DuckDB query and display logic; `data/excel` owns workbook admission, metadata, and typed imports behind the reader interface. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures`, `demo/web`, and `demo/message` separate synthetic files, the local HTTP app, and the older Slack message handlers. The React viewer groups API, grid, JSON, SQL editor, export, workbook selection, and embed code under `frontend/src`.
+`src/rowside/data` contains DuckDB query and display logic; `data/excel` owns workbook admission, metadata, and typed imports behind the reader interface. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures`, `demo/web`, and `demo/message` separate synthetic files, the local HTTP app, and the older Slack message handlers. The React viewer groups API, grid, JSON, SQL editor, export, workbook selection, and embed code under `frontend/src`.
 
 `pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.
 

@@ -5,13 +5,13 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot, SqlSnapshotCache
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.row_request import SortKey
-from slack_parquet_viewer.domain.string_filter import ValuesFilter
+from rowside.data.duckdb_connection import open_restricted_source_connection
+from rowside.data.snapshot_query import fetch_snapshot_rows
+from rowside.data.sql_snapshot import SqlSnapshot, SqlSnapshotCache
+from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.row_request import SortKey
+from rowside.domain.string_filter import ValuesFilter
 
 
 def test_snapshot_freezes_volatile_sql_across_pages(tmp_path: Path) -> None:

@@ -9,14 +9,14 @@ from zipfile import ZipFile
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data import snapshot_query
-from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_xlsx
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest
-from slack_parquet_viewer.domain.row_request import SortKey
-from slack_parquet_viewer.domain.string_filter import ValuesFilter
-from slack_parquet_viewer.domain.worker_limits import DEFAULT_MAX_EXPORT_MIB, MIB
+from rowside.data import snapshot_query
+from rowside.data.snapshot_query import fetch_snapshot_xlsx
+from rowside.data.sql_snapshot import SqlSnapshotCache
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.query_session import SnapshotExportRequest
+from rowside.domain.row_request import SortKey
+from rowside.domain.string_filter import ValuesFilter
+from rowside.domain.worker_limits import DEFAULT_MAX_EXPORT_MIB, MIB
 
 _NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 

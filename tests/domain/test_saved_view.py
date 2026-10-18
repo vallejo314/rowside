@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from slack_parquet_viewer.domain.saved_view import (
+from rowside.domain.saved_view import (
     CopyToPrivateRequest,
     SavedSource,
     SavedView,

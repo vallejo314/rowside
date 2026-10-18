@@ -8,12 +8,12 @@ import duckdb
 import pytest
 import xlsxwriter
 
-import slack_parquet_viewer.data.excel.archive as archive_module
-import slack_parquet_viewer.data.excel.openpyxl_reader as reader_module
-from slack_parquet_viewer.data.excel.archive import parse_rectangle
-from slack_parquet_viewer.data.excel.openpyxl_reader import OpenpyxlExcelReader
-from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
-from slack_parquet_viewer.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection
+import rowside.data.excel.archive as archive_module
+import rowside.data.excel.openpyxl_reader as reader_module
+from rowside.data.excel.archive import parse_rectangle
+from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
+from rowside.demo.fixtures.workbook import write_example_workbook
+from rowside.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection
 
 
 def test_expanded_size_admission_happens_before_loading_openpyxl(

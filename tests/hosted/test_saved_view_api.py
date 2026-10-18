@@ -4,15 +4,15 @@ from unittest.mock import AsyncMock, Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotExportResult
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.schema import Column
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.domain.workbook import CellRectangle, WorkbookDataset
-from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
-from slack_parquet_viewer.hosted.query_manager import HostedQueryManager
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.query_errors import InvalidSqlError
+from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.schema import Column
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.workbook import CellRectangle, WorkbookDataset
+from rowside.hosted.query_api import create_hosted_query_router
+from rowside.hosted.query_manager import HostedQueryManager
 
 
 def test_failed_workbook_apply_preserves_selection_and_export_authorization() -> None:

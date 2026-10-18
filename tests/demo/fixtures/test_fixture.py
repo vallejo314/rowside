@@ -7,7 +7,7 @@ from pathlib import Path
 
 import duckdb
 
-from slack_parquet_viewer.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
+from rowside.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
 
 
 def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path) -> None:

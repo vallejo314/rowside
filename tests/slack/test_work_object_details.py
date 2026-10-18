@@ -4,13 +4,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.authorized_file import AuthorizedSlackFile
-from slack_parquet_viewer.domain.source_reader import ParquetReader
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
-from slack_parquet_viewer.slack.work_object_details import (
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.authorized_file import AuthorizedSlackFile
+from rowside.domain.source_reader import ParquetReader
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.file_access import APP_FILE_REF_TYPE
+from rowside.slack.work_object_details import (
     embed_preview_url,
     file_card_metadata,
     file_details_metadata,

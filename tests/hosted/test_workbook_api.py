@@ -9,15 +9,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotExportResult
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.schema import Column
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.domain.workbook import CellRectangle, WorkbookDataset, WorkbookError
-from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
-from slack_parquet_viewer.hosted.query_manager import HostedQueryManager
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.schema import Column
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.workbook import CellRectangle, WorkbookDataset, WorkbookError
+from rowside.hosted.query_api import create_hosted_query_router
+from rowside.hosted.query_manager import HostedQueryManager
 
 
 def test_late_query_cannot_reactivate_old_downloads_after_dataset_switch() -> None:
@@ -137,7 +137,7 @@ def test_workbook_routes_require_authorization_and_validate_coordinates() -> Non
     "reason, status", [("limit", 413), ("missing_cache", 422), ("invalid_workbook", 415), ("expired_dataset", 410)]
 )
 def test_workbook_failure_preserves_safe_guidance(reason: str, status: int) -> None:
-    from slack_parquet_viewer.domain.workbook import WorkbookFailureReason
+    from rowside.domain.workbook import WorkbookFailureReason
 
     app, manager, headers = _app()
     manager.workbook_inspect = AsyncMock(

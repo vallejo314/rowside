@@ -5,9 +5,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.hosted.embed import create_embed_assets_app, create_embed_router
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.embed import create_embed_assets_app, create_embed_router
 
 
 def test_embed_requires_a_live_ticket_and_sets_slack_frame_policy(tmp_path: Path) -> None:

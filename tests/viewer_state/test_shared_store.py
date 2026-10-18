@@ -4,7 +4,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.domain.saved_view import (
+from rowside.domain.saved_view import (
     CopyToPrivateRequest,
     DeleteViewRequest,
     SavedSource,
@@ -13,9 +13,9 @@ from slack_parquet_viewer.domain.saved_view import (
     ShareViewRequest,
     UpdateSharedViewRequest,
 )
-from slack_parquet_viewer.domain.viewer_launch import SlackThread, ViewMessage
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.viewer_state.store import StateConflict, StateDeleted, StateNotFound, ViewerStateStore
+from rowside.domain.viewer_launch import SlackThread, ViewMessage
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.viewer_state.store import StateConflict, StateDeleted, StateNotFound, ViewerStateStore
 
 
 def test_shared_changes_are_file_wide_and_private_copies_replace_only_the_current_owner(tmp_path: Path) -> None:

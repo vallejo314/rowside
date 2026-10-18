@@ -12,16 +12,16 @@ from dotenv import dotenv_values
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
-from slack_parquet_viewer.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
-from slack_parquet_viewer.demo.fixtures.paths import (
+from rowside.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
+from rowside.demo.fixtures.paths import (
     DEFAULT_CSV_FIXTURE_PATH,
     DEFAULT_FIXTURE_PATH,
     DEFAULT_JSON_FIXTURE_PATH,
     DEFAULT_XLSX_FIXTURE_PATH,
 )
-from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
-from slack_parquet_viewer.domain.file_format import FileFormat
-from slack_parquet_viewer.slack.work_object_details import file_card_metadata, file_entity_url
+from rowside.demo.fixtures.workbook import write_example_workbook
+from rowside.domain.file_format import FileFormat
+from rowside.slack.work_object_details import file_card_metadata, file_entity_url
 
 ROOT = Path(__file__).resolve().parent.parent
 CARD_RECORD = ROOT / ".tools" / "example-file-card.json"
@@ -44,7 +44,7 @@ def main() -> None:
         print(f"Ready to post {path.name} ({path.stat().st_size} bytes) in {channel_id}, then reply with its card")
         return
 
-    origin = _value("SPV_PUBLIC_ORIGIN")
+    origin = _value("ROWSIDE_PUBLIC_ORIGIN")
     file_entity_url(origin, "F0")  # Check the origin before uploading a new Slack file.
     bot_token = _value("SLACK_BOT_TOKEN")
     if not bot_token.startswith("xoxb-"):

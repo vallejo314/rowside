@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
-from slack_parquet_viewer.slack import file_download
+from rowside.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
+from rowside.slack import file_download
 
 
 @pytest.mark.parametrize(

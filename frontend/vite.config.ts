@@ -2,9 +2,9 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, ".", ["API_", "FRONTEND_"]);
-  const apiPort = portFromEnv(env.API_WEB_DEMO_PORT, "API_WEB_DEMO_PORT", 8000);
-  const frontendPort = portFromEnv(env.FRONTEND_WEB_DEMO_PORT, "FRONTEND_WEB_DEMO_PORT", 5173);
+  const env = loadEnv(mode, ".", ["ROWSIDE_"]);
+  const apiPort = portFromEnv(env.ROWSIDE_DEMO_API_PORT, "ROWSIDE_DEMO_API_PORT", 8000);
+  const frontendPort = portFromEnv(env.ROWSIDE_DEMO_FRONTEND_PORT, "ROWSIDE_DEMO_FRONTEND_PORT", 5173);
   return {
     plugins: [react()],
     server: {

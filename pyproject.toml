@@ -3,9 +3,9 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "slack-parquet-viewer"
+name = "rowside"
 version = "0.1.0"
-description = "Native Slack preview for Parquet files"
+description = "Query data files and share views in Slack"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "pydantic>=2.11,<3",
@@ -27,11 +27,11 @@ channels = ["conda-forge"]
 platforms = ["win-64", "linux-64", "osx-arm64"]
 
 [tool.pixi.pypi-dependencies]
-slack-parquet-viewer = { path = ".", editable = true }
+rowside = { path = ".", editable = true }
 
 [tool.pixi.tasks]
-demo = "python -m slack_parquet_viewer.demo.message.cli"
-socket = "python -m slack_parquet_viewer.demo.message.socket"
+demo = "python -m rowside.demo.message.cli"
+socket = "python -m rowside.demo.message.socket"
 
 [tool.pixi.feature.dev.dependencies]
 nodejs = ">=24,<25"
@@ -42,12 +42,12 @@ mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
 
 [tool.pixi.feature.dev.tasks]
-worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t slack-parquet-worker:local ."
+worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local ."
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"] }
-fixture-parquet = "python -m slack_parquet_viewer.demo.fixtures.orders"
-fixture-excel = "python -m slack_parquet_viewer.demo.fixtures.workbook"
+fixture-parquet = "python -m rowside.demo.fixtures.orders"
+fixture-excel = "python -m rowside.demo.fixtures.workbook"
 post-example-file-card = "python -m scripts.post_example_file_card"
-download-example-slack-file = "python -m slack_parquet_viewer.demo.fixtures.slack_download"
+download-example-slack-file = "python -m rowside.demo.fixtures.slack_download"
 frontend-install = "npm --prefix frontend ci"
 frontend-web-demo = "python -m scripts.web_demo frontend"
 web-demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"] }
@@ -69,7 +69,7 @@ default = { features = [], solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/slack_parquet_viewer"]
+packages = ["src/rowside"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

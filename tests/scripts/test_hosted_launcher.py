@@ -44,11 +44,11 @@ def test_launcher_requires_public_https_origin_before_starting(tmp_path: Path, m
         "SLACK_SIGNING_SECRET",
         "SLACK_CLIENT_ID",
         "SLACK_CLIENT_SECRET",
-        "SPV_PUBLIC_ORIGIN",
+        "ROWSIDE_PUBLIC_ORIGIN",
     ):
         monkeypatch.delenv(name, raising=False)
 
-    with pytest.raises(ValueError, match="SPV_PUBLIC_ORIGIN"):
+    with pytest.raises(ValueError, match="ROWSIDE_PUBLIC_ORIGIN"):
         hosted_demo._environment()
 
 
@@ -58,14 +58,14 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
             "PATH": "bin",
             "SLACK_BOT_TOKEN": "xoxb-private",
             "SLACK_CLIENT_SECRET": "private-client",
-            "SPV_VIEWER_SIGNING_KEY_HEX": "private-signing-key",
-            "SPV_SUPERVISOR_API_TOKEN": "private-internal",
-            "SPV_PRIVATE_FILE_ROOT": "data/hosted-files",
+            "ROWSIDE_VIEWER_SIGNING_KEY_HEX": "private-signing-key",
+            "ROWSIDE_SUPERVISOR_API_TOKEN": "private-internal",
+            "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
         }
     )
 
     assert environment == {
         "PATH": "bin",
-        "SPV_SUPERVISOR_API_TOKEN": "private-internal",
-        "SPV_PRIVATE_FILE_ROOT": "data/hosted-files",
+        "ROWSIDE_SUPERVISOR_API_TOKEN": "private-internal",
+        "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
     }

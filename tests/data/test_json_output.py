@@ -2,8 +2,8 @@
 
 import pytest
 
-from slack_parquet_viewer.data.json_output import format_json_record
-from slack_parquet_viewer.domain.query_errors import RowBlockTooLargeError
+from rowside.data.json_output import format_json_record
+from rowside.domain.query_errors import RowBlockTooLargeError
 
 
 @pytest.mark.parametrize(

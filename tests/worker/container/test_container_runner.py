@@ -18,26 +18,26 @@ import pytest
 from aiodocker.containers import DockerContainer, DockerContainers
 from aiodocker.stream import Message, Stream
 
-import slack_parquet_viewer.worker.container.runner as container_runner
-from slack_parquet_viewer.data.row_display import MAX_DISPLAY_COLUMNS
-from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
-from slack_parquet_viewer.domain.row_request import SortKey
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader
-from slack_parquet_viewer.domain.string_filter import ValuesFilter, ValuesTooLong
-from slack_parquet_viewer.domain.worker_limits import WorkerLimits
-from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
-from slack_parquet_viewer.worker.errors import (
+import rowside.worker.container.runner as container_runner
+from rowside.data.row_display import MAX_DISPLAY_COLUMNS
+from rowside.demo.fixtures.orders import write_example_parquet
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.query_errors import InvalidSqlError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
+from rowside.domain.row_request import SortKey
+from rowside.domain.source_reader import CsvReader, FileReader, JsonReader
+from rowside.domain.string_filter import ValuesFilter, ValuesTooLong
+from rowside.domain.worker_limits import WorkerLimits
+from rowside.worker.container.runner import ContainerWorkerSession
+from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from rowside.worker.errors import (
     InvalidSourceError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
 )
-from slack_parquet_viewer.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
+from rowside.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
 
 _SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
 
@@ -125,7 +125,7 @@ def test_worker_session_rejects_an_unknown_excel_reason(
 
 @pytest.fixture
 def container_image() -> str:
-    return os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+    return os.environ.get("ROWSIDE_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
 
 
 def test_container_reuses_one_worker_and_applies_limits(tmp_path: Path, container_image: str) -> None:

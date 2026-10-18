@@ -14,16 +14,16 @@ import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
-from slack_parquet_viewer.demo.web.server import create_app
-from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotExportResult
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.schema import ResultSchema
-from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
-from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from rowside.demo.fixtures.orders import write_example_parquet
+from rowside.demo.web.server import create_app
+from rowside.demo.web.session_manager import DemoSessionManager
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.schema import ResultSchema
+from rowside.domain.worker_limits import MIB, WorkerLimits
+from rowside.worker.container.runner import ContainerWorkerSession
+from rowside.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 @pytest.fixture

@@ -2938,7 +2938,7 @@ packages:
   size: 265930
   timestamp: 1789076564779
 - pypi: ./
-  name: slack-parquet-viewer
+  name: rowside
   requires_dist:
   - pydantic>=2.11,<3
   - slack-bolt>=1.24,<2

@@ -34,34 +34,34 @@ _SUPERVISOR_HOST_KEYS = (
 def main() -> int:
     """Start both pilot services until interrupted or one process exits."""
     env = _environment()
-    api_port = port_from_env("SPV_API_PORT", DEFAULT_API_PORT, env)
-    supervisor_port = port_from_env("SPV_SUPERVISOR_PORT", DEFAULT_SUPERVISOR_PORT, env)
+    api_port = port_from_env("ROWSIDE_API_PORT", DEFAULT_API_PORT, env)
+    supervisor_port = port_from_env("ROWSIDE_SUPERVISOR_PORT", DEFAULT_SUPERVISOR_PORT, env)
     if api_port == supervisor_port:
-        raise ValueError("SPV_API_PORT and SPV_SUPERVISOR_PORT must differ")
-    env["SPV_SUPERVISOR_URL"] = f"http://127.0.0.1:{supervisor_port}"
-    env["SPV_PRIVATE_FILE_ROOT"] = str(ROOT / "data" / "hosted-files")
-    env["SPV_OAUTH_DATABASE"] = str(ROOT / "data" / "hosted-oauth.sqlite3")
-    env["SPV_FRONTEND_DIST"] = str(ROOT / "frontend" / "dist")
-    Path(env["SPV_PRIVATE_FILE_ROOT"]).mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not Path(env["SPV_FRONTEND_DIST"], "index.html").is_file():
+        raise ValueError("ROWSIDE_API_PORT and ROWSIDE_SUPERVISOR_PORT must differ")
+    env["ROWSIDE_SUPERVISOR_URL"] = f"http://127.0.0.1:{supervisor_port}"
+    env["ROWSIDE_PRIVATE_FILE_ROOT"] = str(ROOT / "data" / "hosted-files")
+    env["ROWSIDE_OAUTH_DATABASE"] = str(ROOT / "data" / "hosted-oauth.sqlite3")
+    env["ROWSIDE_FRONTEND_DIST"] = str(ROOT / "frontend" / "dist")
+    Path(env["ROWSIDE_PRIVATE_FILE_ROOT"]).mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not Path(env["ROWSIDE_FRONTEND_DIST"], "index.html").is_file():
         raise ValueError("Build the frontend before starting the hosted demo")
-    env.setdefault("SPV_VIEWER_SIGNING_KEY_HEX", secrets.token_hex(32))
-    env.setdefault("SPV_SUPERVISOR_API_TOKEN", secrets.token_urlsafe(32))
-    if "SPV_TEAM_ID" not in env:
-        env["SPV_TEAM_ID"] = _bot_team_id(env["SLACK_BOT_TOKEN"])
+    env.setdefault("ROWSIDE_VIEWER_SIGNING_KEY_HEX", secrets.token_hex(32))
+    env.setdefault("ROWSIDE_SUPERVISOR_API_TOKEN", secrets.token_urlsafe(32))
+    if "ROWSIDE_TEAM_ID" not in env:
+        env["ROWSIDE_TEAM_ID"] = _bot_team_id(env["SLACK_BOT_TOKEN"])
 
     processes: list[subprocess.Popen[bytes]] = []
     try:
         processes.append(
             _start_service(
-                "slack_parquet_viewer.worker.supervisor.entrypoint:create_app_from_env",
+                "rowside.worker.supervisor.entrypoint:create_app_from_env",
                 supervisor_port,
                 _supervisor_environment(env),
             )
         )
-        processes.append(_start_service("slack_parquet_viewer.hosted.entrypoint:create_app_from_env", api_port, env))
+        processes.append(_start_service("rowside.hosted.entrypoint:create_app_from_env", api_port, env))
         print(f"Hosted pilot API: http://127.0.0.1:{api_port}/", flush=True)
-        print(f"Slack HTTPS origin: {env['SPV_PUBLIC_ORIGIN']}", flush=True)
+        print(f"Slack HTTPS origin: {env['ROWSIDE_PUBLIC_ORIGIN']}", flush=True)
         print("OAuth and ticket query strings are omitted from local Uvicorn access logs.", flush=True)
         while True:
             for process in processes:
@@ -86,11 +86,11 @@ def _environment() -> dict[str, str]:
         "SLACK_SIGNING_SECRET",
         "SLACK_CLIENT_ID",
         "SLACK_CLIENT_SECRET",
-        "SPV_PUBLIC_ORIGIN",
+        "ROWSIDE_PUBLIC_ORIGIN",
     ):
         if not env.get(name):
             raise ValueError(f"{name} is required for the hosted Slack demo")
-    env["SPV_PUBLIC_ORIGIN"] = env["SPV_PUBLIC_ORIGIN"].rstrip("/")
+    env["ROWSIDE_PUBLIC_ORIGIN"] = env["ROWSIDE_PUBLIC_ORIGIN"].rstrip("/")
     return env
 
 
@@ -108,16 +108,16 @@ def _bot_team_id(bot_token: str) -> str:
 def _supervisor_environment(env: dict[str, str]) -> dict[str, str]:
     """Pass Docker process basics without Slack or viewer credentials."""
     supervisor_env = {name: env[name] for name in _SUPERVISOR_HOST_KEYS if name in env}
-    supervisor_env["SPV_SUPERVISOR_API_TOKEN"] = env["SPV_SUPERVISOR_API_TOKEN"]
-    supervisor_env["SPV_PRIVATE_FILE_ROOT"] = env["SPV_PRIVATE_FILE_ROOT"]
-    if "SPV_WORKER_IMAGE" in env:
-        supervisor_env["SPV_WORKER_IMAGE"] = env["SPV_WORKER_IMAGE"]
+    supervisor_env["ROWSIDE_SUPERVISOR_API_TOKEN"] = env["ROWSIDE_SUPERVISOR_API_TOKEN"]
+    supervisor_env["ROWSIDE_PRIVATE_FILE_ROOT"] = env["ROWSIDE_PRIVATE_FILE_ROOT"]
+    if "ROWSIDE_WORKER_IMAGE" in env:
+        supervisor_env["ROWSIDE_WORKER_IMAGE"] = env["ROWSIDE_WORKER_IMAGE"]
     for name in (
-        "SPV_MAX_EXPORT_MIB",
-        "SPV_WORKER_MEMORY_MIB",
-        "SPV_WORKER_SCRATCH_MIB",
-        "SPV_DUCKDB_MEMORY_MIB",
-        "SPV_EXPORT_TIMEOUT_SECONDS",
+        "ROWSIDE_MAX_EXPORT_MIB",
+        "ROWSIDE_WORKER_MEMORY_MIB",
+        "ROWSIDE_WORKER_SCRATCH_MIB",
+        "ROWSIDE_DUCKDB_MEMORY_MIB",
+        "ROWSIDE_EXPORT_TIMEOUT_SECONDS",
     ):
         if name in env:
             supervisor_env[name] = env[name]

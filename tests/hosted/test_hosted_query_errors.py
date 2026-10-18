@@ -7,23 +7,23 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.query_session import QueryRunResult
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.hosted.file_source import MissingSlackUserToken
-from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
-from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, HostedWorkerCapacityError
-from slack_parquet_viewer.slack.file_access import (
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from rowside.domain.query_session import QueryRunResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.file_source import MissingSlackUserToken
+from rowside.hosted.query_api import create_hosted_query_router
+from rowside.hosted.query_manager import HostedQueryManager, HostedWorkerCapacityError
+from rowside.slack.file_access import (
     SlackFileAccessDenied,
     SlackFileLookupUnavailable,
     SlackUserReauthorizationRequired,
     UnsupportedSlackFile,
 )
-from slack_parquet_viewer.slack.file_download import SlackFileDownloadError
-from slack_parquet_viewer.worker.errors import (
+from rowside.slack.file_download import SlackFileDownloadError
+from rowside.worker.errors import (
     SupervisorCapacityError,
     SupervisorSourceRejected,
     UnknownSupervisorSession,

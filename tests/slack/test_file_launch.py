@@ -10,11 +10,11 @@ import pytest
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE, SlackFileAccessDenied
-from slack_parquet_viewer.slack.file_launch import issue_verified_file_launch
-from slack_parquet_viewer.slack.present_file_details import present_file_details
-from slack_parquet_viewer.slack.work_object_open import UntrustedSlackRequest
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.slack.file_access import APP_FILE_REF_TYPE, SlackFileAccessDenied
+from rowside.slack.file_launch import issue_verified_file_launch
+from rowside.slack.present_file_details import present_file_details
+from rowside.slack.work_object_open import UntrustedSlackRequest
 
 
 def test_verified_slack_user_receives_one_file_scoped_launch() -> None:

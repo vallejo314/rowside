@@ -10,26 +10,26 @@ import pytest
 from fastapi import FastAPI, Header, Response
 from pydantic import BaseModel
 
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import (
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import (
     QueryApplyRequest,
     SnapshotExportRequest,
     SnapshotRowRequest,
     SnapshotValuesRequest,
 )
-from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
-from slack_parquet_viewer.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
-from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
-from slack_parquet_viewer.worker.errors import (
+from rowside.domain.source_reader import CsvReader, ParquetReader
+from rowside.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
+from rowside.domain.worker_limits import MIB, WorkerLimits
+from rowside.worker.errors import (
     SupervisorOpenRejected,
     SupervisorSourceRejected,
     UnknownSupervisorSession,
     WorkerOutputTooLargeError,
 )
-from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
-from slack_parquet_viewer.worker.supervisor.models import OpenWorkerRequest
+from rowside.worker.supervisor.client import SupervisorHttpClient
+from rowside.worker.supervisor.models import OpenWorkerRequest
 
 
 def test_client_sends_private_token_and_validates_query_responses() -> None:
@@ -296,7 +296,7 @@ def test_client_requires_a_plain_loopback_url(url: str) -> None:
 
 def test_internal_token_ignores_environment_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     constructor = Mock()
-    monkeypatch.setattr("slack_parquet_viewer.worker.supervisor.client.httpx2.AsyncClient", constructor)
+    monkeypatch.setattr("rowside.worker.supervisor.client.httpx2.AsyncClient", constructor)
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:8080")
 
     SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32)

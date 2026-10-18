@@ -9,25 +9,25 @@ from zipfile import ZipFile
 import duckdb
 import pytest
 
-import slack_parquet_viewer.worker.container.serve as worker_serve
-from slack_parquet_viewer.data.excel.reader import open_excel_reader
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
-from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
-from slack_parquet_viewer.domain.export import ExportFormat
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import (
+import rowside.worker.container.serve as worker_serve
+from rowside.data.excel.reader import open_excel_reader
+from rowside.data.sql_snapshot import SqlSnapshotCache
+from rowside.demo.fixtures.workbook import write_example_workbook
+from rowside.domain.export import ExportFormat
+from rowside.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import (
     QueryApplyRequest,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
     SnapshotRowRequest,
 )
-from slack_parquet_viewer.domain.row_request import SortKey
-from slack_parquet_viewer.domain.string_filter import ValuesFilter
-from slack_parquet_viewer.domain.workbook import WorkbookSelection
-from slack_parquet_viewer.domain.worker_limits import WorkerLimits
-from slack_parquet_viewer.worker.protocol import (
+from rowside.domain.row_request import SortKey
+from rowside.domain.string_filter import ValuesFilter
+from rowside.domain.workbook import WorkbookSelection
+from rowside.domain.worker_limits import WorkerLimits
+from rowside.worker.protocol import (
     WorkerQueryApplyRequest,
     WorkerQueryRunRequest,
     WorkerSnapshotExportRequest,

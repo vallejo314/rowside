@@ -8,10 +8,10 @@ import duckdb
 import pytest
 import xlsxwriter
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.excel.archive import parse_rectangle
-from slack_parquet_viewer.data.excel.openpyxl_reader import OpenpyxlExcelReader
-from slack_parquet_viewer.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection
+from rowside.data.duckdb_connection import open_restricted_source_connection
+from rowside.data.excel.archive import parse_rectangle
+from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
+from rowside.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection
 
 
 def test_discovers_multiple_tables_and_reads_an_exact_raw_rectangle(tmp_path: Path) -> None:

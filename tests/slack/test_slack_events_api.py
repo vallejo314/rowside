@@ -13,11 +13,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from slack_sdk.signature import SignatureVerifier
 
-from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
-from slack_parquet_viewer.slack.events_api import MAX_SLACK_EVENT_BYTES, create_slack_events_router
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
+from rowside.auth.bolt_oauth import create_bolt_user_oauth
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.bolt_events import create_work_object_bolt_app
+from rowside.slack.events_api import MAX_SLACK_EVENT_BYTES, create_slack_events_router
+from rowside.slack.file_access import APP_FILE_REF_TYPE
 
 
 def test_signed_url_verification_echoes_the_challenge(tmp_path: Path) -> None:
@@ -39,7 +39,7 @@ def test_verified_work_object_click_is_passed_to_bolt_listener(
     client, opened, verifier = _app(tmp_path)
     body = _event_body()
 
-    with caplog.at_level(logging.INFO, logger="slack_parquet_viewer"), client:
+    with caplog.at_level(logging.INFO, logger="rowside"), client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
 
     assert response.status_code == 200
@@ -106,7 +106,7 @@ def test_malformed_signed_work_object_event_does_not_run_handler(
     del payload["event"]["user"]
     body = json.dumps(payload).encode()
 
-    with caplog.at_level(logging.INFO, logger="slack_parquet_viewer"), client:
+    with caplog.at_level(logging.INFO, logger="rowside"), client:
         response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
 
     assert response.status_code == 200

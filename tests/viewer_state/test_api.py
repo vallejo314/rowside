@@ -5,11 +5,11 @@ from pathlib import Path
 from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.api import viewer_scope_from_authorization
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.viewer_state.api import create_state_router
-from slack_parquet_viewer.viewer_state.store import ViewerStateStore
+from rowside.auth.api import viewer_scope_from_authorization
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.viewer_state.api import create_state_router
+from rowside.viewer_state.store import ViewerStateStore
 
 
 def test_state_routes_derive_ownership_from_live_bearer_credentials(tmp_path: Path) -> None:

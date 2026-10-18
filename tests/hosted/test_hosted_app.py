@@ -15,9 +15,9 @@ from pydantic import SecretBytes, SecretStr
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
-from slack_parquet_viewer.domain.export import ExportFormat
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import (
+from rowside.domain.export import ExportFormat
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import (
     QueryApplyRequest,
     QueryApplyResult,
     QueryRunResult,
@@ -27,11 +27,11 @@ from slack_parquet_viewer.domain.query_session import (
     SnapshotRowRequest,
     SnapshotValuesRequest,
 )
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.schema import Column, ResultSchema
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
-from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
-from slack_parquet_viewer.domain.workbook import (
+from rowside.domain.row_block import RowBlock
+from rowside.domain.schema import Column, ResultSchema
+from rowside.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
+from rowside.domain.string_filter import TooManyValues, ValueOptionsResult
+from rowside.domain.workbook import (
     WorkbookCatalog,
     WorkbookDataset,
     WorkbookInspection,
@@ -39,10 +39,10 @@ from slack_parquet_viewer.domain.workbook import (
     WorkbookPreviewRequest,
     WorkbookSelection,
 )
-from slack_parquet_viewer.hosted.app import create_hosted_app
-from slack_parquet_viewer.hosted.config import HostedPilotConfig
-from slack_parquet_viewer.hosted.request_limits import MAX_SESSION_BODY_BYTES
-from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
+from rowside.hosted.app import create_hosted_app
+from rowside.hosted.config import HostedPilotConfig
+from rowside.hosted.request_limits import MAX_SESSION_BODY_BYTES
+from rowside.slack.file_access import APP_FILE_REF_TYPE
 
 
 @pytest.mark.parametrize(
@@ -129,8 +129,8 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     headers = _signed_headers(verifier, click)
 
     with (
-        caplog.at_level(logging.INFO, logger="slack_parquet_viewer.hosted.app"),
-        caplog.at_level(logging.INFO, logger="slack_parquet_viewer.hosted.query_api"),
+        caplog.at_level(logging.INFO, logger="rowside.hosted.app"),
+        caplog.at_level(logging.INFO, logger="rowside.hosted.query_api"),
         TestClient(app, base_url="https://viewer.example.com") as client,
     ):
         before_auth = client.post("/slack/events", content=click, headers=headers)

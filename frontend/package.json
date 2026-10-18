@@ -1,5 +1,5 @@
 {
-  "name": "slack-parquet-viewer-frontend",
+  "name": "rowside-frontend",
   "private": true,
   "version": "0.1.0",
   "type": "module",

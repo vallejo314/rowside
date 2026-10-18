@@ -3,10 +3,10 @@
 import pytest
 from pydantic import ValidationError
 
-from slack_parquet_viewer.domain.file_info import FileInfo
-from slack_parquet_viewer.domain.query_result import QueryResult
-from slack_parquet_viewer.domain.schema import Column
-from slack_parquet_viewer.ui.preview import render_preview
+from rowside.domain.file_info import FileInfo
+from rowside.domain.query_result import QueryResult
+from rowside.domain.schema import Column
+from rowside.ui.preview import render_preview
 
 
 def test_preview_obeys_slack_table_limits_and_labels_scope() -> None:

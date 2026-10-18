@@ -26,7 +26,7 @@ def test_csv_dry_run_generates_a_file_without_contacting_slack(
 
 def test_invalid_public_origin_stops_before_slack_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _configure(tmp_path, monkeypatch, "C123", "--format", "csv")
-    monkeypatch.setenv("SPV_PUBLIC_ORIGIN", "http://viewer.example.com")
+    monkeypatch.setenv("ROWSIDE_PUBLIC_ORIGIN", "http://viewer.example.com")
     monkeypatch.setattr(post_example_file_card, "WebClient", lambda token: pytest.fail("Slack should not be called"))
 
     with pytest.raises(ValueError, match="HTTPS"):
@@ -140,7 +140,7 @@ def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *arguments: str)
     monkeypatch.setattr(post_example_file_card, "CARD_RECORD", tmp_path / ".tools" / "example-file-card.json")
     monkeypatch.setattr(post_example_file_card, "_SHARE_RETRY_DELAYS", (0.0,))
     monkeypatch.setattr(sys, "argv", ["post_example_file_card", *arguments])
-    monkeypatch.setenv("SPV_PUBLIC_ORIGIN", "https://viewer.example.com")
+    monkeypatch.setenv("ROWSIDE_PUBLIC_ORIGIN", "https://viewer.example.com")
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
 
 

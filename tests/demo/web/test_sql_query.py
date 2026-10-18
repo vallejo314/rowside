@@ -8,14 +8,14 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from slack_parquet_viewer.demo.fixtures.orders import write_example_parquet
-from slack_parquet_viewer.demo.web.server import create_app
-from slack_parquet_viewer.demo.web.session_manager import DemoSessionManager
-from slack_parquet_viewer.domain.query_errors import InvalidSqlError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotValuesRequest
-from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
-from slack_parquet_viewer.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from rowside.demo.fixtures.orders import write_example_parquet
+from rowside.demo.web.server import create_app
+from rowside.demo.web.session_manager import DemoSessionManager
+from rowside.domain.query_errors import InvalidSqlError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import QueryRunResult, SnapshotValuesRequest
+from rowside.domain.string_filter import ValueOptionsResult
+from rowside.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
 
 
 def test_sql_run_projects_filters_aggregates_and_pages(tmp_path: Path) -> None:

@@ -7,8 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from slack_sdk.web.async_client import AsyncWebClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.saved_view import (
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.saved_view import (
     DeleteViewRequest,
     SavedSource,
     SavedView,
@@ -16,19 +16,19 @@ from slack_parquet_viewer.domain.saved_view import (
     SaveViewRequest,
     ShareViewRequest,
 )
-from slack_parquet_viewer.domain.viewer_launch import SlackThread
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.file_access import SlackFileAccessDenied
-from slack_parquet_viewer.slack.shared_views import (
+from rowside.domain.viewer_launch import SlackThread
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.file_access import SlackFileAccessDenied
+from rowside.slack.shared_views import (
     SHARED_VIEW_REF_TYPE,
     SlackViewPublisher,
     present_shared_details,
     shared_card_metadata,
     shared_view_url,
 )
-from slack_parquet_viewer.viewer_state.publishing import PublicationError, ViewSharing
-from slack_parquet_viewer.viewer_state.store import StateConflict, ViewerStateStore
+from rowside.viewer_state.publishing import PublicationError, ViewSharing
+from rowside.viewer_state.store import StateConflict, ViewerStateStore
 
 
 def test_posts_and_updates_send_view_names_as_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:

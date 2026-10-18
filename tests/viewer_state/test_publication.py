@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from slack_parquet_viewer.domain.saved_view import (
+from rowside.domain.saved_view import (
     SavedSource,
     SavedView,
     SavedViewDefinition,
@@ -13,10 +13,10 @@ from slack_parquet_viewer.domain.saved_view import (
     ShareViewRequest,
     UpdateSharedViewRequest,
 )
-from slack_parquet_viewer.domain.viewer_launch import SlackThread, ViewMessage
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.viewer_state.publishing import PublicationError, ViewPublisher, ViewSharing
-from slack_parquet_viewer.viewer_state.store import ViewerStateStore
+from rowside.domain.viewer_launch import SlackThread, ViewMessage
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.viewer_state.publishing import PublicationError, ViewPublisher, ViewSharing
+from rowside.viewer_state.store import ViewerStateStore
 
 
 def test_shared_reply_updates_finish_with_the_latest_name(tmp_path: Path) -> None:

@@ -25,12 +25,12 @@ def main() -> int:
     parser.add_argument("server", choices=("api", "frontend", "both"))
     server = parser.parse_args().server
     try:
-        api_port = port_from_env("API_WEB_DEMO_PORT", DEFAULT_API_PORT)
-        frontend_port = port_from_env("FRONTEND_WEB_DEMO_PORT", DEFAULT_FRONTEND_PORT)
+        api_port = port_from_env("ROWSIDE_DEMO_API_PORT", DEFAULT_API_PORT)
+        frontend_port = port_from_env("ROWSIDE_DEMO_FRONTEND_PORT", DEFAULT_FRONTEND_PORT)
     except ValueError as error:
         parser.error(str(error))
     if server == "both" and api_port == frontend_port:
-        parser.error("API_WEB_DEMO_PORT and FRONTEND_WEB_DEMO_PORT must differ")
+        parser.error("ROWSIDE_DEMO_API_PORT and ROWSIDE_DEMO_FRONTEND_PORT must differ")
     processes: list[subprocess.Popen[bytes]] = []
     api_process: subprocess.Popen[bytes] | None = None
     try:
@@ -70,7 +70,7 @@ def _start_api(port: int) -> subprocess.Popen[bytes]:
             sys.executable,
             "-m",
             "uvicorn",
-            "slack_parquet_viewer.demo.web.server:app",
+            "rowside.demo.web.server:app",
             "--host",
             "127.0.0.1",
             "--port",

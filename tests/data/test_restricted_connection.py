@@ -5,13 +5,13 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.file_reader import read_file_relation
-from slack_parquet_viewer.data.snapshot_query import fetch_snapshot_rows, fetch_snapshot_values
-from slack_parquet_viewer.data.sql_snapshot import SqlSnapshotCache
-from slack_parquet_viewer.domain.row_request import RowRequest
-from slack_parquet_viewer.domain.source_reader import ParquetReader
-from slack_parquet_viewer.domain.string_filter import MAX_PICKER_VALUE_CHARACTERS, ValuesTooLong
+from rowside.data.duckdb_connection import open_restricted_source_connection
+from rowside.data.file_reader import read_file_relation
+from rowside.data.snapshot_query import fetch_snapshot_rows, fetch_snapshot_values
+from rowside.data.sql_snapshot import SqlSnapshotCache
+from rowside.domain.row_request import RowRequest
+from rowside.domain.source_reader import ParquetReader
+from rowside.domain.string_filter import MAX_PICKER_VALUE_CHARACTERS, ValuesTooLong
 
 
 def test_restricted_connection_reads_only_its_selected_file(tmp_path: Path) -> None:

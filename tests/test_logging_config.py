@@ -2,11 +2,11 @@
 
 import logging
 
-from slack_parquet_viewer.logging_config import configure_console_logging
+from rowside.logging_config import configure_console_logging
 
 
 def test_console_logging_is_idempotent() -> None:
-    logger = logging.getLogger("slack_parquet_viewer")
+    logger = logging.getLogger("rowside")
     handlers = logger.handlers[:]
     level = logger.level
     propagate = logger.propagate

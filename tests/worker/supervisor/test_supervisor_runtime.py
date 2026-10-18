@@ -7,13 +7,13 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from slack_parquet_viewer.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotRowRequest
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
-from slack_parquet_viewer.worker.supervisor.api import create_supervisor_app
-from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
-from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
+from rowside.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import SnapshotRowRequest
+from rowside.domain.source_reader import CsvReader, FileReader, JsonReader, ParquetReader
+from rowside.worker.supervisor.api import create_supervisor_app
+from rowside.worker.supervisor.client import SupervisorHttpClient
+from rowside.worker.supervisor.manager import WorkerSupervisor
 
 
 @pytest.mark.parametrize(

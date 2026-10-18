@@ -1,0 +1,212 @@
+"""Assemble one workspace's Slack ingress and scoped file queries."""
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from slack_sdk.web.async_client import AsyncWebClient
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.middleware.cors import CORSMiddleware
+
+from rowside.auth.api import (
+    create_viewer_auth_router,
+    viewer_identity_from_authorization,
+    viewer_scope_from_authorization,
+)
+from rowside.auth.bolt_oauth import create_bolt_user_oauth
+from rowside.auth.slack_oauth_api import create_slack_oauth_router
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.export import EXPORT_FILE_SPECS
+from rowside.domain.viewer_launch import ViewerLaunchContext
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.config import HostedPilotConfig
+from rowside.hosted.embed import create_embed_assets_app, create_embed_router
+from rowside.hosted.file_source import SlackFileDownload, SlackFilePreparer
+from rowside.hosted.query_api import create_hosted_query_router
+from rowside.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
+from rowside.hosted.request_limits import ViewerRequestLimitsMiddleware
+from rowside.slack.bolt_events import create_work_object_bolt_app
+from rowside.slack.events_api import create_slack_events_router
+from rowside.slack.file_access import (
+    SlackFileAccessDenied,
+    SlackFileLookupUnavailable,
+    SlackUserReauthorizationRequired,
+    UnsupportedSlackFile,
+    UserClientFactory,
+    authorize_viewer_file,
+)
+from rowside.slack.file_download import download_slack_file_async
+from rowside.slack.shared_views import SlackViewPublisher
+from rowside.slack.work_object_handler import create_work_object_handler
+from rowside.viewer_state.api import create_state_router
+from rowside.viewer_state.publishing import ViewSharing
+from rowside.viewer_state.store import ViewerStateStore
+from rowside.worker.supervisor.client import SupervisorHttpClient
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def create_hosted_app(
+    config: HostedPilotConfig,
+    *,
+    oauth_client: AsyncWebClient | None = None,
+    bot_client: AsyncWebClient | None = None,
+    user_client_factory: UserClientFactory = AsyncWebClient,
+    supervisor_client: PrivateWorkerClient | None = None,
+    download: SlackFileDownload = download_slack_file_async,
+    frontend_dist: Path | None = None,
+) -> FastAPI:
+    """Wire Slack OAuth, signed Work Object events, and scoped SQL routes.
+
+    Args:
+        config: Validated single-workspace settings and host-owned secrets.
+        oauth_client: Optional Slack client for the OAuth code exchange.
+        bot_client: Optional Slack client for per-click details responses.
+        user_client_factory: Builds a user-token client for file access checks.
+        supervisor_client: Optional private worker client for tests or another transport.
+        download: Optional alternate bounded file transfer for tests.
+        frontend_dist: Built Vite files to serve in the Slack iframe.
+
+    Returns:
+        A FastAPI app whose routes share one OAuth and viewer-session scope.
+    """
+    oauth = create_bolt_user_oauth(
+        client_id=config.client_id,
+        client_secret=config.client_secret.get_secret_value(),
+        viewer_origin=config.viewer_origin,
+        database=config.oauth_database,
+        slack_client=oauth_client,
+    )
+    sessions = ViewerSessions(config.viewer_signing_key.get_secret_value())
+    state_store = ViewerStateStore(config.state_directory)
+    bot_token = config.bot_token.get_secret_value()
+    handler = create_work_object_handler(
+        user_token_for=oauth.user_token_for,
+        auth_url_for=oauth.auth_url_for,
+        bot_client=bot_client if bot_client is not None else AsyncWebClient(token=bot_token),
+        sessions=sessions,
+        viewer_origin=config.viewer_origin,
+        user_client_factory=user_client_factory,
+        state_store=state_store,
+    )
+    bolt_app = create_work_object_bolt_app(
+        signing_secret=config.signing_secret.get_secret_value(),
+        bot_token=bot_token,
+        team_id=config.team_id,
+        oauth=oauth,
+        on_open=handler,
+    )
+    supervisor = (
+        supervisor_client
+        if supervisor_client is not None
+        else SupervisorHttpClient(
+            config.supervisor_url,
+            api_token=config.supervisor_api_token.get_secret_value(),
+            limits=config.worker_limits,
+        )
+    )
+    preparer = SlackFilePreparer(
+        config.private_file_root,
+        user_token_for=oauth.user_token_for,
+        user_client_factory=user_client_factory,
+        download=download,
+    )
+    manager = HostedQueryManager(preparer, supervisor)
+    sharing = ViewSharing(
+        state_store,
+        SlackViewPublisher(
+            bot_client if bot_client is not None else AsyncWebClient(token=bot_token, retry_handlers=[]),
+            config.viewer_origin,
+        ),
+    )
+
+    async def state_scope(authorization: str | None = Header(default=None)) -> ViewerScope:
+        """Derive metadata ownership from the live bearer session."""
+        scope = viewer_scope_from_authorization(authorization, sessions)
+        user_token = await oauth.user_token_for(scope.team_id, scope.user_id)
+        if user_token is None:
+            raise HTTPException(status_code=401, detail="Reopen the file in Slack to authorize access.")
+        try:
+            await authorize_viewer_file(scope, user_client_factory(user_token))
+        except SlackUserReauthorizationRequired as error:
+            raise HTTPException(status_code=401, detail="Reopen the file in Slack to authorize access.") from error
+        except SlackFileAccessDenied as error:
+            raise HTTPException(status_code=403, detail="You cannot access this source file.") from error
+        except UnsupportedSlackFile as error:
+            raise HTTPException(status_code=415, detail=str(error)) from error
+        except SlackFileLookupUnavailable as error:
+            raise HTTPException(status_code=503, detail="Could not check source access. Retry shortly.") from error
+        return scope
+
+    def launch_context(request: Request) -> ViewerLaunchContext:
+        return viewer_identity_from_authorization(request.headers.get("authorization"), sessions).launch
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        """Release private workers and HTTP connections when the API stops."""
+        try:
+            yield
+        finally:
+            try:
+                await manager.close_all()
+            finally:
+                await state_store.close()
+
+    app = FastAPI(title="Rowside", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def log_viewer_http(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """Record preview-stage status without logging ticket-bearing URLs."""
+        response = await call_next(request)
+        route = _viewer_route_category(request.url.path)
+        if route is not None:
+            _LOGGER.info("viewer_http route=%s method=%s status=%s", route, request.method, response.status_code)
+        return response
+
+    app.include_router(create_slack_events_router(bolt_app))
+    app.include_router(create_slack_oauth_router(oauth))
+    viewer_api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    viewer_api.add_middleware(ViewerRequestLimitsMiddleware)
+    viewer_api.add_middleware(
+        CORSMiddleware,
+        allow_origins=["null"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+        allow_credentials=False,
+    )
+    viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
+    viewer_api.include_router(
+        create_state_router(state_store, state_scope, sharing=sharing, launch_context_for=launch_context)
+    )
+    viewer_api.include_router(
+        create_hosted_query_router(
+            sessions,
+            manager,
+            limits=config.worker_limits,
+            pending_export_mib=config.pending_export_mib,
+            prefix="",
+        )
+    )
+    app.mount("/api/viewer", viewer_api)
+    if frontend_dist is not None:
+        app.include_router(create_embed_router(sessions, frontend_dist, config.viewer_origin))
+        app.mount("/assets", create_embed_assets_app(frontend_dist))
+    return app
+
+
+def _viewer_route_category(path: str) -> str | None:
+    """Collapse sensitive preview paths to fixed log labels."""
+    if path == "/embed/viewer":
+        return "embed"
+    if path == "/api/viewer/session":
+        return "session"
+    for format in EXPORT_FILE_SPECS:
+        if path == f"/api/viewer/query/export/{format}":
+            return f"{format}_export"
+        if path.startswith(f"/api/viewer/query/download/{format}/"):
+            return f"{format}_download"
+    if path.startswith("/assets/"):
+        return "asset"
+    return None

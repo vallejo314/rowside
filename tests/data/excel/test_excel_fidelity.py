@@ -10,10 +10,10 @@ import pytest
 import xlsxwriter
 from openpyxl import Workbook
 
-from slack_parquet_viewer.data.excel.archive import parse_rectangle
-from slack_parquet_viewer.data.excel.openpyxl_reader import OpenpyxlExcelReader
-from slack_parquet_viewer.data.excel.text import decode_spreadsheet_text
-from slack_parquet_viewer.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
+from rowside.data.excel.archive import parse_rectangle
+from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
+from rowside.data.excel.text import decode_spreadsheet_text
+from rowside.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
 
 
 def test_1904_epoch_dates_keep_their_date_without_changing_time_only_cells(tmp_path: Path) -> None:

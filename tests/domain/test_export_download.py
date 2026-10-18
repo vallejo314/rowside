@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from slack_parquet_viewer.domain.export_download import (
+from rowside.domain.export_download import (
     ExportDownloadCapacityError,
     ExportDownloadTickets,
     ExportSuperseded,

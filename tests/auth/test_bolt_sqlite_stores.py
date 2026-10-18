@@ -9,9 +9,9 @@ from threading import Event, get_ident
 import pytest
 from slack_sdk.oauth.installation_store import Bot, Installation
 
-from slack_parquet_viewer.auth.bolt_installation_store import AsyncSQLiteInstallationStore
-from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
-from slack_parquet_viewer.auth.bolt_state_store import BoundedSQLiteOAuthStateStore, OAuthStateCapacityError
+from rowside.auth.bolt_installation_store import AsyncSQLiteInstallationStore
+from rowside.auth.bolt_oauth import create_bolt_user_oauth
+from rowside.auth.bolt_state_store import BoundedSQLiteOAuthStateStore, OAuthStateCapacityError
 
 
 @pytest.mark.parametrize("operation", ["issue", "consume", "save", "find_installation", "save_bot", "find_bot"])

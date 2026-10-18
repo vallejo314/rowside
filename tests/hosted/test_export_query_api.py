@@ -6,14 +6,14 @@ from unittest.mock import AsyncMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.export import ExportFormat
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult, SnapshotExportRequest, SnapshotExportResult
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
-from slack_parquet_viewer.hosted.query_manager import HostedQueryManager
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.export import ExportFormat
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import QueryRunResult, SnapshotExportRequest, SnapshotExportResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.query_api import create_hosted_query_router
+from rowside.hosted.query_manager import HostedQueryManager
 
 
 def test_cards_keep_separate_links_and_reject_a_delayed_old_export() -> None:

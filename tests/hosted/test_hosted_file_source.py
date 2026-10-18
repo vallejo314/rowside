@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock
 import pytest
 from slack_sdk.web.async_client import AsyncWebClient
 
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.hosted.file_source import MissingSlackUserToken, SlackFileDownload, SlackFilePreparer
-from slack_parquet_viewer.slack.file_access import SlackFileAccessDenied
-from slack_parquet_viewer.slack.file_download import SlackFileDownloadError
+from rowside.domain.source_reader import CsvReader, FileReader, ParquetReader
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.file_source import MissingSlackUserToken, SlackFileDownload, SlackFilePreparer
+from rowside.slack.file_access import SlackFileAccessDenied
+from rowside.slack.file_download import SlackFileDownloadError
 
 
 def test_prepares_only_the_file_visible_to_the_viewer_and_removes_it(tmp_path: Path) -> None:

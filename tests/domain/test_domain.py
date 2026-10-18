@@ -3,11 +3,11 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.row_request import RowRequest, SortKey
-from slack_parquet_viewer.domain.schema import Column
-from slack_parquet_viewer.domain.source_reader import (
+from rowside.domain.query_session import SnapshotExportRequest
+from rowside.domain.row_block import RowBlock
+from rowside.domain.row_request import RowRequest, SortKey
+from rowside.domain.schema import Column
+from rowside.domain.source_reader import (
     CsvReader,
     FileReader,
     JsonReader,

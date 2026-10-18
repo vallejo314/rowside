@@ -5,8 +5,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
-from slack_parquet_viewer.demo.web.server import create_app
+from rowside.demo.fixtures.workbook import write_example_workbook
+from rowside.demo.web.server import create_app
 
 
 def test_saved_view_restart_preserves_sql_limit_and_filtered_table_json_export(tmp_path: Path) -> None:

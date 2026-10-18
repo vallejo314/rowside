@@ -8,9 +8,9 @@ import aiodocker
 import pytest
 from aiodocker.exceptions import DockerError
 
-import slack_parquet_viewer.worker.container.runner as runner
-from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.errors import WorkerProcessError
+import rowside.worker.container.runner as runner
+from rowside.worker.container.runner import ContainerWorkerSession
+from rowside.worker.errors import WorkerProcessError
 
 _REMOVING = "removal of container example is already in progress"
 

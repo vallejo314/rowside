@@ -11,10 +11,10 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from slack_parquet_viewer.domain.source_reader import CsvReader, JsonReader, ParquetReader
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
-from slack_parquet_viewer.slack.file_access import (
+from rowside.domain.source_reader import CsvReader, JsonReader, ParquetReader
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.file_access import (
     APP_FILE_REF_TYPE,
     SlackFileAccessDenied,
     SlackFileLookupUnavailable,
@@ -23,7 +23,7 @@ from slack_parquet_viewer.slack.file_access import (
     authorize_viewer_file,
     authorize_work_object_file,
 )
-from slack_parquet_viewer.slack.file_url import private_slack_file_target
+from rowside.slack.file_url import private_slack_file_target
 
 
 def test_matching_user_token_can_open_visible_parquet() -> None:
@@ -76,7 +76,7 @@ def test_viewer_scope_rejects_a_token_for_another_user_before_file_lookup(caplog
     client.auth_test.return_value = {"team_id": "T123", "user_id": "U999"}
     scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
 
-    with caplog.at_level(logging.WARNING, logger="slack_parquet_viewer.slack.file_access"):
+    with caplog.at_level(logging.WARNING, logger="rowside.slack.file_access"):
         with pytest.raises(SlackFileAccessDenied):
             asyncio.run(authorize_viewer_file(scope, cast(AsyncWebClient, client)))
 
@@ -192,7 +192,7 @@ def test_explicit_slack_file_denials_fail_closed(code: str, caplog: pytest.LogCa
     response.get.return_value = code
     client.files_info.side_effect = SlackApiError("Slack denial", response)  # type: ignore[no-untyped-call]
 
-    with caplog.at_level(logging.WARNING, logger="slack_parquet_viewer.slack.file_access"):
+    with caplog.at_level(logging.WARNING, logger="rowside.slack.file_access"):
         with pytest.raises(SlackFileAccessDenied):
             asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     assert f"viewer_file_access denied reason=slack_api code={code}" in caplog.text

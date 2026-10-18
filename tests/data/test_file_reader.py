@@ -5,9 +5,9 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from slack_parquet_viewer.data.duckdb_connection import open_restricted_source_connection
-from slack_parquet_viewer.data.file_reader import read_file_relation
-from slack_parquet_viewer.domain.source_reader import CsvReader, JsonReader, ParquetReader
+from rowside.data.duckdb_connection import open_restricted_source_connection
+from rowside.data.file_reader import read_file_relation
+from rowside.domain.source_reader import CsvReader, JsonReader, ParquetReader
 
 
 def test_csv_reader_keeps_header_names_and_falls_back_to_string_per_column(tmp_path: Path) -> None:

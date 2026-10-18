@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.demo.web.server import create_app
+from rowside.demo.web.server import create_app
 
 
 def test_demo_share_reopens_latest_settings_and_deleted_reply_keeps_source_after_restart(tmp_path: Path) -> None:

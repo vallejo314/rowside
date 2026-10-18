@@ -8,11 +8,11 @@ from pathlib import Path
 
 import duckdb
 
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest
-from slack_parquet_viewer.domain.source_reader import ParquetReader
-from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import SnapshotExportRequest, SnapshotRowRequest
+from rowside.domain.source_reader import ParquetReader
+from rowside.worker.container.runner import ContainerWorkerSession
+from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
 
 
 def test_nested_and_precise_values_preserve_the_worker_and_previous_result(tmp_path: Path) -> None:
@@ -22,7 +22,7 @@ def test_nested_and_precise_values_preserve_the_worker_and_previous_result(tmp_p
 
     async def exercise() -> None:
         async with ContainerWorkerSession(
-            path, reader=ParquetReader(), image=os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+            path, reader=ParquetReader(), image=os.environ.get("ROWSIDE_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
         ) as session:
             first = await session.run_query(QueryRowRequest(sql="SELECT * FROM data", start_row=0, end_row=1))
             result = await session.run_query(

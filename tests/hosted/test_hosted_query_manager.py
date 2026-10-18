@@ -6,15 +6,15 @@ from typing import cast
 
 import pytest
 
-from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.query_session import SnapshotRowRequest
-from slack_parquet_viewer.domain.schema import ResultSchema
-from slack_parquet_viewer.domain.source_reader import FileReader, ParquetReader
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.hosted.file_source import PreparedSlackFile, SlackFilePreparer
-from slack_parquet_viewer.hosted.models import ViewerSourceInfo
-from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
-from slack_parquet_viewer.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession
+from rowside.domain.query_errors import UnknownSqlSnapshotError
+from rowside.domain.query_session import SnapshotRowRequest
+from rowside.domain.schema import ResultSchema
+from rowside.domain.source_reader import FileReader, ParquetReader
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.file_source import PreparedSlackFile, SlackFilePreparer
+from rowside.hosted.models import ViewerSourceInfo
+from rowside.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
+from rowside.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession
 
 
 def test_source_info_returns_only_public_metadata(tmp_path: Path) -> None:

@@ -9,9 +9,9 @@ def test_supervisor_client_does_not_load_execution_modules() -> None:
         [
             sys.executable,
             "-c",
-            "import sys; from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient; "
-            "forbidden = {'duckdb', 'aiodocker', 'slack_parquet_viewer.worker.supervisor.manager', "
-            "'slack_parquet_viewer.worker.container.runner', 'slack_parquet_viewer.data.sql_snapshot'}; "
+            "import sys; from rowside.worker.supervisor.client import SupervisorHttpClient; "
+            "forbidden = {'duckdb', 'aiodocker', 'rowside.worker.supervisor.manager', "
+            "'rowside.worker.container.runner', 'rowside.data.sql_snapshot'}; "
             "assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modules)",
         ],
         check=True,

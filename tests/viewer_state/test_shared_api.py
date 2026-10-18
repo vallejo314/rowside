@@ -5,14 +5,14 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from slack_parquet_viewer.auth.api import viewer_identity_from_authorization
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.demo.web.shared_views import DemoViewPublisher
-from slack_parquet_viewer.domain.viewer_launch import SlackThread, ViewerLaunchContext
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.viewer_state.api import create_state_router
-from slack_parquet_viewer.viewer_state.publishing import ViewSharing
-from slack_parquet_viewer.viewer_state.store import ViewerStateStore
+from rowside.auth.api import viewer_identity_from_authorization
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.demo.web.shared_views import DemoViewPublisher
+from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.viewer_state.api import create_state_router
+from rowside.viewer_state.publishing import ViewSharing
+from rowside.viewer_state.store import ViewerStateStore
 
 
 def test_share_update_copy_and_deleted_launch_keep_file_and_user_boundaries(tmp_path: Path) -> None:

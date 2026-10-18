@@ -9,12 +9,12 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-import slack_parquet_viewer.worker.supervisor.manager as supervisor_module
-from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
-from slack_parquet_viewer.domain.export import ExportFormat
-from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
-from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import (
+import rowside.worker.supervisor.manager as supervisor_module
+from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
+from rowside.domain.export import ExportFormat
+from rowside.domain.query_errors import UnknownSqlSnapshotError
+from rowside.domain.query_request import QueryRowRequest
+from rowside.domain.query_session import (
     QueryApplyRequest,
     QueryApplyResult,
     QueryRunResult,
@@ -24,11 +24,11 @@ from slack_parquet_viewer.domain.query_session import (
     SnapshotRowRequest,
     SnapshotValuesRequest,
 )
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.schema import ResultSchema
-from slack_parquet_viewer.domain.source_reader import CsvReader, FileReader, ParquetReader
-from slack_parquet_viewer.domain.string_filter import TooManyValues, ValueOptionsResult
-from slack_parquet_viewer.domain.workbook import (
+from rowside.domain.row_block import RowBlock
+from rowside.domain.schema import ResultSchema
+from rowside.domain.source_reader import CsvReader, FileReader, ParquetReader
+from rowside.domain.string_filter import TooManyValues, ValueOptionsResult
+from rowside.domain.workbook import (
     WorkbookCatalog,
     WorkbookDataset,
     WorkbookInspection,
@@ -36,16 +36,16 @@ from slack_parquet_viewer.domain.workbook import (
     WorkbookPreviewRequest,
     WorkbookSelection,
 )
-from slack_parquet_viewer.domain.worker_limits import WorkerLimits
-from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
-from slack_parquet_viewer.worker.errors import (
+from rowside.domain.worker_limits import WorkerLimits
+from rowside.worker.container.runner import ContainerWorkerSession
+from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
     UnknownSupervisorSession,
     WorkerTimeoutError,
 )
-from slack_parquet_viewer.worker.supervisor.api import create_supervisor_app
-from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
+from rowside.worker.supervisor.api import create_supervisor_app
+from rowside.worker.supervisor.manager import WorkerSupervisor
 
 
 def test_supervisor_runs_one_worker_and_removes_its_private_file(tmp_path: Path) -> None:

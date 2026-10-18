@@ -9,15 +9,15 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Scope
 
-from slack_parquet_viewer.auth.api import create_viewer_auth_router
-from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
-from slack_parquet_viewer.domain.query_request import MAX_SQL_CHARACTERS, QueryRowRequest
-from slack_parquet_viewer.domain.query_session import QueryRunResult
-from slack_parquet_viewer.domain.row_block import RowBlock
-from slack_parquet_viewer.domain.viewer_scope import ViewerScope
-from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
-from slack_parquet_viewer.hosted.query_manager import HostedQueryManager
-from slack_parquet_viewer.hosted.request_limits import (
+from rowside.auth.api import create_viewer_auth_router
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.query_request import MAX_SQL_CHARACTERS, QueryRowRequest
+from rowside.domain.query_session import QueryRunResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.viewer_scope import ViewerScope
+from rowside.hosted.query_api import create_hosted_query_router
+from rowside.hosted.query_manager import HostedQueryManager
+from rowside.hosted.request_limits import (
     MAX_SESSION_BODY_BYTES,
     MAX_VIEWER_BODY_BYTES,
     ViewerRequestLimitsMiddleware,

@@ -10,12 +10,24 @@ import {
 } from "./contracts";
 import { readQueryResponse, readExportLink } from "./responses";
 import { createWorkbookApi } from "./workbookApi";
+import { createViewerStateApi } from "./viewerStateApi";
 
 /** Bind all hosted viewer requests to one in-memory bearer token. */
 export function createHostedApi(token: string): ViewerApi {
   const authorization = { Authorization: `Bearer ${token}` };
   const jsonHeaders = { ...authorization, "Content-Type": "application/json" };
   return {
+    state: createViewerStateApi("/api/viewer", authorization),
+    async fetchApply(definition, signal) {
+      return readQueryResponse(
+        await fetch("/api/viewer/query/apply", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify(definition),
+          signal,
+        }),
+      );
+    },
     workbook: createWorkbookApi("/api/viewer", authorization),
     async fetchSource(signal) {
       const response = await fetch("/api/viewer/source", { headers: authorization, signal });
@@ -28,7 +40,7 @@ export function createHostedApi(token: string): ViewerApi {
         await fetch(`/api/viewer/schema${suffix}`, { headers: authorization, signal }),
       );
     },
-    async fetchRun(sql, signal, datasetId) {
+    async fetchRun(sql, signal, datasetId, state) {
       return readQueryResponse<QueryRunResponse>(
         await fetch("/api/viewer/query/run", {
           method: "POST",
@@ -37,8 +49,8 @@ export function createHostedApi(token: string): ViewerApi {
             sql,
             start_row: 0,
             end_row: INITIAL_ROW_BLOCK_SIZE,
-            sorts: [],
-            filters: {},
+            sorts: state?.sorts ?? [],
+            filters: state?.filters ?? {},
             ...(datasetId ? { dataset_id: datasetId } : {}),
           }),
           signal,

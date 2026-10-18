@@ -20,6 +20,21 @@ const firstBlock: QueryRowBlock = {
 describe("SQL datasource", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("reuses a restored first page only while its saved filters and sorts still match", async () => {
+    const grid = {
+      sorts: [{ column: "status", direction: "desc" as const }],
+      filters: { status: { kind: "values" as const, values: ["active"] } },
+    };
+    const fetchRows = vi.fn(async () => ({ ...firstBlock, rows: [[8, "other"]] }));
+    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows, undefined, grid);
+    expect((await _load(datasource, 0, 50, [{ colId: "status", sort: "desc" }], grid.filters)).rows).toEqual([
+      { c0: 4, c1: "active" },
+    ]);
+    expect(fetchRows).not.toHaveBeenCalled();
+    expect((await _load(datasource, 0, 50)).rows).toEqual([{ c0: 8, c1: "other" }]);
+    expect(fetchRows).toHaveBeenCalledOnce();
+  });
+
   it("uses the Run response for the first page and maps later positional cells", async () => {
     const fetchMock = vi.fn(
       async () =>

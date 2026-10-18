@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { EditorView } from "@uiw/react-codemirror";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { App } from "./App";
+import type { ViewerApi } from "./api/contracts";
+import type { SavedView } from "./viewer/contracts";
+
+vi.mock("./grid/gridSetup", () => ({ viewerTheme: {} }));
+vi.mock("./grid/QueryGrid", () => ({ QueryGrid: () => <div>Query result</div> }));
+
+it("resets the real editor after editing, saving, and deleting a view", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const createRange = document.createRange.bind(document);
+  vi.spyOn(document, "createRange").mockImplementation(() =>
+    Object.assign(createRange(), {
+      getClientRects: () => [],
+      getBoundingClientRect: () => new DOMRect(),
+    }),
+  );
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const block = {
+    columns: [{ name: "amount", data_type: "BIGINT" }],
+    rows: [[35]],
+    start_row: 0,
+    end_of_result: true,
+  };
+  let records: SavedView[] = [];
+  const api: ViewerApi = {
+    fetchSource: vi.fn(async () => ({ kind: "generated" as const, filename: "orders.parquet" })),
+    fetchSchema: vi.fn(async () => ({ columns: block.columns })),
+    fetchRun: vi.fn(async () => ({ result_id: "result", block })),
+    fetchRows: vi.fn(),
+    fetchJson: vi.fn(),
+    fetchValues: vi.fn(),
+    fetchExport: vi.fn(),
+    fetchApply: vi.fn(),
+    state: {
+      sessionKey: "real-editor-reset",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: records,
+      })),
+      saveView: vi.fn(async (request) => {
+        const view = { id: "saved", name: request.name, definition: request.definition, revision: 1 };
+        records = [view];
+        return view;
+      }),
+      deleteView: vi.fn(async (request) => {
+        records = records.filter((view) => view.id !== request.view_id);
+        return { id: request.view_id };
+      }),
+      savePreferences: vi.fn(),
+    },
+  };
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+  const flush = (milliseconds = 10) =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, milliseconds));
+    });
+  try {
+    await act(async () => root.render(<App api={api} />));
+    await flush();
+    const editor = EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+    const sql = "SELECT * FROM data WHERE amount > 30";
+    await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: sql } }));
+    await act(async () => {
+      editor.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(api.fetchRun).toHaveBeenLastCalledWith(sql, expect.any(AbortSignal), undefined);
+    const name = container.querySelector<HTMLInputElement>('[aria-label="View Name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Amount > 30");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save View").click());
+    await flush();
+    expect(records[0].definition.sql).toBe(sql);
+    await act(async () => button("Delete View").click());
+    await flush();
+    expect(records).toEqual([]);
+    expect(editor.state.doc.toString()).toBe(sql);
+    expect(button("Reset").disabled).toBe(false);
+    await act(async () => button("Reset").click());
+    // CodeMirror defers controlled updates for 200 ms after typing.
+    await flush(250);
+    expect(editor.state.doc.toString()).toBe("SELECT * FROM data");
+    expect(api.fetchRun).toHaveBeenCalledTimes(2);
+    await act(async () => button("Run").click());
+    expect(api.fetchRun).toHaveBeenLastCalledWith("SELECT * FROM data", expect.any(AbortSignal), undefined);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

@@ -12,8 +12,9 @@ import pytest
 import xlsxwriter
 
 from slack_parquet_viewer.demo.fixtures.workbook import write_example_workbook
+from slack_parquet_viewer.domain.query_errors import InvalidSqlError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest
+from slack_parquet_viewer.domain.query_session import QueryApplyRequest, SnapshotExportRequest, SnapshotRowRequest
 from slack_parquet_viewer.domain.source_reader import XlsxReader
 from slack_parquet_viewer.domain.workbook import CellRectangle, WorkbookError, WorkbookPreviewRequest, WorkbookSelection
 from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
@@ -91,6 +92,39 @@ def test_tall_narrow_workbook_import_is_not_limited_to_query_snapshot_rows(tmp_p
                 )
             )
             assert result.block.rows == ((100_005,),)
+
+    asyncio.run(exercise())
+
+
+def test_failed_applies_reclaim_new_selections_and_keep_reused_datasets(tmp_path: Path) -> None:
+    path = write_example_workbook(tmp_path / "apply.xlsx")
+
+    async def exercise() -> None:
+        async with ContainerWorkerSession(
+            path, reader=XlsxReader(), image=os.environ.get("SPV_CONTAINER_TEST_IMAGE", DEFAULT_WORKER_IMAGE)
+        ) as session:
+            selection = WorkbookSelection(sheet_id="1", table_name="OrdersData")
+            original = await session.workbook_import(selection)
+            for selected in [selection] + [
+                WorkbookSelection(sheet_id="1", rectangle=CellRectangle(top=4, left=2, bottom=bottom, right=3))
+                for bottom in range(6, 17)
+            ]:
+                with pytest.raises(InvalidSqlError):
+                    await session.apply_query(
+                        QueryApplyRequest(sql="SELECT missing FROM data", workbook=selected, start_row=0, end_row=50)
+                    )
+            assert (await session.fetch_schema(dataset_id=original.dataset_id)).columns == original.columns
+            restored = await session.apply_query(
+                QueryApplyRequest(
+                    sql="SELECT * FROM data",
+                    workbook=WorkbookSelection(sheet_id="1", table_name="Rates"),
+                    start_row=0,
+                    end_row=50,
+                )
+            )
+            assert restored.dataset is not None
+            assert len(restored.block.rows) == 3
+            assert session.is_running
 
     asyncio.run(exercise())
 

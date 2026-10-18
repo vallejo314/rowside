@@ -1,4 +1,5 @@
-import type { WorkbookApi } from "../workbook/contracts";
+import type { WorkbookApi, WorkbookDataset } from "../workbook/contracts";
+import type { SavedViewDefinition, ViewerStateApi } from "../viewer/contracts";
 
 export type CellValue = string | number | boolean | null;
 
@@ -62,7 +63,17 @@ export type ViewerSourceInfo = DemoSourceInfo | HostedSourceInfo;
 export type ViewerApi = {
   fetchSource: (signal?: AbortSignal) => Promise<ViewerSourceInfo>;
   fetchSchema: (signal?: AbortSignal, datasetId?: string) => Promise<ResultSchema>;
-  fetchRun: (sql: string, signal?: AbortSignal, datasetId?: string) => Promise<QueryRunResponse>;
+  fetchRun: (
+    sql: string,
+    signal?: AbortSignal,
+    datasetId?: string,
+    state?: ResultViewState,
+  ) => Promise<QueryRunResponse>;
+  state?: ViewerStateApi;
+  fetchApply: (
+    definition: SavedViewDefinition,
+    signal?: AbortSignal,
+  ) => Promise<QueryRunResponse & { dataset: WorkbookDataset | null }>;
   workbook?: WorkbookApi;
   fetchRows: (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
   fetchJson: FetchJsonPage;

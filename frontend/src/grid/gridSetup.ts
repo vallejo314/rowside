@@ -5,6 +5,7 @@ import {
   ClientSideRowModelModule,
   CustomFilterModule,
   InfiniteRowModelModule,
+  GridStateModule,
   ModuleRegistry,
   RowApiModule,
   themeQuartz,
@@ -13,6 +14,7 @@ import {
 ModuleRegistry.registerModules([
   ClientSideRowModelModule,
   InfiniteRowModelModule,
+  GridStateModule,
   CustomFilterModule,
   ColumnApiModule,
   RowApiModule,

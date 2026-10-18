@@ -1,5 +1,6 @@
 """Keep workbook libraries behind a small worker-owned reader contract."""
 
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
 
@@ -32,6 +33,10 @@ class ExcelReader(Protocol):
 
     def materialize(self, selection: WorkbookSelection) -> WorkbookDataset:
         """Validate and publish an immutable dataset within admission limits."""
+        ...
+
+    def stage(self, selection: WorkbookSelection) -> AbstractContextManager[WorkbookDataset]:
+        """Roll back a newly imported dataset if the enclosing operation fails."""
         ...
 
     def bind(self, dataset_id: str | None) -> WorkbookDataset:

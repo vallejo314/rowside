@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { viewerTheme } from "./grid/gridSetup";
 import { SqlEditor } from "./sql/SqlEditor";
 import { ExportStatus } from "./export/ExportStatus";
@@ -6,52 +7,108 @@ import { JsonResultView } from "./json/JsonResultView";
 import { QueryGrid } from "./grid/QueryGrid";
 import { ResultArea } from "./ResultArea";
 import { formatFileSize } from "./formatFileSize";
-import { type ResultViewState, type QueryRowBlock } from "./api/contracts";
 import { usePreparedExport } from "./export/usePreparedExport";
 import { demoApi } from "./api/demoApi";
 import { EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/contracts";
 import { WorkbookPicker } from "./workbook/WorkbookPicker";
 import { rangeAddress } from "./workbook/ranges";
-import type { WorkbookDataset } from "./workbook/contracts";
+import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
+import { useStoredViewer } from "./viewer/useStoredViewer";
+import { SavedViews } from "./viewer/SavedViews";
+import type { ColumnLayout } from "./viewer/contracts";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
-const DEFAULT_SQL = "SELECT * FROM data";
 
 /** Render the selected file with SQL, result views, and export controls. */
 export function App({ api = demoApi }: { api?: ViewerApi }) {
-  const [mode, setMode] = useState<ThemeMode>("dark");
-  const [resultView, setResultView] = useState<ResultView>("table");
+  return <ViewerSession key={api.state?.sessionKey} api={api} />;
+}
+
+function ViewerSession({ api }: { api: ViewerApi }) {
+  const [client] = useState(() => new QueryClient());
+  useEffect(() => () => client.clear(), [client]);
+  return (
+    <QueryClientProvider client={client}>
+      <ViewerApp key={api.state?.sessionKey} api={api} />
+    </QueryClientProvider>
+  );
+}
+
+function ViewerApp({ api }: { api: ViewerApi }) {
+  const viewer = useMemo(() => new ViewerController(api), [api]);
+  const state = useSyncExternalStore(viewer.subscribe, viewer.getSnapshot);
+  const {
+    sqlDraft,
+    queryResult,
+    dataset,
+    grid: gridState,
+    resultView,
+    choosingDataset: choosing,
+    startupError,
+  } = state;
+  const stored = useStoredViewer(api.state);
+  const [themeDraft, setThemeDraft] = useState<ThemeMode | null>(null);
+  const mode = themeDraft ?? stored.data?.preferences.theme ?? "dark";
   const [jsonOpened, setJsonOpened] = useState(false);
-  const [gridState, setGridState] = useState<ResultViewState>({ sorts: [], filters: {} });
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
-  const [startupError, setStartupError] = useState<string | null>(null);
-  const [startupLoading, setStartupLoading] = useState(true);
-  const [dataset, setDataset] = useState<WorkbookDataset | null>(null);
   const [selectionRevision, setSelectionRevision] = useState(0);
-  const [choosing, setChoosing] = useState(false);
-  const [queryResult, setQueryResult] = useState<{
-    resultId: string;
-    firstBlock: QueryRowBlock;
-  } | null>(null);
   const sourceRequest = useRef<AbortController | null>(null);
-  const startupRequest = useRef<AbortController | null>(null);
-  const runRequest = useRef<AbortController | null>(null);
-  const queryAttempt = useRef(0);
   const changeDatasetButton = useRef<HTMLButtonElement>(null);
   const restoreDatasetFocus = useRef(false);
-  const gridStateRef = useRef(gridState);
   const exportFlow = usePreparedExport(api, queryResult?.resultId, gridState);
   const invalidateExport = exportFlow.invalidate;
+  const fileId = stored.data?.scope.file_id;
+  const savePreferences = stored.savePreferences.mutate;
+  const persistedTheme = stored.data?.preferences.theme;
+
+  useEffect(() => {
+    if (fileId) viewer.bindSource(fileId);
+  }, [fileId, viewer]);
+  useEffect(() => {
+    if (!api.state || !persistedTheme || mode === persistedTheme) return;
+    const timer = setTimeout(() => savePreferences(mode), 400);
+    return () => clearTimeout(timer);
+  }, [api.state, mode, persistedTheme, savePreferences]);
+  useEffect(() => {
+    invalidateExport();
+  }, [state.operation, queryResult?.resultId, gridState, invalidateExport]);
   const isWorkbook =
     sourceInfo?.kind === "viewer_file"
       ? sourceInfo.reader.format === "xlsx"
       : Boolean(sourceInfo?.filename.toLowerCase().endsWith(".xlsx"));
   const selectingWorkbook = isWorkbook && (choosing || !dataset);
+  const startupLoading =
+    !queryResult &&
+    !sourceError &&
+    !startupError &&
+    state.operation !== "restore" &&
+    (!sourceInfo || state.operation === "run");
+  const observeGridState = useCallback(
+    (grid: typeof gridState) => viewer.observeGridState(grid, state.gridGeneration, queryResult!.resultId),
+    [viewer, state.gridGeneration, queryResult],
+  );
+  const observeColumnLayout = useCallback(
+    (columns: ColumnLayout[]) => viewer.observeColumnLayout(columns, state.gridGeneration, queryResult!.resultId),
+    [viewer, state.gridGeneration, queryResult],
+  );
   const fetchSchema = useCallback(
     (signal?: AbortSignal) => api.fetchSchema(signal, dataset?.dataset_id),
     [api, dataset?.dataset_id],
+  );
+  const workbookApi = useMemo(
+    () =>
+      api.workbook && {
+        ...api.workbook,
+        select: async (selection: Parameters<typeof viewer.importDataset>[0]) => {
+          const outcome = await viewer.importDataset(selection);
+          if (outcome.status !== "success")
+            throw new Error(outcome.status === "error" ? outcome.message : "Selection was cancelled.");
+          return viewer.getSnapshot().dataset!;
+        },
+      },
+    [api.workbook, viewer],
   );
 
   /** Retry source identification without interrupting a working SQL result. */
@@ -67,7 +124,6 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
           setSourceError(error instanceof Error ? error.message : "Could not load source details.");
-          setStartupLoading(false);
         }
       })
       .finally(() => {
@@ -81,30 +137,19 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
   }, [refreshSource]);
 
   useEffect(() => {
-    if (!sourceInfo || (isWorkbook && (!dataset || dataset.row_count > 100_000))) return;
+    if (
+      !sourceInfo ||
+      (isWorkbook && (!dataset || dataset.row_count > 100_000)) ||
+      viewer.getSnapshot().queryResult ||
+      ["restore", "select"].includes(viewer.getSnapshot().operation ?? "")
+    )
+      return;
     const controller = new AbortController();
-    const attempt = ++queryAttempt.current;
-    startupRequest.current = controller;
-    void api
-      .fetchRun(DEFAULT_SQL, controller.signal, dataset?.dataset_id)
-      .then(({ result_id: resultId, block: firstBlock }) => {
-        if (!controller.signal.aborted && queryAttempt.current === attempt) {
-          setQueryResult({ resultId, firstBlock });
-        }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted && queryAttempt.current === attempt) {
-          setStartupError(error instanceof Error ? error.message : "Could not load the query result.");
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && queryAttempt.current === attempt) setStartupLoading(false);
-        if (startupRequest.current === controller) startupRequest.current = null;
-      });
+    void viewer.loadDefaultQuery(controller.signal);
     return () => controller.abort();
-  }, [api, sourceInfo, isWorkbook, dataset]);
+  }, [viewer, sourceInfo, isWorkbook, dataset]);
 
-  useEffect(() => () => runRequest.current?.abort(), []);
+  useEffect(() => () => viewer.disconnect(), [viewer]);
 
   useEffect(() => {
     if (!selectingWorkbook && restoreDatasetFocus.current) {
@@ -113,16 +158,6 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
     }
   }, [selectingWorkbook]);
 
-  const updateResultViewState = useCallback(
-    (next: ResultViewState) => {
-      if (JSON.stringify(gridStateRef.current) === JSON.stringify(next)) return;
-      gridStateRef.current = next;
-      invalidateExport();
-      setGridState(next);
-    },
-    [invalidateExport],
-  );
-
   /** Replace the active result only after Run succeeds. */
   const runQuery = useCallback(
     async (sql: string) => {
@@ -130,47 +165,11 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
         setSourceError(null);
         refreshSource();
       }
-      startupRequest.current?.abort();
-      startupRequest.current = null;
-      const attempt = ++queryAttempt.current;
-      const controller = new AbortController();
-      runRequest.current = controller;
       invalidateExport();
-      setStartupLoading(false);
-      setStartupError(null);
-      const { result_id: resultId, block: firstBlock } = await api.fetchRun(
-        sql,
-        controller.signal,
-        dataset?.dataset_id,
-      );
-      if (controller.signal.aborted || queryAttempt.current !== attempt) return;
-      const emptyResultViewState = { sorts: [], filters: {} };
-      gridStateRef.current = emptyResultViewState;
-      setGridState(emptyResultViewState);
-      setQueryResult({ resultId, firstBlock });
+      const outcome = await viewer.runQuery(sql);
+      if (outcome.status === "error") throw new Error(outcome.message);
     },
-    [api, invalidateExport, refreshSource, sourceInfo, dataset?.dataset_id],
-  );
-
-  const selectDataset = useCallback(
-    (next: WorkbookDataset) => {
-      ++queryAttempt.current;
-      startupRequest.current?.abort();
-      runRequest.current?.abort();
-      invalidateExport();
-      setDataset(next);
-      setSelectionRevision((current) => current + 1);
-      setChoosing(false);
-      setQueryResult(null);
-      const emptyState = { sorts: [], filters: {} };
-      gridStateRef.current = emptyState;
-      setGridState(emptyState);
-      setResultView("table");
-      setJsonOpened(false);
-      setStartupError(null);
-      setStartupLoading(next.row_count <= 100_000);
-    },
-    [invalidateExport],
+    [viewer, invalidateExport, refreshSource, sourceInfo],
   );
 
   let sourceLabel = "FILE VIEWER";
@@ -189,181 +188,227 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       : "400 generated orders · This preview does not read Slack files.";
   }
 
-  return (
-    <main
-      className={`viewer viewer--${mode}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
-      data-ag-theme-mode={mode}
-    >
-      <header className="viewer__header">
-        <div className="viewer__heading">
-          <p className="viewer__eyebrow">{sourceLabel}</p>
-          <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
-          <p className="viewer__description">{sourceDescription}</p>
-        </div>
-        <div className="viewer__controls">
-          <label className="viewer__select-control viewer__select-control--export">
-            <select
-              aria-label="Export Query Result"
-              value=""
-              disabled={selectingWorkbook || !queryResult || exportFlow.exporting}
-              onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
-            >
-              <option value="" disabled>
-                {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
-              </option>
-              {EXPORT_FORMATS.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="viewer__select-control">
-            <span className="viewer__control-label">View</span>
-            <select
-              value={resultView}
-              disabled={!queryResult}
-              onChange={(event) => {
-                const next = event.target.value as ResultView;
-                setResultView(next);
-                if (next === "json") setJsonOpened(true);
+  function renderViewer(controls: ReactNode = null, feedback: ReactNode = null, viewName: string | null = null) {
+    return (
+      <main
+        className={`viewer viewer--${mode}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
+        data-ag-theme-mode={mode}
+      >
+        <header className="viewer__header">
+          <div className="viewer__heading">
+            <p className="viewer__eyebrow">{sourceLabel}</p>
+            <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
+            <p className="viewer__description">{sourceDescription}</p>
+          </div>
+          <div className="viewer__controls">
+            {controls}
+            <div className="viewer__display-controls">
+              <label className="viewer__select-control viewer__select-control--export">
+                <select
+                  aria-label="Export Query Result"
+                  value=""
+                  disabled={selectingWorkbook || !queryResult || exportFlow.exporting || state.operation !== null}
+                  onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
+                >
+                  <option value="" disabled>
+                    {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
+                  </option>
+                  {EXPORT_FORMATS.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="viewer__select-control">
+                <span className="viewer__control-label">View</span>
+                <select
+                  value={resultView}
+                  disabled={!queryResult || state.operation === "restore" || state.operation === "select"}
+                  onChange={(event) => {
+                    const next = event.target.value as ResultView;
+                    viewer.setResultView(next);
+                    if (next === "json") setJsonOpened(true);
+                  }}
+                >
+                  <option value="table">Table</option>
+                  <option value="json">JSON</option>
+                </select>
+              </label>
+              <label className="viewer__select-control">
+                <span className="viewer__control-label">Theme</span>
+                <select value={mode} onChange={(event) => setThemeDraft(event.target.value as ThemeMode)}>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </header>
+        {feedback}
+        {stored.savePreferences.error && (
+          <p className="viewer__error" role="alert">
+            Could not save theme: {stored.savePreferences.error.message}
+          </p>
+        )}
+        {state.operation === "restore" && <p role="status">Opening saved view…</p>}
+        {sourceError && (
+          <p className="viewer__error" role="alert">
+            {sourceError}{" "}
+            <button
+              onClick={() => {
+                setSourceError(null);
+                refreshSource();
               }}
             >
-              <option value="table">Table</option>
-              <option value="json">JSON</option>
-            </select>
-          </label>
-          <label className="viewer__select-control">
-            <span className="viewer__control-label">Theme</span>
-            <select value={mode} onChange={(event) => setMode(event.target.value as ThemeMode)}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-        </div>
-      </header>
-      {sourceError && (
-        <p className="viewer__error" role="alert">
-          {sourceError}{" "}
-          <button
-            onClick={() => {
-              setSourceError(null);
-              refreshSource();
-            }}
-          >
-            Retry Source
-          </button>
-        </p>
-      )}
-      {selectingWorkbook && api.workbook && (
-        <WorkbookPicker
-          api={api.workbook}
-          onSelect={selectDataset}
-          onCancel={
-            dataset
-              ? () => {
-                  restoreDatasetFocus.current = true;
-                  setChoosing(false);
-                }
-              : undefined
-          }
-        />
-      )}
-      {selectingWorkbook && !api.workbook && (
-        <p className="viewer__error" role="alert">
-          Workbook selection is unavailable. Reload the viewer.
-        </p>
-      )}
-      {isWorkbook && dataset && !selectingWorkbook && (
-        <>
-          <div className="workbook-summary">
-            <strong>
-              {dataset.sheet_name}!{rangeAddress(dataset.rectangle)}
-            </strong>
-            <span>{dataset.row_count.toLocaleString()} data rows</span>
-            <button ref={changeDatasetButton} onClick={() => setChoosing(true)}>
-              Change Dataset
+              Retry Source
             </button>
-          </div>
-          {dataset.warnings.map((warning) => (
-            <p className="workbook-notice" key={warning}>
-              {warning}
-            </p>
-          ))}
-          {dataset.row_count > 100_000 && !queryResult && (
-            <p role="status">
-              Selection imported. Add WHERE, an aggregation, or LIMIT to return at most 100,000 rows, then run the
-              query.
-            </p>
-          )}
-        </>
-      )}
-      {sourceInfo && (!isWorkbook || dataset) && (
-        <div className="viewer__sql-slot" hidden={selectingWorkbook}>
-          <SqlEditor
-            key={`${dataset?.dataset_id ?? "file"}:${selectionRevision}`}
-            mode={mode}
-            initialSql={DEFAULT_SQL}
-            focusOnMount={isWorkbook}
-            onRun={runQuery}
-            fetchSchema={fetchSchema}
-          />
-        </div>
-      )}
-      <ResultArea
-        feedback={
-          !selectingWorkbook && (startupLoading || startupError || exportFlow.error) ? (
-            <>
-              {startupLoading && <p role="status">Loading data…</p>}
-              {startupError && (
-                <p className="viewer__error" role="alert">
-                  {startupError} Run the query to retry.
-                </p>
-              )}
-              {exportFlow.error && (
-                <p className="viewer__error" role="alert">
-                  {exportFlow.error}
-                </p>
-              )}
-            </>
-          ) : null
-        }
-      >
-        {exportFlow.prepared && (
-          <ExportStatus
-            prepared={exportFlow.prepared}
-            copied={exportFlow.copied}
-            linkInputRef={exportFlow.linkInputRef}
-            onCopy={() => void exportFlow.copyLink()}
-          />
+          </p>
         )}
-      </ResultArea>
-      {queryResult && (
-        <>
-          <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "table"}>
-            <QueryGrid
-              key={queryResult.resultId}
-              resultId={queryResult.resultId}
-              firstBlock={queryResult.firstBlock}
-              theme={viewerTheme}
-              fetchRows={api.fetchRows}
-              fetchValues={api.fetchValues}
-              onResultViewStateChange={updateResultViewState}
+        {selectingWorkbook && workbookApi && (
+          <div inert={state.operation === "restore"}>
+            <WorkbookPicker
+              api={workbookApi}
+              onSelect={() => {
+                setSelectionRevision((current) => current + 1);
+                setJsonOpened(false);
+              }}
+              onCancel={
+                dataset
+                  ? () => {
+                      restoreDatasetFocus.current = true;
+                      viewer.setDatasetChooser(false);
+                    }
+                  : undefined
+              }
             />
           </div>
-          {jsonOpened && (
-            <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "json"}>
-              <JsonResultView
-                key={`${queryResult.resultId}:${JSON.stringify(gridState)}`}
+        )}
+        {selectingWorkbook && !api.workbook && (
+          <p className="viewer__error" role="alert">
+            Workbook selection is unavailable. Reload the viewer.
+          </p>
+        )}
+        {isWorkbook && dataset && !selectingWorkbook && (
+          <>
+            <div className="workbook-summary">
+              <strong>
+                {dataset.sheet_name}!{rangeAddress(dataset.rectangle)}
+              </strong>
+              <span>{dataset.row_count.toLocaleString()} data rows</span>
+              <button
+                ref={changeDatasetButton}
+                disabled={state.operation === "restore"}
+                onClick={() => viewer.setDatasetChooser(true)}
+              >
+                Change Dataset
+              </button>
+            </div>
+            {dataset.warnings.map((warning) => (
+              <p className="workbook-notice" key={warning}>
+                {warning}
+              </p>
+            ))}
+            {dataset.row_count > 100_000 && !queryResult && (
+              <p role="status">
+                Selection imported. Add WHERE, an aggregation, or LIMIT to return at most 100,000 rows, then run the
+                query.
+              </p>
+            )}
+          </>
+        )}
+        {sourceInfo && (!isWorkbook || dataset) && (
+          <div className="viewer__sql-slot" hidden={selectingWorkbook}>
+            <SqlEditor
+              key={`${dataset?.dataset_id ?? "file"}:${selectionRevision}`}
+              mode={mode}
+              viewName={viewName}
+              sqlDraft={sqlDraft}
+              defaultSql={DEFAULT_SQL}
+              onSqlDraftChange={viewer.setSqlDraft}
+              focusOnMount={isWorkbook}
+              onRun={runQuery}
+              fetchSchema={fetchSchema}
+              disabled={selectingWorkbook || state.operation === "restore"}
+            />
+          </div>
+        )}
+        <ResultArea
+          feedback={
+            !selectingWorkbook && (startupLoading || startupError || exportFlow.error) ? (
+              <>
+                {startupLoading && <p role="status">Loading data…</p>}
+                {startupError && (
+                  <p className="viewer__error" role="alert">
+                    {startupError} Run the query to retry.
+                  </p>
+                )}
+                {exportFlow.error && (
+                  <p className="viewer__error" role="alert">
+                    {exportFlow.error}
+                  </p>
+                )}
+              </>
+            ) : null
+          }
+        >
+          {exportFlow.prepared && (
+            <ExportStatus
+              prepared={exportFlow.prepared}
+              copied={exportFlow.copied}
+              linkInputRef={exportFlow.linkInputRef}
+              onCopy={() => void exportFlow.copyLink()}
+            />
+          )}
+        </ResultArea>
+        {queryResult && (
+          <>
+            <div
+              className="viewer__result-pane"
+              hidden={selectingWorkbook || resultView !== "table"}
+              inert={state.operation === "restore"}
+            >
+              <QueryGrid
+                key={`${queryResult.resultId}:${state.gridGeneration}`}
                 resultId={queryResult.resultId}
-                gridState={gridState}
-                visible={!selectingWorkbook && resultView === "json"}
-                fetchJson={api.fetchJson}
+                firstBlock={queryResult.firstBlock}
+                theme={viewerTheme}
+                fetchRows={api.fetchRows}
+                fetchValues={api.fetchValues}
+                onResultViewStateChange={observeGridState}
+                initialGridState={gridState}
+                firstBlockState={state.firstBlockState}
+                columnLayout={state.columns}
+                onColumnLayoutChange={observeColumnLayout}
               />
             </div>
-          )}
-        </>
-      )}
-    </main>
+            {(jsonOpened || resultView === "json") && (
+              <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "json"}>
+                <JsonResultView
+                  key={`${queryResult.resultId}:${JSON.stringify(gridState)}`}
+                  resultId={queryResult.resultId}
+                  gridState={gridState}
+                  visible={!selectingWorkbook && resultView === "json"}
+                  fetchJson={api.fetchJson}
+                />
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    );
+  }
+
+  return api.state ? (
+    <SavedViews
+      viewer={viewer}
+      stored={stored}
+      disabled={state.operation !== null || !state.fileId}
+      canSave={!selectingWorkbook}
+    >
+      {renderViewer}
+    </SavedViews>
+  ) : (
+    renderViewer()
   );
 }

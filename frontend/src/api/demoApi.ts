@@ -14,6 +14,7 @@ import {
 } from "./contracts";
 import { readMetadataResponse, readQueryResponse, readExportLink } from "./responses";
 import { createWorkbookApi } from "./workbookApi";
+import { createViewerStateApi } from "./viewerStateApi";
 
 /** Identify the fixed source file selected by the demo API. */
 export async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
@@ -38,7 +39,12 @@ export async function fetchQueryValues(resultId: string, column: string): Promis
 }
 
 /** Store one SQL result and return its first grid block. */
-export async function fetchQueryRun(sql: string, signal?: AbortSignal, datasetId?: string): Promise<QueryRunResponse> {
+export async function fetchQueryRun(
+  sql: string,
+  signal?: AbortSignal,
+  datasetId?: string,
+  state?: ResultViewState,
+): Promise<QueryRunResponse> {
   const response = await fetch("/api/example/query/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -46,8 +52,8 @@ export async function fetchQueryRun(sql: string, signal?: AbortSignal, datasetId
       sql,
       start_row: 0,
       end_row: INITIAL_ROW_BLOCK_SIZE,
-      sorts: [],
-      filters: {},
+      sorts: state?.sorts ?? [],
+      filters: state?.filters ?? {},
       ...(datasetId ? { dataset_id: datasetId } : {}),
     }),
     signal,
@@ -96,6 +102,7 @@ export async function fetchDemoExport(
 
 /** Keep the generated-file demo on its existing API routes. */
 export const demoApi: ViewerApi = {
+  state: createViewerStateApi("/api/example"),
   workbook: createWorkbookApi("/api/example"),
   fetchSource: fetchDemoSource,
   fetchSchema: fetchDemoSchema,
@@ -104,4 +111,14 @@ export const demoApi: ViewerApi = {
   fetchJson: fetchDemoJsonPage,
   fetchExport: fetchDemoExport,
   fetchValues: fetchQueryValues,
+  async fetchApply(definition, signal) {
+    return readQueryResponse(
+      await fetch("/api/example/query/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(definition),
+        signal,
+      }),
+    );
+  },
 };

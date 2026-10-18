@@ -12,7 +12,11 @@ import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, parseRange, rangeAddress } from "./r
 import { WorkbookGrid } from "./WorkbookGrid";
 import "./workbook.css";
 
-type PickerProps = { api: WorkbookApi; onSelect: (dataset: WorkbookDataset) => void; onCancel?: () => void };
+type PickerProps = {
+  api: WorkbookApi;
+  onSelect: (dataset: WorkbookDataset, selection: WorkbookSelection) => void;
+  onCancel?: () => void;
+};
 
 /** Discover native Tables or inspect a custom rectangle before committing it. */
 export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
@@ -136,7 +140,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
     setError(null);
     try {
       const result = await api.select(selection, controller.signal);
-      if (!controller.signal.aborted) onSelect(result);
+      if (!controller.signal.aborted) onSelect(result, selection);
     } catch (failure) {
       if (!controller.signal.aborted) setError(message(failure));
     } finally {

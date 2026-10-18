@@ -61,7 +61,7 @@ describe("workbook selection confirmation", () => {
       );
       expect(ui.container.textContent).toContain("VARCHAR");
       await act(async () => button(ui.container, "Use Selection").click());
-      expect(selected).toHaveBeenCalledWith(dataset);
+      expect(selected).toHaveBeenCalledWith(dataset, { sheet_id: "1", table_name: "OrdersData", has_headers: true });
     } finally {
       act(() => ui.root.unmount());
     }

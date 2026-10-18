@@ -30,6 +30,7 @@ def create_app_from_env() -> FastAPI:
             "viewer_signing_key": bytes.fromhex(os.environ["SPV_VIEWER_SIGNING_KEY_HEX"]),
             "oauth_database": Path(os.environ.get("SPV_OAUTH_DATABASE", "data/hosted-oauth.sqlite3")),
             "private_file_root": Path(os.environ.get("SPV_PRIVATE_FILE_ROOT", "data/hosted-files")),
+            "state_directory": Path(os.environ.get("SPV_STATE_DIRECTORY", "data/viewer-state")),
             "supervisor_url": os.environ["SPV_SUPERVISOR_URL"],
             "supervisor_api_token": os.environ["SPV_SUPERVISOR_API_TOKEN"],
             "worker_limits": worker_limits_from_env(os.environ),

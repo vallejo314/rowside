@@ -1,0 +1,129 @@
+import type { ResultSchema, ResultViewState } from "../api/contracts";
+import type { ColumnLayout, SavedViewDefinition } from "./contracts";
+import type { WorkbookSelection } from "../workbook/contracts";
+
+/** Validate commands before they change local state or send a request. */
+export function validateDefinition(value: SavedViewDefinition): void {
+  _requireFields(value, ["version", "source", "sql", "grid", "columns", "result_view"]);
+  _requireValue(value?.version === 1, "Unsupported saved view version.");
+  _requireFields(value.source, ["file_id", "workbook"]);
+  _requireText(value.source?.file_id, 256, "File ID");
+  validateSql(value.sql);
+  validateGridState(value.grid);
+  validateColumnLayout(value.columns);
+  _requireValue(["table", "json"].includes(value.result_view), "Invalid result view.");
+  if (value.source.workbook !== null) validateWorkbookSelection(value.source.workbook);
+}
+
+export function validateWorkbookSelection(selection: WorkbookSelection): void {
+  _requireFields(selection, ["sheet_id", "table_name", "rectangle", "has_headers"]);
+  _requireValue(
+    typeof selection.sheet_id === "string" && /^\d{1,20}$/.test(selection.sheet_id),
+    "Invalid worksheet ID.",
+  );
+  _requireValue(typeof selection.has_headers === "boolean", "Invalid header setting.");
+  _requireValue(Boolean(selection.table_name) !== Boolean(selection.rectangle), "Choose a Table or range.");
+  if (selection.table_name != null) _requireText(selection.table_name, 255, "Table name");
+  if (selection.rectangle) {
+    _requireFields(selection.rectangle, ["top", "left", "bottom", "right"]);
+    const { top, left, bottom, right } = selection.rectangle;
+    _requireValue(
+      [top, bottom].every((n) => Number.isInteger(n) && n >= 1 && n <= 1_048_576) &&
+        [left, right].every((n) => Number.isInteger(n) && n >= 1 && n <= 16_384) &&
+        top <= bottom &&
+        left <= right,
+      "Invalid worksheet range.",
+    );
+  }
+}
+
+export function validateSql(sql: string): void {
+  _requireText(sql, 32_768, "SQL");
+  _requireValue(Boolean(sql.trim()), "Enter SQL before running the query.");
+}
+
+export function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
+  _requireFields(grid, ["sorts", "filters"]);
+  _requireValue(Boolean(grid && Array.isArray(grid.sorts) && grid.sorts.length <= 10), "Use at most 10 sort columns.");
+  const names = new Set<string>();
+  const columns = schema && new Map(schema.columns.map((column) => [column.name, column.data_type]));
+  for (const sort of grid.sorts) {
+    _requireFields(sort, ["column", "direction"]);
+    _requireText(sort?.column, 1024, "Sort column");
+    _requireValue(!names.has(sort.column), "Each sort column may appear only once.");
+    names.add(sort.column);
+    _requireValue(sort.direction === "asc" || sort.direction === "desc", "Invalid sort direction.");
+    _requireValue(!columns || columns.has(sort.column), `Saved sort column is unavailable: ${sort.column}`);
+  }
+  _requireValue(
+    Boolean(grid.filters && typeof grid.filters === "object" && !Array.isArray(grid.filters)),
+    "Invalid filters.",
+  );
+  _requireValue(Object.keys(grid.filters).length <= 200, "Use at most 200 filters.");
+  for (const [name, filter] of Object.entries(grid.filters)) {
+    _requireText(name, 1024, "Filter column");
+    _requireValue(
+      !columns || columns.get(name) === "VARCHAR",
+      `Saved filter column is unavailable or no longer text: ${name}`,
+    );
+    _requireValue(Boolean(filter), "Invalid filter.");
+    if (filter.kind === "text") {
+      _requireFields(filter, ["kind", "operator", "value"]);
+      _requireValue(filter.operator === "contains" || filter.operator === "equals", "Invalid text filter operator.");
+      _requireValue(typeof filter.value === "string" && filter.value.length > 0, "Enter a text filter value.");
+    } else {
+      _requireFields(filter, ["kind", "values"]);
+      _requireValue(
+        filter.kind === "values" &&
+          Array.isArray(filter.values) &&
+          filter.values.length <= 25 &&
+          filter.values.every((item) => item === null || typeof item === "string"),
+        "Invalid value filter.",
+      );
+    }
+  }
+}
+
+export function validateColumnLayout(layout: ColumnLayout[]): void {
+  _requireValue(Array.isArray(layout) && layout.length <= 200, "Use at most 200 layout columns.");
+  const names = new Set<string>();
+  for (const column of layout) {
+    _requireFields(column, ["column", "data_type", "width", "flex", "hidden", "pinned"]);
+    _requireText(column?.column, 1024, "Layout column");
+    _requireText(column.data_type, 1024, "Column type");
+    _requireValue(!names.has(column.column), "Each layout column may appear only once.");
+    names.add(column.column);
+    _requireValue(
+      Number.isFinite(column.width) && column.width >= 40 && column.width <= 10_000,
+      "Invalid column width.",
+    );
+    _requireValue(
+      column.flex === null || (Number.isFinite(column.flex) && column.flex >= 0 && column.flex <= 100),
+      "Invalid column flex.",
+    );
+    _requireValue(typeof column.hidden === "boolean", "Invalid column visibility.");
+    _requireValue(
+      column.pinned === null || column.pinned === "left" || column.pinned === "right",
+      "Invalid column pinning.",
+    );
+  }
+}
+
+function _requireFields(value: object, allowed: string[]): void {
+  _requireValue(Boolean(value && typeof value === "object" && !Array.isArray(value)), "Expected an object.");
+  _requireValue(
+    Object.keys(value).every((key) => allowed.includes(key)),
+    "Unexpected view fields.",
+  );
+}
+
+function _requireText(value: string, max: number, label: string): void {
+  _requireValue(
+    typeof value === "string" && value.length >= 1 && value.length <= max,
+    `${label} must contain 1–${max} characters.`,
+  );
+}
+
+function _requireValue(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}

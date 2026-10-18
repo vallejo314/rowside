@@ -21,8 +21,8 @@ export type WorkbookPreviewCell = {
 export type WorkbookPreview = { rectangle: CellRectangle; rows: WorkbookPreviewCell[][]; merges: CellRectangle[] };
 export type WorkbookSelection = {
   sheet_id: string;
-  table_name?: string;
-  rectangle?: CellRectangle;
+  table_name?: string | null;
+  rectangle?: CellRectangle | null;
   has_headers: boolean;
 };
 export type WorkbookInspection = ResultSchema & {

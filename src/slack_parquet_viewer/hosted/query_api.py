@@ -21,6 +21,7 @@ from slack_parquet_viewer.domain.export_download import (
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotJsonPage,
@@ -28,6 +29,7 @@ from slack_parquet_viewer.domain.query_session import (
     SnapshotValuesRequest,
 )
 from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.saved_view import SavedViewDefinition
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
@@ -94,6 +96,24 @@ def create_hosted_query_router(
     async def source(scope: Annotated[ViewerScope, Depends(viewer_scope)]) -> ViewerSourceInfo:
         """Identify the checked Slack file without returning its private path."""
         return await _execute(manager.source_info(scope))
+
+    @router.post("/query/apply")
+    async def apply_view(
+        definition: SavedViewDefinition, identity: Annotated[ViewerSessionIdentity, Depends(viewer_identity)]
+    ) -> QueryApplyResult:
+        """Publish a restored selection and filtered query result after both succeed."""
+        scope = identity.scope
+        if definition.source.file_id != scope.file_id:
+            raise HTTPException(status_code=422, detail="Saved view belongs to a different file")
+        owner = identity.session_id
+        attempt = publication.begin_view(owner)
+        result = await _execute(manager.apply_query(scope, definition.query_request()))
+        try:
+            publication.publish_view(owner, attempt, result.dataset.dataset_id if result.dataset else None)
+        except ViewerOperationSuperseded as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        downloads.activate_result(owner, result.result_id)
+        return result
 
     @router.get("/schema")
     async def schema(

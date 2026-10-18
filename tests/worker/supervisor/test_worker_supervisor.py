@@ -15,6 +15,8 @@ from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -118,6 +120,13 @@ def test_private_supervisor_api_requires_its_own_token(tmp_path: Path) -> None:
         )
         assert run.status_code == 200
         assert run.json()["result_id"] == "0" * 32
+        apply_path = f"/internal/workers/{session_id}/query/apply"
+        apply_payload = {"sql": "SELECT 1", "start_row": 0, "end_row": 1}
+        assert client.post(apply_path, json=apply_payload).status_code == 401
+        applied = client.post(apply_path, json=apply_payload, headers=headers)
+        assert applied.status_code == 200
+        assert applied.json()["result_id"] == "0" * 32
+        assert applied.json()["dataset"] is None
         json_page = client.post(
             f"/internal/workers/{session_id}/query/json",
             json={"result_id": "0" * 32, "start_row": 0, "end_row": 1},
@@ -514,6 +523,12 @@ class _FakeWorker:
 
     async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
         raise AssertionError("This fixture is not an Excel workbook")
+
+    async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
+        return QueryApplyResult(
+            result_id="0" * 32,
+            block=RowBlock(columns=(), rows=(), start_row=request.start_row, end_of_result=True),
+        )
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         return QueryRunResult(

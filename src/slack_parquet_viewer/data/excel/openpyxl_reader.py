@@ -1,7 +1,7 @@
 """Stream saved workbook values into bounded immutable DuckDB datasets."""
 
 from collections.abc import Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from itertools import islice
@@ -179,6 +179,22 @@ class OpenpyxlExcelReader:
             f"CREATE OR REPLACE TEMP VIEW data AS SELECT * FROM {quoted_identifier(entry.table_name)}"
         )
         return entry.result
+
+    @contextmanager
+    def stage(self, selection: WorkbookSelection) -> Iterator[WorkbookDataset]:
+        """Keep reused selections and reclaim new imports when a query fails."""
+        existing = set(self._datasets)
+        dataset = self.materialize(selection)
+        try:
+            yield dataset
+        except BaseException:
+            if dataset.dataset_id not in existing:
+                entry = self._datasets.pop(dataset.dataset_id)
+                self._selections = {
+                    key: value for key, value in self._selections.items() if value != dataset.dataset_id
+                }
+                self._connection.execute(f"DROP TABLE {quoted_identifier(entry.table_name)}")
+            raise
 
     def close(self) -> None:
         """Close both parser handles; the worker connection owns the SQL tables."""

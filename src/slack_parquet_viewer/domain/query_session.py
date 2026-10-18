@@ -5,9 +5,11 @@ from typing import Self
 
 from pydantic import Base64Bytes, BaseModel, ConfigDict, Field, model_validator
 
+from slack_parquet_viewer.domain.query_request import MAX_SQL_CHARACTERS
 from slack_parquet_viewer.domain.row_block import RowBlock
 from slack_parquet_viewer.domain.row_request import MAX_SORT_KEYS, RowRequest, SortKey, validate_sort_columns
 from slack_parquet_viewer.domain.string_filter import StringFilter
+from slack_parquet_viewer.domain.workbook import WorkbookDataset, WorkbookSelection
 
 RESULT_ID_PATTERN = r"^[0-9a-f]{32}$"
 
@@ -19,6 +21,19 @@ class QueryRunResult(BaseModel):
 
     result_id: str = Field(pattern=RESULT_ID_PATTERN)
     block: RowBlock
+
+
+class QueryApplyRequest(RowRequest):
+    """Import a durable selection and execute SQL in one worker operation."""
+
+    sql: str = Field(min_length=1, max_length=MAX_SQL_CHARACTERS, pattern=r"\S")
+    workbook: WorkbookSelection | None = None
+
+
+class QueryApplyResult(QueryRunResult):
+    """Return a filtered first page and its selected workbook handle."""
+
+    dataset: WorkbookDataset | None = None
 
 
 class SnapshotRowRequest(RowRequest):

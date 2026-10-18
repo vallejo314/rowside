@@ -7,6 +7,8 @@ from pathlib import Path
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -71,6 +73,11 @@ class DemoSessionManager:
         """Inspect a candidate without allocating a dataset slot."""
         session = await self._get_session()
         return await session.workbook_inspect(request)
+
+    async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
+        """Apply a selection and query in one serialized worker command."""
+        session = await self._get_session()
+        return await session.apply_query(request)
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         """Store one SQL result over the selected source and return its first block."""

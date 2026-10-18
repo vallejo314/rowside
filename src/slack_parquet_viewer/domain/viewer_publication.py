@@ -58,6 +58,25 @@ class ViewerPublication:
                 raise ViewerOperationSuperseded("Query was replaced; run it again")
             self._entries[owner] = state
 
+    def begin_view(self, owner: str) -> object:
+        """Reserve a complete replacement while retaining the working selection."""
+        with self._lock:
+            state = self._entries.get(owner) or _ViewerState()
+            attempt = object()
+            state.selection_attempt = attempt
+            state.query_attempt = attempt
+            self._entries[owner] = state
+            return attempt
+
+    def publish_view(self, owner: str, attempt: object, dataset_id: str | None) -> None:
+        """Commit a complete view only if no newer query or selection replaced it."""
+        with self._lock:
+            state = self._entries.get(owner)
+            if state is None or state.selection_attempt is not attempt or state.query_attempt is not attempt:
+                raise ViewerOperationSuperseded("View was replaced; open it again")
+            state.dataset_id = dataset_id
+            self._entries[owner] = state
+
 
 @dataclass
 class _ViewerState:

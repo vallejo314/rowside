@@ -14,21 +14,28 @@ const EDITOR_EXTENSIONS = [
 
 type SqlEditorProps = {
   mode: "light" | "dark";
-  initialSql: string;
+  sqlDraft: string;
+  defaultSql: string;
+  onSqlDraftChange: (sql: string) => void;
   onRun: (query: string) => Promise<void>;
   fetchSchema?: (signal?: AbortSignal) => Promise<ResultSchema>;
   focusOnMount?: boolean;
+  disabled?: boolean;
+  viewName?: string | null;
 };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
 export function SqlEditor({
   mode,
-  initialSql,
+  sqlDraft,
+  defaultSql,
+  onSqlDraftChange,
   onRun,
   fetchSchema = fetchDemoSchema,
   focusOnMount = false,
+  disabled = false,
+  viewName = null,
 }: SqlEditorProps) {
-  const [query, setQuery] = useState(initialSql);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [schema, setSchema] = useState<ResultSchema | null>(null);
@@ -36,6 +43,7 @@ export function SqlEditor({
   const [schemaAttempt, setSchemaAttempt] = useState(0);
   const runningRef = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const changeSqlDraft = useCallback((value: string) => onSqlDraftChange(value), [onSqlDraftChange]);
 
   useEffect(() => {
     if (focusOnMount) heading.current?.focus();
@@ -44,7 +52,7 @@ export function SqlEditor({
   /** Share the button's loading and error handling with the editor shortcut. */
   const runQuery = useCallback(
     async (sqlText: string) => {
-      if (runningRef.current || !sqlText.trim()) return;
+      if (disabled || runningRef.current || !sqlText.trim()) return;
       runningRef.current = true;
       setRunning(true);
       setRunError(null);
@@ -57,7 +65,7 @@ export function SqlEditor({
         setRunning(false);
       }
     },
-    [onRun],
+    [onRun, disabled],
   );
 
   const extensions = useMemo(
@@ -98,14 +106,14 @@ export function SqlEditor({
     <section className="viewer__query" aria-labelledby="query-heading">
       <div className="viewer__query-header">
         <h2 id="query-heading" ref={heading} tabIndex={-1}>
-          Query
+          {viewName ? `Query · ${viewName}` : "Query"}
         </h2>
         <div className="viewer__query-actions">
           <button
             type="button"
-            disabled={running}
+            disabled={running || disabled}
             onClick={() => {
-              setQuery(initialSql);
+              onSqlDraftChange(defaultSql);
               setRunError(null);
             }}
           >
@@ -113,16 +121,22 @@ export function SqlEditor({
           </button>
           <button
             type="button"
-            disabled={running || !query.trim()}
+            disabled={running || disabled || !sqlDraft.trim()}
             title="Run SQL (Ctrl+Enter)"
             aria-keyshortcuts="Control+Enter"
-            onClick={() => void runQuery(query)}
+            onClick={() => void runQuery(sqlDraft)}
           >
             {running ? "Running…" : "Run"}
           </button>
         </div>
       </div>
-      <CodeMirror value={query} onChange={setQuery} extensions={extensions} theme={mode} />
+      <CodeMirror
+        value={sqlDraft}
+        onChange={changeSqlDraft}
+        extensions={extensions}
+        theme={mode}
+        editable={!disabled}
+      />
       <p role={runError ? "alert" : undefined}>
         {runError ?? "Run a SELECT with Ctrl+Enter. Click column headers to sort the result."}
         {schemaError && (

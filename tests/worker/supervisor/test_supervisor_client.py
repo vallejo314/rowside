@@ -13,7 +13,12 @@ from pydantic import BaseModel
 from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    SnapshotExportRequest,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
 from slack_parquet_viewer.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
 from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
@@ -64,6 +69,13 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         seen.append(("rows", worker_id))
         return block
 
+    @app.post("/internal/workers/{worker_id}/query/apply")
+    async def apply(worker_id: str, request: QueryApplyRequest) -> dict[str, object]:
+        assert request.sql == "SELECT 1"
+        assert request.workbook is None
+        seen.append(("apply", worker_id))
+        return {"result_id": "0" * 32, "block": block, "dataset": None}
+
     @app.post("/internal/workers/{worker_id}/query/json")
     async def json_rows(worker_id: str) -> dict[str, object]:
         seen.append(("json", worker_id))
@@ -94,6 +106,9 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         assert (await client.fetch_schema(opened)).columns[0].name == "value"
         run_result = await client.run_query(opened, QueryRowRequest(sql="SELECT 1", start_row=0, end_row=1))
         assert run_result.block.rows == ((1,),)
+        applied = await client.apply_query(opened, QueryApplyRequest(sql="SELECT 1", start_row=0, end_row=1))
+        assert applied.block.rows == ((1,),)
+        assert applied.dataset is None
         row_request = SnapshotRowRequest(result_id="0" * 32, start_row=0, end_row=1)
         assert (await client.fetch_query_rows(opened, row_request)).rows == ((1,),)
         assert (await client.fetch_query_json(opened, row_request)).records == ('{"value":1}',)
@@ -114,6 +129,7 @@ def test_client_sends_private_token_and_validates_query_responses() -> None:
         ("open", f"Bearer {'s' * 32}"),
         ("schema", session_id),
         ("run", session_id),
+        ("apply", session_id),
         ("rows", session_id),
         ("json", session_id),
         ("csv", session_id),
@@ -310,6 +326,16 @@ def test_http_read_deadlines_allow_each_operation_and_transport_margin() -> None
             lambda: client.workbook_preview(session_id, WorkbookPreviewRequest(sheet_id="1")),
             lambda: client.workbook_import(session_id, WorkbookSelection(sheet_id="1", table_name="Orders")),
             lambda: client.workbook_inspect(session_id, WorkbookSelection(sheet_id="1", table_name="Orders")),
+            lambda: client.apply_query(session_id, QueryApplyRequest(sql="SELECT 1", start_row=0, end_row=1)),
+            lambda: client.apply_query(
+                session_id,
+                QueryApplyRequest(
+                    sql="SELECT 1",
+                    workbook=WorkbookSelection(sheet_id="1", table_name="Orders"),
+                    start_row=0,
+                    end_row=1,
+                ),
+            ),
             lambda: client.fetch_query_export(session_id, "csv", SnapshotExportRequest(result_id="a" * 32)),
         ]
         try:
@@ -320,4 +346,4 @@ def test_http_read_deadlines_allow_each_operation_and_transport_margin() -> None
             await client.aclose()
 
     asyncio.run(exercise())
-    assert seen == [35, 40, 40, 90, 90, 210]
+    assert seen == [35, 40, 40, 90, 90, 35, 95, 210]

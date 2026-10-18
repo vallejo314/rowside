@@ -14,6 +14,8 @@ from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -129,6 +131,11 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
     async def workbook_inspect(session_id: str, request: WorkbookSelection) -> WorkbookInspection:
         """Inspect the full range before confirmation."""
         return await supervisor.workbook_inspect(session_id, request)
+
+    @router.post("/{session_id}/query/apply")
+    async def apply_query(session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
+        """Execute a selection and query in one worker command."""
+        return await supervisor.apply_query(session_id, request)
 
     @router.post("/{session_id}/query/run")
     async def run_query(session_id: str, request: QueryRowRequest) -> QueryRunResult:

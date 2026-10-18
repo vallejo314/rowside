@@ -7,7 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
-from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
+from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    SnapshotExportRequest,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
@@ -91,6 +96,14 @@ class WorkerQueryRunRequest(BaseModel):
     request: QueryRowRequest
 
 
+class WorkerQueryApplyRequest(BaseModel):
+    """Import a selection and publish its query result together."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["query_apply"] = "query_apply"
+    request: QueryApplyRequest
+
+
 class WorkerSnapshotRowsRequest(BaseModel):
     """Ask the worker for a block from a stored SQL result."""
 
@@ -138,6 +151,7 @@ class WorkerValuesResponse(BaseModel):
 
 type WorkerRequest = Annotated[
     WorkerQueryRunRequest
+    | WorkerQueryApplyRequest
     | WorkerSnapshotRowsRequest
     | WorkerSnapshotJsonRequest
     | WorkerSnapshotExportRequest

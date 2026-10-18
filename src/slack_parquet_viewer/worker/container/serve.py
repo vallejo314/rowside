@@ -1,6 +1,7 @@
 """Answer typed requests from one assigned file source."""
 
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import assert_never
 
@@ -27,7 +28,7 @@ from slack_parquet_viewer.domain.query_errors import (
     SqlSnapshotTooLargeError,
     UnknownSqlSnapshotError,
 )
-from slack_parquet_viewer.domain.query_session import QueryRunResult
+from slack_parquet_viewer.domain.query_session import QueryApplyResult, QueryRunResult
 from slack_parquet_viewer.domain.schema import Column, ResultSchema
 from slack_parquet_viewer.domain.source_reader import XlsxReader
 from slack_parquet_viewer.domain.workbook import WorkbookError
@@ -35,6 +36,7 @@ from slack_parquet_viewer.domain.worker_limits import WorkerLimits
 from slack_parquet_viewer.worker.protocol import (
     MAX_RESPONSE_BYTES,
     WorkerErrorResponse,
+    WorkerQueryApplyRequest,
     WorkerQueryRunRequest,
     WorkerRequest,
     WorkerSchemaRequest,
@@ -170,6 +172,21 @@ def _answer_command(
         else:
             result = workbook.materialize(command.request)
         return _encode_response(result, 1024 * 1024)
+    if isinstance(command, WorkerQueryApplyRequest):
+        selection = command.request.workbook
+        if (workbook is None) != (selection is None):
+            raise WorkbookError("invalid_selection", "Workbook views require a Table or cell range; other files do not")
+        staged = workbook.stage(selection) if workbook is not None and selection is not None else nullcontext(None)
+        with staged as dataset:
+            if workbook is not None and dataset is not None:
+                workbook.bind(dataset.dataset_id)
+            with snapshots.stage(command.request.sql) as snapshot:
+                result = QueryApplyResult(
+                    result_id=snapshot.result_id,
+                    block=fetch_snapshot_rows(command.request, snapshot, connection=connection),
+                    dataset=dataset,
+                )
+                return _encode_response(result, MAX_RESPONSE_BYTES)
     if isinstance(command, WorkerQueryRunRequest):
         if workbook is not None:
             workbook.bind(command.request.dataset_id)

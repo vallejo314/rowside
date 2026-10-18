@@ -13,6 +13,8 @@ from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -41,6 +43,7 @@ from slack_parquet_viewer.worker.errors import WorkerProcessError as WorkerProce
 from slack_parquet_viewer.worker.errors import WorkerTimeoutError as WorkerTimeoutError
 from slack_parquet_viewer.worker.protocol import (
     WorkerErrorResponse,
+    WorkerQueryApplyRequest,
     WorkerQueryRunRequest,
     WorkerSchemaRequest,
     WorkerSnapshotExportRequest,
@@ -124,6 +127,16 @@ class WorkerSession(ABC):
         """Inspect the full selected range before user confirmation."""
         return await self._request(
             WorkerWorkbookInspectRequest(request=request), WorkbookInspection, timeout_seconds=WORKBOOK_IMPORT_TIMEOUT
+        )
+
+    async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
+        """Roll back new workbook imports if SQL or response encoding fails."""
+        return await self._request(
+            WorkerQueryApplyRequest(request=request),
+            QueryApplyResult,
+            timeout_seconds=min(
+                MAX_TIMEOUT_SECONDS, self._timeout_seconds + (WORKBOOK_IMPORT_TIMEOUT if request.workbook else 0)
+            ),
         )
 
     async def run_query(self, request: QueryRowRequest, *, timeout_seconds: float | None = None) -> QueryRunResult:

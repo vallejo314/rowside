@@ -23,6 +23,7 @@ class HostedPilotConfig(BaseModel):
     viewer_signing_key: SecretBytes = Field(min_length=32)
     oauth_database: Path
     private_file_root: Path
+    state_directory: Path = Path("data/viewer-state")
     supervisor_url: str = Field(min_length=1)
     supervisor_api_token: SecretStr = Field(min_length=32)
     worker_limits: WorkerLimits = Field(default_factory=WorkerLimits)

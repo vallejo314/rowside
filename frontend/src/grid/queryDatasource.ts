@@ -1,4 +1,5 @@
 import { type IDatasource, type IGetRowsParams } from "ag-grid-community";
+import _ from "lodash";
 import {
   INITIAL_ROW_BLOCK_SIZE,
   type StringFilterModel,
@@ -18,6 +19,7 @@ export function createQueryDatasource(
   onLoading: (loading: boolean) => void,
   fetchRows: FetchQueryRows = fetchQueryRows,
   onResultViewStateChange?: (state: ResultViewState) => void,
+  firstBlockState: ResultViewState = { sorts: [], filters: {} },
 ): IDatasource {
   let activeQuery: string | null = null;
   let revision = 0;
@@ -50,8 +52,7 @@ export function createQueryDatasource(
       onLoading(true);
       const request = { result_id: resultId, start_row: params.startRow, end_row: params.endRow, sorts, filters };
       const unchangedFirstPage =
-        sorts.length === 0 &&
-        Object.keys(filters).length === 0 &&
+        _.isEqual({ sorts, filters }, firstBlockState) &&
         params.startRow === 0 &&
         params.endRow === INITIAL_ROW_BLOCK_SIZE;
       const blockPromise = unchangedFirstPage ? Promise.resolve(firstBlock) : fetchRows(request, controller.signal);

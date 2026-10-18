@@ -13,6 +13,8 @@ from typing import Protocol
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -73,6 +75,9 @@ class SupervisorWorker(Protocol):
 
     async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
         """Inspect a selected range before confirmation."""
+
+    async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
+        """Import and query a selection in one worker command."""
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         """Materialize one bounded SQL result."""
@@ -175,6 +180,10 @@ class WorkerSupervisor:
     async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
         """Create a dataset without setting a shared active selection."""
         return await self._call(session_id, lambda worker: worker.workbook_import(request), WORKBOOK_IMPORT_TIMEOUT)
+
+    async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
+        """Apply a durable query in the assigned worker."""
+        return await self._call(session_id, lambda worker: worker.apply_query(request))
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Run SQL inside the worker assigned to this session."""

@@ -1,6 +1,6 @@
 import { INITIAL_ROW_BLOCK_SIZE } from "../api/contracts";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { type ColDef, type GridOptions } from "ag-grid-community";
+import { type ColDef, type GridOptions, type GridState, type GridApi } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { StringFilter } from "./StringFilter";
 import { fetchQueryValues } from "../api/demoApi";
@@ -11,6 +11,10 @@ import { type FetchQueryRows, type ResultViewState, type QueryRow, type QueryRow
 import { copyIssue, MAX_COPY_ROWS, noticeAfterRangeChange, selectedRowCount, type CopyIssue } from "./rangeCopy";
 import { type ValueOptionsResult } from "../api/contracts";
 import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
+import type { ColumnLayout } from "../viewer/contracts";
+
+const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
+const EMPTY_LAYOUT: ColumnLayout[] = [];
 
 const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / INITIAL_ROW_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
 const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export Query Result for the full query result.`;
@@ -26,6 +30,10 @@ type QueryGridProps = {
   fetchRows?: FetchQueryRows;
   fetchValues?: (resultId: string, column: string) => Promise<ValueOptionsResult>;
   onResultViewStateChange?: (state: ResultViewState) => void;
+  initialGridState?: ResultViewState;
+  firstBlockState?: ResultViewState;
+  columnLayout?: ColumnLayout[];
+  onColumnLayoutChange?: (columns: ColumnLayout[]) => void;
 };
 
 /** Display arbitrary SQL result columns with paged reads from the active worker. */
@@ -36,6 +44,10 @@ export function QueryGrid({
   fetchRows = fetchQueryRows,
   fetchValues = fetchQueryValues,
   onResultViewStateChange,
+  initialGridState = EMPTY_GRID,
+  firstBlockState = EMPTY_GRID,
+  columnLayout = EMPTY_LAYOUT,
+  onColumnLayoutChange,
 }: QueryGridProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -61,9 +73,68 @@ export function QueryGrid({
     [firstBlock, resultId, fetchValues],
   );
   const datasource = useMemo(
-    () => createQueryDatasource(resultId, firstBlock, setError, setLoading, fetchRows, onResultViewStateChange),
-    [resultId, firstBlock, fetchRows, onResultViewStateChange],
+    () =>
+      createQueryDatasource(
+        resultId,
+        firstBlock,
+        setError,
+        setLoading,
+        fetchRows,
+        onResultViewStateChange,
+        firstBlockState,
+      ),
+    [resultId, firstBlock, fetchRows, onResultViewStateChange, firstBlockState],
   );
+  const initialState = useMemo<GridState>(
+    () => ({
+      partialColumnState: true,
+      filter: { filterModel: initialGridState.filters },
+      sort: { sortModel: initialGridState.sorts.map(({ column, direction }) => ({ colId: column, sort: direction })) },
+      ...(columnLayout.length
+        ? {
+            columnOrder: { orderedColIds: columnLayout.map((column) => column.column) },
+            columnSizing: {
+              columnSizingModel: columnLayout.map((column) => ({
+                colId: column.column,
+                width: column.width,
+                ...(column.flex === null ? {} : { flex: column.flex }),
+              })),
+            },
+            columnVisibility: {
+              hiddenColIds: columnLayout.filter((column) => column.hidden).map((column) => column.column),
+            },
+            columnPinning: {
+              leftColIds: columnLayout.filter((column) => column.pinned === "left").map((column) => column.column),
+              rightColIds: columnLayout.filter((column) => column.pinned === "right").map((column) => column.column),
+            },
+          }
+        : {}),
+    }),
+    [initialGridState, columnLayout],
+  );
+
+  function captureColumnLayout(api: GridApi<QueryRow>) {
+    const columnState = api.getColumnState();
+    onResultViewStateChange?.({
+      sorts: columnState
+        .filter((column) => column.sort === "asc" || column.sort === "desc")
+        .sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))
+        .map((column) => ({ column: column.colId, direction: column.sort as "asc" | "desc" })),
+      filters: structuredClone(api.getFilterModel()) as ResultViewState["filters"],
+    });
+    if (!onColumnLayoutChange) return;
+    const types = new Map(firstBlock.columns.map((column) => [column.name, column.data_type]));
+    onColumnLayoutChange(
+      columnState.map((column) => ({
+        column: column.colId,
+        data_type: types.get(column.colId) ?? "",
+        width: column.width ?? 120,
+        flex: column.flex ?? null,
+        hidden: column.hide ?? false,
+        pinned: column.pinned === "right" ? "right" : column.pinned ? "left" : null,
+      })),
+    );
+  }
 
   function _selectionKey() {
     const ranges = gridRef.current?.api.getCellRanges() ?? [];
@@ -145,11 +216,13 @@ export function QueryGrid({
           theme={theme}
           rowModelType="infinite"
           datasource={datasource}
+          initialState={initialState}
+          onStateUpdated={({ api }) => captureColumnLayout(api)}
           loading={loading}
           cacheBlockSize={INITIAL_ROW_BLOCK_SIZE}
           maxBlocksInCache={GRID_CACHE_BLOCKS}
           columnDefs={columns}
-          defaultColDef={{ resizable: true, sortable: true, filter: false }}
+          defaultColDef={{ resizable: true, sortable: true, filter: false, cellDataType: false }}
           enableFilterHandlers
           cellSelection
           suppressClipboardPaste

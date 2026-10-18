@@ -1,10 +1,24 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/contracts";
 import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/contracts";
+import type { SavedView, StoredViewerState } from "./viewer/contracts";
+const captured = vi.hoisted(() => ({ viewer: null as import("./viewer/ViewerController").ViewerController | null }));
+vi.mock("./viewer/ViewerController", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./viewer/ViewerController")>();
+  return {
+    ...original,
+    ViewerController: class extends original.ViewerController {
+      constructor(api: ViewerApi) {
+        super(api);
+        captured.viewer = this;
+      }
+    },
+  };
+});
 
 const selected: WorkbookDataset = {
   dataset_id: "a".repeat(32),
@@ -33,7 +47,9 @@ vi.mock("@uiw/react-codemirror", async (importOriginal) => ({
     <textarea aria-label="SQL query" value={value} onChange={(event) => onChange(event.target.value)} />
   ),
 }));
-vi.mock("./grid/QueryGrid", () => ({ QueryGrid: () => <div>Query result grid</div> }));
+vi.mock("./grid/QueryGrid", () => ({
+  QueryGrid: ({ resultId }: { resultId: string }) => <div data-result-id={resultId}>Query result grid</div>,
+}));
 vi.mock("./json/JsonResultView", () => ({ JsonResultView: () => <div>JSON result</div> }));
 
 afterEach(() => {
@@ -127,6 +143,7 @@ describe("workbook startup", () => {
     try {
       await confirmSelection(ui.container);
       const previousHeading = ui.container.querySelector("#query-heading");
+      await editSql(ui.container, "SELECT id FROM data");
       const tall = tallDataset("c".repeat(32));
       vi.mocked(api.workbook!.inspect).mockResolvedValueOnce(inspectionFor(tall));
       vi.mocked(api.workbook!.select).mockResolvedValueOnce(tall);
@@ -138,6 +155,9 @@ describe("workbook startup", () => {
       expect(ui.container.textContent).toContain("Selection imported.");
       expect(api.fetchRun).toHaveBeenCalledOnce();
       expect(api.fetchSchema).toHaveBeenLastCalledWith(expect.any(AbortSignal), tall.dataset_id);
+      expect(ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')?.value).toBe(
+        "SELECT * FROM data",
+      );
     } finally {
       act(() => ui.root.unmount());
     }
@@ -183,6 +203,401 @@ describe("workbook startup", () => {
   });
 });
 
+describe("SQL draft and result lifecycle", () => {
+  it("keeps a newer draft when Run finishes and preserves the result after a failed replacement", async () => {
+    const api = fakeApi();
+    const ui = await mount(api);
+    try {
+      await confirmSelection(ui.container);
+      const submittedSql = "SELECT id FROM data LIMIT 1";
+      const newerDraft = "SELECT count(*) FROM data";
+      const completed = {
+        result_id: "c".repeat(32),
+        block: { columns: selected.columns, rows: [["002"]], start_row: 0, end_of_result: true },
+      };
+      let finish!: (result: typeof completed) => void;
+      vi.mocked(api.fetchRun).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+
+      await editSql(ui.container, submittedSql);
+      await click(ui.container, "Run");
+      expect(api.fetchRun).toHaveBeenLastCalledWith(submittedSql, expect.any(AbortSignal), selected.dataset_id);
+      await editSql(ui.container, newerDraft);
+      await act(async () => finish(completed));
+
+      const editor = ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')!;
+      expect(editor.value).toBe(newerDraft);
+      expect(ui.container.querySelector("[data-result-id]")?.getAttribute("data-result-id")).toBe(completed.result_id);
+      const result = ui.container.querySelector(".viewer__result-pane");
+
+      vi.mocked(api.fetchRun).mockRejectedValueOnce(new Error("Invalid SQL"));
+      await click(ui.container, "Run");
+      expect(api.fetchRun).toHaveBeenLastCalledWith(newerDraft, expect.any(AbortSignal), selected.dataset_id);
+      expect(ui.container.textContent).toContain("Invalid SQL");
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(editor.value).toBe(newerDraft);
+
+      await click(ui.container, "Reset");
+      expect(editor.value).toBe("SELECT * FROM data");
+      expect(ui.container.textContent).not.toContain("Invalid SQL");
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(api.fetchRun).toHaveBeenCalledTimes(3);
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it("ignores a late startup response after a manually submitted query succeeds", async () => {
+    const api = fakeApi();
+    const startupResult = await api.fetchRun("SELECT * FROM data");
+    let finish!: (result: typeof startupResult) => void;
+    vi.mocked(api.fetchRun)
+      .mockClear()
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const ui = await mount(api);
+    try {
+      await confirmSelection(ui.container);
+      const startupSignal = vi.mocked(api.fetchRun).mock.calls[0][1]!;
+      const manualResult = { ...startupResult, result_id: "c".repeat(32) };
+      vi.mocked(api.fetchRun).mockResolvedValueOnce(manualResult);
+      await editSql(ui.container, "SELECT id FROM data LIMIT 1");
+      await click(ui.container, "Run");
+      expect(startupSignal.aborted).toBe(true);
+      await act(async () => finish(startupResult));
+
+      expect(ui.container.querySelector("[data-result-id]")?.getAttribute("data-result-id")).toBe(
+        manualResult.result_id,
+      );
+      expect(ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')?.value).toBe(
+        "SELECT id FROM data LIMIT 1",
+      );
+      expect(api.fetchRun).toHaveBeenCalledTimes(2);
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+});
+
+describe("private saved views", () => {
+  it("completes direct controller restoration while the workbook chooser is open", async () => {
+    const api = fakeApi();
+    const ui = await mount(api);
+    try {
+      await confirmSelection(ui.container);
+      await click(ui.container, "Change Dataset");
+      const viewer = captured.viewer!;
+      act(() => {
+        viewer.bindSource("F1");
+      });
+      const definition = viewer.getDefinition()!;
+      let finish!: (response: Awaited<ReturnType<ViewerApi["fetchApply"]>>) => void;
+      vi.mocked(api.fetchApply).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      let pending!: ReturnType<typeof viewer.applyView>;
+      await act(async () => {
+        pending = viewer.applyView(definition);
+      });
+      expect(
+        ui.container
+          .querySelector<HTMLSelectElement>('.viewer__select-control select option[value="table"]')
+          ?.parentElement?.hasAttribute("disabled"),
+      ).toBe(true);
+      await act(async () => {
+        finish({
+          result_id: "direct",
+          dataset: selected,
+          block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
+        });
+        expect((await pending).status).toBe("success");
+      });
+      expect(ui.container.querySelector(".workbook-picker")).toBeNull();
+      expect(ui.container.querySelector('[data-result-id="direct"]')?.parentElement?.hasAttribute("hidden")).toBe(
+        false,
+      );
+      expect(ui.container.textContent).not.toContain("Loading data…");
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+  it("suppresses the default query when source identification finishes during restoration", async () => {
+    const api = fakeApi();
+    const view: SavedView = {
+      id: "saved",
+      name: "Saved Orders",
+      revision: 1,
+      definition: {
+        version: 1,
+        source: { file_id: "F1", workbook: null },
+        sql: "SELECT id FROM data LIMIT 1",
+        grid: { sorts: [], filters: {} },
+        columns: [],
+        result_view: "table",
+      },
+    };
+    api.state = {
+      sessionKey: "restoration-race",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: [view],
+      })),
+      saveView: vi.fn(),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+    };
+    let identify!: (source: Awaited<ReturnType<ViewerApi["fetchSource"]>>) => void;
+    let finish!: (response: Awaited<ReturnType<ViewerApi["fetchApply"]>>) => void;
+    vi.mocked(api.fetchSource).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          identify = resolve;
+        }),
+    );
+    vi.mocked(api.fetchApply).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const ui = await mount(api, true);
+    try {
+      await flushMetadata();
+      const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      expect(views.disabled).toBe(false);
+      await act(async () => {
+        views.value = view.id;
+        views.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(button(ui.container, "Open View")).toBeUndefined();
+      expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(view.definition, expect.any(AbortSignal));
+      await act(async () => identify({ kind: "generated", filename: "orders.parquet" }));
+      expect(api.fetchRun).not.toHaveBeenCalled();
+      await act(async () =>
+        finish({
+          result_id: "restored",
+          block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
+          dataset: null,
+        }),
+      );
+      expect(api.fetchRun).not.toHaveBeenCalled();
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Saved Orders");
+      expect(ui.container.textContent).not.toContain("Opened “Saved Orders”.");
+      expect(ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')?.value).toBe(
+        view.definition.sql,
+      );
+      expect(ui.container.textContent).not.toContain("Loading data…");
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it("saves executed SQL and reopens its workbook selection after a fresh mount", async () => {
+    const api = fakeApi();
+    let records: SavedView[] = [];
+    api.state = {
+      sessionKey: "saved-view-test",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "light" as const, revision: 1 },
+        views: records,
+      })),
+      saveView: vi.fn(async (request) => {
+        const view = { id: "view-1", name: request.name, definition: request.definition, revision: 1 };
+        records = [view];
+        return view;
+      }),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+    };
+    let ui = await mount(api);
+    try {
+      await flushMetadata();
+      await confirmSelection(ui.container);
+      await editSql(ui.container, "SELECT count(*) FROM data");
+      const name = ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Orders View");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click(ui.container, "Save View");
+      expect(records[0].definition.sql).toBe("SELECT * FROM data");
+      expect(records[0].definition.source.workbook).toEqual({
+        sheet_id: "1",
+        table_name: "OrdersData",
+        has_headers: true,
+      });
+      expect(JSON.stringify(records[0].definition)).not.toContain(selected.dataset_id);
+      act(() => ui.root.unmount());
+      vi.mocked(api.fetchRun).mockClear();
+      vi.mocked(api.workbook!.select).mockClear();
+      ui = await mount(api);
+      await flushMetadata();
+      expect(api.fetchRun).not.toHaveBeenCalled();
+      const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      await act(async () => {
+        views.value = records[0].id;
+        views.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(api.workbook!.select).not.toHaveBeenCalled();
+      expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(records[0].definition, expect.any(AbortSignal));
+      expect(api.fetchRun).not.toHaveBeenCalled();
+      expect(ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')?.value).toBe(
+        "SELECT * FROM data",
+      );
+      expect(ui.container.querySelector("main")?.classList.contains("viewer--light")).toBe(true);
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Orders View");
+      const activeViews = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      expect(activeViews.value).toBe(records[0].id);
+
+      const result = ui.container.querySelector(".viewer__result-pane");
+      await act(async () => {
+        activeViews.value = "";
+        activeViews.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(api.fetchApply).toHaveBeenCalledOnce();
+      expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+
+      vi.mocked(api.fetchApply).mockRejectedValueOnce(new Error("Saved filter column is missing"));
+      await act(async () => {
+        activeViews.value = records[0].id;
+        activeViews.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(ui.container.textContent).toContain("Saved filter column is missing");
+      expect(activeViews.value).toBe("");
+      expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(button(ui.container, "Save View")).toBeDefined();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it("deletes the selected definition while keeping the working query result", async () => {
+    const api = fakeApi();
+    vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
+    const view: SavedView = {
+      id: "a".repeat(32),
+      name: "Active Orders",
+      revision: 3,
+      definition: {
+        version: 1,
+        source: { file_id: "F1", workbook: null },
+        sql: "SELECT id FROM data",
+        grid: { sorts: [], filters: {} },
+        columns: [],
+        result_view: "table",
+      },
+    };
+    let records = [view];
+    api.state = {
+      sessionKey: "delete-view-test",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: records,
+      })),
+      saveView: vi.fn(),
+      savePreferences: vi.fn(),
+      deleteView: vi.fn(async (request) => {
+        records = records.filter((record) => record.id !== request.view_id);
+        return { id: request.view_id };
+      }),
+    };
+    const ui = await mount(api);
+    try {
+      await flushMetadata();
+      expect(button(ui.container, "Delete View")).toBeUndefined();
+      const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      await act(async () => {
+        views.value = view.id;
+        views.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders");
+      expect(ui.container.textContent).not.toContain("Opened “Active Orders”.");
+      expect(button(ui.container, "Update View")).toBeDefined();
+      const deleteButton = button(ui.container, "Delete View")!;
+      expect(deleteButton.previousElementSibling?.textContent).toBe("Update View");
+      const result = ui.container.querySelector(".viewer__result-pane");
+
+      vi.mocked(api.state!.deleteView).mockRejectedValueOnce(new Error("Saved view changed; reload before deleting"));
+      await click(ui.container, "Delete View");
+      await flushMetadata();
+      expect(ui.container.textContent).toContain("Saved view changed; reload before deleting");
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders");
+      expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe(view.id);
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(records).toEqual([view]);
+
+      await click(ui.container, "Delete View");
+      await flushMetadata();
+      expect(api.state!.deleteView).toHaveBeenLastCalledWith({ view_id: view.id, expected_revision: 3 });
+      expect(records).toEqual([]);
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
+      expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe("");
+      expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
+      expect(ui.container.querySelectorAll('select[aria-label="Saved Views"] option')).toHaveLength(1);
+      expect(button(ui.container, "Delete View")).toBeUndefined();
+      expect(button(ui.container, "Save View")).toBeDefined();
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(api.fetchApply).toHaveBeenCalledOnce();
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it("clears cached records and pending requests when the authenticated session changes", async () => {
+    const first = fakeApi();
+    const second = fakeApi();
+    let finish!: (data: StoredViewerState) => void;
+    first.state = {
+      sessionKey: "first",
+      load: vi.fn(
+        () =>
+          new Promise<StoredViewerState>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      saveView: vi.fn(),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+    };
+    second.state = {
+      sessionKey: "second",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T2", user_id: "U2", file_id: "F2" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: [],
+      })),
+      saveView: vi.fn(),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+    };
+    const ui = await mount(first);
+    try {
+      const firstSignal = vi.mocked(first.state!.load).mock.calls[0][0]!;
+      await act(async () => ui.root.render(<App api={second} />));
+      expect(firstSignal.aborted).toBe(true);
+      await act(async () =>
+        finish({
+          scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+          preferences: { theme: "light", revision: 1 },
+          views: [],
+        }),
+      );
+      await flushMetadata();
+      expect(ui.container.querySelector("main")?.classList.contains("viewer--dark")).toBe(true);
+      expect(second.state!.load).toHaveBeenCalledOnce();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+});
+
 function fakeApi(dataset = selected): ViewerApi {
   return {
     fetchSource: vi.fn(async () => ({
@@ -200,6 +615,11 @@ function fakeApi(dataset = selected): ViewerApi {
     fetchJson: vi.fn(),
     fetchExport: vi.fn(),
     fetchValues: vi.fn(),
+    fetchApply: vi.fn(async () => ({
+      result_id: "d".repeat(32),
+      block: { columns: dataset.columns, rows: [["001"]], start_row: 0, end_of_result: true },
+      dataset,
+    })),
     workbook: {
       catalog: vi.fn(async () => ({
         ...catalog,
@@ -212,12 +632,22 @@ function fakeApi(dataset = selected): ViewerApi {
   };
 }
 
-async function mount(api: ViewerApi) {
+async function mount(api: ViewerApi, strict = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => root.render(<App api={api} />));
+  await act(async () =>
+    root.render(
+      strict ? (
+        <StrictMode>
+          <App api={api} />
+        </StrictMode>
+      ) : (
+        <App api={api} />
+      ),
+    ),
+  );
   return { root, container };
 }
 
@@ -238,6 +668,20 @@ async function click(container: HTMLElement, text: string) {
 async function confirmSelection(container: HTMLElement) {
   await click(container, "Preview Selection");
   await click(container, "Use Selection");
+}
+
+async function editSql(container: HTMLElement, sql: string) {
+  const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, sql);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function flushMetadata() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 
 function tallDataset(datasetId = selected.dataset_id): WorkbookDataset {

@@ -18,6 +18,8 @@ from slack_sdk.web.async_client import AsyncWebClient
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -338,6 +340,10 @@ class _FakeSupervisor:
 
     async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
         raise AssertionError("This fixture is not an Excel workbook")
+
+    async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
+        assert session_id == "a" * 32
+        return QueryApplyResult(result_id="0" * 32, block=_block())
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         assert session_id == "a" * 32

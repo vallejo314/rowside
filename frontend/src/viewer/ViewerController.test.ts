@@ -1,0 +1,259 @@
+import { describe, expect, it, vi } from "vitest";
+import type { QueryRunResponse, ViewerApi } from "../api/contracts";
+import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
+import type { SavedViewDefinition } from "./contracts";
+import { DEFAULT_SQL, ViewerController } from "./ViewerController";
+
+const block = {
+  columns: [{ name: "status", data_type: "VARCHAR" }],
+  rows: [["open"]],
+  start_row: 0,
+  end_of_result: true,
+};
+const selection: WorkbookSelection = { sheet_id: "1", table_name: "Orders", has_headers: true };
+const dataset: WorkbookDataset = {
+  dataset_id: "new-dataset",
+  sheet_name: "Orders",
+  rectangle: { top: 1, left: 1, bottom: 2, right: 1 },
+  columns: block.columns,
+  row_count: 1,
+  warnings: [],
+};
+const definition: SavedViewDefinition = {
+  version: 1,
+  source: { file_id: "F1", workbook: null },
+  sql: "SELECT * FROM data LIMIT 10",
+  grid: { sorts: [{ column: "status", direction: "desc" }], filters: { status: { kind: "values", values: ["open"] } } },
+  columns: [{ column: "status", data_type: "VARCHAR", width: 240, flex: null, hidden: false, pinned: "left" }],
+  result_view: "json",
+};
+
+describe("shared viewer operations", () => {
+  it("saves executed SQL independently of later draft edits and returns an isolated snapshot", async () => {
+    const { viewer } = setup();
+    await viewer.runQuery();
+    viewer.setSqlDraft("SELECT count(*) FROM data");
+    viewer.setGridState(definition.grid);
+    const saved = viewer.getDefinition()!;
+    expect(saved.sql).toBe(DEFAULT_SQL);
+    expect(saved.grid).toEqual(definition.grid);
+    saved.grid.filters = {};
+    expect(viewer.getDefinition()!.grid).toEqual(definition.grid);
+    expect(viewer.getViewState().sqlDraft).toBe("SELECT count(*) FROM data");
+    expect(viewer.getViewState()).not.toHaveProperty("rows");
+  });
+
+  it("restores SQL, a filtered first block, layout, and mode together", async () => {
+    const { api, viewer } = setup();
+    await viewer.runQuery();
+    const outcome = await viewer.applyView(definition, viewer.getViewState().revision);
+    expect(outcome.status).toBe("success");
+    expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(definition, expect.any(AbortSignal));
+    expect(viewer.getSnapshot()).toMatchObject({
+      sqlDraft: definition.sql,
+      grid: definition.grid,
+      firstBlockState: definition.grid,
+      columns: definition.columns,
+      resultView: "json",
+      queryResult: { sql: definition.sql },
+    });
+    expect(viewer.getDefinition()).toEqual(definition);
+    expect(api.fetchRows).not.toHaveBeenCalled();
+  });
+
+  it("preserves the working view when the server rejects an incompatible filter", async () => {
+    const { api, viewer } = setup();
+    await viewer.runQuery();
+    const original = viewer.getDefinition();
+    vi.mocked(api.fetchApply).mockRejectedValueOnce(new Error("Unknown filter column"));
+    expect(await viewer.applyView(definition)).toEqual({ status: "error", message: "Unknown filter column" });
+    expect(viewer.getDefinition()).toEqual(original);
+    expect(viewer.getSnapshot().operation).toBeNull();
+  });
+
+  it("rejects delayed commands before issuing a request", async () => {
+    const { api, viewer } = setup();
+    const revision = viewer.getViewState().revision;
+    viewer.setSqlDraft("SELECT 2");
+    expect((await viewer.applyView(definition, revision)).status).toBe("conflict");
+    expect((await viewer.runQuery("SELECT 1", revision)).status).toBe("conflict");
+    expect(viewer.setSqlDraft("SELECT 1", revision).status).toBe("conflict");
+    expect(api.fetchRun).not.toHaveBeenCalled();
+    expect(api.fetchApply).not.toHaveBeenCalled();
+  });
+
+  it("blocks competing changes until a restore publishes the same result as the server", async () => {
+    const { api, viewer } = setup();
+    await viewer.runQuery();
+    const original = viewer.getSnapshot();
+    let finish!: (result: QueryRunResponse & { dataset: null }) => void;
+    vi.mocked(api.fetchApply).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = viewer.applyView(definition);
+    expect(viewer.setSqlDraft("SELECT 9").status).toBe("error");
+    expect(viewer.setResultView("json").status).toBe("error");
+    expect(viewer.setGridState(definition.grid).status).toBe("error");
+    expect(viewer.setColumnLayout(definition.columns).status).toBe("error");
+    expect(viewer.selectDataset(dataset, selection).status).toBe("error");
+    expect((await viewer.importDataset(selection)).status).toBe("error");
+    expect(viewer.setDatasetChooser(true).status).toBe("error");
+    expect((await viewer.runQuery()).status).toBe("error");
+    expect((await viewer.applyView(definition)).status).toBe("error");
+    viewer.observeGridState(definition.grid, original.gridGeneration, original.queryResult!.resultId);
+    expect(viewer.getSnapshot().revision).toBe(original.revision);
+    finish({ result_id: "restored", block, dataset: null });
+    expect((await pending).status).toBe("success");
+    expect(viewer.getSnapshot().queryResult?.resultId).toBe("restored");
+    expect(viewer.getSnapshot().sqlDraft).toBe(definition.sql);
+    expect(api.fetchRun).toHaveBeenCalledOnce();
+    expect(api.workbook!.select).not.toHaveBeenCalled();
+  });
+
+  it("keeps workbook imports and restores exclusive and owns the imported selection", async () => {
+    const { api, viewer } = setup();
+    let finish!: (dataset: WorkbookDataset) => void;
+    vi.mocked(api.workbook!.select).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    viewer.setDatasetChooser(true);
+    const supplied = structuredClone(selection);
+    const pending = viewer.importDataset(supplied);
+    supplied.table_name = "Changed";
+    expect(viewer.getSnapshot().operation).toBe("select");
+    expect((await viewer.applyView(definition)).status).toBe("error");
+    expect((await viewer.runQuery()).status).toBe("error");
+    expect(viewer.setDatasetChooser(false).status).toBe("error");
+    expect(api.fetchApply).not.toHaveBeenCalled();
+    finish(dataset);
+    expect((await pending).status).toBe("success");
+    expect(viewer.getSnapshot()).toMatchObject({ operation: null, selection, dataset, choosingDataset: false });
+    expect((await viewer.applyView(definition)).status).toBe("success");
+  });
+
+  it("cancels superseded queries while allowing edits during an ordinary Run", async () => {
+    const { api, viewer } = setup();
+    let finish!: (result: QueryRunResponse) => void;
+    vi.mocked(api.fetchRun).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = viewer.runQuery("SELECT 1");
+    const firstSignal = vi.mocked(api.fetchRun).mock.calls[0][1]!;
+    expect((await viewer.runQuery("SELECT 2")).status).toBe("success");
+    viewer.setSqlDraft("SELECT 3");
+    finish({ result_id: "old", block });
+    expect((await pending).status).toBe("cancelled");
+    expect(firstSignal.aborted).toBe(true);
+    expect(viewer.getDefinition()!.sql).toBe("SELECT 2");
+    expect(viewer.getSnapshot().sqlDraft).toBe("SELECT 3");
+  });
+
+  it("preserves the previous workbook selection if the coordinated apply fails", async () => {
+    const { api, viewer } = setup();
+    const oldSelection = { ...selection, table_name: "Previous" };
+    viewer.selectDataset({ ...dataset, dataset_id: "old-dataset" }, oldSelection);
+    await viewer.runQuery();
+    const original = viewer.getSnapshot().queryResult;
+    vi.mocked(api.fetchApply).mockRejectedValueOnce(new Error("Bad SQL"));
+    const workbookView = { ...definition, source: { file_id: "F1", workbook: selection } };
+    expect((await viewer.applyView(workbookView)).status).toBe("error");
+    expect(api.workbook!.select).not.toHaveBeenCalled();
+    expect(viewer.getSnapshot().queryResult).toBe(original);
+    expect(viewer.getSnapshot().selection).toEqual(oldSelection);
+    expect(viewer.getSnapshot().dataset?.dataset_id).toBe("old-dataset");
+    expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(workbookView, expect.any(AbortSignal));
+  });
+
+  it("opens a workbook view from the chooser without requiring an existing dataset", async () => {
+    const { api, viewer } = setup();
+    const workbookView = { ...definition, source: { file_id: "F1", workbook: selection } };
+    viewer.setDatasetChooser(true);
+    expect((await viewer.applyView(workbookView)).status).toBe("success");
+    expect(api.workbook!.select).not.toHaveBeenCalled();
+    expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(workbookView, expect.any(AbortSignal));
+    expect(viewer.getSnapshot().dataset).toEqual(dataset);
+    expect(viewer.getDefinition()).toEqual(workbookView);
+    expect(viewer.getSnapshot().choosingDataset).toBe(false);
+  });
+
+  it("owns the restore input before awaiting the server and ignores events from an old grid", async () => {
+    const { api, viewer } = setup();
+    await viewer.runQuery();
+    const previous = viewer.getSnapshot();
+    let finish!: (result: QueryRunResponse & { dataset: null }) => void;
+    vi.mocked(api.fetchApply).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const supplied = structuredClone(definition);
+    const pending = viewer.applyView(supplied);
+    supplied.sql = "SELECT 99";
+    supplied.grid.sorts = [];
+    supplied.columns[0].width = 999;
+    finish({ result_id: "restored", block, dataset: null });
+    expect((await pending).status).toBe("success");
+    viewer.observeGridState({ sorts: [], filters: {} }, previous.gridGeneration, previous.queryResult!.resultId);
+    viewer.observeColumnLayout([], previous.gridGeneration, previous.queryResult!.resultId);
+    expect(viewer.getDefinition()).toEqual(definition);
+    expect(api.fetchApply).toHaveBeenCalledWith(definition, expect.any(AbortSignal));
+  });
+
+  it("rejects malformed commands without changing state or contacting the server", async () => {
+    const { api, viewer } = setup();
+    await viewer.runQuery();
+    const original = viewer.getSnapshot();
+    const duplicate = { sorts: [definition.grid.sorts[0], definition.grid.sorts[0]], filters: {} };
+    expect(viewer.setGridState(duplicate).status).toBe("error");
+    expect(
+      viewer.setGridState({ sorts: [], filters: { status: { kind: "values", values: Array(26).fill("a") } } }).status,
+    ).toBe("error");
+    expect(viewer.setColumnLayout([definition.columns[0], definition.columns[0]]).status).toBe("error");
+    expect(viewer.setColumnLayout([{ ...definition.columns[0], width: Infinity }]).status).toBe("error");
+    expect(viewer.setColumnLayout([{ ...definition.columns[0], flex: -1 }]).status).toBe("error");
+    expect((await viewer.applyView({ ...definition, grid: duplicate })).status).toBe("error");
+    expect((await viewer.runQuery("x".repeat(32769))).status).toBe("error");
+    expect(api.fetchApply).not.toHaveBeenCalled();
+    expect(api.fetchRun).toHaveBeenCalledOnce();
+    expect(viewer.getSnapshot()).toBe(original);
+  });
+
+  it("reconciles layout by column name and type and rejects incompatible programmatic filters", async () => {
+    const { viewer } = setup();
+    await viewer.runQuery();
+    const stale = { ...definition.columns[0], data_type: "BIGINT", hidden: true };
+    viewer.setColumnLayout([stale]);
+    expect(viewer.getDefinition()!.columns[0]).toMatchObject({ data_type: "VARCHAR", hidden: false, flex: 1 });
+    expect(viewer.setGridState({ sorts: [], filters: { missing: { kind: "values", values: [] } } }).status).toBe(
+      "error",
+    );
+    expect(viewer.getSnapshot().grid.filters).toEqual({});
+  });
+});
+
+function setup() {
+  const api: ViewerApi = {
+    fetchSource: vi.fn(),
+    fetchSchema: vi.fn(),
+    fetchRun: vi.fn(async () => ({ result_id: "result", block })),
+    fetchRows: vi.fn(),
+    fetchValues: vi.fn(),
+    fetchJson: vi.fn(),
+    fetchExport: vi.fn(),
+    fetchApply: vi.fn(async (view) => ({
+      result_id: "applied",
+      block,
+      dataset: view.source.workbook ? dataset : null,
+    })),
+    workbook: { catalog: vi.fn(), preview: vi.fn(), inspect: vi.fn(), select: vi.fn(async () => dataset) },
+  };
+  const viewer = new ViewerController(api);
+  viewer.bindSource("F1");
+  return { api, viewer };
+}

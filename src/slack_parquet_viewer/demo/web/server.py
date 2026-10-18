@@ -3,6 +3,7 @@
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -24,6 +25,7 @@ from slack_parquet_viewer.domain.export_download import (
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotJsonPage,
@@ -31,9 +33,11 @@ from slack_parquet_viewer.domain.query_session import (
     SnapshotValuesRequest,
 )
 from slack_parquet_viewer.domain.row_block import RowBlock
+from slack_parquet_viewer.domain.saved_view import SavedViewDefinition
 from slack_parquet_viewer.domain.schema import ResultSchema
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
+from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.domain.workbook import (
     DATASET_ID_PATTERN,
     WorkbookCatalog,
@@ -46,6 +50,8 @@ from slack_parquet_viewer.domain.workbook import (
 )
 from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits, worker_limits_from_env
 from slack_parquet_viewer.export_response import export_download_response
+from slack_parquet_viewer.viewer_state.api import create_state_router
+from slack_parquet_viewer.viewer_state.store import ViewerStateStore
 from slack_parquet_viewer.worker.errors import (
     InvalidSourceError,
     WorkerOutputTooLargeError,
@@ -60,6 +66,7 @@ def create_app(
     source_kind: DemoSourceKind = "generated",
     limits: WorkerLimits | None = None,
     pending_export_mib: int = DEFAULT_PENDING_EXPORT_MIB,
+    state_directory: Path = Path("data/demo-viewer-state"),
 ) -> FastAPI:
     """Build a local demo API for one fixed source file.
 
@@ -68,6 +75,7 @@ def create_app(
         source_kind: Whether the source is generated locally or downloaded from Slack.
         limits: Worker memory, scratch, export size, and deadline settings.
         pending_export_mib: API memory reserved for prepared download links.
+        state_directory: Persistent demo preferences and view definitions.
 
     Returns:
         A FastAPI app that serves schema and query results from the source.
@@ -78,6 +86,14 @@ def create_app(
         max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
     )
     publication = ViewerPublication()
+    state_store = ViewerStateStore(state_directory)
+
+    def state_scope() -> ViewerScope:
+        """Use one synthetic identity and a stable, opaque local source reference."""
+        return ViewerScope(
+            team_id="demo", user_id="demo", file_id=sha256(str(source_path.resolve()).encode()).hexdigest()
+        )
+
     source_info = DemoSourceInfo(
         kind=source_kind,
         filename="example-orders.parquet" if source_kind == "slack_file" else source_path.name,
@@ -96,9 +112,13 @@ def create_app(
         try:
             yield
         finally:
-            await session_manager.close()
+            try:
+                await session_manager.close()
+            finally:
+                await state_store.close()
 
     viewer_app = FastAPI(title="Slack Parquet Viewer example API", lifespan=lifespan)
+    viewer_app.include_router(create_state_router(state_store, state_scope, prefix="/api/example"))
 
     async def workbook_worker_error(_request: Request, error: Exception) -> JSONResponse:
         """Translate workbook-route worker failures into safe retry guidance."""
@@ -198,6 +218,30 @@ def create_app(
         except WorkerProcessError as error:
             raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
         publication.publish_query("demo", attempt)
+        downloads.activate_result("demo", result.result_id)
+        return result
+
+    @viewer_app.post("/api/example/query/apply")
+    async def apply_example_view(definition: SavedViewDefinition) -> QueryApplyResult:
+        """Keep the old selection active until its replacement query succeeds."""
+        if definition.source.file_id != state_scope().file_id:
+            raise HTTPException(status_code=422, detail="Saved view belongs to a different file")
+        if not source_path.is_file():
+            raise HTTPException(status_code=503, detail=missing_source_message)
+        attempt = publication.begin_view("demo")
+        try:
+            result = await session_manager.apply_query(definition.query_request())
+        except InvalidSqlError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except SqlSnapshotTooLargeError as error:
+            raise HTTPException(status_code=413, detail=str(error)) from error
+        except WorkerOutputTooLargeError as error:
+            raise HTTPException(status_code=413, detail="Query block is too large to preview") from error
+        except WorkerTimeoutError as error:
+            raise HTTPException(status_code=504, detail="SQL query timed out") from error
+        except WorkerProcessError as error:
+            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
+        publication.publish_view("demo", attempt, result.dataset.dataset_id if result.dataset else None)
         downloads.activate_result("demo", result.result_id)
         return result
 
@@ -314,4 +358,5 @@ app = create_app(
     source_kind=_source_kind,
     limits=worker_limits_from_env(os.environ),
     pending_export_mib=int(os.environ.get("SPV_PENDING_EXPORT_MIB", DEFAULT_PENDING_EXPORT_MIB)),
+    state_directory=Path(os.environ.get("SPV_STATE_DIRECTORY", "data/demo-viewer-state")),
 )

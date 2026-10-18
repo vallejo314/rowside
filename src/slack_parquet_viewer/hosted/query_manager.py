@@ -10,6 +10,8 @@ from typing import Protocol
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -59,6 +61,9 @@ class PrivateWorkerClient(Protocol):
 
     async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
         """Inspect a selected range before confirmation."""
+
+    async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
+        """Apply a selection and SQL as one worker operation."""
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Materialize one SQL result."""
@@ -140,6 +145,10 @@ class HostedQueryManager:
     async def workbook_inspect(self, scope: ViewerScope, request: WorkbookSelection) -> WorkbookInspection:
         """Inspect selected types without committing viewer state."""
         return await self._call(scope, lambda session_id: self._supervisor.workbook_inspect(session_id, request))
+
+    async def apply_query(self, scope: ViewerScope, request: QueryApplyRequest) -> QueryApplyResult:
+        """Apply durable query state in the authorized worker."""
+        return await self._call(scope, lambda session_id: self._supervisor.apply_query(session_id, request))
 
     async def run_query(self, scope: ViewerScope, request: QueryRowRequest) -> QueryRunResult:
         """Run SQL only in the worker assigned to this scope."""

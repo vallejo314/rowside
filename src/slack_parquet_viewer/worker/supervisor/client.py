@@ -10,6 +10,8 @@ from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import (
+    QueryApplyRequest,
+    QueryApplyResult,
     QueryRunResult,
     SnapshotExportRequest,
     SnapshotExportResult,
@@ -122,6 +124,16 @@ class SupervisorHttpClient:
             timeout_seconds=WORKBOOK_IMPORT_TIMEOUT,
         )
         return self._parse(WorkbookInspection, body)
+
+    async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
+        """Allow selection scanning and SQL execution in one request."""
+        body = await self._send(
+            "POST",
+            f"/internal/workers/{session_id}/query/apply",
+            payload=request,
+            timeout_seconds=DEFAULT_TIMEOUT_SECONDS + (WORKBOOK_IMPORT_TIMEOUT if request.workbook else 0),
+        )
+        return self._parse(QueryApplyResult, body)
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Materialize SQL once inside the assigned worker."""

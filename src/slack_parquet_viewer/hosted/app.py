@@ -5,16 +5,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Header, Request, Response
 from slack_sdk.web.async_client import AsyncWebClient
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.cors import CORSMiddleware
 
-from slack_parquet_viewer.auth.api import create_viewer_auth_router
+from slack_parquet_viewer.auth.api import create_viewer_auth_router, viewer_scope_from_authorization
 from slack_parquet_viewer.auth.bolt_oauth import create_bolt_user_oauth
 from slack_parquet_viewer.auth.slack_oauth_api import create_slack_oauth_router
 from slack_parquet_viewer.auth.viewer_sessions import ViewerSessions
 from slack_parquet_viewer.domain.export import EXPORT_FILE_SPECS
+from slack_parquet_viewer.domain.viewer_scope import ViewerScope
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
 from slack_parquet_viewer.hosted.embed import create_embed_assets_app, create_embed_router
 from slack_parquet_viewer.hosted.file_source import SlackFileDownload, SlackFilePreparer
@@ -26,6 +27,8 @@ from slack_parquet_viewer.slack.events_api import create_slack_events_router
 from slack_parquet_viewer.slack.file_access import UserClientFactory
 from slack_parquet_viewer.slack.file_download import download_slack_file_async
 from slack_parquet_viewer.slack.work_object_handler import create_work_object_handler
+from slack_parquet_viewer.viewer_state.api import create_state_router
+from slack_parquet_viewer.viewer_state.store import ViewerStateStore
 from slack_parquet_viewer.worker.supervisor.client import SupervisorHttpClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,6 +98,11 @@ def create_hosted_app(
         download=download,
     )
     manager = HostedQueryManager(preparer, supervisor)
+    state_store = ViewerStateStore(config.state_directory)
+
+    def state_scope(authorization: str | None = Header(default=None)) -> ViewerScope:
+        """Derive metadata ownership from the live bearer session."""
+        return viewer_scope_from_authorization(authorization, sessions)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -102,7 +110,10 @@ def create_hosted_app(
         try:
             yield
         finally:
-            await manager.close_all()
+            try:
+                await manager.close_all()
+            finally:
+                await state_store.close()
 
     app = FastAPI(title="Slack Parquet Viewer", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -127,6 +138,7 @@ def create_hosted_app(
         allow_credentials=False,
     )
     viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
+    viewer_api.include_router(create_state_router(state_store, state_scope))
     viewer_api.include_router(
         create_hosted_query_router(
             sessions,

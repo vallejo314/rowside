@@ -23,7 +23,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
   const [mode, setMode] = useState<ThemeMode>("dark");
   const [resultView, setResultView] = useState<ResultView>("table");
   const [jsonOpened, setJsonOpened] = useState(false);
-  const [gridState, setResultViewState] = useState<ResultViewState>({ sorts: [], filters: {} });
+  const [gridState, setGridState] = useState<ResultViewState>({ sorts: [], filters: {} });
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
@@ -39,6 +39,8 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
   const startupRequest = useRef<AbortController | null>(null);
   const runRequest = useRef<AbortController | null>(null);
   const queryAttempt = useRef(0);
+  const changeDatasetButton = useRef<HTMLButtonElement>(null);
+  const restoreDatasetFocus = useRef(false);
   const gridStateRef = useRef(gridState);
   const exportFlow = usePreparedExport(api, queryResult?.resultId, gridState);
   const invalidateExport = exportFlow.invalidate;
@@ -104,12 +106,19 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
 
   useEffect(() => () => runRequest.current?.abort(), []);
 
+  useEffect(() => {
+    if (!selectingWorkbook && restoreDatasetFocus.current) {
+      restoreDatasetFocus.current = false;
+      changeDatasetButton.current?.focus();
+    }
+  }, [selectingWorkbook]);
+
   const updateResultViewState = useCallback(
     (next: ResultViewState) => {
       if (JSON.stringify(gridStateRef.current) === JSON.stringify(next)) return;
       gridStateRef.current = next;
       invalidateExport();
-      setResultViewState(next);
+      setGridState(next);
     },
     [invalidateExport],
   );
@@ -137,7 +146,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       if (controller.signal.aborted || queryAttempt.current !== attempt) return;
       const emptyResultViewState = { sorts: [], filters: {} };
       gridStateRef.current = emptyResultViewState;
-      setResultViewState(emptyResultViewState);
+      setGridState(emptyResultViewState);
       setQueryResult({ resultId, firstBlock });
     },
     [api, invalidateExport, refreshSource, sourceInfo, dataset?.dataset_id],
@@ -155,7 +164,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
       setQueryResult(null);
       const emptyState = { sorts: [], filters: {} };
       gridStateRef.current = emptyState;
-      setResultViewState(emptyState);
+      setGridState(emptyState);
       setResultView("table");
       setJsonOpened(false);
       setStartupError(null);
@@ -165,9 +174,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
   );
 
   let sourceLabel = "FILE VIEWER";
-  let sourceDescription = sourceError
-    ? `${sourceError} Run the query to retry source details.`
-    : "Loading source details…";
+  let sourceDescription = sourceError ? "Use Retry Source to load the file details." : "Loading source details…";
   if (sourceInfo?.kind === "slack_file") {
     sourceLabel = "SLACK FILE TEST";
     sourceDescription = "Downloaded from Slack for this local demo.";
@@ -196,13 +203,13 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
         <div className="viewer__controls">
           <label className="viewer__select-control viewer__select-control--export">
             <select
-              aria-label="Export query result"
+              aria-label="Export Query Result"
               value=""
               disabled={selectingWorkbook || !queryResult || exportFlow.exporting}
               onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
             >
               <option value="" disabled>
-                {exportFlow.exporting ? "Exporting…" : "Export..."}
+                {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
               </option>
               {EXPORT_FORMATS.map(({ value, label }) => (
                 <option key={value} value={value}>
@@ -244,7 +251,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
               refreshSource();
             }}
           >
-            Retry source
+            Retry Source
           </button>
         </p>
       )}
@@ -252,7 +259,14 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
         <WorkbookPicker
           api={api.workbook}
           onSelect={selectDataset}
-          onCancel={dataset ? () => setChoosing(false) : undefined}
+          onCancel={
+            dataset
+              ? () => {
+                  restoreDatasetFocus.current = true;
+                  setChoosing(false);
+                }
+              : undefined
+          }
         />
       )}
       {selectingWorkbook && !api.workbook && (
@@ -267,7 +281,9 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
               {dataset.sheet_name}!{rangeAddress(dataset.rectangle)}
             </strong>
             <span>{dataset.row_count.toLocaleString()} data rows</span>
-            <button onClick={() => setChoosing(true)}>Change dataset</button>
+            <button ref={changeDatasetButton} onClick={() => setChoosing(true)}>
+              Change Dataset
+            </button>
           </div>
           {dataset.warnings.map((warning) => (
             <p className="workbook-notice" key={warning}>
@@ -288,6 +304,7 @@ export function App({ api = demoApi }: { api?: ViewerApi }) {
             key={`${dataset?.dataset_id ?? "file"}:${selectionRevision}`}
             mode={mode}
             initialSql={DEFAULT_SQL}
+            focusOnMount={isWorkbook}
             onRun={runQuery}
             fetchSchema={fetchSchema}
           />

@@ -159,31 +159,31 @@ def test_numeric_values_preserve_precision(tmp_path: Path, value: object, native
 
 
 @pytest.mark.parametrize(
-    ("data_type", "value", "native"),
+    ("data_type", "value", "native", "serial"),
     [
-        ("DATE", "2024-02-29", True),
-        ("DATE", date(1900, 1, 1), True),
-        ("DATE", "1899-12-31", False),
-        ("DATE", "infinity", False),
-        ("DATE", "10000-01-01", False),
-        ("DATE", "2024-02-30", False),
-        ("TIMESTAMP", "2024-01-02 03:04:05.123000", True),
-        ("TIMESTAMP", "2024-01-02 03:04:05.123456", False),
-        ("TIMESTAMP", datetime(2024, 1, 1, microsecond=123000), True),
-        ("TIMESTAMP", datetime(2024, 1, 1, tzinfo=UTC), False),
-        ("TIMESTAMP_NS", "2024-01-01 00:00:00.000000001", False),
-        ("TIMESTAMP_NS", "2024-01-01 00:00:00", False),
-        ("TIMESTAMP WITH TIME ZONE", "2024-01-01 00:00:00+00", False),
-        ("TIME", "03:04:05.123", True),
-        ("TIME", time(3, 4, 5), True),
-        ("TIME", "24:00:00", False),
-        ("TIME", "03:04:05.000001", False),
-        ("TIME WITH TIME ZONE", "03:04:05+00", False),
-        ("VARCHAR", "2024-01-01", False),
+        ("DATE", "2024-02-29", True, 45351),
+        ("DATE", date(1900, 1, 1), True, 1),
+        ("DATE", "1899-12-31", False, None),
+        ("DATE", "infinity", False, None),
+        ("DATE", "10000-01-01", False, None),
+        ("DATE", "2024-02-30", False, None),
+        ("TIMESTAMP", "2024-01-02 03:04:05.123000", True, 45293 + 11045.123 / 86400),
+        ("TIMESTAMP", "2024-01-02 03:04:05.123456", False, None),
+        ("TIMESTAMP", datetime(2024, 1, 1, microsecond=123000), True, 45292 + 0.123 / 86400),
+        ("TIMESTAMP", datetime(2024, 1, 1, tzinfo=UTC), False, None),
+        ("TIMESTAMP_NS", "2024-01-01 00:00:00.000000001", False, None),
+        ("TIMESTAMP_NS", "2024-01-01 00:00:00", False, None),
+        ("TIMESTAMP WITH TIME ZONE", "2024-01-01 00:00:00+00", False, None),
+        ("TIME", "03:04:05.123", True, 11045.123 / 86400),
+        ("TIME", time(3, 4, 5), True, 11045 / 86400),
+        ("TIME", "24:00:00", False, None),
+        ("TIME", "03:04:05.000001", False, None),
+        ("TIME WITH TIME ZONE", "03:04:05+00", False, None),
+        ("VARCHAR", "2024-01-01", False, None),
     ],
 )
 def test_temporal_native_values_and_exact_text_fallbacks(
-    tmp_path: Path, data_type: str, value: object, native: bool
+    tmp_path: Path, data_type: str, value: object, native: bool, serial: float | None
 ) -> None:
     content = _export(tmp_path, (Column(name="value", data_type=data_type),), [(value,)])
     cells, strings = _cells(content)
@@ -191,7 +191,8 @@ def test_temporal_native_values_and_exact_text_fallbacks(
     if native:
         assert cell.get("t") is None
         assert int(cell.attrib["s"]) > 0
-        assert _cell_value(cell)
+        assert serial is not None
+        assert float(_cell_value(cell)) == pytest.approx(serial, rel=0, abs=1e-10)
     else:
         assert cell.get("t") == "s"
         expected = value.isoformat() if isinstance(value, (date, datetime, time)) else str(value)

@@ -13,11 +13,11 @@ import { type ValueOptionsResult } from "../api/contracts";
 import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
 
 const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / INITIAL_ROW_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
-const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export... for the full query result.`;
+const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export Query Result for the full query result.`;
 const COPY_UNLOADED_MESSAGE =
   "Copy was stopped; some selected rows are not loaded. Scroll through the range and try again.";
 const COPY_BLOCKED_MESSAGE =
-  "Copy was blocked by the browser. Allow clipboard access and try again, or use Export... to download the result.";
+  "Copy was blocked by the browser. Allow clipboard access and try again, or use Export Query Result to download the result.";
 
 type QueryGridProps = {
   resultId: string;

@@ -33,6 +33,11 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   const [busy, setBusy] = useState<"inspect" | "select" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const operation = useRef<AbortController | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -151,7 +156,9 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
 
   return (
     <section className="workbook-picker" aria-label="Choose workbook data">
-      <h2>Choose a Table or cell range</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        Choose a Table or Cell Range
+      </h2>
       <p className="workbook-notice">
         {catalog?.notice ?? "Uses saved formula results. Recalculate and save the workbook before uploading."}
       </p>
@@ -164,7 +171,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               setCatalogAttempt((value) => value + 1);
             }}
           >
-            Retry workbook
+            Retry Workbook
           </button>
         </p>
       )}
@@ -192,7 +199,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                   );
                 }}
               >
-                {!sheetId && <option value="">Choose a worksheet</option>}
+                {!sheetId && <option value="">Choose a Worksheet</option>}
                 {catalog.sheets
                   .filter((candidate) => showHidden || !candidate.hidden || candidate.sheet_id === sheetId)
                   .map((candidate) => (
@@ -204,7 +211,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               </select>
             </label>
             <label>
-              Table or range
+              Table or Range
               <select
                 value={tableName}
                 onChange={(event) => {
@@ -218,7 +225,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                   }
                 }}
               >
-                <option value="">Custom range</option>
+                <option value="">Custom Range</option>
                 {sheet?.tables.map((candidate) => (
                   <option key={candidate.name} value={candidate.name}>
                     {candidate.name} — {rangeAddress(candidate.rectangle)}
@@ -227,7 +234,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               </select>
             </label>
             <label>
-              Cell range
+              Cell Range
               <input
                 value={table ? rangeAddress(table.rectangle) : rangeText}
                 disabled={Boolean(table)}
@@ -254,7 +261,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
             </label>
             <label className="workbook-checkbox">
               <input type="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
-              Show hidden worksheets
+              Show Hidden Worksheets
             </label>
           </fieldset>
           <p>
@@ -263,7 +270,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           </p>
           <div className="workbook-navigation">
             <label>
-              Jump to cell
+              Jump to Cell
               <input
                 value={jumpText}
                 disabled={Boolean(busy)}
@@ -280,7 +287,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               disabled={Boolean(busy) || windowStart.top === 1}
               onClick={() => setWindowStart((current) => ({ ...current, top: Math.max(1, current.top - 50) }))}
             >
-              Previous rows
+              Previous Rows
             </button>
             <button
               disabled={Boolean(busy) || windowStart.top + 50 > MAX_SHEET_ROWS}
@@ -288,13 +295,13 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 setWindowStart((current) => ({ ...current, top: Math.min(MAX_SHEET_ROWS, current.top + 50) }))
               }
             >
-              Next rows
+              Next Rows
             </button>
             <button
               disabled={Boolean(busy) || windowStart.left === 1}
               onClick={() => setWindowStart((current) => ({ ...current, left: Math.max(1, current.left - 20) }))}
             >
-              Previous columns
+              Previous Columns
             </button>
             <button
               disabled={Boolean(busy) || windowStart.left + 20 > MAX_SHEET_COLUMNS}
@@ -302,14 +309,14 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 setWindowStart((current) => ({ ...current, left: Math.min(MAX_SHEET_COLUMNS, current.left + 20) }))
               }
             >
-              Next columns
+              Next Columns
             </button>
           </div>
           {sheetId && !currentPreview && !currentPreviewError && <p role="status">Loading cells…</p>}
           {currentPreviewError && (
             <p className="viewer__error" role="alert">
               {currentPreviewError}{" "}
-              <button onClick={() => setPreviewAttempt((value) => value + 1)}>Retry preview</button>
+              <button onClick={() => setPreviewAttempt((value) => value + 1)}>Retry Preview</button>
             </p>
           )}
           {currentPreview && (
@@ -359,12 +366,27 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 Cancel
               </button>
             )}
-            <button disabled={!selection || Boolean(busy)} onClick={() => void inspectSelection()}>
-              {busy === "inspect" ? "Inspecting selection…" : "Preview selection"}
-            </button>
-            <button disabled={!currentInspection || Boolean(busy)} onClick={() => void confirmSelection()}>
-              {busy === "select" ? "Importing selection…" : "Use selection"}
-            </button>
+            <div className="workbook-selection-actions">
+              <button disabled={!selection || Boolean(busy)} onClick={() => void inspectSelection()}>
+                {busy === "inspect" ? "Inspecting Selection…" : "Preview Selection"}
+              </button>
+              <svg
+                className="workbook-selection-arrow"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M4 12h16m-6-6 6 6-6 6" />
+              </svg>
+              <button disabled={!currentInspection || Boolean(busy)} onClick={() => void confirmSelection()}>
+                {busy === "select" ? "Importing Selection…" : "Use Selection"}
+              </button>
+            </div>
           </div>
         </>
       )}

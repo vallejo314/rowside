@@ -2,18 +2,21 @@
 
 import asyncio
 from base64 import b64encode
+from collections.abc import Awaitable, Callable
 from unittest.mock import Mock
 
 import httpx2
 import pytest
 from fastapi import FastAPI, Header, Response
+from pydantic import BaseModel
 
 from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
 from slack_parquet_viewer.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from slack_parquet_viewer.domain.query_request import QueryRowRequest
 from slack_parquet_viewer.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from slack_parquet_viewer.domain.source_reader import CsvReader, ParquetReader
-from slack_parquet_viewer.domain.worker_limits import MIB
+from slack_parquet_viewer.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
+from slack_parquet_viewer.domain.worker_limits import MIB, WorkerLimits
 from slack_parquet_viewer.worker.errors import (
     SupervisorOpenRejected,
     SupervisorSourceRejected,
@@ -283,3 +286,38 @@ def test_internal_token_ignores_environment_proxy(monkeypatch: pytest.MonkeyPatc
     SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32)
 
     assert constructor.call_args.kwargs["trust_env"] is False
+
+
+def test_http_read_deadlines_allow_each_operation_and_transport_margin() -> None:
+    seen: list[float] = []
+
+    async def reject(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx2.Response(422, json={"detail": "Synthetic rejection after recording the request"})
+
+    client = SupervisorHttpClient(
+        "http://127.0.0.1:9009",
+        api_token="s" * 32,
+        limits=WorkerLimits(export_timeout_seconds=180),
+        transport=httpx2.MockTransport(reject),
+    )
+
+    async def exercise() -> None:
+        session_id = "a" * 32
+        operations: list[Callable[[], Awaitable[BaseModel]]] = [
+            lambda: client.fetch_schema(session_id),
+            lambda: client.workbook_catalog(session_id),
+            lambda: client.workbook_preview(session_id, WorkbookPreviewRequest(sheet_id="1")),
+            lambda: client.workbook_import(session_id, WorkbookSelection(sheet_id="1", table_name="Orders")),
+            lambda: client.workbook_inspect(session_id, WorkbookSelection(sheet_id="1", table_name="Orders")),
+            lambda: client.fetch_query_export(session_id, "csv", SnapshotExportRequest(result_id="a" * 32)),
+        ]
+        try:
+            for operation in operations:
+                with pytest.raises(InvalidSqlError):
+                    await operation()
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())
+    assert seen == [35, 40, 40, 90, 90, 210]

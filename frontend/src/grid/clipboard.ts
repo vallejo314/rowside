@@ -21,7 +21,7 @@ export async function copyGridText(text: string): Promise<boolean> {
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.setAttribute("aria-hidden", "true");
-  textarea.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  textarea.className = "viewer__clipboard-input";
   document.body.appendChild(textarea);
   try {
     textarea.select();

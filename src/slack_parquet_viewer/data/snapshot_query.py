@@ -8,9 +8,11 @@ from typing import cast
 
 import duckdb
 
+from slack_parquet_viewer.data.json_output import format_json_record
 from slack_parquet_viewer.data.row_display import display_char_limit, display_column_sql, display_value
 from slack_parquet_viewer.data.sql_identifiers import column_sql, quoted_identifier
 from slack_parquet_viewer.data.sql_snapshot import SqlSnapshot
+from slack_parquet_viewer.data.sql_types import is_numeric_type
 from slack_parquet_viewer.data.string_filter_sql import InvalidColumnError, string_filter_sql
 from slack_parquet_viewer.data.xlsx_export import write_xlsx
 from slack_parquet_viewer.domain.excel_export import (
@@ -43,9 +45,9 @@ _JSON_STRING_OR_NONFINITE = re.compile(
     r"""
     (?P<string> "(?:\\.|[^"\\])*" )
     |
-    (?P<token> (?<=[\s:,\[]) (?:-Infinity|Infinity|NaN) (?=[\s,\]}]) )
+    (?P<token> (?<=[\s:,\[]) -?(?:nan|inf(?:inity)?) (?=[\s,\]}]) )
     """,
-    re.VERBOSE,
+    re.VERBOSE | re.IGNORECASE,
 )
 """Match complete JSON strings or bare nonfinite values between JSON separators.
 
@@ -55,23 +57,6 @@ text inside strings untouched.
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
 _IGNORED_FORMULA_LEADING = " \t\r\n\v\f\u00a0\ufeff\x00"
-_XLSX_NATIVE_TYPES = frozenset(
-    {
-        "BOOLEAN",
-        "TINYINT",
-        "SMALLINT",
-        "INTEGER",
-        "BIGINT",
-        "HUGEINT",
-        "UTINYINT",
-        "USMALLINT",
-        "UINTEGER",
-        "UBIGINT",
-        "UHUGEINT",
-        "FLOAT",
-        "DOUBLE",
-    }
-)
 
 
 def fetch_snapshot_rows(
@@ -123,10 +108,16 @@ def fetch_snapshot_json_rows(
     fields = ", ".join(
         f"{quoted_identifier(column.name)} := {column_sql(column.name, alias='result')}" for column in snapshot.columns
     )
-    rows = _fetch_page(request, snapshot, f"json_pretty(to_json(struct_pack({fields})))", connection=connection)
+    rows = _fetch_page(request, snapshot, f"to_json(struct_pack({fields}))", connection=connection)
     block_size = request.end_row - request.start_row
+    records: list[str] = []
+    remaining = MAX_BLOCK_RESPONSE_BYTES
+    for row in rows[:block_size]:
+        record = format_json_record(_quote_nonfinite_json_tokens(cast(str, row[0])), max_bytes=remaining)
+        records.append(record)
+        remaining -= len(record.encode("utf-8"))
     page = SnapshotJsonPage(
-        records=tuple(_quote_nonfinite_json_tokens(cast(str, row[0])) for row in rows[:block_size]),
+        records=tuple(records),
         start_row=request.start_row,
         end_of_result=len(rows) <= block_size,
     )
@@ -144,7 +135,10 @@ def fetch_snapshot_csv(
     so spreadsheet apps treat it as text. Exports over the byte limit raise
     an error instead of returning a partial file.
     """
-    projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
+    projection = ", ".join(
+        column_sql(column.name, alias="result") if column.data_type == "BLOB" else _export_column_sql(column)
+        for column in snapshot.columns
+    )
     query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
     output = _BoundedCsv(max_bytes)
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
@@ -204,7 +198,7 @@ def fetch_snapshot_xlsx(
     whether Excel can store them natively. This preserves timezone, nanosecond,
     interval, and out-of-range date details.
     """
-    projection = ", ".join(_xlsx_column_sql(column) for column in snapshot.columns)
+    projection = ", ".join(_export_column_sql(column) for column in snapshot.columns)
     query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
     try:
         _validate_xlsx_size(query, parameters, snapshot.columns, connection=connection)
@@ -256,10 +250,10 @@ def fetch_snapshot_values(
     return ValueChoices(values=tuple(row[0] for row in rows))
 
 
-def _xlsx_column_sql(column: Column) -> str:
+def _export_column_sql(column: Column) -> str:
     """Keep native numeric types and preserve other values as DuckDB text."""
     reference = column_sql(column.name, alias="result")
-    if column.data_type in _XLSX_NATIVE_TYPES or column.data_type.startswith("DECIMAL("):
+    if column.data_type == "BOOLEAN" or is_numeric_type(column.data_type):
         return reference
     return f"CAST({reference} AS VARCHAR) AS {quoted_identifier(column.name)}"
 

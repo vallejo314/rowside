@@ -40,6 +40,7 @@ from slack_parquet_viewer.worker.container.runtime import DEFAULT_WORKER_IMAGE
 from slack_parquet_viewer.worker.errors import SupervisorCapacityError as SupervisorCapacityError
 from slack_parquet_viewer.worker.errors import UnknownSupervisorSession as UnknownSupervisorSession
 from slack_parquet_viewer.worker.errors import WorkerTimeoutError
+from slack_parquet_viewer.worker.session import DEFAULT_TIMEOUT_SECONDS
 
 DEFAULT_MAX_SUPERVISED_WORKERS = 4
 DEFAULT_WORKER_IDLE_SECONDS = 600
@@ -154,79 +155,50 @@ class WorkerSupervisor:
 
     async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         """Read schema from one running private worker."""
-        entry = await self._get(session_id)
-        async with entry.lock:
-            self._require_running(entry)
-            entry.last_used = self._clock()
-            return (
-                await entry.worker.fetch_schema()
-                if dataset_id is None
-                else await entry.worker.fetch_schema(dataset_id=dataset_id)
-            )
+        return await self._call(
+            session_id,
+            lambda worker: worker.fetch_schema() if dataset_id is None else worker.fetch_schema(dataset_id=dataset_id),
+        )
 
     async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
         """Discover the assigned workbook under its session lock."""
-        return await self._workbook_call(session_id, lambda worker: worker.workbook_catalog(), WORKBOOK_PREVIEW_TIMEOUT)
+        return await self._call(session_id, lambda worker: worker.workbook_catalog(), WORKBOOK_PREVIEW_TIMEOUT)
 
     async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
         """Preview one worksheet window under its session lock."""
-        return await self._workbook_call(
-            session_id, lambda worker: worker.workbook_preview(request), WORKBOOK_PREVIEW_TIMEOUT
-        )
+        return await self._call(session_id, lambda worker: worker.workbook_preview(request), WORKBOOK_PREVIEW_TIMEOUT)
 
     async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
         """Inspect types without allocating a dataset slot."""
-        return await self._workbook_call(
-            session_id, lambda worker: worker.workbook_inspect(request), WORKBOOK_IMPORT_TIMEOUT
-        )
+        return await self._call(session_id, lambda worker: worker.workbook_inspect(request), WORKBOOK_IMPORT_TIMEOUT)
 
     async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
         """Create a dataset without setting a shared active selection."""
-        return await self._workbook_call(
-            session_id, lambda worker: worker.workbook_import(request), WORKBOOK_IMPORT_TIMEOUT
-        )
+        return await self._call(session_id, lambda worker: worker.workbook_import(request), WORKBOOK_IMPORT_TIMEOUT)
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Run SQL inside the worker assigned to this session."""
-        entry = await self._get(session_id)
-        async with entry.lock:
-            self._require_running(entry)
-            entry.last_used = self._clock()
-            return await entry.worker.run_query(request)
+        return await self._call(session_id, lambda worker: worker.run_query(request))
 
     async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
         """Page a stored result without rerunning its SQL."""
-        entry = await self._get(session_id)
-        async with entry.lock:
-            self._require_running(entry)
-            entry.last_used = self._clock()
-            return await entry.worker.fetch_query_rows(request)
+        return await self._call(session_id, lambda worker: worker.fetch_query_rows(request))
 
     async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON from a stored result."""
-        entry = await self._get(session_id)
-        async with entry.lock:
-            self._require_running(entry)
-            entry.last_used = self._clock()
-            return await entry.worker.fetch_query_json(request)
+        return await self._call(session_id, lambda worker: worker.fetch_query_json(request))
 
     async def fetch_query_export(
         self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
     ) -> SnapshotExportResult:
         """Export one stored result from its assigned worker."""
-        entry = await self._get(session_id)
-        async with entry.lock:
-            self._require_running(entry)
-            entry.last_used = self._clock()
-            return await entry.worker.fetch_query_export(format, request)
+        return await self._call(
+            session_id, lambda worker: worker.fetch_query_export(format, request), self._limits.export_timeout_seconds
+        )
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read choices from one stored result column."""
-        entry = await self._get(session_id)
-        async with entry.lock:
-            self._require_running(entry)
-            entry.last_used = self._clock()
-            return await entry.worker.fetch_query_values(request)
+        return await self._call(session_id, lambda worker: worker.fetch_query_values(request))
 
     async def close(self, session_id: str) -> None:
         """Stop one worker and remove the private file it owned."""
@@ -255,22 +227,24 @@ class WorkerSupervisor:
             await self._close_expired()
             self._reap_orphan_files()
 
-    async def _workbook_call[Result](
+    async def _call[Result](
         self,
         session_id: str,
         operation: Callable[[SupervisorWorker], Awaitable[Result]],
-        timeout_seconds: float,
+        timeout_seconds: float | None = None,
     ) -> Result:
-        """Include shared-worker queue time in workbook operation deadlines."""
+        """Include shared-worker queue time in each operation's deadline."""
         try:
-            async with asyncio.timeout(timeout_seconds):
+            async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds):
                 entry = await self._get(session_id)
                 async with entry.lock:
                     self._require_running(entry)
                     entry.last_used = self._clock()
                     return await operation(entry.worker)
+        except WorkerTimeoutError:
+            raise
         except TimeoutError as error:
-            raise WorkerTimeoutError("Workbook operation exceeded its deadline") from error
+            raise WorkerTimeoutError("Row worker operation exceeded its deadline") from error
 
     async def _get(self, session_id: str) -> "_ManagedWorker":
         entry = self._sessions.get(session_id)

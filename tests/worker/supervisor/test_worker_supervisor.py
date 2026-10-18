@@ -4,10 +4,12 @@ import asyncio
 import os
 from pathlib import Path
 from typing import Self
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 
+import slack_parquet_viewer.worker.supervisor.manager as supervisor_module
 from slack_parquet_viewer.domain.excel_export import ExcelExportError, ExcelExportReason
 from slack_parquet_viewer.domain.export import ExportFormat
 from slack_parquet_viewer.domain.query_errors import UnknownSqlSnapshotError
@@ -32,7 +34,14 @@ from slack_parquet_viewer.domain.workbook import (
     WorkbookPreviewRequest,
     WorkbookSelection,
 )
-from slack_parquet_viewer.worker.errors import InvalidSourceError, SupervisorCapacityError, UnknownSupervisorSession
+from slack_parquet_viewer.domain.worker_limits import WorkerLimits
+from slack_parquet_viewer.worker.container.runner import ContainerWorkerSession
+from slack_parquet_viewer.worker.errors import (
+    InvalidSourceError,
+    SupervisorCapacityError,
+    UnknownSupervisorSession,
+    WorkerTimeoutError,
+)
 from slack_parquet_viewer.worker.supervisor.api import create_supervisor_app
 from slack_parquet_viewer.worker.supervisor.manager import WorkerSupervisor
 
@@ -297,20 +306,9 @@ def test_supervisor_rejects_untrusted_source_keys(tmp_path: Path, source_key: st
         asyncio.run(supervisor.open(source_key, ParquetReader()))
 
 
-def _source(root: Path, key: str) -> Path:
-    directory = root / key
-    directory.mkdir()
-    source = directory / "source"
-    source.write_bytes(b"PAR1examplePAR1")
-    return source
-
-
 def test_workbook_deadline_includes_waiting_for_the_shared_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import slack_parquet_viewer.worker.supervisor.manager as supervisor_module
-    from slack_parquet_viewer.worker.errors import WorkerTimeoutError
-
     monkeypatch.setattr(supervisor_module, "WORKBOOK_PREVIEW_TIMEOUT", 0.01)
     source = tmp_path / ("a" * 32) / "source"
     source.parent.mkdir()
@@ -330,6 +328,160 @@ def test_workbook_deadline_includes_waiting_for_the_shared_worker(
         await supervisor.close_all()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("operation", ["schema", "run", "rows", "json", "values", "export"])
+def test_query_deadlines_include_queue_time_without_dispatching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    _source(tmp_path, "a" * 32)
+    worker = _FakeWorker(tmp_path / ("a" * 32) / "source", ParquetReader())
+    supervisor = WorkerSupervisor(
+        tmp_path, worker_factory=lambda _path, _reader: worker, limits=WorkerLimits(export_timeout_seconds=1)
+    )
+    methods = {
+        "schema": "fetch_schema",
+        "run": "run_query",
+        "rows": "fetch_query_rows",
+        "json": "fetch_query_json",
+        "values": "fetch_query_values",
+        "export": "fetch_query_export",
+    }
+    dispatched = AsyncMock(side_effect=AssertionError("Queued operation must not reach the worker"))
+    monkeypatch.setattr(worker, methods[operation], dispatched)
+
+    async def exercise() -> None:
+        session_id = await supervisor.open("a" * 32, ParquetReader())
+        entry = await supervisor._get(session_id)
+        async with entry.lock:
+            with pytest.raises(WorkerTimeoutError, match="deadline"):
+                if operation == "schema":
+                    await supervisor.fetch_schema(session_id)
+                elif operation == "run":
+                    await supervisor.run_query(session_id, QueryRowRequest(sql="SELECT 1", start_row=0, end_row=1))
+                elif operation == "rows":
+                    await supervisor.fetch_query_rows(
+                        session_id, SnapshotRowRequest(result_id="a" * 32, start_row=0, end_row=1)
+                    )
+                elif operation == "json":
+                    await supervisor.fetch_query_json(
+                        session_id, SnapshotRowRequest(result_id="a" * 32, start_row=0, end_row=1)
+                    )
+                elif operation == "values":
+                    await supervisor.fetch_query_values(
+                        session_id, SnapshotValuesRequest(result_id="a" * 32, column="id")
+                    )
+                else:
+                    await supervisor.fetch_query_export(session_id, "csv", SnapshotExportRequest(result_id="a" * 32))
+        dispatched.assert_not_awaited()
+        assert worker.is_running
+        if operation == "schema":
+            rows = await supervisor.fetch_query_rows(
+                session_id, SnapshotRowRequest(result_id="b" * 32, start_row=0, end_row=1)
+            )
+            assert rows.rows == ()
+        else:
+            assert (await supervisor.fetch_schema(session_id)).columns == ()
+        await supervisor.close_all()
+
+    asyncio.run(exercise())
+
+
+def test_export_outlasts_the_ordinary_budget_and_allows_subsequent_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    _source(tmp_path, "a" * 32)
+    worker = _FakeWorker(tmp_path / ("a" * 32) / "source", ParquetReader())
+    began = asyncio.Event()
+    release = asyncio.Event()
+
+    async def export(_format: ExportFormat, _request: SnapshotExportRequest) -> SnapshotExportResult:
+        began.set()
+        await release.wait()
+        return SnapshotExportResult.from_bytes(b"complete")
+
+    monkeypatch.setattr(worker, "fetch_query_export", export)
+    supervisor = WorkerSupervisor(
+        tmp_path, worker_factory=lambda _path, _reader: worker, limits=WorkerLimits(export_timeout_seconds=1)
+    )
+
+    async def exercise() -> None:
+        session_id = await supervisor.open("a" * 32, ParquetReader())
+        pending = asyncio.create_task(
+            supervisor.fetch_query_export(session_id, "csv", SnapshotExportRequest(result_id="a" * 32))
+        )
+        try:
+            await asyncio.wait_for(began.wait(), 1)
+            with pytest.raises(WorkerTimeoutError):
+                await supervisor.fetch_schema(session_id)
+            assert not pending.done()
+            release.set()
+            assert (await pending).content == b"complete"
+            assert (await supervisor.fetch_schema(session_id)).columns == ()
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await supervisor.close_all()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["deadline", "cancellation"])
+def test_dispatched_request_still_stops_its_worker_on_interruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    source = _source(tmp_path, "a" * 32)
+    worker = ContainerWorkerSession(source, image="synthetic:unused")
+    worker._ready = True
+    began = asyncio.Event()
+
+    async def read() -> bytes:
+        began.set()
+        await asyncio.Event().wait()
+        raise AssertionError("Interrupted reads must not complete")
+
+    async def stop() -> None:
+        worker._closed = True
+        worker._ready = False
+
+    stopped = AsyncMock(side_effect=stop)
+    monkeypatch.setattr(worker, "start", AsyncMock(return_value=worker))
+    monkeypatch.setattr(worker, "_write_line", AsyncMock())
+    monkeypatch.setattr(worker, "_read_line", read)
+    monkeypatch.setattr(worker, "_stop", stopped)
+    supervisor = WorkerSupervisor(tmp_path, worker_factory=lambda _path, _reader: worker)
+
+    async def exercise() -> None:
+        session_id = await supervisor.open("a" * 32, ParquetReader())
+        pending = asyncio.create_task(supervisor.fetch_schema(session_id))
+        try:
+            await asyncio.wait_for(began.wait(), 1)
+            if cancel:
+                pending.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
+            else:
+                with pytest.raises(WorkerTimeoutError):
+                    await pending
+            stopped.assert_awaited_once()
+            assert not worker.is_running
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+            await supervisor.close_all()
+
+    asyncio.run(exercise())
+
+
+def _source(root: Path, key: str) -> Path:
+    directory = root / key
+    directory.mkdir()
+    source = directory / "source"
+    source.write_bytes(b"PAR1examplePAR1")
+    return source
 
 
 class _FakeWorker:

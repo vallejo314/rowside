@@ -9,7 +9,7 @@ type ExportStatusProps = {
   onCopy: () => void;
 };
 
-/** Show the download link for a prepared CSV or Parquet export. */
+/** Show the download link for a prepared export. */
 export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportStatusProps) {
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (
@@ -27,7 +27,7 @@ export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportS
         onFocus={(event) => event.currentTarget.select()}
       />
       <button type="button" onClick={onCopy}>
-        Copy link
+        Copy Link
       </button>
     </p>
   );

@@ -1,6 +1,7 @@
 """Reject malformed or excessive workbook inputs without losing admitted datasets."""
 
 from pathlib import Path
+from unittest.mock import Mock
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import duckdb
@@ -20,8 +21,11 @@ def test_expanded_size_admission_happens_before_loading_openpyxl(
 ) -> None:
     path = write_example_workbook(tmp_path / "large.xlsx")
     monkeypatch.setattr(archive_module, "_MAX_EXPANDED_BYTES", 100)
+    loader = Mock(side_effect=AssertionError("Workbook loading must follow archive admission"))
+    monkeypatch.setattr(reader_module, "load_workbook", loader)
     with duckdb.connect() as connection, pytest.raises(WorkbookError, match="expanded-size"):
         OpenpyxlExcelReader(path, connection)
+    loader.assert_not_called()
 
 
 @pytest.mark.parametrize("case", ["macro", "external_table", "xml_entity"])

@@ -25,7 +25,7 @@ describe("SQL completion recovery", () => {
       );
       expect(container.textContent).toContain("Column suggestions are unavailable.");
       const retry = Array.from(container.querySelectorAll("button")).find(
-        (button) => button.textContent === "Retry suggestions",
+        (button) => button.textContent === "Retry Suggestions",
       )!;
       await act(async () => retry.click());
       expect(fetchSchema).toHaveBeenCalledTimes(2);

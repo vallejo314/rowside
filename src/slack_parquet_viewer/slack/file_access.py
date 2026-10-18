@@ -134,7 +134,7 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         raise UnsupportedSlackFile("Slack file exceeds the preview limits")
     reader = file_reader_from_filename(file.name)
     if reader is None:
-        raise UnsupportedSlackFile("Only Parquet, CSV, and JSON files can be previewed")
+        raise UnsupportedSlackFile("Only Parquet, CSV, JSON, and XLSX files can be previewed")
     try:
         private_slack_file_target(file.url_private_download)
     except ValueError as error:

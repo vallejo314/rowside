@@ -12,9 +12,9 @@ from slack_bolt.oauth.async_oauth_settings import AsyncOAuthSettings
 from slack_bolt.request.async_request import AsyncBoltRequest
 from slack_bolt.response import BoltResponse
 from slack_sdk.oauth.installation_store import Installation
-from slack_sdk.oauth.installation_store.sqlite3 import SQLite3InstallationStore
 from slack_sdk.web.async_client import AsyncWebClient
 
+from slack_parquet_viewer.auth.bolt_installation_store import AsyncSQLiteInstallationStore
 from slack_parquet_viewer.auth.bolt_state_store import DEFAULT_MAX_PENDING_OAUTH_STATES, BoundedSQLiteOAuthStateStore
 from slack_parquet_viewer.domain.work_object_open import WorkObjectOpen
 
@@ -97,7 +97,7 @@ def create_bolt_user_oauth(
         install_path="/slack/install",
         install_page_rendering_enabled=False,
         redirect_uri_path="/slack/oauth_redirect",
-        installation_store=SQLite3InstallationStore(database=str(database), client_id=client_id),
+        installation_store=AsyncSQLiteInstallationStore(database=str(database), client_id=client_id),
         state_store=BoundedSQLiteOAuthStateStore(
             database=str(database), expiration_seconds=_STATE_TTL_SECONDS, max_pending=max_pending_states
         ),

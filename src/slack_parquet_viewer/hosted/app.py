@@ -20,6 +20,7 @@ from slack_parquet_viewer.hosted.embed import create_embed_assets_app, create_em
 from slack_parquet_viewer.hosted.file_source import SlackFileDownload, SlackFilePreparer
 from slack_parquet_viewer.hosted.query_api import create_hosted_query_router
 from slack_parquet_viewer.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
+from slack_parquet_viewer.hosted.request_limits import ViewerRequestLimitsMiddleware
 from slack_parquet_viewer.slack.bolt_events import create_work_object_bolt_app
 from slack_parquet_viewer.slack.events_api import create_slack_events_router
 from slack_parquet_viewer.slack.file_access import UserClientFactory
@@ -117,6 +118,7 @@ def create_hosted_app(
     app.include_router(create_slack_events_router(bolt_app))
     app.include_router(create_slack_oauth_router(oauth))
     viewer_api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    viewer_api.add_middleware(ViewerRequestLimitsMiddleware)
     viewer_api.add_middleware(
         CORSMiddleware,
         allow_origins=["null"],

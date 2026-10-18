@@ -20,7 +20,7 @@ def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
         if request.query_params.getlist("team") != [team]:
             raise HTTPException(status_code=400, detail="One Slack team ID is required")
         try:
-            result = await oauth.flow.handle_installation(to_async_bolt_request(request, await request.body()))
+            result = await oauth.flow.handle_installation(to_async_bolt_request(request, b""))
         except OAuthStateCapacityError as error:
             raise HTTPException(
                 status_code=503,
@@ -35,7 +35,7 @@ def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
     @router.get(oauth.flow.redirect_uri_path)
     async def callback(request: Request) -> Response:
         """Let Bolt verify state, exchange the code, and store the grant."""
-        result = await oauth.flow.handle_callback(to_async_bolt_request(request, await request.body()))
+        result = await oauth.flow.handle_callback(to_async_bolt_request(request, b""))
         response = to_starlette_response(result)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"

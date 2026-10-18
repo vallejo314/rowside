@@ -9,6 +9,7 @@ import duckdb
 
 from slack_parquet_viewer.data.sql_identifiers import column_sql as column_sql
 from slack_parquet_viewer.data.sql_identifiers import quoted_identifier as quoted_identifier
+from slack_parquet_viewer.data.sql_types import is_numeric_type
 from slack_parquet_viewer.domain.query_errors import RowBlockTooLargeError as RowBlockTooLargeError
 from slack_parquet_viewer.domain.query_result import CellValue
 from slack_parquet_viewer.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
@@ -17,25 +18,6 @@ from slack_parquet_viewer.domain.schema import Column
 MAX_DISPLAY_COLUMNS = 1024
 MAX_DISPLAY_CHARACTERS = 1024
 MAX_SAFE_JSON_INTEGER = (1 << 53) - 1  # Largest integer JavaScript Number can represent exactly.
-_NATIVE_SCALAR_TYPES = frozenset(
-    {
-        "BOOLEAN",
-        "TINYINT",
-        "SMALLINT",
-        "INTEGER",
-        "BIGINT",
-        "HUGEINT",
-        "UTINYINT",
-        "USMALLINT",
-        "UINTEGER",
-        "UBIGINT",
-        "UHUGEINT",
-        "FLOAT",
-        "DOUBLE",
-        "DATE",
-        "UUID",
-    }
-)
 
 
 def columns_for_relation(relation: duckdb.DuckDBPyRelation) -> tuple[Column, ...]:
@@ -57,7 +39,7 @@ def display_column_sql(column: Column, character_limit: int, *, alias: str | Non
     reference = column_sql(column.name, alias=alias)
     if column.data_type == "BLOB":
         value_sql = f"'[binary: ' || octet_length({reference})::VARCHAR || ' bytes]'"
-    elif column.data_type in _NATIVE_SCALAR_TYPES or column.data_type.startswith(("DECIMAL(", "TIMESTAMP", "TIME")):
+    elif column.data_type in {"BOOLEAN", "UUID"} or is_numeric_type(column.data_type):
         value_sql = reference
     else:
         text_sql = f"CAST({reference} AS VARCHAR)"

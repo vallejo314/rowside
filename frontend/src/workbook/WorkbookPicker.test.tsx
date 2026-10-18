@@ -52,15 +52,15 @@ describe("workbook selection confirmation", () => {
     const ui = await mount(api, selected);
     try {
       expect(ui.container.textContent).toContain(catalog.notice);
-      expect(button(ui.container, "Use selection").disabled).toBe(true);
+      expect(button(ui.container, "Use Selection").disabled).toBe(true);
       expect(api.inspect).not.toHaveBeenCalled();
-      await act(async () => button(ui.container, "Preview selection").click());
+      await act(async () => button(ui.container, "Preview Selection").click());
       expect(api.inspect).toHaveBeenCalledWith(
         { sheet_id: "1", table_name: "OrdersData", has_headers: true },
         expect.any(AbortSignal),
       );
       expect(ui.container.textContent).toContain("VARCHAR");
-      await act(async () => button(ui.container, "Use selection").click());
+      await act(async () => button(ui.container, "Use Selection").click());
       expect(selected).toHaveBeenCalledWith(dataset);
     } finally {
       act(() => ui.root.unmount());
@@ -74,14 +74,14 @@ describe("workbook selection confirmation", () => {
       await act(async () => button(ui.container, "Drag source cells").click());
       const input = ui.container.querySelector<HTMLInputElement>('input[placeholder="B4:G212"]')!;
       expect(input.value).toBe("B14:D17");
-      await act(async () => button(ui.container, "Preview selection").click());
+      await act(async () => button(ui.container, "Preview Selection").click());
       expect(api.inspect).toHaveBeenLastCalledWith(
         { sheet_id: "1", rectangle: { top: 14, left: 2, bottom: 17, right: 4 }, has_headers: true },
         expect.any(AbortSignal),
       );
       const headers = ui.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
       await act(async () => headers.click());
-      expect(button(ui.container, "Use selection").disabled).toBe(true);
+      expect(button(ui.container, "Use Selection").disabled).toBe(true);
       expect(api.select).not.toHaveBeenCalled();
     } finally {
       act(() => ui.root.unmount());
@@ -110,8 +110,8 @@ describe("workbook selection confirmation", () => {
     const selected = vi.fn();
     const ui = await mount(api, selected);
     try {
-      await act(async () => button(ui.container, "Preview selection").click());
-      await act(async () => button(ui.container, "Use selection").click());
+      await act(async () => button(ui.container, "Preview Selection").click());
+      await act(async () => button(ui.container, "Use Selection").click());
       expect(ui.container.textContent).toContain("missing at B21");
       expect(selected).not.toHaveBeenCalled();
     } finally {

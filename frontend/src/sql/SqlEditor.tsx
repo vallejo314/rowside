@@ -17,10 +17,17 @@ type SqlEditorProps = {
   initialSql: string;
   onRun: (query: string) => Promise<void>;
   fetchSchema?: (signal?: AbortSignal) => Promise<ResultSchema>;
+  focusOnMount?: boolean;
 };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
-export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSchema }: SqlEditorProps) {
+export function SqlEditor({
+  mode,
+  initialSql,
+  onRun,
+  fetchSchema = fetchDemoSchema,
+  focusOnMount = false,
+}: SqlEditorProps) {
   const [query, setQuery] = useState(initialSql);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -28,6 +35,11 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSche
   const [schemaError, setSchemaError] = useState(false);
   const [schemaAttempt, setSchemaAttempt] = useState(0);
   const runningRef = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (focusOnMount) heading.current?.focus();
+  }, [focusOnMount]);
 
   /** Share the button's loading and error handling with the editor shortcut. */
   const runQuery = useCallback(
@@ -85,7 +97,9 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSche
   return (
     <section className="viewer__query" aria-labelledby="query-heading">
       <div className="viewer__query-header">
-        <h2 id="query-heading">Query</h2>
+        <h2 id="query-heading" ref={heading} tabIndex={-1}>
+          Query
+        </h2>
         <div className="viewer__query-actions">
           <button
             type="button"
@@ -122,7 +136,7 @@ export function SqlEditor({ mode, initialSql, onRun, fetchSchema = fetchDemoSche
                 setSchemaAttempt((attempt) => attempt + 1);
               }}
             >
-              Retry suggestions
+              Retry Suggestions
             </button>
           </span>
         )}

@@ -1,0 +1,58 @@
+"""Bound viewer request bodies before FastAPI parses JSON or checks fields."""
+
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+# Allow a maximum-length ticket even when each Unicode character is JSON-escaped.
+MAX_SESSION_BODY_BYTES = 4 * 1024
+# Cover maximum-length Unicode SQL plus filters within one aggregate request budget.
+MAX_VIEWER_BODY_BYTES = 1024 * 1024
+
+
+class ViewerRequestLimitsMiddleware:
+    """Admit bounded POST bodies before the viewer router buffers or parses them."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Keep the viewer app behind its server-owned body budgets."""
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Stop oversized streams without parsing or reflecting their contents."""
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self._app(scope, receive, send)
+            return
+        path = scope["path"].removeprefix(scope.get("root_path", ""))
+        limit = MAX_SESSION_BODY_BYTES if path == "/session" else MAX_VIEWER_BODY_BYTES
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > limit:
+                detail = (
+                    "Viewer launch request is too large; reopen the file card in Slack"
+                    if path == "/session"
+                    else "Viewer request is too large; shorten the SQL or filters and retry"
+                )
+                response = JSONResponse(
+                    {"detail": detail},
+                    status_code=413,
+                    headers={"Cache-Control": "no-store"},
+                )
+                await response(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+        payload = bytes(body)
+        delivered = False
+
+        async def replay_body() -> Message:
+            nonlocal delivered
+            if delivered:
+                return await receive()
+            delivered = True
+            return {"type": "http.request", "body": payload, "more_body": False}
+
+        await self._app(scope, replay_body, send)

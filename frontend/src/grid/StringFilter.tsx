@@ -88,7 +88,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
           if (!pickerOpen && !loading && valueResult === null) void _loadOptions();
         }}
       >
-        Choose values
+        Choose Values
       </button>
       <div id={pickerId} hidden={!pickerOpen}>
         {showLoading && loading && (

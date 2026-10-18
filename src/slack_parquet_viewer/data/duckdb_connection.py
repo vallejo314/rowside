@@ -41,6 +41,8 @@ def open_restricted_source_connection(
         if temp_directory is not None:
             connection.execute("SET temp_directory = ?", [str(temp_directory.resolve())])
         connection.execute("SET enable_external_access = false")
+        connection.execute("SET autoinstall_known_extensions = false")
+        connection.execute("SET autoload_known_extensions = false")
         connection.execute("SET lock_configuration = true")
     except Exception:
         connection.close()

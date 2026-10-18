@@ -39,6 +39,7 @@ from slack_parquet_viewer.domain.workbook import (
 )
 from slack_parquet_viewer.hosted.app import create_hosted_app
 from slack_parquet_viewer.hosted.config import HostedPilotConfig
+from slack_parquet_viewer.hosted.request_limits import MAX_SESSION_BODY_BYTES
 from slack_parquet_viewer.slack.file_access import APP_FILE_REF_TYPE
 
 
@@ -165,6 +166,14 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
         assert preflight.status_code == 200
         assert preflight.headers["access-control-allow-origin"] == "null"
         assert "access-control-allow-credentials" not in preflight.headers
+        oversized_launch = client.post(
+            "/api/viewer/session",
+            content=b"x" * (MAX_SESSION_BODY_BYTES + 1),
+            headers={"Content-Type": "application/json", "Origin": "null"},
+        )
+        assert oversized_launch.status_code == 413
+        assert oversized_launch.headers["cache-control"] == "no-store"
+        assert oversized_launch.headers["access-control-allow-origin"] == "null"
         exchange = client.post("/api/viewer/session", json={"ticket": ticket})
         assert exchange.status_code == 200
         token = exchange.json()["token"]
@@ -247,7 +256,11 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert rerun.status_code == 200
     assert invalidated.status_code == 410
     assert supervisor.opened_count == 1
-    assert supervisor.closed
+    assert supervisor.closed_sessions == ["a" * 32]
+    assert supervisor.client_closed
+    assert supervisor.source is not None
+    assert not supervisor.source.exists()
+    assert not supervisor.source.parent.exists()
     assert user.auth_test.await_count == 2
     assert user.files_info.await_count == 2
     assert "test-client-secret" not in repr(config)
@@ -299,7 +312,8 @@ class _FakeSupervisor:
         self.expected_bytes = expected_bytes
         self.expected_reader = expected_reader
         self.opened_count = 0
-        self.closed = False
+        self.closed_sessions: list[str] = []
+        self.client_closed = False
         self.source: Path | None = None
 
     async def open(self, source_key: str, reader: FileReader) -> str:
@@ -350,12 +364,10 @@ class _FakeSupervisor:
     async def close(self, session_id: str) -> None:
         assert session_id == "a" * 32
         assert self.source is not None
-        self.source.unlink()
-        self.source.parent.rmdir()
-        self.closed = True
+        self.closed_sessions.append(session_id)
 
     async def aclose(self) -> None:
-        self.closed = True
+        self.client_closed = True
 
 
 def _block() -> RowBlock:

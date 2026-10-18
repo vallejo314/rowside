@@ -43,6 +43,11 @@ def test_restricted_connection_locks_resource_limits(tmp_path: Path) -> None:
         assert settings == (2, "1.0 GiB", "1.0 GiB")
         with pytest.raises(duckdb.InvalidInputException):
             connection.execute("SET memory_limit = '2GiB'")
+        assert connection.execute(
+            "SELECT current_setting('autoinstall_known_extensions'), current_setting('autoload_known_extensions')"
+        ).fetchone() == (False, False)
+        with pytest.raises(duckdb.InvalidInputException):
+            connection.execute("SET autoload_known_extensions = true")
 
     with open_restricted_source_connection(
         tmp_path / "allowed.parquet", memory_limit="512MiB", temp_limit="192MiB"

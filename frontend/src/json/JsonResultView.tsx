@@ -169,7 +169,6 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
       ) : (
         <Virtuoso<JsonFeedRecord, JsonDisplayContext>
           className="viewer__json-scroll"
-          style={{ flex: "1 1 0", minHeight: 0 }}
           totalCount={feed.nextRow}
           context={context}
           components={JSON_COMPONENTS}

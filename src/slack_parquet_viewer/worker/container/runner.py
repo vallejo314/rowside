@@ -34,6 +34,7 @@ _STARTUP_TIMEOUT_SECONDS = 20.0
 _DOCKER_CONTROL_TIMEOUT_SECONDS = 5.0
 _CREATE_SETTLE_TIMEOUT_SECONDS = 5.0
 _LATE_REMOVAL_ATTEMPTS = 3
+_REMOVAL_RETRY_SECONDS = 0.1
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -198,18 +199,30 @@ class ContainerWorkerSession(WorkerSession):
         except Exception as error:
             raise WorkerProcessError("Could not contact Docker to remove worker container") from error
         try:
+            removal_in_progress = False
             try:
                 async with asyncio.timeout(_DOCKER_CONTROL_TIMEOUT_SECONDS):
-                    await docker.containers.container(self._name).delete(force=True)
+                    while True:
+                        try:
+                            await docker.containers.container(self._name).delete(force=True)
+                        except DockerError as error:
+                            if error.status == 404:
+                                return removal_in_progress
+                            message = error.message.casefold()
+                            if error.status != 409 or not (
+                                "removal of container" in message and "already in progress" in message
+                            ):
+                                raise
+                            removal_in_progress = True
+                            await asyncio.sleep(_REMOVAL_RETRY_SECONDS)
+                        else:
+                            return True
             except DockerError as error:
-                if error.status == 404:
-                    return False
                 raise WorkerProcessError("Could not remove worker container") from error
             except TimeoutError as error:
                 raise WorkerProcessError("Timed out removing worker container") from error
             except Exception as error:
                 raise WorkerProcessError("Could not contact Docker to remove worker container") from error
-            return True
         finally:
             await docker.close()
 

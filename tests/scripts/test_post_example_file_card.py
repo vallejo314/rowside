@@ -35,7 +35,7 @@ def test_invalid_public_origin_stops_before_slack_upload(tmp_path: Path, monkeyp
     assert not post_example_file_card.CARD_RECORD.exists()
 
 
-@pytest.mark.parametrize("file_format", ["parquet", "csv", "json"])
+@pytest.mark.parametrize("file_format", ["parquet", "csv", "json", "xlsx"])
 def test_upload_creates_a_new_post_then_replies_with_its_card(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_format: str
 ) -> None:
@@ -50,7 +50,7 @@ def test_upload_creates_a_new_post_then_replies_with_its_card(
     upload = client.files_upload_v2.call_args.kwargs
     reply = client.chat_postMessage.call_args.kwargs
     assert upload["channel"] == "C123"
-    assert upload["filename"] == f"example-orders.{file_format}"
+    assert upload["filename"] == ("example-workbook.xlsx" if file_format == "xlsx" else f"example-orders.{file_format}")
     assert Path(upload["file"]).is_file()
     assert reply["thread_ts"] == "100.000"
     assert reply["metadata"]["entities"][0]["external_ref"] == {"id": "F123", "type": "slack-file"}

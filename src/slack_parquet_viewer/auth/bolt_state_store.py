@@ -1,5 +1,6 @@
 """Bound Bolt's process-local SQLite OAuth state records."""
 
+import asyncio
 from threading import Lock
 from time import time
 
@@ -26,6 +27,14 @@ class BoundedSQLiteOAuthStateStore(SQLite3OAuthStateStore):
         self._max_pending = max_pending
         self._admission_lock = Lock()
 
+    async def async_issue(self) -> str:
+        """Run state admission and SQLite work outside the event loop."""
+        return await asyncio.to_thread(self.issue)
+
+    async def async_consume(self, state: str) -> bool:
+        """Consume state outside the event loop without permitting concurrent reuse."""
+        return await asyncio.to_thread(self.consume, state)
+
     def issue(self) -> str:
         """Remove expired rows before asking Bolt's store to issue a state.
 
@@ -39,3 +48,8 @@ class BoundedSQLiteOAuthStateStore(SQLite3OAuthStateStore):
             if count is not None and count[0] >= self._max_pending:
                 raise OAuthStateCapacityError("Too many pending Slack authorizations")
             return super().issue()
+
+    def consume(self, state: str) -> bool:
+        """Serialize the SDK's read-then-delete with issuance and other consumers."""
+        with self._admission_lock:
+            return super().consume(state)

@@ -23,6 +23,7 @@ from slack_parquet_viewer.domain.source_reader import FileReader
 from slack_parquet_viewer.domain.string_filter import ValueOptionsResult
 from slack_parquet_viewer.domain.workbook import (
     WORKBOOK_IMPORT_TIMEOUT,
+    WORKBOOK_PREVIEW_TIMEOUT,
     WorkbookCatalog,
     WorkbookDataset,
     WorkbookError,
@@ -41,9 +42,11 @@ from slack_parquet_viewer.worker.errors import (
     WorkerProcessError,
     WorkerTimeoutError,
 )
+from slack_parquet_viewer.worker.session import DEFAULT_TIMEOUT_SECONDS
 from slack_parquet_viewer.worker.supervisor.models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
+_TRANSPORT_MARGIN_SECONDS = 30
 
 
 class SupervisorHttpClient:
@@ -66,7 +69,7 @@ class SupervisorHttpClient:
         self._client = httpx2.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {api_token}"},
-            timeout=30.0,
+            timeout=DEFAULT_TIMEOUT_SECONDS + _TRANSPORT_MARGIN_SECONDS,
             transport=transport,
             trust_env=False,
         )
@@ -85,12 +88,19 @@ class SupervisorHttpClient:
 
     async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
         """Discover worksheets and native Tables."""
-        body = await self._send("GET", f"/internal/workers/{session_id}/workbook")
+        body = await self._send(
+            "GET", f"/internal/workers/{session_id}/workbook", timeout_seconds=WORKBOOK_PREVIEW_TIMEOUT
+        )
         return self._parse(WorkbookCatalog, body)
 
     async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
         """Read a bounded worksheet window."""
-        body = await self._send("POST", f"/internal/workers/{session_id}/workbook/preview", payload=request)
+        body = await self._send(
+            "POST",
+            f"/internal/workers/{session_id}/workbook/preview",
+            payload=request,
+            timeout_seconds=WORKBOOK_PREVIEW_TIMEOUT,
+        )
         return self._parse(WorkbookPreview, body)
 
     async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
@@ -99,7 +109,7 @@ class SupervisorHttpClient:
             "POST",
             f"/internal/workers/{session_id}/workbook/select",
             payload=request,
-            timeout_seconds=WORKBOOK_IMPORT_TIMEOUT + 30,
+            timeout_seconds=WORKBOOK_IMPORT_TIMEOUT,
         )
         return self._parse(WorkbookDataset, body)
 
@@ -109,7 +119,7 @@ class SupervisorHttpClient:
             "POST",
             f"/internal/workers/{session_id}/workbook/inspect",
             payload=request,
-            timeout_seconds=WORKBOOK_IMPORT_TIMEOUT + 30,
+            timeout_seconds=WORKBOOK_IMPORT_TIMEOUT,
         )
         return self._parse(WorkbookInspection, body)
 
@@ -136,7 +146,7 @@ class SupervisorHttpClient:
             "POST",
             f"/internal/workers/{session_id}/query/export/{format}",
             payload=request,
-            timeout_seconds=self._limits.export_timeout_seconds + 30,
+            timeout_seconds=self._limits.export_timeout_seconds,
         )
         return self._parse(SnapshotExportResult, body)
 
@@ -159,13 +169,14 @@ class SupervisorHttpClient:
     async def _send(
         self, method: str, path: str, *, payload: BaseModel | None = None, timeout_seconds: float | None = None
     ) -> bytes:
-        """Bound one response and map private supervisor failures."""
+        """Allow transport margin beyond the worker budget and bound the response."""
         try:
             async with self._client.stream(
                 method,
                 path,
                 json=payload.model_dump(mode="json") if payload is not None else None,
-                timeout=30.0 if timeout_seconds is None else timeout_seconds,
+                timeout=(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds)
+                + _TRANSPORT_MARGIN_SECONDS,
             ) as response:
                 body = bytearray()
                 async for chunk in response.aiter_bytes():

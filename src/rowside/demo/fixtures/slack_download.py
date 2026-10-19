@@ -77,7 +77,7 @@ def main() -> None:
     )
     path = download_example_slack_file(record, DOWNLOADED_FIXTURE_PATH, token=token)
     print(f"Downloaded the posted example Parquet to {path.resolve()}")
-    print("Run: ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev web-demo")
+    print("Run: ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev demo")
 
 
 class _UploadRecord(BaseModel):

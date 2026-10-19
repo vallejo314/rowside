@@ -29,10 +29,6 @@ platforms = ["win-64", "linux-64", "osx-arm64"]
 [tool.pixi.pypi-dependencies]
 rowside = { path = ".", editable = true }
 
-[tool.pixi.tasks]
-demo = "python -m rowside.demo.message.cli"
-socket = "python -m rowside.demo.message.socket"
-
 [tool.pixi.feature.dev.dependencies]
 nodejs = ">=24,<25"
 uvicorn = ">=0.35,<1"
@@ -42,6 +38,7 @@ mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
 
 [tool.pixi.feature.dev.tasks]
+demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"] }
 worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local ."
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"] }
 fixture-parquet = "python -m rowside.demo.fixtures.orders"
@@ -51,7 +48,6 @@ slack-manifest = "python -m scripts.slack_manifest"
 download-example-slack-file = "python -m rowside.demo.fixtures.slack_download"
 frontend-install = "npm --prefix frontend ci"
 frontend-web-demo = "python -m scripts.web_demo frontend"
-web-demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"] }
 hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "frontend-build"] }
 frontend-build = "npm --prefix frontend run build"
 frontend-test = "npm --prefix frontend test"

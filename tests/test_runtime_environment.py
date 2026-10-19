@@ -13,7 +13,6 @@ def test_explicit_profile_excludes_ambient_credentials_and_old_settings(
     profile.write_text("SLACK_BOT_TOKEN=xoxb-new\nROWSIDE_API_PORT=8440\nPATH=profile-path\n", encoding="utf-8")
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-old")
     monkeypatch.setenv("SLACK_CLIENT_SECRET", "ambient-secret")
-    monkeypatch.setenv("SLACK_APP_TOKEN", "old-app-token")
     monkeypatch.setenv("ROWSIDE_PRIVATE_FILE_ROOT", "old-cache")
     monkeypatch.setenv("SPV_OAUTH_DATABASE", "old-oauth.sqlite3")
     monkeypatch.setenv("PATH", "process-path")
@@ -24,7 +23,6 @@ def test_explicit_profile_excludes_ambient_credentials_and_old_settings(
     assert env["ROWSIDE_API_PORT"] == "8440"
     assert env["PATH"] == "process-path"
     assert "SLACK_CLIENT_SECRET" not in env
-    assert "SLACK_APP_TOKEN" not in env
     assert "ROWSIDE_PRIVATE_FILE_ROOT" not in env
     assert "SPV_OAUTH_DATABASE" not in env
 

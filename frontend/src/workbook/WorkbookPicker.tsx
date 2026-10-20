@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
 import type {
   CellRectangle,
   WorkbookApi,
@@ -14,7 +15,7 @@ import "./workbook.css";
 
 type PickerProps = {
   api: WorkbookApi;
-  onSelect: (dataset: WorkbookDataset, selection: WorkbookSelection) => void;
+  onSelect?: (dataset: WorkbookDataset, selection: WorkbookSelection) => void;
   onCancel?: () => void;
 };
 
@@ -140,7 +141,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
     setError(null);
     try {
       const result = await api.select(selection, controller.signal);
-      if (!controller.signal.aborted) onSelect(result, selection);
+      if (!controller.signal.aborted) onSelect?.(result, selection);
     } catch (failure) {
       if (!controller.signal.aborted) setError(message(failure));
     } finally {
@@ -169,24 +170,30 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
       {catalogError && (
         <p className="viewer__error" role="alert">
           {catalogError}{" "}
-          <button
+          <Button
+            variant="subtle"
+            size="xs"
             onClick={() => {
               setCatalogError(null);
               setCatalogAttempt((value) => value + 1);
             }}
           >
             Retry Workbook
-          </button>
+          </Button>
         </p>
       )}
       {!catalog && !catalogError && <p role="status">Reading workbook…</p>}
-      {!catalog && onCancel && <button onClick={onCancel}>Cancel</button>}
+      {!catalog && onCancel && (
+        <Button variant="subtle" size="xs" onClick={onCancel}>
+          Cancel
+        </Button>
+      )}
       {catalog && (
         <>
           <fieldset className="workbook-controls" disabled={busy !== null}>
             <label>
               Worksheet
-              <select
+              <NativeSelect
                 value={sheetId}
                 onChange={(event) => {
                   const next = catalog.sheets.find((candidate) => candidate.sheet_id === event.target.value);
@@ -212,11 +219,11 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                       {candidate.hidden ? " (hidden)" : ""}
                     </option>
                   ))}
-              </select>
+              </NativeSelect>
             </label>
             <label>
               Table or Range
-              <select
+              <NativeSelect
                 value={tableName}
                 onChange={(event) => {
                   const next = sheet?.tables.find((candidate) => candidate.name === event.target.value);
@@ -235,11 +242,11 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                     {candidate.name} — {rangeAddress(candidate.rectangle)}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <label>
               Cell Range
-              <input
+              <TextInput
                 value={table ? rangeAddress(table.rectangle) : rangeText}
                 disabled={Boolean(table)}
                 spellCheck={false}
@@ -251,22 +258,22 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 placeholder="B4:G212"
               />
             </label>
-            <label className="workbook-checkbox">
-              <input
-                type="checkbox"
-                checked={table ? table.header_rows > 0 : hasHeaders}
-                disabled={Boolean(table)}
-                onChange={(event) => {
-                  setHasHeaders(event.target.checked);
-                  setInspection(null);
-                }}
-              />
-              First selected row contains headers
-            </label>
-            <label className="workbook-checkbox">
-              <input type="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />
-              Show Hidden Worksheets
-            </label>
+            <Checkbox
+              className="workbook-checkbox"
+              label="First selected row contains headers"
+              checked={table ? table.header_rows > 0 : hasHeaders}
+              disabled={Boolean(table)}
+              onChange={(event) => {
+                setHasHeaders(event.target.checked);
+                setInspection(null);
+              }}
+            />
+            <Checkbox
+              className="workbook-checkbox"
+              label="Show Hidden Worksheets"
+              checked={showHidden}
+              onChange={(event) => setShowHidden(event.target.checked)}
+            />
           </fieldset>
           <p>
             Drag across the loaded cells or enter an A1 range. All rows in the selection are included; native Table
@@ -275,7 +282,7 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           <div className="workbook-navigation">
             <label>
               Jump to Cell
-              <input
+              <TextInput
                 value={jumpText}
                 disabled={Boolean(busy)}
                 onChange={(event) => setJumpText(event.target.value)}
@@ -284,43 +291,53 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 }}
               />
             </label>
-            <button disabled={Boolean(busy)} onClick={jumpToCell}>
+            <Button variant="light" size="xs" disabled={Boolean(busy)} onClick={jumpToCell}>
               Go
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="subtle"
+              size="xs"
               disabled={Boolean(busy) || windowStart.top === 1}
               onClick={() => setWindowStart((current) => ({ ...current, top: Math.max(1, current.top - 50) }))}
             >
               Previous Rows
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="subtle"
+              size="xs"
               disabled={Boolean(busy) || windowStart.top + 50 > MAX_SHEET_ROWS}
               onClick={() =>
                 setWindowStart((current) => ({ ...current, top: Math.min(MAX_SHEET_ROWS, current.top + 50) }))
               }
             >
               Next Rows
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="subtle"
+              size="xs"
               disabled={Boolean(busy) || windowStart.left === 1}
               onClick={() => setWindowStart((current) => ({ ...current, left: Math.max(1, current.left - 20) }))}
             >
               Previous Columns
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="subtle"
+              size="xs"
               disabled={Boolean(busy) || windowStart.left + 20 > MAX_SHEET_COLUMNS}
               onClick={() =>
                 setWindowStart((current) => ({ ...current, left: Math.min(MAX_SHEET_COLUMNS, current.left + 20) }))
               }
             >
               Next Columns
-            </button>
+            </Button>
           </div>
           {sheetId && !currentPreview && !currentPreviewError && <p role="status">Loading cells…</p>}
           {currentPreviewError && (
             <p className="viewer__error" role="alert">
               {currentPreviewError}{" "}
-              <button onClick={() => setPreviewAttempt((value) => value + 1)}>Retry Preview</button>
+              <Button variant="subtle" size="xs" onClick={() => setPreviewAttempt((value) => value + 1)}>
+                Retry Preview
+              </Button>
             </p>
           )}
           {currentPreview && (
@@ -366,14 +383,19 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           )}
           <div className="workbook-actions">
             {onCancel && (
-              <button disabled={Boolean(busy)} onClick={onCancel}>
+              <Button variant="subtle" size="xs" disabled={Boolean(busy)} onClick={onCancel}>
                 Cancel
-              </button>
+              </Button>
             )}
             <div className="workbook-selection-actions">
-              <button disabled={!selection || Boolean(busy)} onClick={() => void inspectSelection()}>
+              <Button
+                variant="light"
+                size="xs"
+                disabled={!selection || Boolean(busy)}
+                onClick={() => void inspectSelection()}
+              >
                 {busy === "inspect" ? "Inspecting Selection…" : "Preview Selection"}
-              </button>
+              </Button>
               <svg
                 className="workbook-selection-arrow"
                 viewBox="0 0 24 24"
@@ -387,9 +409,9 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               >
                 <path d="M4 12h16m-6-6 6 6-6 6" />
               </svg>
-              <button disabled={!currentInspection || Boolean(busy)} onClick={() => void confirmSelection()}>
+              <Button size="xs" disabled={!currentInspection || Boolean(busy)} onClick={() => void confirmSelection()}>
                 {busy === "select" ? "Importing Selection…" : "Use Selection"}
-              </button>
+              </Button>
             </div>
           </div>
         </>

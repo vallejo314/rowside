@@ -1,5 +1,6 @@
 import _ from "lodash";
 import { useId, useState } from "react";
+import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
 import { type StringFilterModel, type ValueOptionsResult } from "../api/contracts";
 
 type StringFilterProps = {
@@ -54,7 +55,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
         {title}
       </label>
       <div className="string-filter__text-controls">
-        <select
+        <NativeSelect
           aria-label={`${columnLabel} text condition`}
           value={operator}
           onChange={(event) => {
@@ -67,8 +68,8 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
         >
           <option value="contains">Contains</option>
           <option value="equals">Equals</option>
-        </select>
-        <input
+        </NativeSelect>
+        <TextInput
           id={inputId}
           type="text"
           value={model?.kind === "text" ? model.value : ""}
@@ -78,9 +79,11 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
           }}
         />
       </div>
-      <button
+      <Button
         className="string-filter__load"
         type="button"
+        variant="light"
+        size="xs"
         aria-expanded={pickerOpen}
         aria-controls={pickerId}
         onClick={() => {
@@ -89,7 +92,7 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
         }}
       >
         Choose Values
-      </button>
+      </Button>
       <div id={pickerId} hidden={!pickerOpen}>
         {showLoading && loading && (
           <p className="string-filter__message" role="status">
@@ -106,38 +109,42 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
             <p>Values in the full query result</p>
             {model?.kind === "text" && <p>Choosing a value replaces the text condition.</p>}
             <div className="string-filter__actions">
-              <button type="button" onClick={() => onModelChange(null)}>
+              <Button type="button" variant="subtle" size="xs" onClick={() => onModelChange(null)}>
                 All
-              </button>
-              <button type="button" onClick={() => onModelChange({ kind: "values", values: [] })}>
+              </Button>
+              <Button
+                type="button"
+                variant="subtle"
+                size="xs"
+                onClick={() => onModelChange({ kind: "values", values: [] })}
+              >
                 None
-              </button>
+              </Button>
             </div>
             {options.map((value) => {
               const valueLabel =
                 value === null ? "Null (no value)" : value === "" ? "Empty string" : JSON.stringify(value);
               return (
                 <div className="string-filter__option" key={value === null ? "null" : `string:${value}`}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={selected?.includes(value) ?? true}
-                      onChange={() => {
-                        const values = selected?.includes(value)
-                          ? _.without(selected, value)
-                          : [...(selected ?? []), value];
-                        onModelChange(values.length === options.length ? null : { kind: "values", values });
-                      }}
-                    />
-                    {valueLabel}
-                  </label>
-                  <button
+                  <Checkbox
+                    label={valueLabel}
+                    checked={selected?.includes(value) ?? true}
+                    onChange={() => {
+                      const values = selected?.includes(value)
+                        ? _.without(selected, value)
+                        : [...(selected ?? []), value];
+                      onModelChange(values.length === options.length ? null : { kind: "values", values });
+                    }}
+                  />
+                  <Button
                     type="button"
+                    variant="subtle"
+                    size="xs"
                     aria-label={`Show only ${valueLabel} in ${columnLabel}`}
                     onClick={() => onModelChange({ kind: "values", values: [value] })}
                   >
                     Only
-                  </button>
+                  </Button>
                 </div>
               );
             })}

@@ -1,13 +1,23 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { MantineProvider } from "@mantine/core";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SqlEditor } from "./SqlEditor";
 
 vi.mock("@uiw/react-codemirror", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@uiw/react-codemirror")>()),
   default: ({ value }: { value: string }) => <div aria-label="SQL query">{value}</div>,
 }));
+
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
 
 describe("SQL completion recovery", () => {
   it("lets the user retry a transient schema failure without rerunning SQL", async () => {
@@ -22,14 +32,16 @@ describe("SQL completion recovery", () => {
     try {
       await act(async () =>
         root.render(
-          <SqlEditor
-            mode="dark"
-            sqlDraft="SELECT * FROM data"
-            defaultSql="SELECT * FROM data"
-            onSqlDraftChange={vi.fn()}
-            onRun={onRun}
-            fetchSchema={fetchSchema}
-          />,
+          <MantineProvider>
+            <SqlEditor
+              mode="dark"
+              sqlDraft="SELECT * FROM data"
+              defaultSql="SELECT * FROM data"
+              onSqlDraftChange={vi.fn()}
+              onRun={onRun}
+              fetchSchema={fetchSchema}
+            />
+          </MantineProvider>,
         ),
       );
       expect(container.textContent).toContain("Column suggestions are unavailable.");
@@ -56,14 +68,16 @@ describe("controlled SQL draft", () => {
     const onSqlDraftChange = vi.fn();
     const fetchSchema = vi.fn(async () => ({ columns: [] }));
     const renderEditor = (sqlDraft: string) => (
-      <SqlEditor
-        mode="dark"
-        sqlDraft={sqlDraft}
-        defaultSql="SELECT * FROM data"
-        onSqlDraftChange={onSqlDraftChange}
-        onRun={onRun}
-        fetchSchema={fetchSchema}
-      />
+      <MantineProvider>
+        <SqlEditor
+          mode="dark"
+          sqlDraft={sqlDraft}
+          defaultSql="SELECT * FROM data"
+          onSqlDraftChange={onSqlDraftChange}
+          onRun={onRun}
+          fetchSchema={fetchSchema}
+        />
+      </MantineProvider>
     );
     try {
       await act(async () => root.render(renderEditor("SELECT * FROM data")));

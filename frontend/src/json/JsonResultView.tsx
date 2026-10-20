@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@mantine/core";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
 import { INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
@@ -158,9 +159,9 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
         <p className="viewer__error" role="alert">
           {error}
           {error !== EXPIRED_RESULT_MESSAGE && error !== INVALID_JSON_RECORD_MESSAGE && (
-            <button type="button" onClick={retry}>
+            <Button type="button" variant="subtle" size="xs" onClick={retry}>
               Retry
-            </button>
+            </Button>
           )}
         </p>
       )}

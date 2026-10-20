@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { MantineProvider } from "@mantine/core";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { StringFilter } from "./StringFilter";
@@ -7,6 +8,12 @@ import { StringFilter } from "./StringFilter";
 describe("string value choices", () => {
   it("distinguishes null, empty string, and literal Blank labels while retaining their values", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -14,12 +21,14 @@ describe("string value choices", () => {
     try {
       act(() =>
         root.render(
-          <StringFilter
-            columnLabel="status"
-            model={null}
-            onModelChange={onModelChange}
-            loadValues={async () => ({ kind: "values", values: [null, "", "(Blank)"] })}
-          />,
+          <MantineProvider>
+            <StringFilter
+              columnLabel="status"
+              model={null}
+              onModelChange={onModelChange}
+              loadValues={async () => ({ kind: "values", values: [null, "", "(Blank)"] })}
+            />
+          </MantineProvider>,
         ),
       );
       await act(async () => {

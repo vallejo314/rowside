@@ -81,6 +81,40 @@ describe("shared viewer operations", () => {
     expect(viewer.getSnapshot().activeView?.kind).toBe("shared");
   });
 
+  it.each([
+    ["table", selection],
+    ["range", { sheet_id: "1", rectangle: dataset.rectangle, has_headers: true }],
+  ] as const)("shares a newly saved %s workbook view after server normalization", async (_kind, chosen) => {
+    const { viewer } = setup();
+    viewer.selectDataset(dataset, chosen);
+    await viewer.runQuery();
+    const save = vi.fn(async (_active: SavedView | null, name: string, definition: SavedViewDefinition) => ({
+      kind: "private" as const,
+      id: "a".repeat(32),
+      revision: 1,
+      name,
+      definition: {
+        ...definition,
+        source: {
+          ...definition.source,
+          workbook: {
+            ...definition.source.workbook!,
+            table_name: definition.source.workbook!.table_name ?? null,
+            rectangle: definition.source.workbook!.rectangle ?? null,
+          },
+        },
+      },
+    }));
+    expect((await viewer.saveView(save, "Orders")).status).toBe("success");
+    const publisher = vi.fn(async () => ({
+      ...viewer.getSnapshot().activeView!,
+      kind: "shared" as const,
+      id: "b".repeat(32),
+    }));
+    expect((await viewer.shareView(publisher, "Orders", "c".repeat(32))).status).toBe("success");
+    expect(publisher).toHaveBeenCalledOnce();
+  });
+
   it("opens a newer shared definition returned by a confirmed publication retry", async () => {
     const { api, viewer } = setup();
     const original: SavedView = { kind: "private", id: "a".repeat(32), revision: 1, name: "Orders", definition };

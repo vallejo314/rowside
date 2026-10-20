@@ -507,6 +507,13 @@ export class ViewerController {
     saved.columns = reconcileColumnLayout(saved.columns, this._state.queryResult?.firstBlock ?? { columns: [] });
     const current = this.getDefinition();
     if (current) {
+      // The API fills absent workbook alternatives with null when it stores a view.
+      for (const candidate of [saved, current]) {
+        if (candidate.source.workbook) {
+          candidate.source.workbook.table_name ??= null;
+          candidate.source.workbook.rectangle ??= null;
+        }
+      }
       // Flex widths follow the viewport rather than a saved column resize.
       for (const columns of [saved.columns, current.columns])
         for (const column of columns) if (column.flex !== null && column.flex > 0) column.width = 0;

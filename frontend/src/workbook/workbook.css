@@ -42,34 +42,17 @@
   min-inline-size: 0;
   border: 0;
 }
-.workbook-picker label {
+.workbook-picker label:not(.mantine-Checkbox-label):not(.mantine-InputWrapper-label) {
   display: grid;
   gap: 0.25rem;
   max-inline-size: 100%;
 }
-.workbook-picker input:not([type="checkbox"]),
-.workbook-picker select,
-.workbook-picker button,
-.workbook-summary button {
-  min-block-size: 2.25rem;
-  max-inline-size: 100%;
-  padding: 0.375rem 0.625rem;
-  border: 0.0625rem solid var(--viewer-border);
-  border-radius: 0.375rem;
-  color: var(--viewer-text);
-  background: var(--viewer-surface);
-  font: inherit;
-}
-.workbook-picker input:not([type="checkbox"]) {
+.workbook-picker .mantine-TextInput-root {
   inline-size: 11rem;
+  max-inline-size: 100%;
 }
-.workbook-picker button,
-.workbook-summary button {
-  cursor: pointer;
-}
-.workbook-picker button:disabled {
-  cursor: default;
-  opacity: 0.6;
+.workbook-picker .mantine-Input-input {
+  min-block-size: 2.25rem;
 }
 .workbook-picker .workbook-checkbox {
   display: flex;

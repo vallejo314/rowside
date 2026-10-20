@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { MantineProvider } from "@mantine/core";
 import _ from "lodash";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -136,9 +137,21 @@ function fakeApi(): WorkbookApi {
 
 async function mount(api: WorkbookApi, onSelect = vi.fn(), onCancel?: () => void) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () => root.render(<WorkbookPicker api={api} onSelect={onSelect} onCancel={onCancel} />));
+  await act(async () =>
+    root.render(
+      <MantineProvider>
+        <WorkbookPicker api={api} onSelect={onSelect} onCancel={onCancel} />
+      </MantineProvider>,
+    ),
+  );
   return { root, container };
 }
 

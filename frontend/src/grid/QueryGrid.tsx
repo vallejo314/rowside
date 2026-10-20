@@ -2,6 +2,7 @@ import { INITIAL_ROW_BLOCK_SIZE } from "../api/contracts";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { type ColDef, type GridOptions, type GridState, type GridApi } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
+import { Button } from "@mantine/core";
 import { StringFilter } from "./StringFilter";
 import { fetchQueryValues } from "../api/demoApi";
 import { createQueryDatasource } from "./queryDatasource";
@@ -194,9 +195,14 @@ export function QueryGrid({
         <p className="viewer__error" role="alert">
           {error}
           {error !== EXPIRED_RESULT_MESSAGE && (
-            <button type="button" onClick={() => gridRef.current?.api.refreshInfiniteCache()}>
+            <Button
+              type="button"
+              variant="subtle"
+              size="xs"
+              onClick={() => gridRef.current?.api.refreshInfiniteCache()}
+            >
               Retry
-            </button>
+            </Button>
           )}
         </p>
       )}

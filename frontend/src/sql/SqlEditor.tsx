@@ -1,6 +1,7 @@
 import { insertNewlineKeepIndent } from "@codemirror/commands";
 import { sql } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
+import { Button } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchDemoSchema } from "../api/demoApi";
 import { type ResultSchema } from "../api/contracts";
@@ -109,8 +110,10 @@ export function SqlEditor({
           {viewName ? `Query · ${viewName}` : "Query"}
         </h2>
         <div className="viewer__query-actions">
-          <button
+          <Button
             type="button"
+            size="xs"
+            variant="light"
             disabled={running || disabled}
             onClick={() => {
               onSqlDraftChange(defaultSql);
@@ -118,16 +121,17 @@ export function SqlEditor({
             }}
           >
             Reset
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            size="xs"
             disabled={running || disabled || !sqlDraft.trim()}
             title="Run SQL (Ctrl+Enter)"
             aria-keyshortcuts="Control+Enter"
             onClick={() => void runQuery(sqlDraft)}
           >
             {running ? "Running…" : "Run"}
-          </button>
+          </Button>
         </div>
       </div>
       <CodeMirror
@@ -143,15 +147,17 @@ export function SqlEditor({
           <span role="status">
             {" "}
             Column suggestions are unavailable.{" "}
-            <button
+            <Button
               type="button"
+              size="xs"
+              variant="subtle"
               onClick={() => {
                 setSchemaError(false);
                 setSchemaAttempt((attempt) => attempt + 1);
               }}
             >
               Retry Suggestions
-            </button>
+            </Button>
           </span>
         )}
       </p>

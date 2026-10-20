@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button, NativeSelect, TextInput } from "@mantine/core";
 import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
 import type { SavedView, ViewOperationOutcome } from "./contracts";
 import { ShareViewMenu } from "./ShareViewMenu";
+import classes from "./SavedViews.module.css";
 
 type SavedViewsProps = {
   viewer: ViewerController;
@@ -18,7 +20,10 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
   const key = selected ? `${selected.kind}:${selected.id}:${selected.revision}` : "new";
   const [nameDraft, setNameDraft] = useState<{ key: string; value: string } | null>(null);
   const name = nameDraft?.key === key ? nameDraft.value : (selected?.name ?? "");
+  const [shareNameDraft, setShareNameDraft] = useState<{ key: string; value: string } | null>(null);
+  const shareName = shareNameDraft?.key === key ? shareNameDraft.value : (selected?.name ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<{ key: string; message: string } | null>(null);
   const [opening, setOpening] = useState(false);
   const [shareAttempt, setShareAttempt] = useState<{ signature: string; id: string } | null>(null);
   const selector = useRef<HTMLSelectElement>(null);
@@ -86,11 +91,15 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
   async function share(shareName: string): Promise<boolean> {
     if (!selected) return false;
     setError(null);
+    setShareError(null);
     const signature = JSON.stringify([selected.id, selected.revision, shareName.trim()]);
     const attempt = shareAttempt?.signature === signature ? shareAttempt : { signature, id: _operationId() };
     setShareAttempt(attempt);
     const outcome = await viewer.shareView(stored.shareView.mutateAsync, shareName.trim(), attempt.id);
     showOutcome(outcome);
+    if (outcome.status === "error") setShareError({ key, message: outcome.message });
+    else if (outcome.status === "conflict")
+      setShareError({ key, message: "The view changed. Open it again before continuing." });
     if (outcome.status === "success") {
       setShareAttempt(null);
       setFocusRequest((request) => request + 1);
@@ -124,9 +133,10 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
   const controls = (
     <div className="saved-views__controls" role="group" aria-label="Saved Views">
       <div className="saved-views__group">
-        <label className="saved-views__field">
-          <span className="viewer__control-label">Saved Views</span>
-          <select
+        <label className={classes.field}>
+          <span className={classes.label}>Saved Views</span>
+          <NativeSelect
+            className={classes.control}
             ref={selector}
             aria-label="Saved Views"
             value={selected ? `${selected.kind}:${selected.id}` : ""}
@@ -158,13 +168,14 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
                   ))}
               </optgroup>
             ))}
-          </select>
+          </NativeSelect>
         </label>
       </div>
       <div className="saved-views__group">
-        <label className="saved-views__field">
-          <span className="viewer__control-label">View Name</span>
-          <input
+        <label className={classes.field}>
+          <span className={classes.label}>View Name</span>
+          <TextInput
+            className={classes.control}
             aria-label="View Name"
             value={name}
             maxLength={100}
@@ -172,7 +183,8 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
             onChange={(event) => setNameDraft({ key, value: event.target.value })}
           />
         </label>
-        <button
+        <Button
+          variant="light"
           disabled={!name.trim() || !canSave || !viewer.getDefinition() || disabled || busy}
           title="Save the last successful SQL with the current filters, sorts, and column layout."
           onClick={() => void save()}
@@ -182,32 +194,41 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
             : selected
               ? `Update ${selected.kind === "shared" ? "Shared" : "Private"} View`
               : "Save View"}
-        </button>
+        </Button>
         {selected && (
-          <button className="saved-views__delete" disabled={disabled || busy} onClick={() => void deleteView()}>
+          <Button
+            className={classes.disabledDelete}
+            color={selected.kind === "private" ? "gray" : "red"}
+            variant={selected.kind === "private" ? "default" : "subtle"}
+            disabled={selected.kind === "private" || disabled || busy}
+            onClick={() => void deleteView()}
+          >
             {stored.deleteView.isPending
               ? "Deleting…"
               : `Delete ${selected.kind === "shared" ? "Shared" : "Private"} View`}
-          </button>
+          </Button>
         )}
         {selected?.kind === "private" && stored.supportsSharing && (
           <ShareViewMenu
             key={key}
-            name={selected.name}
+            name={shareName}
+            onNameChange={(value) => setShareNameDraft({ key, value })}
             disabled={disabled || busy}
             canShare={stored.canShare}
             sharing={stored.shareView.isPending}
+            error={shareError?.key === key ? shareError.message : null}
             onShare={share}
           />
         )}
         {selected?.kind === "shared" && stored.canCopy && (
-          <button
+          <Button
+            variant="light"
             disabled={disabled || busy}
             title="Copy the saved shared definition, replacing your private view with the same name. Current editor changes stay available."
             onClick={() => void copy()}
           >
             Copy to Private
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -218,7 +239,9 @@ export function SavedViews({ viewer, stored, disabled, canSave, children }: Save
       {stored.error && (
         <>
           {" "}
-          <button onClick={() => void stored.retry()}>Retry Saved Views</button>
+          <Button variant="subtle" size="xs" onClick={() => void stored.retry()}>
+            Retry Saved Views
+          </Button>
         </>
       )}
     </p>

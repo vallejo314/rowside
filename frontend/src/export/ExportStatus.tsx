@@ -1,4 +1,5 @@
 import { type RefObject } from "react";
+import { Button, TextInput } from "@mantine/core";
 import { PreparedExport } from "./usePreparedExport";
 import { EXPORT_FORMATS } from "../api/contracts";
 
@@ -13,22 +14,22 @@ type ExportStatusProps = {
 export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportStatusProps) {
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (
-    <p className="viewer__export-ready" role="status">
+    <div className="viewer__export-ready" role="status">
       {copied
         ? "Link copied. Paste it into a browser tab before it expires."
         : `${format} ready. Copy the link and paste it into a browser tab before it expires.`}
-      <input
+      <TextInput
         ref={linkInputRef}
-        className="viewer__export-url"
+        classNames={{ root: "viewer__export-link", input: "viewer__export-url" }}
         type="text"
         readOnly
         value={prepared.url}
         aria-label={`${format} download link`}
         onFocus={(event) => event.currentTarget.select()}
       />
-      <button type="button" onClick={onCopy}>
+      <Button type="button" variant="light" size="xs" onClick={onCopy}>
         Copy Link
-      </button>
-    </p>
+      </Button>
+    </div>
   );
 }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Button, Drawer, MantineProvider, NativeSelect, createTheme } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { viewerTheme } from "./grid/gridSetup";
 import { SqlEditor } from "./sql/SqlEditor";
 import { ExportStatus } from "./export/ExportStatus";
@@ -11,6 +13,7 @@ import { usePreparedExport } from "./export/usePreparedExport";
 import { demoApi } from "./api/demoApi";
 import { EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/contracts";
 import { WorkbookPicker } from "./workbook/WorkbookPicker";
+import type { WorkbookDataset } from "./workbook/contracts";
 import { rangeAddress } from "./workbook/ranges";
 import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
@@ -19,6 +22,8 @@ import type { ColumnLayout } from "./viewer/contracts";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
+const COMPACT_QUERY = "(max-width: 48rem)";
+const mantineTheme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
 
 /** Render the selected file with SQL, result views, and export controls. */
 export function App({ api = demoApi }: { api?: ViewerApi }) {
@@ -52,10 +57,17 @@ function ViewerApp({ api }: { api: ViewerApi }) {
   const [themeDraft, setThemeDraft] = useState<ThemeMode | null>(null);
   const mode = themeDraft ?? stored.data?.preferences.theme ?? "dark";
   const [jsonOpened, setJsonOpened] = useState(false);
+  const compact = useMediaQuery(COMPACT_QUERY, window.matchMedia(COMPACT_QUERY).matches, {
+    getInitialValueInEffect: false,
+  });
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [queryOpen, setQueryOpen] = useState(false);
+  const [pendingFocus, setPendingFocus] = useState<"controls" | "query" | null>(null);
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [selectionRevision, setSelectionRevision] = useState(0);
   const sourceRequest = useRef<AbortController | null>(null);
+  const controlsButton = useRef<HTMLButtonElement>(null);
   const changeDatasetButton = useRef<HTMLButtonElement>(null);
   const restoreDatasetFocus = useRef(false);
   const exportFlow = usePreparedExport(api, queryResult?.resultId, gridState);
@@ -85,7 +97,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     sourceInfo?.kind === "viewer_file"
       ? sourceInfo.reader.format === "xlsx"
       : Boolean(sourceInfo?.filename.toLowerCase().endsWith(".xlsx"));
-  const selectingWorkbook = isWorkbook && (choosing || !dataset);
+  const selectingWorkbook = isWorkbook && state.initialViewResolved && (choosing || !dataset);
   const startupLoading =
     !queryResult &&
     !sourceError &&
@@ -105,6 +117,13 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     (signal?: AbortSignal) => api.fetchSchema(signal, dataset?.dataset_id),
     [api, dataset?.dataset_id],
   );
+  const finishWorkbookSelection = useCallback((selectedDataset: WorkbookDataset) => {
+    const needsQuery = selectedDataset.row_count > 100_000;
+    setPendingFocus(window.matchMedia(COMPACT_QUERY).matches ? (needsQuery ? "query" : "controls") : null);
+    setSelectionRevision((current) => current + 1);
+    setJsonOpened(false);
+    setQueryOpen(needsQuery);
+  }, []);
   const workbookApi = useMemo(
     () =>
       api.workbook && {
@@ -113,10 +132,12 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           const outcome = await viewer.importDataset(selection);
           if (outcome.status !== "success")
             throw new Error(outcome.status === "error" ? outcome.message : "Selection was cancelled.");
-          return viewer.getSnapshot().dataset!;
+          const selectedDataset = viewer.getSnapshot().dataset!;
+          finishWorkbookSelection(selectedDataset);
+          return selectedDataset;
         },
       },
-    [api.workbook, viewer],
+    [api.workbook, viewer, finishWorkbookSelection],
   );
 
   /** Retry source identification without interrupting a working SQL result. */
@@ -168,6 +189,16 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     }
   }, [selectingWorkbook]);
 
+  useEffect(() => {
+    if (selectingWorkbook || !pendingFocus) return;
+    const frame = requestAnimationFrame(() => {
+      if (pendingFocus === "query") document.getElementById("query-heading")?.focus();
+      else controlsButton.current?.focus();
+      setPendingFocus(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectingWorkbook, pendingFocus]);
+
   /** Replace the active result only after Run succeeds. */
   const runQuery = useCallback(
     async (sql: string) => {
@@ -198,63 +229,54 @@ function ViewerApp({ api }: { api: ViewerApi }) {
       : "400 generated orders · This preview does not read Slack files.";
   }
 
+  const displayControls = (
+    <div className="viewer__display-controls">
+      <label className="viewer__select-control viewer__select-control--export">
+        <NativeSelect
+          aria-label="Export Query Result"
+          value=""
+          disabled={selectingWorkbook || !queryResult || exportFlow.exporting || state.operation !== null}
+          onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
+        >
+          <option value="" disabled>
+            {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
+          </option>
+          {EXPORT_FORMATS.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      <label className="viewer__select-control">
+        <span className="viewer__control-label">View</span>
+        <NativeSelect
+          value={resultView}
+          disabled={!queryResult || viewBusy || !state.initialViewResolved}
+          onChange={(event) => {
+            const next = event.target.value as ResultView;
+            viewer.setResultView(next);
+            if (next === "json") setJsonOpened(true);
+          }}
+        >
+          <option value="table">Table</option>
+          <option value="json">JSON</option>
+        </NativeSelect>
+      </label>
+      <label className="viewer__select-control">
+        <span className="viewer__control-label">Theme</span>
+        <NativeSelect value={mode} onChange={(event) => setThemeDraft(event.target.value as ThemeMode)}>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </NativeSelect>
+      </label>
+    </div>
+  );
+
   function renderViewer(controls: ReactNode = null, feedback: ReactNode = null, viewName: string | null = null) {
-    return (
-      <main
-        className={`viewer viewer--${mode}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
-        data-ag-theme-mode={mode}
-      >
-        <header className="viewer__header">
-          <div className="viewer__heading">
-            <p className="viewer__eyebrow">{sourceLabel}</p>
-            <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
-            <p className="viewer__description">{sourceDescription}</p>
-          </div>
-          <div className="viewer__controls">
-            {controls}
-            <div className="viewer__display-controls">
-              <label className="viewer__select-control viewer__select-control--export">
-                <select
-                  aria-label="Export Query Result"
-                  value=""
-                  disabled={selectingWorkbook || !queryResult || exportFlow.exporting || state.operation !== null}
-                  onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
-                >
-                  <option value="" disabled>
-                    {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
-                  </option>
-                  {EXPORT_FORMATS.map(({ value, label }) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="viewer__select-control">
-                <span className="viewer__control-label">View</span>
-                <select
-                  value={resultView}
-                  disabled={!queryResult || viewBusy || !state.initialViewResolved}
-                  onChange={(event) => {
-                    const next = event.target.value as ResultView;
-                    viewer.setResultView(next);
-                    if (next === "json") setJsonOpened(true);
-                  }}
-                >
-                  <option value="table">Table</option>
-                  <option value="json">JSON</option>
-                </select>
-              </label>
-              <label className="viewer__select-control">
-                <span className="viewer__control-label">Theme</span>
-                <select value={mode} onChange={(event) => setThemeDraft(event.target.value as ThemeMode)}>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
-              </label>
-            </div>
-          </div>
-        </header>
+    const controlsVisible = compact && controlsOpen;
+    const viewFeedback = (
+      <>
         {feedback}
         {state.viewNotice && (
           <p className="viewer__error" role="alert">
@@ -267,27 +289,97 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           </p>
         )}
         {state.operation === "restore" && <p role="status">Opening saved view…</p>}
+      </>
+    );
+    const exportError = exportFlow.error && (
+      <p className="viewer__error" role="alert">
+        {exportFlow.error}
+      </p>
+    );
+    const exportStatus = exportFlow.prepared && (
+      <ExportStatus
+        prepared={exportFlow.prepared}
+        copied={exportFlow.copied}
+        linkInputRef={exportFlow.linkInputRef}
+        onCopy={() => void exportFlow.copyLink()}
+      />
+    );
+    return (
+      <main
+        className={`viewer viewer--${mode}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
+        data-ag-theme-mode={mode}
+      >
+        <header className="viewer__header">
+          <div className="viewer__heading">
+            <p className="viewer__eyebrow">{sourceLabel}</p>
+            <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
+            <p className="viewer__description">{sourceDescription}</p>
+          </div>
+          <div className="viewer__controls">
+            {compact ? (
+              <Button
+                ref={controlsButton}
+                variant="light"
+                onClick={() => setControlsOpen(true)}
+                aria-expanded={controlsOpen}
+              >
+                Controls
+              </Button>
+            ) : (
+              <>
+                {controls}
+                {displayControls}
+              </>
+            )}
+          </div>
+        </header>
+        <Drawer
+          opened={compact && controlsOpen}
+          onClose={() => setControlsOpen(false)}
+          title="Controls"
+          position="right"
+          size="min(26rem, 92vw)"
+          transitionProps={{ duration: 0 }}
+        >
+          <div className="viewer__mobile-controls">
+            {controls}
+            {displayControls}
+            {controlsVisible && viewFeedback}
+            {controlsVisible && exportError}
+            {controlsVisible && exportStatus}
+            {sourceInfo && (!isWorkbook || dataset) && (
+              <Button
+                variant="light"
+                onClick={() => {
+                  setQueryOpen((current) => !current);
+                  setControlsOpen(false);
+                  if (!queryOpen) requestAnimationFrame(() => document.getElementById("query-heading")?.focus());
+                }}
+              >
+                {queryOpen ? "Hide Query" : "Edit Query"}
+              </Button>
+            )}
+          </div>
+        </Drawer>
+        {!controlsVisible && viewFeedback}
         {sourceError && (
           <p className="viewer__error" role="alert">
             {sourceError}{" "}
-            <button
+            <Button
+              variant="subtle"
               onClick={() => {
                 setSourceError(null);
                 refreshSource();
               }}
             >
               Retry Source
-            </button>
+            </Button>
           </p>
         )}
         {selectingWorkbook && workbookApi && (
           <div className="viewer__workbook-slot" inert={viewBusy}>
             <WorkbookPicker
               api={workbookApi}
-              onSelect={() => {
-                setSelectionRevision((current) => current + 1);
-                setJsonOpened(false);
-              }}
               onCancel={
                 dataset
                   ? () => {
@@ -311,9 +403,14 @@ function ViewerApp({ api }: { api: ViewerApi }) {
                 {dataset.sheet_name}!{rangeAddress(dataset.rectangle)}
               </strong>
               <span>{dataset.row_count.toLocaleString()} data rows</span>
-              <button ref={changeDatasetButton} disabled={viewBusy} onClick={() => viewer.setDatasetChooser(true)}>
+              <Button
+                ref={changeDatasetButton}
+                variant="light"
+                disabled={viewBusy}
+                onClick={() => viewer.setDatasetChooser(true)}
+              >
                 Change Dataset
-              </button>
+              </Button>
             </div>
             {dataset.warnings.map((warning) => (
               <p className="workbook-notice" key={warning}>
@@ -329,7 +426,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           </>
         )}
         {sourceInfo && (!isWorkbook || dataset) && (
-          <div className="viewer__sql-slot" hidden={selectingWorkbook}>
+          <div className="viewer__sql-slot" hidden={selectingWorkbook || (compact && !queryOpen)}>
             <SqlEditor
               key={`${dataset?.dataset_id ?? "file"}:${selectionRevision}`}
               mode={mode}
@@ -337,7 +434,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
               sqlDraft={sqlDraft}
               defaultSql={DEFAULT_SQL}
               onSqlDraftChange={viewer.setSqlDraft}
-              focusOnMount={isWorkbook}
+              focusOnMount={isWorkbook && !compact}
               onRun={runQuery}
               fetchSchema={fetchSchema}
               disabled={
@@ -350,7 +447,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
         )}
         <ResultArea
           feedback={
-            !selectingWorkbook && (startupLoading || startupError || exportFlow.error) ? (
+            !selectingWorkbook && (startupLoading || startupError || (!controlsVisible && exportError)) ? (
               <>
                 {startupLoading && <p role="status">Loading data…</p>}
                 {startupError && (
@@ -358,23 +455,12 @@ function ViewerApp({ api }: { api: ViewerApi }) {
                     {startupError} Run the query to retry.
                   </p>
                 )}
-                {exportFlow.error && (
-                  <p className="viewer__error" role="alert">
-                    {exportFlow.error}
-                  </p>
-                )}
+                {!controlsVisible && exportError}
               </>
             ) : null
           }
         >
-          {exportFlow.prepared && (
-            <ExportStatus
-              prepared={exportFlow.prepared}
-              copied={exportFlow.copied}
-              linkInputRef={exportFlow.linkInputRef}
-              onCopy={() => void exportFlow.copyLink()}
-            />
-          )}
+          {!controlsVisible && exportStatus}
         </ResultArea>
         {queryResult && (
           <>
@@ -410,7 +496,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     );
   }
 
-  return api.state ? (
+  const content = api.state ? (
     <SavedViews
       viewer={viewer}
       stored={stored}
@@ -421,5 +507,10 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     </SavedViews>
   ) : (
     renderViewer()
+  );
+  return (
+    <MantineProvider theme={mantineTheme} forceColorScheme={mode}>
+      {content}
+    </MantineProvider>
   );
 }

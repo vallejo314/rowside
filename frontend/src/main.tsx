@@ -4,6 +4,7 @@ import { App } from "./App";
 import { EmbeddedApp } from "./embed/EmbeddedApp";
 import { takeLaunchTicket } from "./embed/embedSession";
 import { DemoThread } from "./viewer/DemoThread";
+import "@mantine/core/styles.css";
 import "./styles.css";
 
 const root = document.getElementById("root");

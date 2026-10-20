@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/contracts";
 import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/contracts";
@@ -28,6 +28,14 @@ const selected: WorkbookDataset = {
   row_count: 2,
   warnings: ["Uses saved formula results."],
 };
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
 const catalog: WorkbookCatalog = {
   notice: selected.warnings[0],
   sheets: [
@@ -58,6 +66,59 @@ afterEach(() => {
 });
 
 describe("workbook startup", () => {
+  it("waits for a saved workbook view to restore without showing the workbook chooser", async () => {
+    const api = fakeApi();
+    const view: SavedView = {
+      kind: "shared",
+      id: "a".repeat(32),
+      name: "Saved Workbook",
+      revision: 1,
+      definition: {
+        version: 1,
+        source: { file_id: "F1", workbook: { sheet_id: "1", table_name: "OrdersData", has_headers: true } },
+        sql: "SELECT id FROM data",
+        grid: { sorts: [], filters: {} },
+        columns: [],
+        result_view: "table",
+      },
+    };
+    api.state = {
+      sessionKey: "saved-workbook-startup",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: [view],
+        initial_view: { source: view.definition.source, view },
+      })),
+      saveView: vi.fn(),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+    };
+    let finishApply!: (response: Awaited<ReturnType<ViewerApi["fetchApply"]>>) => void;
+    vi.mocked(api.fetchApply).mockReturnValueOnce(new Promise((resolve) => (finishApply = resolve)));
+    const ui = await mount(api);
+    try {
+      await flushMetadata();
+      expect(api.fetchApply).toHaveBeenCalledWith(view.definition, expect.any(AbortSignal));
+      expect(ui.container.querySelector(".workbook-picker")).toBeNull();
+      expect(ui.container.textContent).toContain("Opening saved view…");
+      expect(api.workbook!.catalog).not.toHaveBeenCalled();
+
+      await act(async () =>
+        finishApply({
+          result_id: "d".repeat(32),
+          block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
+          dataset: selected,
+        }),
+      );
+      expect(ui.container.querySelector(".workbook-picker")).toBeNull();
+      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Saved Workbook · Shared");
+      expect(ui.container.querySelector(".viewer__result-pane")).not.toBeNull();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
   it("waits for selection before schema or SQL and binds both to its ID", async () => {
     const api = fakeApi();
     const ui = await mount(api);
@@ -204,6 +265,146 @@ describe("workbook startup", () => {
 });
 
 describe("SQL draft and result lifecycle", () => {
+  it("keeps the editor draft and result mounted while mobile controls open and close", async () => {
+    const viewportListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const viewport = {
+      matches: true,
+      media: "(max-width: 48rem)",
+      addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
+        viewportListeners.add(listener),
+      removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
+        viewportListeners.delete(listener),
+    };
+    vi.stubGlobal("matchMedia", (query: string) =>
+      query === viewport.media
+        ? viewport
+        : { matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    );
+    const api = fakeApi();
+    const ui = await mount(api);
+    try {
+      await confirmSelection(ui.container);
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(document.activeElement).toBe(button(ui.container, "Controls"));
+      const editor = ui.container.querySelector<HTMLTextAreaElement>('[aria-label="SQL query"]')!;
+      const result = ui.container.querySelector(".viewer__result-pane");
+      const sqlSlot = ui.container.querySelector<HTMLElement>(".viewer__sql-slot")!;
+      expect(sqlSlot.hidden).toBe(true);
+      await click(ui.container, "Controls");
+      await click(document.body, "Edit Query");
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(sqlSlot.hidden).toBe(false);
+      expect(ui.container.querySelector('[aria-label="SQL query"]')).toBe(editor);
+      expect(document.activeElement).toBe(ui.container.querySelector("#query-heading"));
+      await click(ui.container, "Controls");
+      await click(document.body, "Hide Query");
+      expect(sqlSlot.hidden).toBe(true);
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      await act(async () => {
+        viewport.matches = false;
+        viewportListeners.forEach((listener) => listener({ matches: false } as MediaQueryListEvent));
+      });
+      expect(sqlSlot.hidden).toBe(false);
+      expect(ui.container.querySelector('[aria-label="SQL query"]')).toBe(editor);
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      await act(async () => {
+        viewport.matches = true;
+        viewportListeners.forEach((listener) => listener({ matches: true } as MediaQueryListEvent));
+      });
+      expect(sqlSlot.hidden).toBe(true);
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it("opens and focuses the query after a large workbook import on a narrow screen", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const api = fakeApi(tallDataset());
+    const ui = await mount(api);
+    try {
+      await confirmSelection(ui.container);
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(ui.container.querySelector<HTMLElement>(".viewer__sql-slot")?.hidden).toBe(false);
+      expect(document.activeElement).toBe(ui.container.querySelector("#query-heading"));
+      expect(api.fetchRun).not.toHaveBeenCalled();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
+  it("shows Save errors and Export results inside narrow Controls", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const api = fakeApi();
+    api.state = {
+      sessionKey: "compact-feedback",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: [],
+      })),
+      saveView: vi.fn(async () => {
+        throw new Error("Save unavailable");
+      }),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+    };
+    vi.mocked(api.fetchExport)
+      .mockRejectedValueOnce(new Error("Export unavailable"))
+      .mockResolvedValueOnce({ download_path: "/api/export/ready", expires_in_seconds: 60 });
+    const ui = await mount(api);
+    try {
+      await flushMetadata();
+      await confirmSelection(ui.container);
+      await click(ui.container, "Controls");
+      const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const name = drawer.querySelector<HTMLInputElement>('[aria-label="View Name"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Orders");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click(drawer, "Save View");
+      expect(drawer.textContent).toContain("Save unavailable");
+      expect(ui.container.textContent).not.toContain("Save unavailable");
+
+      const exportSelect = drawer.querySelector<HTMLSelectElement>('select[aria-label="Export Query Result"]')!;
+      await act(async () => {
+        exportSelect.value = "csv";
+        exportSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(drawer.textContent).toContain("Export unavailable");
+      expect(ui.container.textContent).not.toContain("Export unavailable");
+      await act(async () => {
+        exportSelect.value = "csv";
+        exportSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(drawer.querySelector<HTMLInputElement>('[aria-label="CSV download link"]')?.value).toContain(
+        "/api/export/ready",
+      );
+      expect(button(drawer, "Copy Link")).toBeDefined();
+      expect(ui.container.querySelector('[aria-label="CSV download link"]')).toBeNull();
+      await act(async () =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      );
+      expect(ui.container.querySelector<HTMLInputElement>('[aria-label="CSV download link"]')?.value).toContain(
+        "/api/export/ready",
+      );
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
   it("keeps a newer draft when Run finishes and preserves the result after a failed replacement", async () => {
     const api = fakeApi();
     const ui = await mount(api);
@@ -278,6 +479,96 @@ describe("SQL draft and result lifecycle", () => {
 });
 
 describe("private saved views", () => {
+  it("keeps a Share name after closing narrow Controls and switching to wide layout", async () => {
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    const viewport = {
+      matches: true,
+      media: "(max-width: 48rem)",
+      addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
+        listeners.delete(listener),
+    };
+    vi.stubGlobal("matchMedia", (query: string) =>
+      query === viewport.media
+        ? viewport
+        : { matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    );
+    const api = fakeApi();
+    vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
+    const view: SavedView = {
+      kind: "private",
+      id: "a".repeat(32),
+      name: "Orders",
+      revision: 1,
+      definition: {
+        version: 1,
+        source: { file_id: "F1", workbook: null },
+        sql: "SELECT * FROM data",
+        grid: { sorts: [], filters: {} },
+        columns: [],
+        result_view: "table",
+      },
+    };
+    vi.mocked(api.fetchApply).mockResolvedValue({
+      result_id: "d".repeat(32),
+      block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
+      dataset: null,
+    });
+    api.state = {
+      sessionKey: "compact-share-name",
+      load: vi.fn(async () => ({
+        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+        preferences: { theme: "dark" as const, revision: 0 },
+        views: [view],
+        launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
+      })),
+      saveView: vi.fn(),
+      deleteView: vi.fn(),
+      savePreferences: vi.fn(),
+      shareView: vi.fn(),
+    };
+    const ui = await mount(api);
+    try {
+      await flushMetadata();
+      await click(ui.container, "Controls");
+      const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const views = drawer.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      await act(async () => {
+        views.value = `private:${view.id}`;
+        views.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await click(drawer, "Share View");
+      const name = document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Team Orders");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click(document.body, "Cancel");
+      await act(async () =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      );
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+      await click(ui.container, "Controls");
+      await click(document.body, "Share View");
+      expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')?.value).toBe(
+        "Team Orders",
+      );
+      await click(document.body, "Cancel");
+      await act(async () => {
+        viewport.matches = false;
+        listeners.forEach((listener) => listener({ matches: false } as MediaQueryListEvent));
+      });
+      await click(ui.container, "Share View");
+      expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')?.value).toBe(
+        "Team Orders",
+      );
+      expect(api.state.shareView).not.toHaveBeenCalled();
+    } finally {
+      act(() => ui.root.unmount());
+    }
+  });
+
   it.each([false, true])("shares, updates, copies, and deletes views (focus moved=%s)", async (focusMoved) => {
     const api = fakeApi();
     vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
@@ -354,7 +645,9 @@ describe("private saved views", () => {
       expect(ui.container.textContent).toContain("Share View");
       await click(ui.container, "Share View");
       await act(async () => {
-        ui.container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        document
+          .querySelector("[role=dialog] form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
       const otherControl = ui.container.querySelector<HTMLOptionElement>('option[value="dark"]')!.parentElement!;
       if (focusMoved) await act(async () => otherControl.focus());
@@ -391,12 +684,10 @@ describe("private saved views", () => {
       );
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(records).toHaveLength(2);
-      await click(ui.container, "Delete Private View");
-      await flushMetadata();
-      expect(dropdown.value).toBe("");
-      expect(document.activeElement).toBe(dropdown);
+      expect(button(ui.container, "Delete Private View")?.disabled).toBe(true);
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
-      expect(records).toHaveLength(1);
+      expect(records).toHaveLength(2);
+      expect(api.state.deleteView).not.toHaveBeenCalled();
     } finally {
       act(() => ui.root.unmount());
     }
@@ -727,7 +1018,7 @@ describe("private saved views", () => {
     }
   });
 
-  it("deletes the selected definition while keeping the working query result", async () => {
+  it("keeps private deletion unavailable without changing the selected view or result", async () => {
     const api = fakeApi();
     vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
     const view: SavedView = {
@@ -773,12 +1064,11 @@ describe("private saved views", () => {
       expect(button(ui.container, "Update Private View")).toBeDefined();
       const deleteButton = button(ui.container, "Delete Private View")!;
       expect(deleteButton.previousElementSibling?.textContent).toBe("Update Private View");
+      expect(deleteButton.disabled).toBe(true);
       const result = ui.container.querySelector(".viewer__result-pane");
 
-      vi.mocked(api.state!.deleteView).mockRejectedValueOnce(new Error("Saved view changed; reload before deleting"));
-      await click(ui.container, "Delete Private View");
-      await flushMetadata();
-      expect(ui.container.textContent).toContain("Saved view changed; reload before deleting");
+      await act(async () => deleteButton.click());
+      expect(api.state!.deleteView).not.toHaveBeenCalled();
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders · Private");
       expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe(
         `private:${view.id}`,
@@ -786,17 +1076,6 @@ describe("private saved views", () => {
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(records).toEqual([view]);
 
-      await click(ui.container, "Delete Private View");
-      await flushMetadata();
-      expect(api.state!.deleteView).toHaveBeenLastCalledWith({ view_id: view.id, expected_revision: 3 });
-      expect(records).toEqual([]);
-      expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
-      expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe("");
-      expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
-      expect(ui.container.querySelectorAll('select[aria-label="Saved Views"] option')).toHaveLength(1);
-      expect(button(ui.container, "Delete Private View")).toBeUndefined();
-      expect(button(ui.container, "Save View")).toBeDefined();
-      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(api.fetchApply).toHaveBeenCalledOnce();
       expect(api.fetchRun).toHaveBeenCalledOnce();
     } finally {

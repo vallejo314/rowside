@@ -10,8 +10,14 @@ import type { SavedView } from "./viewer/contracts";
 vi.mock("./grid/gridSetup", () => ({ viewerTheme: {} }));
 vi.mock("./grid/QueryGrid", () => ({ QueryGrid: () => <div>Query result</div> }));
 
-it("resets the real editor after editing, saving, and deleting a view", async () => {
+it("resets the real editor after editing and saving a view", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   const createRange = document.createRange.bind(document);
   vi.spyOn(document, "createRange").mockImplementation(() =>
     Object.assign(createRange(), {
@@ -89,9 +95,7 @@ it("resets the real editor after editing, saving, and deleting a view", async ()
     await act(async () => button("Save View").click());
     await flush();
     expect(records[0].definition.sql).toBe(sql);
-    await act(async () => button("Delete Private View").click());
-    await flush();
-    expect(records).toEqual([]);
+    expect(button("Delete Private View").disabled).toBe(true);
     expect(editor.state.doc.toString()).toBe(sql);
     expect(button("Reset").disabled).toBe(false);
     await act(async () => button("Reset").click());

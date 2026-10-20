@@ -1,110 +1,101 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button, Group, Modal, Text, TextInput } from "@mantine/core";
+import classes from "./ShareViewMenu.module.css";
 
 type ShareViewMenuProps = {
   name: string;
+  onNameChange: (name: string) => void;
   disabled: boolean;
   canShare: boolean;
   sharing: boolean;
+  error?: string | null;
   onShare: (name: string) => Promise<boolean>;
 };
 
-/** Open the share form beneath its trigger without changing the header layout. */
-export function ShareViewMenu({ name, disabled, canShare, sharing, onShare }: ShareViewMenuProps) {
+/** Show the controlled share name while Mantine handles dialog focus and dismissal. */
+export function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error, onShare }: ShareViewMenuProps) {
   const [open, setOpen] = useState(false);
-  const [sharedName, setSharedName] = useState(name);
-  const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const panelId = useId();
 
   useEffect(() => {
     if (!open) return;
     nameInput.current?.focus();
     nameInput.current?.select();
-    function dismissOutside(event: PointerEvent) {
-      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false);
-    }
-    function dismissOnEscape(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      trigger.current?.focus();
-    }
-    document.addEventListener("pointerdown", dismissOutside);
-    document.addEventListener("keydown", dismissOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", dismissOutside);
-      document.removeEventListener("keydown", dismissOnEscape);
-    };
   }, [open]);
 
+  function close() {
+    const focusInside = nameInput.current?.closest('[role="dialog"]')?.contains(document.activeElement);
+    setOpen(false);
+    if (focusInside) trigger.current?.focus();
+  }
+
   async function share() {
-    if (disabled || !canShare || sharing || !sharedName.trim()) return;
-    if (await onShare(sharedName.trim())) {
-      setOpen(false);
-      if (menu.current?.contains(document.activeElement)) trigger.current?.focus();
+    if (disabled || !canShare || sharing || !name.trim()) return;
+    if (await onShare(name.trim())) {
+      close();
     }
   }
 
   return (
-    <div className="saved-views__share-menu" ref={menu}>
-      <button
-        className="saved-views__share-trigger"
-        type="button"
+    <>
+      <Button
         ref={trigger}
+        variant="light"
         disabled={disabled || !canShare}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
         title={
           canShare
             ? "Share the saved private definition into this viewer's Slack thread."
             : "Open the viewer from a Slack message to share into its thread."
         }
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen(true)}
       >
         Share View
-      </button>
-      {open && (
+      </Button>
+      <Modal
+        opened={open}
+        onClose={close}
+        title="Share View"
+        centered
+        size="sm"
+        returnFocus={false}
+        transitionProps={{ duration: 0 }}
+      >
         <form
-          className="saved-views__share"
-          id={panelId}
-          role="dialog"
-          aria-label="Share View"
+          className={classes.form}
           onSubmit={(event) => {
             event.preventDefault();
             void share();
           }}
         >
-          <label>
-            Shared View Name
-            <input
-              ref={nameInput}
-              aria-label="Shared View Name"
-              maxLength={100}
-              value={sharedName}
-              disabled={disabled || sharing}
-              onChange={(event) => setSharedName(event.target.value)}
-            />
-          </label>
-          <p>Reply in the thread where you opened this viewer.</p>
-          <div className="saved-views__share-actions">
-            <button
-              type="button"
-              disabled={sharing}
-              onClick={() => {
-                setOpen(false);
-                trigger.current?.focus();
-              }}
-            >
+          <TextInput
+            ref={nameInput}
+            data-autofocus
+            label="Shared View Name"
+            aria-label="Shared View Name"
+            maxLength={100}
+            value={name}
+            disabled={disabled || sharing}
+            onChange={(event) => onNameChange(event.currentTarget.value)}
+          />
+          {error && (
+            <Text c="red" size="sm" role="alert">
+              {error}
+            </Text>
+          )}
+          <Text size="sm">Reply in the thread where you opened this viewer.</Text>
+          <Group justify="flex-end" gap="xs">
+            <Button type="button" variant="subtle" disabled={sharing} onClick={close}>
               Cancel
-            </button>
-            <button type="submit" disabled={!sharedName.trim() || disabled || !canShare || sharing}>
+            </Button>
+            <Button type="submit" loading={sharing} disabled={!name.trim() || disabled || !canShare}>
               {sharing ? "Sharing…" : "Share"}
-            </button>
-          </div>
+            </Button>
+          </Group>
         </form>
-      )}
-    </div>
+      </Modal>
+    </>
   );
 }

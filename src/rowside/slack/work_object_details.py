@@ -22,6 +22,11 @@ def file_entity_url(viewer_origin: str, file_id: str) -> str:
     return f"{_validated_origin(viewer_origin)}/files/{quote(file_id, safe='')}"
 
 
+def database_reader_entity_url(viewer_origin: str) -> str:
+    """Identify a Rowside database reader independently of any Slack file."""
+    return f"{_validated_origin(viewer_origin)}/reader"
+
+
 def embed_preview_url(viewer_origin: str, ticket: str) -> str:
     """Place one short-lived launch ticket in the per-click iframe URL."""
     if not ticket or len(ticket) > 256:

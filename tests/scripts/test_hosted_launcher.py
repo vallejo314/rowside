@@ -61,6 +61,9 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
             "SLACK_BOT_TOKEN": "xoxb-private",
             "SLACK_CLIENT_SECRET": "private-client",
             "ROWSIDE_VIEWER_SIGNING_KEY_HEX": "private-signing-key",
+            "ROWSIDE_DB_RESOURCES_FILE": "private-resource-registry.json",
+            "ROWSIDE_PG_ADMIN_PASSWORD": "admin-private",
+            "ROWSIDE_PG_READER_PASSWORD": "reader-private",
             "ROWSIDE_SUPERVISOR_API_TOKEN": "private-internal",
             "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
         }
@@ -70,7 +73,26 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
         "PATH": "bin",
         "ROWSIDE_SUPERVISOR_API_TOKEN": "private-internal",
         "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
+        "ROWSIDE_DB_RESOURCES_FILE": "private-resource-registry.json",
     }
+
+
+def test_default_profile_finds_local_db_registry_without_leaking_into_explicit_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hosted_demo, "ROOT", tmp_path)
+    monkeypatch.delenv("ROWSIDE_DB_RESOURCES_FILE", raising=False)
+    local_registry = tmp_path / ".tools" / "db-resources.local.json"
+    local_registry.parent.mkdir()
+    local_registry.write_text('{"resources": []}', encoding="utf-8")
+    explicit = tmp_path / ".tools" / "alternate.env"
+    explicit.write_text("ROWSIDE_PUBLIC_ORIGIN=https://viewer.example.com\n", encoding="utf-8")
+
+    local = hosted_demo._environment(require_credentials=False)
+    isolated = hosted_demo._environment(explicit, require_credentials=False)
+
+    assert local["ROWSIDE_DB_RESOURCES_FILE"] == str(local_registry)
+    assert "ROWSIDE_DB_RESOURCES_FILE" not in isolated
 
 
 def test_dry_run_reports_isolated_paths_without_network_or_secrets(

@@ -37,7 +37,7 @@ The workbook has two Tables on the Orders sheet, a loose cell block at `B30:D35`
 
 ## Local Slack-file test
 
-If `post-example-file-card --format parquet` has posted the synthetic fixture, use the same Rowside credentials as the hosted pilot, including a bot token with `files:read`. The download task uses the file ID in `.tools/rowside/example-parquet-upload.json`, or the selected profile's record directory. Run:
+If `post-example-card file --format parquet` has posted the synthetic fixture, use the same Rowside credentials as the hosted pilot, including a bot token with `files:read`. The download task uses the file ID in `.tools/rowside/example-parquet-upload.json`, or the selected profile's record directory. Run:
 
 ```bash
 pixi run -e dev download-example-slack-file
@@ -46,11 +46,13 @@ ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev demo
 
 The download task accepts only the recorded `example-orders.parquet`, enforces a 25 MiB file-size cap, and downloads only from `files.slack.com`; it rejects redirects. It saves a complete Parquet copy under ignored `data/`, which the Docker worker mounts read-only. The browser labels this source **Slack file test** while SQL, sorting, filtering, and paging use it in the local worker. The demo API binds to loopback and does not authenticate Slack viewers or grant access to other Slack files. Use the hosted pilot below for the Work Object path. Stop the demo before refreshing the downloaded copy on Windows.
 
-The `post-example-file-card` task uploads a synthetic Parquet, CSV, JSON, or Excel fixture as a new channel post, then replies with its Work Object card. Give the bot `files:write` access before running the task. The first run needs a channel ID beginning with `C` or `G`; later runs reuse the recorded channel.
+The `post-example-card file` command uploads a synthetic Parquet, CSV, JSON, or Excel fixture as a new channel post, then replies with its Work Object card. `post-example-card db` posts the synthetic database-reader Item card. Give the bot `files:write` access before uploading file fixtures. The first run needs a channel ID beginning with `C` or `G`; later runs reuse the recorded channel.
 
 ## Hosted Slack pilot
 
 The hosted pilot uses a new Rowside Slack app, Docker with Linux containers, and a public HTTPS origin. It receives events over HTTP. Existing apps, user grants, and posted cards remain separate from the new app.
+
+Run `pixi task list -e dev` to see task descriptions. PostgreSQL demo actions use `pixi run pg-demo <action>`; file and database cards use `pixi run post-example-card file|db`. The [local PostgreSQL guide](docs/local-postgres-demo.md) covers the fixture and commands under `sql/demo/`.
 
 For a new checkout, copy the example to an ignored root `.env`. Add the new app's bot token, signing secret, client ID, and client secret, and set `ROWSIDE_PUBLIC_ORIGIN` to your public HTTPS origin:
 
@@ -115,11 +117,11 @@ If the public hostname changes, update `ROWSIDE_PUBLIC_ORIGIN`, Slack's Events a
 Generate a fixture, upload it as a new channel post, and reply with a Work Object card. Pass the channel ID the first time; later runs reuse the recorded channel:
 
 ```bash
-pixi run -e dev post-example-file-card C0123456789 --format parquet --dry-run
-pixi run -e dev post-example-file-card C0123456789 --format parquet
-pixi run -e dev post-example-file-card --format csv
-pixi run -e dev post-example-file-card --format json
-pixi run -e dev post-example-file-card --format xlsx
+pixi run post-example-card file C0123456789 --format parquet --dry-run
+pixi run post-example-card file C0123456789 --format parquet
+pixi run post-example-card file --format csv
+pixi run post-example-card file --format json
+pixi run post-example-card file --format xlsx
 ```
 
 Each run posts a new file and a Work Object reply. The task records uploads in ignored `.tools/rowside/example-<format>-upload.json` files; `.tools/rowside/example-file-card.json` records the latest card stage. `ROWSIDE_POST_RECORD_DIRECTORY` overrides that directory for a separate profile. If Slack accepts a post but its response is lost, rerunning may create a duplicate. Check the conversation when that happens.

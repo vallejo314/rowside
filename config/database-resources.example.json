@@ -1,0 +1,18 @@
+{
+  "resources": [
+    {
+      "id": "demo-analytics",
+      "label": "Demo Analytics",
+      "kind": "postgres",
+      "team_id": "TDEMO123",
+      "allowed_user_ids": [],
+      "host": "db",
+      "port": 5432,
+      "database": "rowside_demo",
+      "username": "rowside_reader",
+      "password_file": ".tools/pg-demo-reader.secret",
+      "docker_network": "rowside-pg-demo_database",
+      "transport": "isolated_local"
+    }
+  ]
+}

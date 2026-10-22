@@ -7,6 +7,10 @@
     "bot_user": {
       "display_name": "Rowside",
       "always_online": false
+    },
+    "rich_previews": {
+      "is_active": true,
+      "entity_types": ["slack#/entities/file", "slack#/entities/item"]
     }
   },
   "oauth_config": {

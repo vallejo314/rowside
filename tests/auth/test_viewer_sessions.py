@@ -4,14 +4,18 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from rowside.auth.api import create_viewer_auth_router, viewer_scope_from_authorization
+from rowside.auth.api import (
+    create_viewer_auth_router,
+    database_identity_from_authorization,
+    viewer_scope_from_authorization,
+)
 from rowside.auth.viewer_sessions import (
     InvalidLaunchTicket,
     InvalidViewerSession,
     ViewerCapacityError,
     ViewerSessions,
 )
-from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
 
 
 def test_launch_is_opaque_one_time_and_returns_its_assigned_scope() -> None:
@@ -103,6 +107,22 @@ def test_auth_helper_rejects_wrong_bearer_scope() -> None:
     with pytest.raises(HTTPException) as error:
         viewer_scope_from_authorization("Bearer not-a-session", sessions)
     assert error.value.status_code == 401
+
+
+def test_database_and_file_bearers_cannot_cross_source_routes() -> None:
+    sessions = _sessions(_Clock())
+    file_token = sessions.exchange(sessions.issue_launch(_scope("U123", "F123"))).token
+    db_scope = DatabaseViewerScope(team_id="T123", user_id="U123")
+    db_ticket = sessions.issue_launch(db_scope)
+    assert sessions.inspect_launch(db_ticket) == db_scope
+    db_token = sessions.exchange(db_ticket).token
+
+    assert database_identity_from_authorization(f"Bearer {db_token}", sessions).scope == db_scope
+    with pytest.raises(HTTPException) as file_error:
+        viewer_scope_from_authorization(f"Bearer {db_token}", sessions)
+    with pytest.raises(HTTPException) as db_error:
+        database_identity_from_authorization(f"Bearer {file_token}", sessions)
+    assert file_error.value.status_code == db_error.value.status_code == 403
 
 
 def test_session_limits_are_bounded() -> None:

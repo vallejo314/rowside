@@ -20,6 +20,23 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
         raise FileNotFoundError("Build the frontend before serving the Slack iframe")
     router = APIRouter()
 
+    @router.get("/reader")
+    async def reader_entry() -> FileResponse:
+        """Serve a public landing page for the Work Object's app URL."""
+        policy = (
+            "default-src 'none'; "
+            f"script-src {viewer_origin}; "
+            f"style-src {viewer_origin} 'unsafe-inline'; "
+            f"img-src {viewer_origin} data:; "
+            f"font-src {viewer_origin} data:; "
+            "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )
+        return FileResponse(
+            index,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": policy},
+        )
+
     @router.get("/embed/viewer")
     async def embed(ticket: str = Query(min_length=1, max_length=256)) -> FileResponse:
         """Validate the pending ticket without consuming its browser exchange."""

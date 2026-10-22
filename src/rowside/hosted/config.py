@@ -26,6 +26,8 @@ class HostedPilotConfig(BaseModel):
     state_directory: Path = Path("data/rowside/viewer-state")
     supervisor_url: str = Field(min_length=1)
     supervisor_api_token: SecretStr = Field(min_length=32)
+    db_resources_file: Path | None = None
+    workspace_root: Path = Path(".")
     worker_limits: WorkerLimits = Field(default_factory=WorkerLimits)
     pending_export_mib: int = Field(default=DEFAULT_PENDING_EXPORT_MIB, ge=1)
 

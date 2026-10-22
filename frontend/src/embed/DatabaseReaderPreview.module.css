@@ -1,0 +1,43 @@
+.page {
+  min-height: 100dvh;
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+  color: var(--viewer-text);
+  background: var(--viewer-background);
+}
+
+.content {
+  width: min(100%, 54rem);
+  margin-inline: auto;
+}
+
+.eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--viewer-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.content h1 {
+  margin: 0 0 0.5rem;
+}
+
+.sources {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.sources h2 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: var(--viewer-surface);
+}

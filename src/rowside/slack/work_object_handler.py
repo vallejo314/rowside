@@ -7,7 +7,15 @@ from urllib.parse import urlsplit
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerCapacityError, ViewerSessions
+from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.db_reader_card import (
+    DB_READER_REF_TYPE,
+    InvalidReaderCard,
+    database_reader_details_metadata,
+    require_database_reader_card,
+)
 from rowside.slack.file_access import (
     SlackFileAccessDenied,
     SlackFileLookupUnavailable,
@@ -32,17 +40,40 @@ def create_work_object_handler(
     bot_client: AsyncWebClient,
     sessions: ViewerSessions,
     viewer_origin: str,
+    db_resources: DatabaseResourceRegistry | None = None,
     user_client_factory: UserClientFactory = AsyncWebClient,
     state_store: ViewerStateStore | None = None,
 ) -> Callable[[WorkObjectOpen], Awaitable[None]]:
-    """Build a callback that prompts for user auth or presents checked file details.
+    """Build a callback that presents authorized file or database details.
 
     The caller must verify Slack's HTTP signature before invoking the callback.
     Token lookup and auth URL generation must use server-owned state.
     """
+    resources = db_resources if db_resources is not None else DatabaseResourceRegistry()
 
     async def on_open(opened: WorkObjectOpen) -> None:
-        """Show an auth prompt or a checked file preview to the clicking user."""
+        """Show an auth prompt or a checked source preview to the clicking user."""
+        if opened.entity_type == DB_READER_REF_TYPE:
+            try:
+                require_database_reader_card(opened, viewer_origin)
+            except InvalidReaderCard:
+                await _present_error(bot_client, opened.trigger_id, "not_found")
+                return
+            if not resources.allowed(opened.team_id, opened.user_id):
+                await _present_error(bot_client, opened.trigger_id, "restricted")
+                _LOGGER.info("database_reader_open access_denied")
+                return
+            try:
+                ticket = sessions.issue_launch(DatabaseViewerScope(team_id=opened.team_id, user_id=opened.user_id))
+            except ViewerCapacityError:
+                await _present_error(bot_client, opened.trigger_id, "internal_error")
+                return
+            metadata = database_reader_details_metadata(opened, viewer_origin, ticket)
+            await bot_client.api_call(
+                "entity.presentDetails", json={"trigger_id": opened.trigger_id, "metadata": metadata}
+            )
+            _LOGGER.info("database_reader_open preview_presented")
+            return
         try:
             if opened.entity_type == SHARED_VIEW_REF_TYPE and state_store is not None:
                 source = await state_store.locate_shared_source(opened.team_id, opened.entity_id)
@@ -107,7 +138,7 @@ async def _present_auth_prompt(client: AsyncWebClient, opened: WorkObjectOpen, a
 
 
 async def _present_error(client: AsyncWebClient, trigger_id: str, status: str, message: str | None = None) -> None:
-    """Tell Slack why a checked file could not be shown."""
+    """Tell Slack why a checked Work Object could not be shown."""
     error: dict[str, str] = {"status": status}
     if message is not None:
         error["custom_title"] = "File Preview Unavailable"

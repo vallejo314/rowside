@@ -16,6 +16,10 @@ def test_manifest_uses_one_origin_for_events_and_oauth() -> None:
         "bot_events": ["entity_details_requested"],
     }
     assert manifest["settings"]["socket_mode_enabled"] is False
+    assert manifest["features"]["rich_previews"] == {
+        "is_active": True,
+        "entity_types": ["slack#/entities/file", "slack#/entities/item"],
+    }
     assert "{{PUBLIC_ORIGIN}}" not in json.dumps(manifest)
 
 

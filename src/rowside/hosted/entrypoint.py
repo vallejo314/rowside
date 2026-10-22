@@ -11,6 +11,8 @@ from rowside.hosted.app import create_hosted_app
 from rowside.hosted.config import HostedPilotConfig
 from rowside.logging_config import configure_console_logging
 
+ROOT = Path(__file__).resolve().parents[3]
+
 
 def create_app_from_env() -> FastAPI:
     """Build the API from validated environment settings.
@@ -33,6 +35,8 @@ def create_app_from_env() -> FastAPI:
             "state_directory": Path(os.environ.get("ROWSIDE_STATE_DIRECTORY", "data/rowside/viewer-state")),
             "supervisor_url": os.environ["ROWSIDE_SUPERVISOR_URL"],
             "supervisor_api_token": os.environ["ROWSIDE_SUPERVISOR_API_TOKEN"],
+            "db_resources_file": os.environ.get("ROWSIDE_DB_RESOURCES_FILE") or None,
+            "workspace_root": ROOT,
             "worker_limits": worker_limits_from_env(os.environ),
             "pending_export_mib": os.environ.get("ROWSIDE_PENDING_EXPORT_MIB", DEFAULT_PENDING_EXPORT_MIB),
         }

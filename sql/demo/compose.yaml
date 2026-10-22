@@ -1,0 +1,29 @@
+name: rowside-pg-demo
+
+services:
+  db:
+    image: postgres:18.6
+    environment:
+      POSTGRES_DB: rowside_demo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ROWSIDE_PG_ADMIN_PASSWORD:?Create the ignored .tools/pg-demo.env first}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rowside_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+networks:
+  database:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  pgdata:

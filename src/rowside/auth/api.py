@@ -4,13 +4,14 @@ from fastapi import APIRouter, Header, HTTPException, Response
 
 from rowside.auth.models import LaunchExchangeRequest, ViewerSessionCredentials
 from rowside.auth.viewer_sessions import (
+    DatabaseSessionIdentity,
     InvalidLaunchTicket,
     InvalidViewerSession,
     ViewerCapacityError,
     ViewerSessionIdentity,
     ViewerSessions,
 )
-from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
 
 
 def create_viewer_auth_router(sessions: ViewerSessions, *, prefix: str = "/api/viewer") -> APIRouter:
@@ -40,9 +41,11 @@ def create_viewer_auth_router(sessions: ViewerSessions, *, prefix: str = "/api/v
         return credentials
 
     @router.get("/session")
-    async def get_session(response: Response, authorization: str | None = Header(default=None)) -> ViewerScope:
+    async def get_session(
+        response: Response, authorization: str | None = Header(default=None)
+    ) -> ViewerScope | DatabaseViewerScope:
         """Identify the scope of a live bearer credential."""
-        scope = viewer_scope_from_authorization(authorization, sessions)
+        scope = any_viewer_identity_from_authorization(authorization, sessions).scope
         response.headers["Cache-Control"] = "no-store"
         return scope
 
@@ -60,6 +63,26 @@ def viewer_scope_from_authorization(authorization: str | None, sessions: ViewerS
 
 def viewer_identity_from_authorization(authorization: str | None, sessions: ViewerSessions) -> ViewerSessionIdentity:
     """Require a bearer and return its launch identity with the worker scope."""
+    identity = any_viewer_identity_from_authorization(authorization, sessions)
+    if not isinstance(identity, ViewerSessionIdentity):
+        raise HTTPException(status_code=403, detail="Viewer session belongs to another source type")
+    return identity
+
+
+def database_identity_from_authorization(
+    authorization: str | None, sessions: ViewerSessions
+) -> DatabaseSessionIdentity:
+    """Require a database-reader bearer instead of a file session."""
+    identity = any_viewer_identity_from_authorization(authorization, sessions)
+    if not isinstance(identity, DatabaseSessionIdentity):
+        raise HTTPException(status_code=403, detail="Viewer session belongs to another source type")
+    return identity
+
+
+def any_viewer_identity_from_authorization(
+    authorization: str | None, sessions: ViewerSessions
+) -> ViewerSessionIdentity | DatabaseSessionIdentity:
+    """Authenticate the common one-time ticket and live bearer transport."""
     if authorization is None:
         raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
     scheme, separator, token = authorization.partition(" ")

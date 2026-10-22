@@ -38,28 +38,29 @@ mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
 
 [tool.pixi.feature.dev.tasks]
-demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"] }
-worker-image-build = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local ."
-api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"] }
-fixture-parquet = "python -m rowside.demo.fixtures.orders"
-fixture-excel = "python -m rowside.demo.fixtures.workbook"
-post-example-file-card = "python -m scripts.post_example_file_card"
-slack-manifest = "python -m scripts.slack_manifest"
-download-example-slack-file = "python -m rowside.demo.fixtures.slack_download"
-frontend-install = "npm --prefix frontend ci"
-frontend-web-demo = "python -m scripts.web_demo frontend"
-hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "frontend-build"] }
-frontend-build = "npm --prefix frontend run build"
-frontend-test = "npm --prefix frontend test"
-frontend-lint = "npm --prefix frontend run lint"
-frontend-format = "npm --prefix frontend run format"
-frontend-format-check = "npm --prefix frontend run format-check"
-lint = "ruff check src tests scripts"
-format = "ruff format src tests scripts"
-format-check = "ruff format --check src tests scripts"
-typecheck = "mypy src tests scripts"
-test = { cmd = "python -m pytest", depends-on = ["worker-image-build"] }
-check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"] }
+demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"], description = "Run the local API and Vite demo" }
+worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local .", description = "Build the local file-worker image" }
+api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"], description = "Run only the local demo API" }
+fixture-parquet = { cmd = "python -m rowside.demo.fixtures.orders", description = "Generate synthetic Parquet orders" }
+fixture-excel = { cmd = "python -m rowside.demo.fixtures.workbook", description = "Generate the synthetic Excel workbook" }
+pg-demo = { cmd = "python -m sql.demo.manage", description = "Manage the PostgreSQL demo: up, check, status, probe, configure, stop, reset" }
+post-example-card = { cmd = "python -m scripts.post_example_card", description = "Post a synthetic file or database card to Slack" }
+slack-manifest = { cmd = "python -m scripts.slack_manifest", description = "Render the Rowside Slack app manifest" }
+download-example-slack-file = { cmd = "python -m rowside.demo.fixtures.slack_download", description = "Download the recorded synthetic Slack file" }
+frontend-install = { cmd = "npm --prefix frontend ci", description = "Install locked frontend dependencies" }
+frontend-web-demo = { cmd = "python -m scripts.web_demo frontend", description = "Run only the local Vite demo" }
+hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "frontend-build"], description = "Run the Slack-hosted API and private supervisor" }
+frontend-build = { cmd = "npm --prefix frontend run build", description = "Typecheck and build the frontend" }
+frontend-test = { cmd = "npm --prefix frontend test", description = "Run frontend tests" }
+frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
+frontend-format = { cmd = "npm --prefix frontend run format", description = "Format frontend source" }
+frontend-format-check = { cmd = "npm --prefix frontend run format-check", description = "Check frontend formatting" }
+lint = { cmd = "ruff check src tests scripts sql", description = "Lint Python source and tests" }
+format = { cmd = "ruff format src tests scripts sql", description = "Format Python source and tests" }
+format-check = { cmd = "ruff format --check src tests scripts sql", description = "Check Python formatting" }
+typecheck = { cmd = "mypy src tests scripts sql", description = "Typecheck Python source and tests" }
+test = { cmd = "python -m pytest", depends-on = ["worker-image-build"], description = "Run Python tests after building the worker image" }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"], description = "Run all Python and frontend checks" }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }

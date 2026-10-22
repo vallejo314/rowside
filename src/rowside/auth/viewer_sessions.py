@@ -13,7 +13,7 @@ from cachetools import TTLCache
 
 from rowside.auth.models import ViewerSessionCredentials
 from rowside.domain.viewer_launch import ViewerLaunchContext
-from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
 
 DEFAULT_LAUNCH_TTL_SECONDS = 120
 DEFAULT_SESSION_TTL_SECONDS = 600
@@ -44,15 +44,24 @@ class ViewerSessionIdentity:
 
 
 @dataclass(frozen=True)
+class DatabaseSessionIdentity:
+    """Identify a live database-reader launch without a Slack file ID."""
+
+    session_id: str
+    scope: DatabaseViewerScope
+    launch: ViewerLaunchContext = ViewerLaunchContext()
+
+
+@dataclass(frozen=True)
 class _PendingLaunch:
-    scope: ViewerScope
+    scope: ViewerScope | DatabaseViewerScope
     expires_at: int
     launch: ViewerLaunchContext = ViewerLaunchContext()
 
 
 @dataclass(frozen=True)
 class _ActiveSession:
-    scope: ViewerScope
+    scope: ViewerScope | DatabaseViewerScope
     expires_at: int
     launch: ViewerLaunchContext = ViewerLaunchContext()
 
@@ -109,11 +118,11 @@ class ViewerSessions:
             maxsize=max_sessions, ttl=session_ttl_seconds, timer=cache_clock
         )
 
-    def issue_launch(self, scope: ViewerScope, launch: ViewerLaunchContext | None = None) -> str:
-        """Issue a signed opaque ticket after the caller authorizes file access.
+    def issue_launch(self, scope: ViewerScope | DatabaseViewerScope, launch: ViewerLaunchContext | None = None) -> str:
+        """Issue a signed opaque ticket after the caller checks source access.
 
         Args:
-            scope: Slack user and file whose access the caller has checked.
+            scope: Slack user and file or database source whose access was checked.
             launch: Verified message destination and optional shared-view target.
 
         Returns:
@@ -160,7 +169,7 @@ class ViewerSessions:
             )
             return ViewerSessionCredentials(token=session_token, expires_at=expires_at)
 
-    def inspect_launch(self, ticket: str) -> ViewerScope:
+    def inspect_launch(self, ticket: str) -> ViewerScope | DatabaseViewerScope:
         """Validate a pending iframe URL without consuming its ticket.
 
         Raises:
@@ -179,9 +188,12 @@ class ViewerSessions:
         Raises:
             InvalidViewerSession: If the token is absent, expired, or revoked.
         """
-        return self.authenticate_identity(session_token).scope
+        identity = self.authenticate_identity(session_token)
+        if not isinstance(identity, ViewerSessionIdentity):
+            raise InvalidViewerSession("Viewer session belongs to another source type")
+        return identity.scope
 
-    def authenticate_identity(self, session_token: str) -> ViewerSessionIdentity:
+    def authenticate_identity(self, session_token: str) -> ViewerSessionIdentity | DatabaseSessionIdentity:
         """Return a live launch's ID and its checked worker scope."""
         if not session_token or len(session_token) > 128:
             raise InvalidViewerSession("Invalid or expired viewer session")
@@ -191,6 +203,8 @@ class ViewerSessions:
             if session is None or self._wall_clock() >= session.expires_at:
                 self._sessions.pop(key, None)
                 raise InvalidViewerSession("Invalid or expired viewer session")
+            if isinstance(session.scope, DatabaseViewerScope):
+                return DatabaseSessionIdentity(session_id=key, scope=session.scope, launch=session.launch)
             return ViewerSessionIdentity(session_id=key, scope=session.scope, launch=session.launch)
 
     def revoke(self, session_token: str) -> None:

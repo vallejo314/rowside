@@ -28,16 +28,18 @@ _COMMENT = "Synthetic example orders for testing the viewer. No real Slack data 
 _SHARE_RETRY_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Upload a new fixture as a Slack post and reply with its Work Object card."""
     global CARD_RECORD
-    parser = argparse.ArgumentParser(description="Post a synthetic file and its Work Object card")
+    parser = argparse.ArgumentParser(
+        prog="pixi run post-example-card file", description="Post a synthetic file and its Work Object card"
+    )
     parser.add_argument("channel_id", nargs="?", help="Slack channel ID; defaults to the last recorded channel")
     parser.add_argument("--format", type=FileFormat, choices=list(FileFormat), default=FileFormat.PARQUET)
     parser.add_argument("--dry-run", action="store_true", help="Generate the fixture without contacting Slack")
-    parser.add_argument("--repost", action="store_true", help="Compatibility flag; every run posts a new file")
+    parser.add_argument("--repost", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     environment = load_environment(ROOT, args.env_file)
     CARD_RECORD = (
         runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside") / "example-file-card.json"

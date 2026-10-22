@@ -1,0 +1,1 @@
+"""Local PostgreSQL demo setup."""

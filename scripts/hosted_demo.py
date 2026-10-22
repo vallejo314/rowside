@@ -115,6 +115,13 @@ def _environment(env_file: Path | None = None, *, require_credentials: bool = Tr
         ("ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside"),
     ):
         env[name] = str(runtime_path(ROOT, env, name, default))
+    local_resources = ROOT / ".tools" / "db-resources.local.json"
+    if env_file is None and not env.get("ROWSIDE_DB_RESOURCES_FILE") and local_resources.is_file():
+        env["ROWSIDE_DB_RESOURCES_FILE"] = str(local_resources)
+    if env.get("ROWSIDE_DB_RESOURCES_FILE"):
+        env["ROWSIDE_DB_RESOURCES_FILE"] = str(
+            runtime_path(ROOT, env, "ROWSIDE_DB_RESOURCES_FILE", ".tools/db-resources.local.json")
+        )
     limits = worker_limits_from_env(env)
     if int(env.get("ROWSIDE_PENDING_EXPORT_MIB", "64")) < limits.max_export_mib:
         raise ValueError("Pending export memory must cover one configured export")
@@ -136,6 +143,7 @@ def _environment_summary(env: dict[str, str], env_file: Path | None) -> dict[str
         "frontend_dist": env["ROWSIDE_FRONTEND_DIST"],
         "post_record_directory": env["ROWSIDE_POST_RECORD_DIRECTORY"],
         "worker_image": env.get("ROWSIDE_WORKER_IMAGE", "rowside-worker:local"),
+        "db_resources_file": env.get("ROWSIDE_DB_RESOURCES_FILE"),
         "missing_values": [name for name in _REQUIRED_KEYS if not env.get(name)],
     }
 
@@ -158,6 +166,8 @@ def _supervisor_environment(env: dict[str, str]) -> dict[str, str]:
     supervisor_env["ROWSIDE_PRIVATE_FILE_ROOT"] = env["ROWSIDE_PRIVATE_FILE_ROOT"]
     if "ROWSIDE_WORKER_IMAGE" in env:
         supervisor_env["ROWSIDE_WORKER_IMAGE"] = env["ROWSIDE_WORKER_IMAGE"]
+    if env.get("ROWSIDE_DB_RESOURCES_FILE"):
+        supervisor_env["ROWSIDE_DB_RESOURCES_FILE"] = env["ROWSIDE_DB_RESOURCES_FILE"]
     for name in (
         "ROWSIDE_MAX_EXPORT_MIB",
         "ROWSIDE_WORKER_MEMORY_MIB",

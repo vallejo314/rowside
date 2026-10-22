@@ -18,10 +18,12 @@ from rowside.auth.api import (
 from rowside.auth.bolt_oauth import create_bolt_user_oauth
 from rowside.auth.slack_oauth_api import create_slack_oauth_router
 from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.db_resource import load_database_resources
 from rowside.domain.export import EXPORT_FILE_SPECS
 from rowside.domain.viewer_launch import ViewerLaunchContext
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.hosted.config import HostedPilotConfig
+from rowside.hosted.db_resource_api import create_database_resource_router
 from rowside.hosted.embed import create_embed_assets_app, create_embed_router
 from rowside.hosted.file_source import SlackFileDownload, SlackFilePreparer
 from rowside.hosted.query_api import create_hosted_query_router
@@ -80,6 +82,11 @@ def create_hosted_app(
         slack_client=oauth_client,
     )
     sessions = ViewerSessions(config.viewer_signing_key.get_secret_value())
+    db_resources = load_database_resources(
+        config.workspace_root,
+        config.db_resources_file,
+        expected_team_id=config.team_id,
+    )
     state_store = ViewerStateStore(config.state_directory)
     bot_token = config.bot_token.get_secret_value()
     handler = create_work_object_handler(
@@ -88,6 +95,7 @@ def create_hosted_app(
         bot_client=bot_client if bot_client is not None else AsyncWebClient(token=bot_token),
         sessions=sessions,
         viewer_origin=config.viewer_origin,
+        db_resources=db_resources,
         user_client_factory=user_client_factory,
         state_store=state_store,
     )
@@ -155,6 +163,7 @@ def create_hosted_app(
                 await state_store.close()
 
     app = FastAPI(title="Rowside", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.db_resources = db_resources
 
     @app.middleware("http")
     async def log_viewer_http(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -177,6 +186,7 @@ def create_hosted_app(
         allow_credentials=False,
     )
     viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
+    viewer_api.include_router(create_database_resource_router(sessions, db_resources, prefix=""))
     viewer_api.include_router(
         create_state_router(state_store, state_scope, sharing=sharing, launch_context_for=launch_context)
     )

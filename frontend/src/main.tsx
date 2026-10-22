@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { EmbeddedApp } from "./embed/EmbeddedApp";
+import { ReaderLanding } from "./embed/ReaderLanding";
 import { takeLaunchTicket } from "./embed/embedSession";
 import { DemoThread } from "./viewer/DemoThread";
 import "@mantine/core/styles.css";
@@ -22,6 +23,8 @@ createRoot(root).render(
   <StrictMode>
     {embedded ? (
       <EmbeddedApp ticket={ticket} />
+    ) : window.location.pathname === "/reader" ? (
+      <ReaderLanding />
     ) : window.location.pathname === "/demo-thread" ? (
       <DemoThread />
     ) : (

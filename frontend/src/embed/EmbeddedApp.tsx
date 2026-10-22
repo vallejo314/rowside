@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { App } from "../App";
 import { createHostedApi } from "../api/hostedApi";
+import { DatabaseReaderPreview } from "./DatabaseReaderPreview";
 
 type ViewerCredentials = { token: string; expires_at: number };
-let launchExchange: Promise<string> | null = null;
+type ViewerLaunch = { token: string; source: "file" | "database" };
+let launchExchange: { ticket: string; promise: Promise<ViewerLaunch> } | null = null;
 
 /** Exchange the Work Object ticket once, then keep the viewer token in memory. */
 export function EmbeddedApp({ ticket }: { ticket: string | null }) {
-  const [token, setToken] = useState<string | null>(null);
+  const [launch, setLaunch] = useState<ViewerLaunch | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const api = useMemo(() => (token ? createHostedApi(token) : null), [token]);
+  const api = useMemo(() => (launch?.source === "file" ? createHostedApi(launch.token) : null), [launch]);
 
   useEffect(() => {
     if (!ticket) {
@@ -17,11 +19,11 @@ export function EmbeddedApp({ ticket }: { ticket: string | null }) {
     }
     let active = true;
     void _exchangeTicket(ticket)
-      .then((sessionToken) => {
-        if (active) setToken(sessionToken);
+      .then((session) => {
+        if (active) setLaunch(session);
       })
       .catch(() => {
-        if (active) setError("The Slack viewer link expired. Reopen the file card in Slack.");
+        if (active) setError("The Slack viewer link expired. Reopen the Rowside card in Slack.");
       });
     return () => {
       active = false;
@@ -29,27 +31,35 @@ export function EmbeddedApp({ ticket }: { ticket: string | null }) {
   }, [ticket]);
 
   if (api) return <App api={api} />;
-  const launchError = ticket ? error : "The Slack viewer link is missing. Reopen the file card in Slack.";
+  if (launch?.source === "database") return <DatabaseReaderPreview token={launch.token} />;
+  const launchError = ticket ? error : "The Slack viewer link is missing. Reopen the Rowside card in Slack.";
   return (
     <main className="viewer viewer--dark">
-      {launchError ? <p role="alert">{launchError}</p> : <p role="status">Opening Slack file…</p>}
+      {launchError ? <p role="alert">{launchError}</p> : <p role="status">Opening Rowside…</p>}
     </main>
   );
 }
 
 /** Share one promise across React's development effect replay. */
-function _exchangeTicket(ticket: string): Promise<string> {
-  if (launchExchange === null) {
-    launchExchange = fetch("/api/viewer/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticket }),
-    }).then(async (response) => {
-      if (!response.ok) throw new Error("Viewer launch failed");
-      const credentials: ViewerCredentials = await response.json();
-      if (typeof credentials.token !== "string" || !credentials.token) throw new Error("Invalid viewer session");
-      return credentials.token;
+function _exchangeTicket(ticket: string): Promise<ViewerLaunch> {
+  if (launchExchange?.ticket === ticket) return launchExchange.promise;
+  const promise: Promise<ViewerLaunch> = fetch("/api/viewer/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket }),
+  }).then(async (response) => {
+    if (!response.ok) throw new Error("Viewer launch failed");
+    const credentials: ViewerCredentials = await response.json();
+    if (typeof credentials.token !== "string" || !credentials.token) throw new Error("Invalid viewer session");
+    const scopeResponse = await fetch("/api/viewer/session", {
+      headers: { Authorization: `Bearer ${credentials.token}` },
     });
-  }
-  return launchExchange;
+    if (!scopeResponse.ok) throw new Error("Viewer session expired");
+    const scope: { kind?: string; file_id?: string } = await scopeResponse.json();
+    if (scope.kind === "database") return { token: credentials.token, source: "database" };
+    if (typeof scope.file_id === "string") return { token: credentials.token, source: "file" };
+    throw new Error("Unknown viewer source");
+  });
+  launchExchange = { ticket, promise };
+  return promise;
 }

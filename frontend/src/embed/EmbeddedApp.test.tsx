@@ -6,8 +6,8 @@ import { EmbeddedApp } from "./EmbeddedApp";
 
 vi.mock("../App", () => ({ App: () => <div>File viewer</div> }));
 vi.mock("../api/hostedApi", () => ({ createHostedApi: () => ({}) }));
-vi.mock("./DatabaseReaderPreview", () => ({
-  DatabaseReaderPreview: ({ token }: { token: string }) => <div>Database viewer: {token}</div>,
+vi.mock("./DatabaseReader", () => ({
+  DatabaseReader: ({ token }: { token: string }) => <div>Database viewer: {token}</div>,
 }));
 
 afterEach(() => {

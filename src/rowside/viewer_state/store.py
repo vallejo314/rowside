@@ -1,11 +1,13 @@
 """Serialize metadata access through one API-owned DuckDB connection."""
 
+import json
 from functools import partial
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
 import duckdb
+from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
 from rowside.domain.saved_view import (
@@ -20,6 +22,7 @@ from rowside.domain.saved_view import (
     ShareViewRequest,
     UpdateSharedViewRequest,
     ViewerStoredState,
+    ViewSource,
     normalize_view_name,
 )
 from rowside.domain.viewer_launch import SharedViewTarget, SlackThread, ViewMessage, ViewPublication
@@ -30,6 +33,7 @@ MAX_SAVED_VIEWS = 50
 MAX_SHARED_VIEWS = 50
 MAX_SHARED_RECORDS = 500
 MAX_PENDING_PUBLICATIONS = 10
+_SOURCE_ADAPTER: TypeAdapter[ViewSource] = TypeAdapter(ViewSource)
 
 
 class StateConflict(ValueError):
@@ -63,10 +67,7 @@ class ViewerStateStore:
 
     async def save_view(self, scope: ViewerScope, request: SaveViewRequest) -> SavedView:
         """Create or conditionally replace a private view."""
-        if request.definition.source.file_id != scope.file_id:
-            raise ValueError("A saved view must refer to the current file")
-        if len(request.definition.model_dump_json().encode()) > 256 * 1024:
-            raise ValueError("Saved view exceeds the 256 KiB limit")
+        self._validate_definition(scope, request.definition)
         return await run_in_threadpool(partial(self._save_view, scope, request))
 
     async def save_preferences(self, scope: ViewerScope, request: PreferenceUpdate) -> Preferences:
@@ -85,7 +86,7 @@ class ViewerStateStore:
         """Read a shared target inside the caller's authorized file scope."""
         return await run_in_threadpool(partial(self._get_shared, scope, view_id))
 
-    async def locate_shared_source(self, team_id: str, view_id: str) -> SavedSource:
+    async def locate_shared_source(self, team_id: str, view_id: str) -> ViewSource:
         """Find the source for a verified Slack click before checking file access."""
         return await run_in_threadpool(partial(self._locate_shared_source, team_id, view_id))
 
@@ -243,7 +244,7 @@ class ViewerStateStore:
         ).fetchone()
         if row is None or row[4] == "failed":
             raise StateNotFound("Shared view not found")
-        source = SavedSource.model_validate_json(row[3])
+        source = _parse_source(row[3])
         view = (
             None
             if row[4] == "deleted"
@@ -257,7 +258,7 @@ class ViewerStateStore:
         )
         return SharedViewTarget(source=source, view=view)
 
-    def _locate_shared_source(self, team_id: str, view_id: str) -> SavedSource:
+    def _locate_shared_source(self, team_id: str, view_id: str) -> ViewSource:
         with self._lock:
             row = (
                 self._connect()
@@ -269,7 +270,7 @@ class ViewerStateStore:
             )
             if row is None:
                 raise StateNotFound("Shared view not found")
-            return SavedSource.model_validate_json(row[0])
+            return _parse_source(row[0])
 
     def _require_shared(
         self, connection: duckdb.DuckDBPyConnection, scope: ViewerScope, view_id: str, revision: int
@@ -399,9 +400,9 @@ class ViewerStateStore:
                 [scope.team_id, scope.user_id, scope.file_id],
             ).fetchone()
             if counts and (counts[0] - bool(existing) >= MAX_SHARED_RECORDS or counts[1] >= MAX_SHARED_VIEWS):
-                raise StateCapacityError("Shared view storage limit reached for this file")
+                raise StateCapacityError("Shared view storage limit reached for this source")
             if pending and pending[0] >= MAX_PENDING_PUBLICATIONS:
-                raise StateCapacityError("Too many unresolved shares for this file")
+                raise StateCapacityError("Too many unresolved shares for this source")
             view_id = existing[2] if existing else uuid4().hex
             definition = SavedViewDefinition.model_validate_json(source[1])
             connection.execute("BEGIN")
@@ -522,8 +523,9 @@ class ViewerStateStore:
         return ViewMessage.model_validate_json(row[0]) if row and row[0] else None
 
     def _validate_definition(self, scope: ViewerScope, definition: SavedViewDefinition) -> None:
-        if definition.source.file_id != scope.file_id:
-            raise ValueError("A saved view must refer to the current file")
+        if _source_key(definition.source) != scope.file_id:
+            source_kind = "file" if isinstance(definition.source, SavedSource) else "database resource"
+            raise ValueError(f"A saved view must refer to the current {source_kind}")
         if len(definition.model_dump_json().encode()) > 256 * 1024:
             raise ValueError("Saved view exceeds the 256 KiB limit")
 
@@ -545,3 +547,14 @@ class ViewerStateStore:
             if self._connection is not None:
                 self._connection.close()
                 self._connection = None
+
+
+def _source_key(source: ViewSource) -> str:
+    return source.file_id if isinstance(source, SavedSource) else f"db:{source.resource_id}"
+
+
+def _parse_source(raw: str) -> ViewSource:
+    value = json.loads(raw)
+    if isinstance(value, dict) and "kind" not in value and "file_id" in value:
+        value = {"kind": "file", **value}
+    return _SOURCE_ADAPTER.validate_python(value)

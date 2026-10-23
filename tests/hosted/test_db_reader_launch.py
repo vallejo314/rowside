@@ -47,6 +47,27 @@ def test_signed_item_issues_db_scope_without_file_oauth_and_rejects_file_routes(
         resources = client.get("/api/viewer/database/resources", headers=bearer)
         assert resources.json() == [{"id": "demo-analytics", "label": "Demo Analytics", "kind": "postgres"}]
         assert resources.headers["cache-control"] == "no-store"
+        launch = client.get("/api/viewer/database/launch", headers=bearer)
+        assert launch.status_code == 200
+        assert launch.json()["launch"]["thread"] == {"channel_id": "C123", "thread_ts": "123.456"}
+        state_path = "/api/viewer/database/demo-analytics/state"
+        assert client.get(state_path, headers=bearer).status_code == 200
+        assert client.get(state_path).status_code == 401
+        assert client.get("/api/viewer/state", headers=bearer).status_code == 403
+        save_path = "/api/viewer/database/demo-analytics/views"
+        definition = {
+            "version": 2,
+            "source": {"kind": "database", "resource_id": "demo-analytics"},
+            "sql": "SELECT order_id FROM demo.orders",
+        }
+        saved = client.post(save_path, headers=bearer, json={"name": "Orders", "definition": definition})
+        assert saved.status_code == 200, saved.text
+        assert client.get(state_path, headers=bearer).json()["views"][0]["id"] == saved.json()["id"]
+        wrong_source = {**definition, "source": {"kind": "database", "resource_id": "other-data"}}
+        assert (
+            client.post(save_path, headers=bearer, json={"name": "Wrong", "definition": wrong_source}).status_code
+            == 422
+        )
         assert client.get("/api/viewer/source", headers=bearer).status_code == 403
         assert client.get("/api/viewer/database/resources").status_code == 401
 
@@ -115,6 +136,7 @@ def _app(tmp_path: Path) -> tuple[TestClient, AsyncMock, Event, SignatureVerifie
         viewer_signing_key=SecretBytes(b"v" * 32),
         oauth_database=tmp_path / "oauth.sqlite3",
         private_file_root=tmp_path / "private",
+        state_directory=tmp_path / "viewer-state",
         supervisor_url="http://127.0.0.1:9009",
         supervisor_api_token=SecretStr("s" * 32),
         db_resources_file=registry,

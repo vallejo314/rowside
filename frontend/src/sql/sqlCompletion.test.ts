@@ -1,7 +1,7 @@
 import { schemaCompletionSource, sql } from "@codemirror/lang-sql";
 import { EditorState } from "@uiw/react-codemirror";
 import { describe, expect, it } from "vitest";
-import { sqlConfigForSchema } from "./sqlCompletion";
+import { sqlConfigForDatabaseCatalog, sqlConfigForSchema } from "./sqlCompletion";
 
 describe("SQL schema completion", () => {
   it("offers fixture columns without requiring a data prefix", async () => {
@@ -19,4 +19,23 @@ describe("SQL schema completion", () => {
     const result = await schemaCompletionSource(config)(context);
     expect(result?.options).toContainEqual({ label: "status", type: "property", detail: "VARCHAR" });
   });
+});
+
+it("keeps PostgreSQL metadata names as literal completion keys", () => {
+  const config = sqlConfigForDatabaseCatalog({
+    columns: [
+      {
+        schema_name: "__proto__",
+        table_name: "constructor",
+        column_name: "toString",
+        data_type: "text",
+        relation_kind: "table",
+      },
+    ],
+  });
+  const schemas = config.schema as Record<string, Record<string, Array<{ label: string }>>>;
+  expect(Object.hasOwn(schemas, "__proto__")).toBe(true);
+  expect(Object.hasOwn(schemas["__proto__"], "constructor")).toBe(true);
+  expect(schemas["__proto__"]["constructor"][0].label).toBe("toString");
+  expect(Object.prototype).not.toHaveProperty("constructor", expect.any(Array));
 });

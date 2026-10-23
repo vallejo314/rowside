@@ -8,6 +8,8 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerCapacityError, ViewerSessions
 from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.domain.saved_view import SavedSource
+from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
 from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.db_reader_card import (
@@ -25,7 +27,13 @@ from rowside.slack.file_access import (
     UserTokenLookup,
 )
 from rowside.slack.present_file_details import present_checked_file_details
-from rowside.slack.shared_views import SHARED_VIEW_REF_TYPE, present_shared_details, require_shared_card
+from rowside.slack.shared_views import (
+    DB_SHARED_VIEW_REF_TYPE,
+    SHARED_VIEW_REF_TYPE,
+    present_database_shared_details,
+    present_shared_details,
+    require_shared_card,
+)
 from rowside.slack.work_object_details import InvalidFileCard, require_file_card
 from rowside.viewer_state.store import StateNotFound, ViewerStateStore
 
@@ -64,7 +72,15 @@ def create_work_object_handler(
                 _LOGGER.info("database_reader_open access_denied")
                 return
             try:
-                ticket = sessions.issue_launch(DatabaseViewerScope(team_id=opened.team_id, user_id=opened.user_id))
+                thread = (
+                    SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)
+                    if opened.channel_id and opened.message_ts
+                    else None
+                )
+                ticket = sessions.issue_launch(
+                    DatabaseViewerScope(team_id=opened.team_id, user_id=opened.user_id),
+                    ViewerLaunchContext(thread=thread),
+                )
             except ViewerCapacityError:
                 await _present_error(bot_client, opened.trigger_id, "internal_error")
                 return
@@ -74,9 +90,31 @@ def create_work_object_handler(
             )
             _LOGGER.info("database_reader_open preview_presented")
             return
+        if opened.entity_type == DB_SHARED_VIEW_REF_TYPE:
+            if state_store is None:
+                await _present_error(bot_client, opened.trigger_id, "not_found")
+                return
+            try:
+                await present_database_shared_details(
+                    opened,
+                    store=state_store,
+                    resources=resources,
+                    bot_client=bot_client,
+                    sessions=sessions,
+                    viewer_origin=viewer_origin,
+                )
+            except LookupError:
+                await _present_error(bot_client, opened.trigger_id, "restricted")
+            except (InvalidFileCard, StateNotFound):
+                await _present_error(bot_client, opened.trigger_id, "not_found")
+            except ViewerCapacityError:
+                await _present_error(bot_client, opened.trigger_id, "internal_error")
+            return
         try:
             if opened.entity_type == SHARED_VIEW_REF_TYPE and state_store is not None:
                 source = await state_store.locate_shared_source(opened.team_id, opened.entity_id)
+                if not isinstance(source, SavedSource):
+                    raise InvalidFileCard("Shared view has a different source kind")
                 require_shared_card(opened, viewer_origin, source.file_id)
             else:
                 require_file_card(opened, viewer_origin)

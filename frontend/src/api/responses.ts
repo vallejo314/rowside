@@ -6,20 +6,32 @@ export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query ag
 /** Decode an API response and surface a useful expired-result message. */
 export async function readQueryResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    if (response.status === 404) {
-      throw new Error("The SQL API is unavailable. Check that the viewer service is running.");
-    }
     const payload: unknown = await response.json().catch(() => null);
+    const detail = _errorDetail(payload);
+    if (response.status === 404) {
+      throw new ApiRequestError(detail ?? "The SQL API is unavailable. Check that the viewer service is running.", 404);
+    }
     if (response.status === 410 && _.get(payload, "detail.kind") !== "excel_import") {
       throw new ExpiredResultError(EXPIRED_RESULT_MESSAGE);
     }
-    const detail = _errorDetail(payload);
-    throw new Error(typeof detail === "string" ? detail : `SQL request failed (${response.status}).`);
+    throw new ApiRequestError(
+      typeof detail === "string" ? detail : `SQL request failed (${response.status}).`,
+      response.status,
+    );
   }
   return response.json() as Promise<T>;
 }
 
 export class ExpiredResultError extends Error {}
+
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 /** Surface API details while keeping the response shape typed at this boundary. */
 export async function readMetadataResponse<T>(response: Response): Promise<T> {
@@ -52,6 +64,8 @@ export async function readExportLink(response: Response): Promise<ExportLink> {
 function _errorDetail(payload: unknown): string | null {
   const detail: unknown = _.get(payload, "detail");
   if (typeof detail === "string") return detail;
+  const message: unknown = _.get(detail, "message");
+  if (typeof message === "string") return message;
   const workbookDetail: unknown = _.get(detail, "kind") === "excel_import" ? _.get(detail, "detail") : null;
   return typeof workbookDetail === "string" ? workbookDetail : null;
 }

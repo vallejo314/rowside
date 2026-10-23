@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { App } from "../App";
 import { createHostedApi } from "../api/hostedApi";
-import { DatabaseReaderPreview } from "./DatabaseReaderPreview";
+import { DatabaseReader } from "./DatabaseReader";
 
 type ViewerCredentials = { token: string; expires_at: number };
 type ViewerLaunch = { token: string; source: "file" | "database" };
@@ -31,7 +31,7 @@ export function EmbeddedApp({ ticket }: { ticket: string | null }) {
   }, [ticket]);
 
   if (api) return <App api={api} />;
-  if (launch?.source === "database") return <DatabaseReaderPreview token={launch.token} />;
+  if (launch?.source === "database") return <DatabaseReader token={launch.token} />;
   const launchError = ticket ? error : "The Slack viewer link is missing. Reopen the Rowside card in Slack.";
   return (
     <main className="viewer viewer--dark">

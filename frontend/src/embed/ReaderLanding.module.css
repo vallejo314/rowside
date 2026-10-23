@@ -10,6 +10,10 @@
   margin-inline: auto;
 }
 
+.content h1 {
+  margin: 0 0 0.5rem;
+}
+
 .eyebrow {
   margin: 0 0 0.5rem;
   color: var(--viewer-muted);
@@ -18,26 +22,7 @@
   text-transform: uppercase;
 }
 
-.content h1 {
-  margin: 0 0 0.5rem;
-}
-
-.sources {
-  display: grid;
-  gap: 0.75rem;
-  margin-top: 1.5rem;
-}
-
-.sources h2 {
-  margin: 0;
-  font-size: 0.875rem;
-}
-
 .source {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  margin-top: 1.5rem;
   background: var(--viewer-surface);
 }

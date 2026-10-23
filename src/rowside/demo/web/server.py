@@ -35,7 +35,7 @@ from rowside.domain.query_session import (
     SnapshotValuesRequest,
 )
 from rowside.domain.row_block import RowBlock
-from rowside.domain.saved_view import VIEW_ID_PATTERN, SavedViewDefinition
+from rowside.domain.saved_view import VIEW_ID_PATTERN, SavedSource, SavedViewDefinition
 from rowside.domain.schema import ResultSchema
 from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
@@ -250,7 +250,7 @@ def create_app(
     @viewer_app.post("/api/example/query/apply")
     async def apply_example_view(definition: SavedViewDefinition) -> QueryApplyResult:
         """Keep the old selection active until its replacement query succeeds."""
-        if definition.source.file_id != state_scope().file_id:
+        if not isinstance(definition.source, SavedSource) or definition.source.file_id != state_scope().file_id:
             raise HTTPException(status_code=422, detail="Saved view belongs to a different file")
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)

@@ -8,7 +8,9 @@ import pytest
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.saved_view import (
+    DatabaseSavedSource,
     DeleteViewRequest,
     SavedSource,
     SavedView,
@@ -21,14 +23,110 @@ from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.file_access import SlackFileAccessDenied
 from rowside.slack.shared_views import (
+    DB_SHARED_VIEW_REF_TYPE,
     SHARED_VIEW_REF_TYPE,
     SlackViewPublisher,
+    database_shared_view_url,
+    present_database_shared_details,
     present_shared_details,
     shared_card_metadata,
     shared_view_url,
 )
+from rowside.slack.work_object_details import InvalidFileCard
 from rowside.viewer_state.publishing import PublicationError, ViewSharing
 from rowside.viewer_state.store import StateConflict, ViewerStateStore
+
+
+def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        store = ViewerStateStore(tmp_path)
+        sessions = ViewerSessions(b"s" * 32)
+        owner = ViewerScope(team_id="T123", user_id="U123", file_id="db:demo-analytics")
+        resource = DatabaseResource(
+            id="demo-analytics",
+            label="Demo Analytics",
+            team_id="T123",
+            allowed_user_ids=frozenset({"U123", "U456"}),
+            host="db",
+            port=5432,
+            database="rowside_demo",
+            username="reader",
+            password_file=Path("unused"),
+            docker_network="rowside-pg-demo_database",
+            transport="isolated_local",
+        )
+        registry = DatabaseResourceRegistry(resources=(resource,))
+        bot = AsyncMock()
+        bot.chat_postMessage.return_value = {"channel": "C1", "ts": "123.789"}
+        origin = "https://viewer.example.com"
+        try:
+            private = await store.save_view(
+                owner,
+                SaveViewRequest(
+                    name="Orders",
+                    definition=SavedViewDefinition(
+                        version=2,
+                        source=DatabaseSavedSource(resource_id=resource.id),
+                        sql="SELECT * FROM demo.orders",
+                    ),
+                ),
+            )
+            shared = await ViewSharing(store, SlackViewPublisher(cast(AsyncWebClient, bot), origin)).share(
+                owner,
+                ShareViewRequest(private_view_id=private.id, expected_revision=1, name="Orders", operation_id="a" * 32),
+                SlackThread(channel_id="C1", thread_ts="123.456"),
+            )
+            metadata = shared_card_metadata(origin, shared)
+            assert metadata["entities"][0]["entity_type"] == "slack#/entities/item"
+            assert "SELECT" not in str(metadata)
+            opened = WorkObjectOpen(
+                team_id="T123",
+                user_id="U456",
+                entity_id=shared.id,
+                entity_type=DB_SHARED_VIEW_REF_TYPE,
+                entity_url=database_shared_view_url(origin, resource.id, shared.id),
+                channel_id="C1",
+                message_ts="123.789",
+                thread_ts="123.456",
+                trigger_id="trigger",
+            )
+            await present_database_shared_details(
+                opened,
+                store=store,
+                resources=registry,
+                bot_client=cast(AsyncWebClient, bot),
+                sessions=sessions,
+                viewer_origin=origin,
+            )
+            details = bot.api_call.call_args.kwargs["json"]["metadata"]
+            ticket = parse_qs(
+                urlsplit(details["entity_payload"]["attributes"]["full_size_preview"]["preview_url"]).query
+            )["ticket"][0]
+            identity = sessions.authenticate_identity(sessions.exchange(ticket).token)
+            assert identity.scope.team_id == "T123" and identity.scope.user_id == "U456"
+            assert identity.launch.shared_view_id == shared.id
+            with pytest.raises(LookupError):
+                await present_database_shared_details(
+                    opened.model_copy(update={"user_id": "U999"}),
+                    store=store,
+                    resources=registry,
+                    bot_client=cast(AsyncWebClient, bot),
+                    sessions=sessions,
+                    viewer_origin=origin,
+                )
+            with pytest.raises(InvalidFileCard):
+                await present_database_shared_details(
+                    opened.model_copy(update={"entity_url": origin + "/wrong"}),
+                    store=store,
+                    resources=registry,
+                    bot_client=cast(AsyncWebClient, bot),
+                    sessions=sessions,
+                    viewer_origin=origin,
+                )
+        finally:
+            await store.close()
+
+    asyncio.run(exercise())
 
 
 def test_posts_and_updates_send_view_names_as_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:

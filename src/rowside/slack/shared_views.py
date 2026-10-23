@@ -8,13 +8,16 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.domain.saved_view import SavedView
+from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.domain.saved_view import DatabaseSavedSource, SavedSource, SavedView
 from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext, ViewMessage
-from rowside.domain.viewer_scope import ViewerScope
+from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.db_reader_card import database_reader_card_metadata
 from rowside.slack.file_access import authorize_viewer_file
 from rowside.slack.work_object_details import (
     InvalidFileCard,
+    database_reader_entity_url,
     embed_preview_url,
     file_card_metadata,
     file_entity_url,
@@ -23,6 +26,7 @@ from rowside.viewer_state.publishing import PublicationError
 from rowside.viewer_state.store import ViewerStateStore
 
 SHARED_VIEW_REF_TYPE = "shared_data_view"
+DB_SHARED_VIEW_REF_TYPE = "shared_database_view"
 _DEFINITE_FAILURES = {
     "not_in_channel",
     "channel_not_found",
@@ -50,8 +54,25 @@ def shared_view_url(viewer_origin: str, file_id: str, view_id: str) -> str:
     return f"{file_entity_url(viewer_origin, file_id)}/views/{quote(view_id, safe='')}"
 
 
+def database_shared_view_url(viewer_origin: str, resource_id: str, view_id: str) -> str:
+    """Give a shared database definition a stable Item URL."""
+    reader = database_reader_entity_url(viewer_origin)
+    return f"{reader}/resources/{quote(resource_id, safe='')}/views/{quote(view_id, safe='')}"
+
+
 def shared_card_metadata(viewer_origin: str, view: SavedView) -> dict[str, Any]:
     """Render the name and public reference without SQL or viewer credentials."""
+    if isinstance(view.definition.source, DatabaseSavedSource):
+        source = view.definition.source
+        metadata = database_reader_card_metadata(viewer_origin)
+        entity = metadata["entities"][0]
+        entity["url"] = database_shared_view_url(viewer_origin, source.resource_id, view.id)
+        entity["external_ref"] = {"id": view.id, "type": DB_SHARED_VIEW_REF_TYPE}
+        entity["entity_payload"]["attributes"]["title"]["text"] = view.name
+        entity["entity_payload"]["custom_fields"] = [
+            {"key": "source", "label": "Source", "type": "string", "value": source.resource_id}
+        ]
+        return metadata
     metadata = file_card_metadata(viewer_origin, view.definition.source.file_id, view.name)
     entity = metadata["entities"][0]
     entity["url"] = shared_view_url(viewer_origin, view.definition.source.file_id, view.id)
@@ -67,6 +88,54 @@ def require_shared_card(opened: WorkObjectOpen, viewer_origin: str, file_id: str
         raise InvalidFileCard("Work Object does not match this shared view")
 
 
+def require_database_shared_card(opened: WorkObjectOpen, viewer_origin: str, resource_id: str) -> None:
+    """Match a database Item reference to its stored source."""
+    if opened.entity_type != DB_SHARED_VIEW_REF_TYPE or opened.entity_url != database_shared_view_url(
+        viewer_origin, resource_id, opened.entity_id
+    ):
+        raise InvalidFileCard("Work Object does not match this shared database view")
+
+
+async def present_database_shared_details(
+    opened: WorkObjectOpen,
+    *,
+    store: ViewerStateStore,
+    resources: DatabaseResourceRegistry,
+    bot_client: AsyncWebClient,
+    sessions: ViewerSessions,
+    viewer_origin: str,
+) -> None:
+    """Check current source access before launching a shared database view."""
+    source = await store.locate_shared_source(opened.team_id, opened.entity_id)
+    if not isinstance(source, DatabaseSavedSource):
+        raise InvalidFileCard("Shared view has a different source kind")
+    require_database_shared_card(opened, viewer_origin, source.resource_id)
+    resources.require(source.resource_id, opened.team_id, opened.user_id)
+    scope = ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=f"db:{source.resource_id}")
+    target = await store.get_shared(scope, opened.entity_id)
+    thread = (
+        SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)
+        if opened.channel_id and opened.message_ts
+        else None
+    )
+    ticket = sessions.issue_launch(
+        DatabaseViewerScope(team_id=opened.team_id, user_id=opened.user_id),
+        ViewerLaunchContext(thread=thread, shared_view_id=opened.entity_id),
+    )
+    metadata = (
+        shared_card_metadata(viewer_origin, target.view)
+        if target.view
+        else database_reader_card_metadata(viewer_origin)
+    )
+    entity = metadata["entities"][0]
+    entity["url"] = opened.entity_url
+    entity["external_ref"] = {"id": opened.entity_id, "type": DB_SHARED_VIEW_REF_TYPE}
+    entity["entity_payload"]["attributes"]["full_size_preview"]["preview_url"] = embed_preview_url(
+        viewer_origin, ticket
+    )
+    await bot_client.api_call("entity.presentDetails", json={"trigger_id": opened.trigger_id, "metadata": entity})
+
+
 async def present_shared_details(
     opened: WorkObjectOpen,
     *,
@@ -78,6 +147,8 @@ async def present_shared_details(
 ) -> None:
     """Authorize the source before issuing a shared-view or deletion-fallback launch."""
     source = await store.locate_shared_source(opened.team_id, opened.entity_id)
+    if not isinstance(source, SavedSource):
+        raise InvalidFileCard("Shared view has a different source kind")
     require_shared_card(opened, viewer_origin, source.file_id)
     scope = ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=source.file_id)
     checked = await authorize_viewer_file(scope, user_client)

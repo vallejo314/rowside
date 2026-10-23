@@ -12,6 +12,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from rowside.auth.api import (
     create_viewer_auth_router,
+    database_identity_from_authorization,
     viewer_identity_from_authorization,
     viewer_scope_from_authorization,
 )
@@ -166,6 +167,23 @@ def create_hosted_app(
     def launch_context(request: Request) -> ViewerLaunchContext:
         return viewer_identity_from_authorization(request.headers.get("authorization"), sessions).launch
 
+    async def database_state_scope(resource_id: str, authorization: str | None = Header(default=None)) -> ViewerScope:
+        """Recheck the resource grant before every database state operation."""
+        identity = database_identity_from_authorization(authorization, sessions)
+        try:
+            db_resources.require(resource_id, identity.scope.team_id, identity.scope.user_id)
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Database resource is unavailable") from error
+        return ViewerScope(
+            team_id=identity.scope.team_id,
+            user_id=identity.scope.user_id,
+            file_id=f"db:{resource_id}",
+        )
+
+    def database_launch_context(request: Request) -> ViewerLaunchContext:
+        launch = database_identity_from_authorization(request.headers.get("authorization"), sessions).launch
+        return launch.model_copy(update={"shared_view_id": None})
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         """Release private workers and HTTP connections when the API stops."""
@@ -205,7 +223,16 @@ def create_hosted_app(
         allow_credentials=False,
     )
     viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
-    viewer_api.include_router(create_database_resource_router(sessions, db_resources, prefix=""))
+    viewer_api.include_router(create_database_resource_router(sessions, db_resources, prefix="", store=state_store))
+    viewer_api.include_router(
+        create_state_router(
+            state_store,
+            database_state_scope,
+            prefix="/database/{resource_id}",
+            sharing=sharing,
+            launch_context_for=database_launch_context,
+        )
+    )
     if db_client is not None:
         viewer_api.include_router(
             create_database_query_router(

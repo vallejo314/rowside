@@ -131,6 +131,15 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
         )
         assert page.error is None, page
         assert page.result["rows"] == [list(row) for row in result.block.rows]
+        fresh = await session.request(
+            _request(
+                "run",
+                sql="SELECT order_id, notes FROM demo.orders WHERE order_id = 10001",
+                rows=RowRequest(start_row=0, end_row=10),
+            )
+        )
+        assert fresh.error is None, fresh
+        assert fresh.result["block"]["rows"][0][1] == "changed"
         denied = await session.request(
             _request("run", sql="DELETE FROM demo.orders", rows=RowRequest(start_row=0, end_row=10))
         )

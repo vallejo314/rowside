@@ -1,5 +1,5 @@
 import { insertNewlineKeepIndent } from "@codemirror/commands";
-import { sql } from "@codemirror/lang-sql";
+import { sql, type SQLConfig } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
 import { Button } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +23,7 @@ type SqlEditorProps = {
   focusOnMount?: boolean;
   disabled?: boolean;
   viewName?: string | null;
+  sqlConfig?: SQLConfig;
 };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
@@ -36,6 +37,7 @@ export function SqlEditor({
   focusOnMount = false,
   disabled = false,
   viewName = null,
+  sqlConfig,
 }: SqlEditorProps) {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -71,7 +73,7 @@ export function SqlEditor({
 
   const extensions = useMemo(
     () => [
-      sql(schema ? sqlConfigForSchema(schema) : {}),
+      sql(sqlConfig ?? (schema ? sqlConfigForSchema(schema) : {})),
       Prec.high(
         // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes run on Ctrl+Enter, after render.
         keymap.of([
@@ -86,11 +88,12 @@ export function SqlEditor({
       ),
       ...EDITOR_EXTENSIONS,
     ],
-    [schema, runQuery],
+    [schema, sqlConfig, runQuery],
   );
 
   useEffect(() => {
     const controller = new AbortController();
+    if (sqlConfig) return () => controller.abort();
     void fetchSchema(controller.signal)
       .then((nextSchema) => {
         if (controller.signal.aborted) return;
@@ -101,7 +104,7 @@ export function SqlEditor({
         if (!controller.signal.aborted) setSchemaError(true);
       });
     return () => controller.abort();
-  }, [fetchSchema, schemaAttempt]);
+  }, [fetchSchema, schemaAttempt, sqlConfig]);
 
   return (
     <section className="viewer__query" aria-labelledby="query-heading">

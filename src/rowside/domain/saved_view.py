@@ -1,6 +1,6 @@
 """Validate durable viewer definitions and personal preferences."""
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
@@ -41,8 +41,19 @@ class StateModel(BaseModel):
 class SavedSource(StateModel):
     """Identify a file and an optional workbook selection across worker restarts."""
 
+    kind: Literal["file"] = "file"
     file_id: str = Field(min_length=1, max_length=256)
     workbook: WorkbookSelection | None = None
+
+
+class DatabaseSavedSource(StateModel):
+    """Identify a configured resource without retaining connection details."""
+
+    kind: Literal["database"] = "database"
+    resource_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
+
+
+type ViewSource = Annotated[SavedSource | DatabaseSavedSource, Field(discriminator="kind")]
 
 
 class SavedGridState(StateModel):
@@ -72,8 +83,8 @@ class ColumnLayout(StateModel):
 class SavedViewDefinition(StateModel):
     """Store a versioned query and display state without rows, credentials, or transient IDs."""
 
-    version: Literal[1] = 1
-    source: SavedSource
+    version: Literal[1, 2] = 1
+    source: ViewSource
     sql: str = Field(min_length=1, max_length=MAX_SQL_CHARACTERS)
     grid: SavedGridState = Field(default_factory=SavedGridState)
     columns: tuple[ColumnLayout, ...] = Field(default=(), max_length=200)
@@ -81,6 +92,8 @@ class SavedViewDefinition(StateModel):
 
     def query_request(self) -> QueryApplyRequest:
         """Translate durable state into one bounded worker execution."""
+        if not isinstance(self.source, SavedSource):
+            raise ValueError("A database view cannot run in a file worker")
         return QueryApplyRequest(
             sql=self.sql,
             workbook=self.source.workbook,
@@ -90,9 +103,21 @@ class SavedViewDefinition(StateModel):
             filters=self.grid.filters,
         )
 
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_file_source(cls, value: Any) -> Any:
+        """Read version-one file definitions written before source tags existed."""
+        if isinstance(value, dict) and isinstance(value.get("source"), dict):
+            source = value["source"]
+            if "kind" not in source and "file_id" in source:
+                return {**value, "source": {"kind": "file", **source}}
+        return value
+
     @model_validator(mode="after")
     def validate_columns(self) -> Self:
         """Require an unambiguous layout and nonblank SQL."""
+        if (self.version == 1) != isinstance(self.source, SavedSource):
+            raise ValueError("The view version does not match its source kind")
         names = [column.column for column in self.columns]
         if len(names) != len(set(names)):
             raise ValueError("Each layout column may appear only once")

@@ -1,0 +1,100 @@
+.page {
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow-y: auto;
+}
+
+.page :global(.viewer__header),
+.page :global(.viewer__query),
+.page :global(.viewer__result-area) {
+  flex-shrink: 0;
+}
+
+.page :global(.viewer__result-pane) {
+  flex: 1 0 22rem;
+}
+
+.controls,
+.resultActions,
+.saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.saved {
+  margin: 1rem 0;
+  align-items: end;
+  flex-shrink: 0;
+}
+
+.control {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 9rem;
+  color: var(--viewer-muted);
+  font-size: 0.8rem;
+}
+
+.catalog {
+  margin: 1rem 0;
+  padding: 1rem;
+  flex-shrink: 0;
+  border: 0.0625rem solid var(--viewer-border);
+  border-radius: 0.5rem;
+  background: var(--viewer-surface);
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sectionHeading h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.relations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.5rem;
+  max-height: 15rem;
+  overflow: auto;
+}
+
+.relation {
+  padding: 0.5rem;
+  border: 0.0625rem solid var(--viewer-border);
+  border-radius: 0.4rem;
+}
+
+.relation summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.relation summary span {
+  margin-left: 0.5rem;
+  color: var(--viewer-muted);
+  font-size: 0.75rem;
+}
+
+.relation ul {
+  max-height: 8rem;
+  padding-left: 1.25rem;
+  overflow: auto;
+  font-size: 0.8rem;
+}
+
+.resultActions {
+  padding: 0.5rem 0;
+}
+
+.resultActions > span {
+  margin-right: auto;
+  color: var(--viewer-muted);
+  font-size: 0.8rem;
+}

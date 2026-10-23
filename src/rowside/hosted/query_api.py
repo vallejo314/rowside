@@ -29,7 +29,7 @@ from rowside.domain.query_session import (
     SnapshotValuesRequest,
 )
 from rowside.domain.row_block import RowBlock
-from rowside.domain.saved_view import SavedViewDefinition
+from rowside.domain.saved_view import SavedSource, SavedViewDefinition
 from rowside.domain.schema import ResultSchema
 from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
@@ -103,7 +103,7 @@ def create_hosted_query_router(
     ) -> QueryApplyResult:
         """Publish a restored selection and filtered query result after both succeed."""
         scope = identity.scope
-        if definition.source.file_id != scope.file_id:
+        if not isinstance(definition.source, SavedSource) or definition.source.file_id != scope.file_id:
             raise HTTPException(status_code=422, detail="Saved view belongs to a different file")
         owner = identity.session_id
         attempt = publication.begin_view(owner)

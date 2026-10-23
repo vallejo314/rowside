@@ -13,7 +13,11 @@ export type PreparedExport = {
 export const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
 
 /** Track a prepared download across query changes and clipboard requests. */
-export function usePreparedExport(api: ViewerApi, resultId: string | undefined, gridState: ResultViewState) {
+export function usePreparedExport(
+  api: Pick<ViewerApi, "fetchExport">,
+  resultId: string | undefined,
+  gridState: ResultViewState,
+) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedExport | null>(null);

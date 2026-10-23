@@ -1,5 +1,5 @@
 import { MantineProvider, Paper, Text } from "@mantine/core";
-import classes from "./DatabaseReaderPreview.module.css";
+import classes from "./ReaderLanding.module.css";
 
 /** Explain the Slack-only entry point when an Item link opens in a browser. */
 export function ReaderLanding() {

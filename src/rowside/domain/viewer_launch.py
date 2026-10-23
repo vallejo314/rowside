@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from rowside.domain.saved_view import SavedSource, SavedView, ViewerStoredState, ViewId
+from rowside.domain.saved_view import SavedView, ViewerStoredState, ViewId, ViewSource
 
 
 class SlackThread(BaseModel):
@@ -33,7 +33,7 @@ class SharedViewTarget(BaseModel):
     """Resolve a shared record or the source retained after its deletion."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    source: SavedSource
+    source: ViewSource
     view: SavedView | None
 
 

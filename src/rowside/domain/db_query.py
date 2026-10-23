@@ -1,0 +1,68 @@
+"""Validate viewer requests and bounded PostgreSQL metadata responses."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from rowside.domain.query_request import MAX_SQL_CHARACTERS
+from rowside.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
+from rowside.domain.row_request import RowRequest
+
+RESOURCE_ID_PATTERN = r"^[a-z][a-z0-9-]{1,63}$"
+
+
+class DatabaseRunRequest(RowRequest):
+    """Select a provisioned resource and run one read query."""
+
+    resource_id: str = Field(pattern=RESOURCE_ID_PATTERN)
+    sql: str = Field(min_length=1, max_length=MAX_SQL_CHARACTERS)
+
+
+class DatabasePageRequest(SnapshotRowRequest):
+    """Page a result from the same provisioned resource."""
+
+    resource_id: str = Field(pattern=RESOURCE_ID_PATTERN)
+
+
+class DatabaseExportRequest(SnapshotExportRequest):
+    """Export a scoped database result."""
+
+    resource_id: str = Field(pattern=RESOURCE_ID_PATTERN)
+
+
+class DatabaseValuesRequest(SnapshotValuesRequest):
+    """Read choices from a scoped result column."""
+
+    resource_id: str = Field(pattern=RESOURCE_ID_PATTERN)
+
+
+class DatabaseColumnInfo(BaseModel):
+    """Describe one granted source column without endpoint details."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_name: str
+    table_name: str
+    column_name: str
+    data_type: str
+    relation_kind: Literal["table", "view"]
+
+
+class DatabaseCatalog(BaseModel):
+    """Return a bounded list of granted columns."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    columns: tuple[DatabaseColumnInfo, ...] = Field(max_length=500)
+
+
+class DatabaseQueryInterrupted(RuntimeError):
+    """Report a PostgreSQL statement interrupted by cancellation or deadline."""
+
+
+class DatabaseSourceUnavailable(RuntimeError):
+    """Report a source connection that could not complete the request."""
+
+
+class DatabaseAccessDenied(RuntimeError):
+    """Report a database object outside the reader role's grants."""

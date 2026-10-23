@@ -20,6 +20,9 @@ dependencies = [
     "xlsxwriter>=3.2.9,<4",
     "openpyxl>=3.1.5,<4",
     "defusedxml>=0.7.1,<1",
+    "psycopg[binary]>=3.2,<4",
+    "psycopg-pool>=3.2,<4",
+    "postgast==0.2.0",
 ]
 
 [tool.pixi.workspace]
@@ -40,16 +43,18 @@ ipykernel = ">=7.4.0,<8"
 [tool.pixi.feature.dev.tasks]
 demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"], description = "Run the local API and Vite demo" }
 worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local .", description = "Build the local file-worker image" }
+pg-worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.pg-worker -t rowside-pg-worker:local .", description = "Build the local PostgreSQL worker image" }
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"], description = "Run only the local demo API" }
 fixture-parquet = { cmd = "python -m rowside.demo.fixtures.orders", description = "Generate synthetic Parquet orders" }
 fixture-excel = { cmd = "python -m rowside.demo.fixtures.workbook", description = "Generate the synthetic Excel workbook" }
 pg-demo = { cmd = "python -m sql.demo.manage", description = "Manage the PostgreSQL demo: up, check, status, probe, configure, stop, reset" }
+pg-reader-demo = { cmd = "python -m scripts.pg_reader_demo", depends-on = ["pg-worker-image-build"], description = "Run a fixed read through the isolated PostgreSQL worker" }
 post-example-card = { cmd = "python -m scripts.post_example_card", description = "Post a synthetic file or database card to Slack" }
 slack-manifest = { cmd = "python -m scripts.slack_manifest", description = "Render the Rowside Slack app manifest" }
 download-example-slack-file = { cmd = "python -m rowside.demo.fixtures.slack_download", description = "Download the recorded synthetic Slack file" }
 frontend-install = { cmd = "npm --prefix frontend ci", description = "Install locked frontend dependencies" }
 frontend-web-demo = { cmd = "python -m scripts.web_demo frontend", description = "Run only the local Vite demo" }
-hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "frontend-build"], description = "Run the Slack-hosted API and private supervisor" }
+hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "pg-worker-image-build", "frontend-build"], description = "Run the Slack-hosted API and private supervisor" }
 frontend-build = { cmd = "npm --prefix frontend run build", description = "Typecheck and build the frontend" }
 frontend-test = { cmd = "npm --prefix frontend test", description = "Run frontend tests" }
 frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
@@ -88,7 +93,7 @@ convention = "google"
 [tool.mypy]
 python_version = "3.12"
 strict = true
-mypy_path = "src"
+mypy_path = ["src", "typings"]
 
 [[tool.mypy.overrides]]
 module = ["xlsxwriter", "xlsxwriter.*", "openpyxl", "openpyxl.*", "defusedxml", "defusedxml.*"]

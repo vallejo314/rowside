@@ -44,6 +44,8 @@ from rowside.worker.errors import (
     WorkerProcessError,
     WorkerTimeoutError,
 )
+from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
+from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from rowside.worker.supervisor.models import OpenWorkerRequest, OpenWorkerResponse
 
@@ -51,12 +53,15 @@ _LOGGER = logging.getLogger(__name__)
 _REAP_INTERVAL_SECONDS = 30
 
 
-def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> FastAPI:
+def create_supervisor_app(
+    supervisor: WorkerSupervisor, *, api_token: str, database_supervisor: DatabaseWorkerSupervisor | None = None
+) -> FastAPI:
     """Build an internal worker API with a separate bearer credential.
 
     Args:
         supervisor: Host-side owner of Docker workers and private source files.
         api_token: Random API-to-supervisor secret of at least 32 characters.
+        database_supervisor: Optional owner of provisioned PostgreSQL workers.
 
     Returns:
         A FastAPI app for internal, authenticated worker requests.
@@ -69,12 +74,19 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         """Reap idle workers and close them when the supervisor stops."""
         await supervisor.reap_idle()
         reaper = asyncio.create_task(_reap_idle(supervisor))
+        db_reaper = asyncio.create_task(_reap_idle_database(database_supervisor)) if database_supervisor else None
         try:
             yield
         finally:
             reaper.cancel()
             with suppress(asyncio.CancelledError):
                 await reaper
+            if db_reaper is not None:
+                db_reaper.cancel()
+                with suppress(asyncio.CancelledError):
+                    await db_reaper
+            if database_supervisor is not None:
+                await database_supervisor.close_all()
             await supervisor.close_all()
 
     app = FastAPI(
@@ -171,6 +183,24 @@ def create_supervisor_app(supervisor: WorkerSupervisor, *, api_token: str) -> Fa
         return Response(status_code=204)
 
     app.include_router(router)
+    if database_supervisor is not None:
+        database_router = APIRouter(prefix="/internal/database", dependencies=[Depends(require_token)])
+
+        @database_router.post("/{resource_id}/execute")
+        async def database_execute(resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+            """Route a correlated command to a provisioned resource only."""
+            try:
+                return await database_supervisor.execute(resource_id, request)
+            except LookupError as error:
+                raise HTTPException(status_code=404, detail="Database resource is unavailable") from error
+
+        @database_router.delete("/{resource_id}/executions/{request_id}")
+        async def database_cancel(resource_id: str, request_id: str) -> Response:
+            """Cancel one request without closing the shared resource worker."""
+            await database_supervisor.cancel(resource_id, request_id)
+            return Response(status_code=204)
+
+        app.include_router(database_router)
     for error_type in (
         UnknownSupervisorSession,
         WorkerTimeoutError,
@@ -195,6 +225,16 @@ async def _reap_idle(supervisor: WorkerSupervisor) -> None:
             await supervisor.reap_idle()
         except Exception:
             _LOGGER.exception("Could not reap idle row workers")
+
+
+async def _reap_idle_database(supervisor: DatabaseWorkerSupervisor) -> None:
+    """Expire inactive database workers independently of file workers."""
+    while True:
+        await asyncio.sleep(_REAP_INTERVAL_SECONDS)
+        try:
+            await supervisor.reap_idle()
+        except Exception:
+            _LOGGER.exception("Could not reap idle database workers")
 
 
 async def _worker_error_response(_request: Request, error: Exception) -> JSONResponse:

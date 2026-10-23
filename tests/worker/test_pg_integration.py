@@ -1,0 +1,422 @@
+"""Exercise the real worker against a disposable isolated PostgreSQL project."""
+
+import asyncio
+import json
+import os
+import secrets
+import subprocess
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import duckdb
+import httpx2
+import pytest
+from fastapi import FastAPI
+
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
+from rowside.domain.query_session import QueryRunResult, SnapshotExportRequest, SnapshotExportResult, SnapshotRowRequest
+from rowside.domain.row_request import RowRequest
+from rowside.domain.viewer_scope import DatabaseViewerScope
+from rowside.domain.worker_limits import WorkerLimits
+from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.hosted.pg_query_api import create_database_query_router
+from rowside.worker.pg_container import PgContainerSession
+from rowside.worker.pg_protocol import PgWorkerRequest
+from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
+from rowside.worker.supervisor.api import create_supervisor_app
+from rowside.worker.supervisor.manager import WorkerSupervisor
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("ROWSIDE_PG_INTEGRATION") != "1", reason="Explicit disposable Docker integration run only"
+)
+
+_ROOT = Path(__file__).resolve().parents[2]
+_COMPOSE = _ROOT / "sql" / "demo" / "compose.yaml"
+
+
+def test_real_postgres_worker(tmp_path: Path) -> None:
+    project = f"rowside-pg-test-{uuid4().hex[:10]}"
+    admin_password = secrets.token_urlsafe(36)
+    reader_password = secrets.token_urlsafe(36)
+    environment = {**os.environ, "ROWSIDE_PG_ADMIN_PASSWORD": admin_password}
+    compose = ["docker", "compose", "--project-name", project, "--file", str(_COMPOSE)]
+    started = False
+    try:
+        subprocess.run([*compose, "up", "--detach", "--wait"], env=environment, check=True, capture_output=True)
+        started = True
+        subprocess.run(
+            [
+                *compose,
+                "exec",
+                "--no-TTY",
+                "db",
+                "psql",
+                "--username=postgres",
+                "--dbname=rowside_demo",
+                "--set=ON_ERROR_STOP=1",
+            ],
+            env=environment,
+            input=f"ALTER ROLE rowside_reader PASSWORD '{reader_password}';\n".encode(),
+            check=True,
+            capture_output=True,
+        )
+        network_name = f"{project}_database"
+        inspection = subprocess.run(["docker", "network", "inspect", network_name], check=True, capture_output=True)
+        network = json.loads(inspection.stdout)[0]
+        assert network["Internal"] is True
+        assert network["Options"]["com.docker.network.bridge.gateway_mode_ipv4"] == "isolated"
+        _probe_worker_network(network_name)
+        (tmp_path / "reader.secret").write_text(reader_password, encoding="utf-8")
+        resource = DatabaseResource.model_construct(
+            id="integration",
+            label="Integration",
+            kind="postgres",
+            team_id="T123",
+            allowed_user_ids=frozenset({"U123"}),
+            host="db",
+            port=5432,
+            database="rowside_demo",
+            username="rowside_reader",
+            password_file=Path("reader.secret"),
+            docker_network=network_name,
+            transport="isolated_local",
+        )
+        asyncio.run(_exercise(resource, tmp_path, compose, environment))
+        asyncio.run(_exercise_api(resource, tmp_path))
+        _compare_cursor_memory(network_name, reader_password)
+    finally:
+        if started:
+            assert project.startswith("rowside-pg-test-")
+            subprocess.run([*compose, "down", "--volumes"], env=environment, check=True, capture_output=True)
+
+
+async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], environment: dict[str, str]) -> None:
+    session = PgContainerSession(resource, root=root, limits=WorkerLimits(max_export_mib=1))
+    await session.start()
+    try:
+        metadata = await session.request(_request("metadata"))
+        assert metadata.error is None, metadata
+        assert any(item["table_name"] == "orders" for item in metadata.result["columns"])
+        run = await session.request(
+            _request(
+                "run",
+                sql="SELECT order_id, notes FROM demo.orders WHERE order_id = 10001",
+                rows=RowRequest(start_row=0, end_row=10),
+            )
+        )
+        assert run.error is None, run
+        result = QueryRunResult.model_validate(run.result)
+        assert result.block.rows[0][0] == 10001
+        subprocess.run(
+            [
+                *compose,
+                "exec",
+                "--no-TTY",
+                "db",
+                "psql",
+                "--username=postgres",
+                "--dbname=rowside_demo",
+                "--set=ON_ERROR_STOP=1",
+            ],
+            env=environment,
+            input=b"UPDATE demo.orders SET notes = 'changed' WHERE order_id = 10001;\n",
+            check=True,
+            capture_output=True,
+        )
+        page = await session.request(
+            _request("rows", page=SnapshotRowRequest(result_id=result.result_id, start_row=0, end_row=10))
+        )
+        assert page.error is None, page
+        assert page.result["rows"] == [list(row) for row in result.block.rows]
+        denied = await session.request(
+            _request("run", sql="DELETE FROM demo.orders", rows=RowRequest(start_row=0, end_row=10))
+        )
+        assert denied.error == "invalid_sql"
+        duplicate = await session.request(
+            _request("run", sql="SELECT 1 AS x, 2 AS x", rows=RowRequest(start_row=0, end_row=10))
+        )
+        assert duplicate.error == "invalid_sql"
+        typed = await session.request(
+            _request(
+                "run",
+                sql=(
+                    "SELECT 12.34::numeric(10,2) AS amount, "
+                    "'2026-10-21 12:34:56+05'::timestamptz AS occurred, "
+                    "'123e4567-e89b-12d3-a456-426614174000'::uuid AS identifier, "
+                    "'{\"a\":1}'::jsonb AS payload, '\\x0102'::bytea AS blob, "
+                    "NULL::text AS empty, true AS enabled, '127.0.0.1'::inet AS address"
+                ),
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert typed.error is None, typed
+        typed_id = QueryRunResult.model_validate(typed.result).result_id
+        exported = await session.request(
+            _request("export", export=SnapshotExportRequest(result_id=typed_id), format="parquet")
+        )
+        assert exported.error is None, exported
+        excel = await session.request(
+            _request("export", export=SnapshotExportRequest(result_id=typed_id), format="xlsx")
+        )
+        assert excel.error is None, excel
+        assert SnapshotExportResult.model_validate(excel.result).content.startswith(b"PK")
+        parquet = root / "typed.parquet"
+        parquet.write_bytes(SnapshotExportResult.model_validate(exported.result).content)
+        with duckdb.connect() as reader:
+            record = reader.execute(
+                "SELECT amount, occurred::VARCHAR, identifier::VARCHAR, payload::VARCHAR, "
+                "blob, empty, enabled, address, typeof(occurred), typeof(amount) FROM read_parquet(?)",
+                [str(parquet)],
+            ).fetchone()
+        assert record is not None
+        assert record[0] == Decimal("12.34")
+        assert datetime.fromisoformat(record[1]).astimezone(UTC).isoformat() == "2026-10-21T07:34:56+00:00"
+        assert str(record[2]) == "123e4567-e89b-12d3-a456-426614174000"
+        assert json.loads(record[3]) == {"a": 1}
+        assert record[4] == b"\x01\x02"
+        assert record[5] is None and record[6] is True and record[7] == "127.0.0.1"
+        assert record[8] == "TIMESTAMP WITH TIME ZONE"
+        assert record[9] == "DECIMAL(10,2)"
+        oversized = await session.request(
+            _request("run", sql="SELECT repeat('x', 262145) AS huge", rows=RowRequest(start_row=0, end_row=1))
+        )
+        assert oversized.error == "result_too_large"
+        too_many = await session.request(
+            _request(
+                "run",
+                sql="SELECT order_id FROM demo.orders CROSS JOIN demo.customers",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert too_many.error == "result_too_large"
+        slow_request = _request(
+            "run",
+            sql=(
+                "SELECT count(*) FROM demo.orders AS a CROSS JOIN demo.orders AS b "
+                "CROSS JOIN demo.orders AS c CROSS JOIN demo.customers AS d"
+            ),
+            rows=RowRequest(start_row=0, end_row=1),
+        )
+        slow = asyncio.create_task(session.request(slow_request))
+        other_viewer = asyncio.create_task(session.request(_request("metadata", viewer_key="T123:U999")))
+        await asyncio.sleep(0.25)
+        await session.cancel(slow_request.request_id)
+        assert (await slow).error == "cancelled"
+        assert (await other_viewer).error is None
+        subprocess.run([*compose, "restart", "db"], env=environment, check=True, capture_output=True)
+        subprocess.run([*compose, "up", "--detach", "--wait"], env=environment, check=True, capture_output=True)
+        after_restart = await session.request(
+            _request("run", sql="SELECT count(*) FROM demo.orders", rows=RowRequest(start_row=0, end_row=1))
+        )
+        assert after_restart.error is None, after_restart
+        old_page = await session.request(
+            _request("rows", page=SnapshotRowRequest(result_id=typed_id, start_row=0, end_row=1))
+        )
+        assert old_page.error is None, old_page
+        assert old_page.result["rows"] == typed.result["block"]["rows"]
+        large_export = await session.request(
+            _request(
+                "run",
+                sql="SELECT repeat('x', 3000) AS payload FROM demo.orders",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert large_export.error is None, large_export
+        large_id = QueryRunResult.model_validate(large_export.result).result_id
+        csv = await session.request(_request("export", export=SnapshotExportRequest(result_id=large_id), format="csv"))
+        assert csv.error == "result_too_large"
+    finally:
+        await session.close()
+
+
+async def _exercise_api(resource: DatabaseResource, root: Path) -> None:
+    # The disposable network has a unique name; production profiles retain the fixed local-demo exception.
+    registry = DatabaseResourceRegistry.model_construct(resources=(resource,))
+    database_supervisor = DatabaseWorkerSupervisor(registry, root=root)
+    file_supervisor = WorkerSupervisor(root / "private-files")
+    private = create_supervisor_app(file_supervisor, api_token="t" * 32, database_supervisor=database_supervisor)
+    private_client = DatabaseSupervisorClient(
+        "http://127.0.0.1:8010", api_token="t" * 32, transport=httpx2.ASGITransport(app=private)
+    )
+    sessions = ViewerSessions(b"k" * 32)
+    bearer = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    other = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    hosted = FastAPI()
+    hosted.include_router(create_database_query_router(sessions, registry, private_client))
+    try:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=hosted), base_url="http://test") as client:
+            headers = {"Authorization": f"Bearer {bearer}"}
+            catalog = await client.get("/database/integration/catalog", headers=headers)
+            assert catalog.status_code == 200, catalog.text
+            assert any(column["table_name"] == "orders" for column in catalog.json()["columns"])
+            run = await client.post(
+                "/database/query/run",
+                headers=headers,
+                json={
+                    "resource_id": "integration",
+                    "sql": "SELECT order_id, amount_usd, status, metadata FROM demo.orders ORDER BY order_id LIMIT 3",
+                    "start_row": 0,
+                    "end_row": 2,
+                },
+            )
+            assert run.status_code == 200, run.text
+            result_id = run.json()["result_id"]
+            page = {"resource_id": "integration", "result_id": result_id, "start_row": 1, "end_row": 3}
+            rows = await client.post("/database/query/rows", headers=headers, json=page)
+            assert rows.status_code == 200, rows.text
+            assert len(rows.json()["rows"]) == 2
+            sorted_rows = await client.post(
+                "/database/query/rows",
+                headers=headers,
+                json={
+                    "resource_id": "integration",
+                    "result_id": result_id,
+                    "start_row": 0,
+                    "end_row": 3,
+                    "sorts": [{"column": "order_id", "direction": "desc"}],
+                },
+            )
+            assert sorted_rows.status_code == 200, sorted_rows.text
+            assert [row[0] for row in sorted_rows.json()["rows"]] == [10003, 10002, 10001]
+            json_page = await client.post("/database/query/json", headers=headers, json=page)
+            assert json_page.status_code == 200, json_page.text
+            assert len(json_page.json()["records"]) == 2
+            assert isinstance(json.loads(json_page.json()["records"][0])["metadata"], dict)
+            values = await client.post(
+                "/database/query/values",
+                headers=headers,
+                json={"resource_id": "integration", "result_id": result_id, "column": "status"},
+            )
+            assert values.status_code == 200, values.text
+            assert values.json()["kind"] == "values"
+            export = await client.post(
+                "/database/query/export/csv",
+                headers=headers,
+                json={"resource_id": "integration", "result_id": result_id},
+            )
+            assert export.status_code == 200, export.text
+            download = await client.get(export.json()["download_path"])
+            assert download.status_code == 200
+            assert "amount_usd" in download.text
+            again = await client.get(export.json()["download_path"])
+            assert again.status_code == 410
+            other_page = await client.post(
+                "/database/query/rows", headers={"Authorization": f"Bearer {other}"}, json=page
+            )
+            assert other_page.status_code == 410
+    finally:
+        await private_client.aclose()
+        await database_supervisor.close_all()
+        await file_supervisor.close_all()
+
+
+def _request(operation: str, **payload: object) -> PgWorkerRequest:
+    return PgWorkerRequest.model_validate(
+        {"request_id": uuid4().hex, "owner": "session-a", "viewer_key": "T123:U123", "operation": operation, **payload}
+    )
+
+
+def _probe_worker_network(network_name: str) -> None:
+    """Check source reachability and blocked routes using the real worker image."""
+    program = """
+import socket
+with socket.create_connection(('db', 5432), timeout=2):
+    pass
+try:
+    socket.getaddrinfo('example.com', 443)
+except OSError:
+    pass
+else:
+    raise SystemExit('External DNS unexpectedly resolved')
+for host, port in [('1.1.1.1', 443), ('host.docker.internal', 8000)]:
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            raise SystemExit('Worker reached an unapproved destination')
+    except OSError:
+        pass
+with open('/proc/net/route') as routes:
+    assert all(line.split()[1] != '00000000' for line in list(routes)[1:])
+"""
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            network_name,
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--entrypoint",
+            "/app/.pixi/envs/default/bin/python",
+            "rowside-pg-worker:local",
+            "-c",
+            program,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+def _compare_cursor_memory(network_name: str, reader_password: str) -> None:
+    """Measure whole-result buffering against one server-cursor batch."""
+    program = """
+import json, resource, sys
+import psycopg
+password = sys.stdin.readline().strip()
+mode = sys.argv[1]
+connection = psycopg.connect(
+    host='db', dbname='rowside_demo', user='rowside_reader', password=password, autocommit=True
+)
+query = "SELECT repeat('x', 1024) FROM generate_series(1, 50000)"
+if mode == 'client':
+    with connection.cursor() as cursor:
+        cursor.execute(query)
+        rows = cursor.fetchmany(32)
+else:
+    with connection.transaction():
+        with connection.cursor(name='memory_probe') as cursor:
+            cursor.execute(query)
+            rows = cursor.fetchmany(32)
+print(json.dumps({'rss_kib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, 'rows': len(rows)}))
+"""
+    peaks: dict[str, int] = {}
+    for mode in ("client", "server"):
+        result = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--interactive",
+                "--network",
+                network_name,
+                "--memory",
+                "256m",
+                "--memory-swap",
+                "256m",
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--entrypoint",
+                "/app/.pixi/envs/default/bin/python",
+                "rowside-pg-worker:local",
+                "-c",
+                program,
+                mode,
+            ],
+            input=(reader_password + "\n").encode(),
+            check=True,
+            capture_output=True,
+        )
+        measurement = json.loads(result.stdout)
+        assert measurement["rows"] == 32
+        peaks[mode] = measurement["rss_kib"]
+    print(f"Cursor peak RSS: client {peaks['client']} KiB; server {peaks['server']} KiB")
+    assert peaks["client"] > peaks["server"] + 20_000

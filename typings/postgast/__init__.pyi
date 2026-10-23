@@ -1,0 +1,9 @@
+"""Local typing surface while postgast's generated protobuf stub has an invalid enum name."""
+
+from collections.abc import Iterator
+from typing import Any
+
+class PgQueryError(Exception): ...
+
+def parse(sql: str) -> Any: ...
+def walk(tree: Any) -> Iterator[tuple[str, Any]]: ...

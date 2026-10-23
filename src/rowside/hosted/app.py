@@ -26,6 +26,8 @@ from rowside.hosted.config import HostedPilotConfig
 from rowside.hosted.db_resource_api import create_database_resource_router
 from rowside.hosted.embed import create_embed_assets_app, create_embed_router
 from rowside.hosted.file_source import SlackFileDownload, SlackFilePreparer
+from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.hosted.pg_query_api import DatabaseWorkerClient, create_database_query_router
 from rowside.hosted.query_api import create_hosted_query_router
 from rowside.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from rowside.hosted.request_limits import ViewerRequestLimitsMiddleware
@@ -57,6 +59,7 @@ def create_hosted_app(
     bot_client: AsyncWebClient | None = None,
     user_client_factory: UserClientFactory = AsyncWebClient,
     supervisor_client: PrivateWorkerClient | None = None,
+    database_client: DatabaseWorkerClient | None = None,
     download: SlackFileDownload = download_slack_file_async,
     frontend_dist: Path | None = None,
 ) -> FastAPI:
@@ -68,6 +71,7 @@ def create_hosted_app(
         bot_client: Optional Slack client for per-click details responses.
         user_client_factory: Builds a user-token client for file access checks.
         supervisor_client: Optional private worker client for tests or another transport.
+        database_client: Optional private database worker client for tests.
         download: Optional alternate bounded file transfer for tests.
         frontend_dist: Built Vite files to serve in the Slack iframe.
 
@@ -122,6 +126,17 @@ def create_hosted_app(
         download=download,
     )
     manager = HostedQueryManager(preparer, supervisor)
+    db_client = (
+        database_client
+        if database_client is not None
+        else DatabaseSupervisorClient(
+            config.supervisor_url,
+            api_token=config.supervisor_api_token.get_secret_value(),
+            limits=config.worker_limits,
+        )
+        if db_resources.resources
+        else None
+    )
     sharing = ViewSharing(
         state_store,
         SlackViewPublisher(
@@ -160,7 +175,11 @@ def create_hosted_app(
             try:
                 await manager.close_all()
             finally:
-                await state_store.close()
+                try:
+                    if db_client is not None:
+                        await db_client.aclose()
+                finally:
+                    await state_store.close()
 
     app = FastAPI(title="Rowside", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_resources = db_resources
@@ -187,6 +206,16 @@ def create_hosted_app(
     )
     viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
     viewer_api.include_router(create_database_resource_router(sessions, db_resources, prefix=""))
+    if db_client is not None:
+        viewer_api.include_router(
+            create_database_query_router(
+                sessions,
+                db_resources,
+                db_client,
+                limits=config.worker_limits,
+                pending_export_mib=config.pending_export_mib,
+            )
+        )
     viewer_api.include_router(
         create_state_router(state_store, state_scope, sharing=sharing, launch_context_for=launch_context)
     )

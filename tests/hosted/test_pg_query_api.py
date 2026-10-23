@@ -1,0 +1,114 @@
+"""Verify database routes recheck grants and bind results to viewer sessions."""
+
+import asyncio
+from pathlib import Path
+
+import httpx2
+from fastapi import FastAPI
+
+from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
+from rowside.domain.query_session import QueryRunResult
+from rowside.domain.row_block import RowBlock
+from rowside.domain.schema import Column
+from rowside.domain.viewer_scope import DatabaseViewerScope
+from rowside.hosted.pg_query_api import create_database_query_router
+from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
+
+_RESULT_ID = "a" * 32
+
+
+class _Client:
+    def __init__(self) -> None:
+        self.owner: str | None = None
+        self.requests: list[PgWorkerRequest] = []
+
+    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        assert resource_id == "demo-analytics"
+        self.requests.append(request)
+        if request.operation == "run":
+            self.owner = request.owner
+            block = RowBlock(
+                columns=(Column(name="value", data_type="INTEGER"),),
+                rows=((1,),),
+                start_row=0,
+                end_of_result=True,
+            )
+            return PgWorkerResponse(
+                request_id=request.request_id,
+                result=QueryRunResult(result_id=_RESULT_ID, block=block).model_dump(mode="json"),
+            )
+        if request.owner != self.owner:
+            return PgWorkerResponse(request_id=request.request_id, error="expired_result")
+        return PgWorkerResponse(
+            request_id=request.request_id,
+            result=RowBlock(
+                columns=(Column(name="value", data_type="INTEGER"),),
+                rows=((1,),),
+                start_row=0,
+                end_of_result=True,
+            ).model_dump(mode="json"),
+        )
+
+    async def aclose(self) -> None:
+        pass
+
+
+class _MalformedClient:
+    async def execute(self, _resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        return PgWorkerResponse(request_id=request.request_id, result={"columns": "not columns"})
+
+    async def aclose(self) -> None:
+        pass
+
+
+def test_database_routes_bind_resource_and_result_owner() -> None:
+    asyncio.run(_check_database_routes())
+
+
+async def _check_database_routes() -> None:
+    sessions = ViewerSessions(b"k" * 32)
+    resource = DatabaseResource(
+        id="demo-analytics",
+        label="Demo Analytics",
+        team_id="T123",
+        allowed_user_ids=frozenset({"U123"}),
+        host="db",
+        port=5432,
+        database="rowside_demo",
+        username="rowside_reader",
+        password_file=Path("unused"),
+        docker_network="rowside-pg-demo_database",
+        transport="isolated_local",
+    )
+    client = _Client()
+    registry = DatabaseResourceRegistry(resources=(resource,))
+    app = FastAPI()
+    app.include_router(create_database_query_router(sessions, registry, client))
+    first = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    second = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    denied = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U999"))).token
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+        run = await http.post(
+            "/database/query/run",
+            headers={"Authorization": f"Bearer {first}"},
+            json={"resource_id": resource.id, "sql": "SELECT 1", "start_row": 0, "end_row": 10},
+        )
+        assert run.status_code == 200
+        assert run.json()["result_id"] == _RESULT_ID
+        page = {"resource_id": resource.id, "result_id": _RESULT_ID, "start_row": 0, "end_row": 10}
+        own = await http.post("/database/query/rows", headers={"Authorization": f"Bearer {first}"}, json=page)
+        other = await http.post("/database/query/rows", headers={"Authorization": f"Bearer {second}"}, json=page)
+        denied_call = await http.post("/database/query/rows", headers={"Authorization": f"Bearer {denied}"}, json=page)
+        assert own.status_code == 200
+        assert other.status_code == 410
+        assert denied_call.status_code == 404
+        assert len(client.requests) == 3
+        assert client.requests[0].viewer_key == "T123:U123"
+        assert client.requests[0].owner != client.requests[2].owner
+    malformed_app = FastAPI()
+    malformed_app.include_router(create_database_query_router(sessions, registry, _MalformedClient()))
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=malformed_app), base_url="http://test") as http:
+        malformed = await http.get("/database/demo-analytics/catalog", headers={"Authorization": f"Bearer {first}"})
+        assert malformed.status_code == 502
+        assert malformed.json()["detail"]["code"] == "internal"

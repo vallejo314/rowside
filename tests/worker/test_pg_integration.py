@@ -20,7 +20,7 @@ from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistr
 from rowside.domain.query_session import QueryRunResult, SnapshotExportRequest, SnapshotExportResult, SnapshotRowRequest
 from rowside.domain.row_request import RowRequest
 from rowside.domain.viewer_scope import DatabaseViewerScope
-from rowside.domain.worker_limits import WorkerLimits
+from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.hosted.pg_client import DatabaseSupervisorClient
 from rowside.hosted.pg_query_api import create_database_query_router
 from rowside.worker.pg_container import PgContainerSession
@@ -28,6 +28,7 @@ from rowside.worker.pg_protocol import PgWorkerRequest
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
+from sql.demo.manage import MAX_DEMO_DB_MEMORY_MIB
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ROWSIDE_PG_INTEGRATION") != "1", reason="Explicit disposable Docker integration run only"
@@ -47,6 +48,14 @@ def test_real_postgres_worker(tmp_path: Path) -> None:
     try:
         subprocess.run([*compose, "up", "--detach", "--wait"], env=environment, check=True, capture_output=True)
         started = True
+        container_id = subprocess.run([*compose, "ps", "-q", "db"], env=environment, check=True, capture_output=True)
+        host_config = json.loads(
+            subprocess.run(
+                ["docker", "inspect", container_id.stdout.decode().strip()], check=True, capture_output=True
+            ).stdout
+        )[0]["HostConfig"]
+        assert host_config["Memory"] == MAX_DEMO_DB_MEMORY_MIB * MIB
+        assert host_config["MemorySwap"] == host_config["Memory"]
         subprocess.run(
             [
                 *compose,
@@ -189,10 +198,70 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
         assert record[5] is None and record[6] is True and record[7] == "127.0.0.1"
         assert record[8] == "TIMESTAMP WITH TIME ZONE"
         assert record[9] == "DECIMAL(10,2)"
+        subprocess.run(
+            [*compose, "exec", "--no-TTY", "db", "psql", "--username=postgres", "--dbname=rowside_demo"],
+            env=environment,
+            input=b"UPDATE demo.orders SET notes = repeat('x', 262145) WHERE order_id = 10002;\n",
+            check=True,
+            capture_output=True,
+        )
         oversized = await session.request(
-            _request("run", sql="SELECT repeat('x', 262145) AS huge", rows=RowRequest(start_row=0, end_row=1))
+            _request(
+                "run",
+                sql="SELECT notes FROM demo.orders WHERE order_id = 10002",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
         )
         assert oversized.error == "result_too_large"
+        subprocess.run(
+            [*compose, "exec", "--no-TTY", "db", "psql", "--username=postgres", "--dbname=rowside_demo"],
+            env=environment,
+            input=b"UPDATE demo.orders SET notes = repeat('x', 5242880) WHERE order_id = 10002;\n",
+            check=True,
+            capture_output=True,
+        )
+        larger = await session.request(
+            _request(
+                "run",
+                sql="SELECT notes FROM demo.orders WHERE order_id = 10002",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert larger.error == "result_too_large"
+        assert (await session.request(_request("metadata"))).error is None
+        subprocess.run(
+            [*compose, "exec", "--no-TTY", "db", "psql", "--username=postgres", "--dbname=rowside_demo"],
+            env=environment,
+            input=b"UPDATE demo.orders SET notes = repeat('x', 262144) WHERE order_id = 10003;\n",
+            check=True,
+            capture_output=True,
+        )
+        boundary = await session.request(
+            _request(
+                "run",
+                owner="boundary-session",
+                viewer_key="T123:boundary",
+                sql="SELECT notes FROM demo.orders WHERE order_id = 10003",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert boundary.error is None, boundary
+        boundary_id = QueryRunResult.model_validate(boundary.result).result_id
+        boundary_json = await session.request(
+            _request(
+                "json",
+                owner="boundary-session",
+                viewer_key="T123:boundary",
+                page=SnapshotRowRequest(result_id=boundary_id, start_row=0, end_row=1),
+            )
+        )
+        assert boundary_json.error is None, boundary_json
+        assert len(json.loads(boundary_json.result["records"][0])["notes"]) == 262144
+        wide_row_sql = "SELECT " + ", ".join(f"notes AS cell_{index}" for index in range(9))
+        wide_row_sql += " FROM demo.orders WHERE order_id = 10003"
+        wide_row = await session.request(_request("run", sql=wide_row_sql, rows=RowRequest(start_row=0, end_row=1)))
+        assert wide_row.error == "result_too_large"
+        assert wide_row.detail == "Result exceeds a reader limit"
         too_many = await session.request(
             _request(
                 "run",
@@ -226,10 +295,46 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
         )
         assert old_page.error is None, old_page
         assert old_page.result["rows"] == typed.result["block"]["rows"]
+        wide = await session.request(
+            _request(
+                "run",
+                owner="numeric-session",
+                viewer_key="T123:numeric",
+                sql="SELECT 9999999999999999999999999999999999999999::numeric(40,0) AS wide, "
+                "9999999999999999999999999999::numeric AS unbounded",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert wide.error is None, wide
+        assert [column["data_type"] for column in wide.result["block"]["columns"]] == ["VARCHAR", "VARCHAR"]
+        assert wide.result["block"]["rows"][0] == ["9" * 40, "9" * 28]
+        wide_id = QueryRunResult.model_validate(wide.result).result_id
+        wide_parquet = await session.request(
+            _request(
+                "export",
+                owner="numeric-session",
+                viewer_key="T123:numeric",
+                export=SnapshotExportRequest(result_id=wide_id),
+                format="parquet",
+            )
+        )
+        assert wide_parquet.error is None, wide_parquet
+        wide_path = root / "wide.parquet"
+        wide_path.write_bytes(SnapshotExportResult.model_validate(wide_parquet.result).content)
+        with duckdb.connect() as reader:
+            wide_record = reader.execute("SELECT wide, unbounded FROM read_parquet(?)", [str(wide_path)]).fetchone()
+        assert wide_record == ("9" * 40, "9" * 28)
+        subprocess.run(
+            [*compose, "exec", "--no-TTY", "db", "psql", "--username=postgres", "--dbname=rowside_demo"],
+            env=environment,
+            input=b"UPDATE demo.orders SET notes = repeat('x', 3000);\n",
+            check=True,
+            capture_output=True,
+        )
         large_export = await session.request(
             _request(
                 "run",
-                sql="SELECT repeat('x', 3000) AS payload FROM demo.orders",
+                sql="SELECT notes AS payload FROM demo.orders",
                 rows=RowRequest(start_row=0, end_row=1),
             )
         )

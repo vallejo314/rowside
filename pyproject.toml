@@ -44,6 +44,7 @@ ipykernel = ">=7.4.0,<8"
 demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"], description = "Run the local API and Vite demo" }
 worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local .", description = "Build the local file-worker image" }
 pg-worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.pg-worker -t rowside-pg-worker:local .", description = "Build the local PostgreSQL worker image" }
+pg-integration-test = { cmd = "python -m pytest tests/worker/test_pg_integration.py -q --basetemp .tools/pytest-pg-check", env = { ROWSIDE_PG_INTEGRATION = "1" }, depends-on = ["pg-worker-image-build"], description = "Test the disposable PostgreSQL reader project" }
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"], description = "Run only the local demo API" }
 fixture-parquet = { cmd = "python -m rowside.demo.fixtures.orders", description = "Generate synthetic Parquet orders" }
 fixture-excel = { cmd = "python -m rowside.demo.fixtures.workbook", description = "Generate the synthetic Excel workbook" }
@@ -65,7 +66,7 @@ format = { cmd = "ruff format src tests scripts sql", description = "Format Pyth
 format-check = { cmd = "ruff format --check src tests scripts sql", description = "Check Python formatting" }
 typecheck = { cmd = "mypy src tests scripts sql", description = "Typecheck Python source and tests" }
 test = { cmd = "python -m pytest", depends-on = ["worker-image-build"], description = "Run Python tests after building the worker image" }
-check = { depends-on = ["lint", "format-check", "typecheck", "test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"], description = "Run all Python and frontend checks" }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "pg-integration-test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"], description = "Run all Python and frontend checks" }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }

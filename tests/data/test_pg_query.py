@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, cast
 
 import psycopg
@@ -40,6 +41,12 @@ def test_accepts_read_queries(sql: str) -> None:
         "SELECT 1 INTO copy",
         "UPDATE orders SET total = 0",
         "SELECT pg_sleep(1)",
+        "SELECT repeat('x', 100000000)",
+        "SELECT string_agg(status, '') FROM orders",
+        "SELECT array_agg(status) FROM orders",
+        "SELECT jsonb_agg(status) FROM orders",
+        "SELECT concat(status, status) FROM orders",
+        "SELECT status || status FROM orders",
         "SELECT public.side_effect()",
         "SELECT * FROM pg_proc",
         "BEGIN READ WRITE",
@@ -64,6 +71,8 @@ class _Cursor:
         self.rows = rows
         self.description = [_Description("value", 23)]
         self.fetch_sizes: list[int] = []
+        self.guarded_sql: str | None = None
+        self.guard_result = 0
 
     def __enter__(self) -> "_Cursor":
         return self
@@ -71,13 +80,16 @@ class _Cursor:
     def __exit__(self, *_args: object) -> None:
         pass
 
-    def execute(self, _sql: str) -> None:
-        pass
+    def execute(self, sql: str) -> None:
+        if "spv_guard_" in sql:
+            self.guarded_sql = sql
 
     def fetchmany(self, size: int) -> list[tuple[object, ...]]:
         self.fetch_sizes.append(size)
         batch, self.rows = self.rows[:size], self.rows[size:]
-        return batch
+        if self.guarded_sql is None:
+            return batch
+        return [(None, self.guard_result) if self.guard_result else (*row, 0) for row in batch]
 
 
 class _Connection:
@@ -117,7 +129,9 @@ def test_streamed_result_is_stable_and_owner_bound() -> None:
         block = fetch_snapshot_rows(RowRequest(start_row=0, end_row=10), snapshot, connection=local)
     assert [row[0] for row in block.rows] == [1, 2, 3]
     assert source.commands[0] == "SET TRANSACTION READ ONLY"
-    assert source.result.fetch_sizes == [32, 32]
+    assert source.result.fetch_sizes == [1, 1, 1, 1]
+    assert source.result.guarded_sql is not None
+    assert 'octet_length(q."value"::text)' in source.result.guarded_sql
     with pytest.raises(UnknownSqlSnapshotError):
         with store.acquire("viewer-b", "demo", result_id):
             pass
@@ -142,8 +156,72 @@ def test_large_result_stops_after_first_bounded_batch(monkeypatch: pytest.Monkey
             resource_id="demo",
             store=store,
         )
-    assert source.result.fetch_sizes == [32]
+    assert source.result.fetch_sizes == [1, 1, 1]
     store.close()
+
+
+def test_server_guard_rejects_oversized_cell_before_python_receives_it() -> None:
+    source = _Connection([("large",)])
+    source.result.description = [_Description("value", 25)]
+    source.result.guard_result = 1
+    store = PgSnapshotStore()
+    try:
+        with pytest.raises(SqlSnapshotTooLargeError, match="cell over 256 KiB"):
+            materialize_pg_read(
+                cast(psycopg.Connection[Any], source),
+                "SELECT value FROM orders",
+                owner="viewer-a",
+                viewer_key="team:user-a",
+                resource_id="demo",
+                store=store,
+            )
+        assert source.result.fetch_sizes == [1]
+        assert source.result.guarded_sql is not None
+    finally:
+        store.close()
+
+
+def test_server_guard_rejects_wide_row_before_python_receives_it() -> None:
+    source = _Connection([("large",)])
+    source.result.description = [_Description("value", 25)]
+    source.result.guard_result = 2
+    store = PgSnapshotStore()
+    try:
+        with pytest.raises(SqlSnapshotTooLargeError, match="row over 2 MiB"):
+            materialize_pg_read(
+                cast(psycopg.Connection[Any], source),
+                "SELECT value FROM orders",
+                owner="viewer-a",
+                viewer_key="team:user-a",
+                resource_id="demo",
+                store=store,
+            )
+        assert source.result.fetch_sizes == [1]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("precision,scale", [(40, 0), (None, None)])
+def test_wide_numeric_is_stored_losslessly_as_text(precision: int | None, scale: int | None) -> None:
+    value = Decimal("9" * 40)
+    source = _Connection([(value,)])
+    source.result.description = [_Description("value", 1700, precision=precision, scale=scale)]
+    store = PgSnapshotStore()
+    try:
+        result_id = materialize_pg_read(
+            cast(psycopg.Connection[Any], source),
+            "SELECT value FROM orders",
+            owner="viewer-a",
+            viewer_key="team:user-a",
+            resource_id="demo",
+            store=store,
+        )
+        with store.acquire("viewer-a", "demo", result_id) as (snapshot, local):
+            block = fetch_snapshot_rows(RowRequest(start_row=0, end_row=1), snapshot, connection=local)
+        assert block.columns[0].data_type == "VARCHAR"
+        assert block.rows == ((str(value),),)
+    finally:
+        store.close()
 
 
 def test_viewer_limit_applies_across_sessions_without_evicting_other_viewers() -> None:

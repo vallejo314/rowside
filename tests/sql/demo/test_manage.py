@@ -119,9 +119,28 @@ def test_reader_check_rejects_access_to_other_databases(monkeypatch: pytest.Monk
         return subprocess.CompletedProcess(["psql"], 0, b"0\n", b"")
 
     monkeypatch.setattr(pg_demo, "_reader_query", fake_reader_query)
+    monkeypatch.setattr(pg_demo, "_verify_container_limits", lambda _passwords: None)
 
     with pytest.raises(ValueError, match="outside rowside_demo"):
         pg_demo._verify_reader({"ROWSIDE_PG_READER_PASSWORD": "reader-private"})
+
+
+def test_demo_check_rejects_a_container_without_memory_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pg_demo,
+        "_compose",
+        lambda _passwords, *_args: subprocess.CompletedProcess(["docker", "compose"], 0, b"demo-container\n", b""),
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0, b'[{"HostConfig":{"Memory":0,"MemorySwap":0}}]', b""
+        ),
+    )
+
+    with pytest.raises(ValueError, match="memory cap is inactive"):
+        pg_demo._verify_container_limits({"ROWSIDE_PG_ADMIN_PASSWORD": "private"})
 
 
 def test_network_probe_rejects_a_default_route(monkeypatch: pytest.MonkeyPatch) -> None:

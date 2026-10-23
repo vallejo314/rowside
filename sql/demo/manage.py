@@ -12,6 +12,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.domain.worker_limits import MIB
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRETS_PATH = ROOT / ".tools" / "pg-demo.env"
@@ -20,6 +21,7 @@ RESOURCES_PATH = ROOT / ".tools" / "db-resources.local.json"
 COMPOSE_PATH = Path(__file__).resolve().parent / "compose.yaml"
 PROJECT_NAME = "rowside-pg-demo"
 NETWORK_NAME = "rowside-pg-demo_database"
+MAX_DEMO_DB_MEMORY_MIB = 768
 _ADMIN_PASSWORD = "ROWSIDE_PG_ADMIN_PASSWORD"
 _READER_PASSWORD = "ROWSIDE_PG_READER_PASSWORD"
 
@@ -125,6 +127,7 @@ def _start(passwords: dict[str, str]) -> None:
 
 def _verify_reader(passwords: dict[str, str]) -> None:
     """Check fixture counts and negative privileges over password-authenticated TCP."""
+    _verify_container_limits(passwords)
     for table, count in (("customers", "30"), ("orders", "400"), ("order_items", "800")):
         result = _reader_query(passwords, f"SELECT count(*) FROM demo.{table};")
         if result.returncode or result.stdout.decode("utf-8").strip() != count:
@@ -150,6 +153,26 @@ def _verify_reader(passwords: dict[str, str]) -> None:
         if result.returncode == 0 or b"permission denied" not in result.stderr.lower():
             raise ValueError("The demo reader has broader privileges than intended")
     print("Demo PostgreSQL ready: 30 customers, 400 orders, 800 line items; reader writes denied.")
+
+
+def _verify_container_limits(passwords: dict[str, str]) -> None:
+    """Require the running demo database to have its Compose memory boundary."""
+    container_id = _compose(passwords, "ps", "-q", "db").stdout.decode("utf-8").strip()
+    if not container_id:
+        raise ValueError("The demo PostgreSQL container is not running")
+    inspection = subprocess.run(["docker", "inspect", container_id], capture_output=True, check=True)
+    try:
+        details = json.loads(inspection.stdout)[0]["HostConfig"]
+    except (ValueError, IndexError, KeyError, TypeError) as error:
+        raise ValueError("Could not inspect the demo PostgreSQL container limits") from error
+    memory = details.get("Memory")
+    if (
+        not isinstance(memory, int)
+        or memory <= 0
+        or memory > MAX_DEMO_DB_MEMORY_MIB * MIB
+        or details.get("MemorySwap") != memory
+    ):
+        raise ValueError("The demo PostgreSQL memory cap is inactive; run 'pixi run pg-demo up' to apply it")
 
 
 def _reader_query(

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from rowside.auth.viewer_sessions import ViewerSessions
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
-from rowside.domain.query_session import QueryRunResult
+from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
 from rowside.domain.row_block import RowBlock
 from rowside.domain.schema import Column
 from rowside.domain.viewer_scope import DatabaseViewerScope
@@ -57,6 +57,29 @@ class _Client:
 class _MalformedClient:
     async def execute(self, _resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
         return PgWorkerResponse(request_id=request.request_id, result={"columns": "not columns"})
+
+    async def aclose(self) -> None:
+        pass
+
+
+class _TwoResourceClient:
+    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        result_id = "a" * 32 if resource_id == "demo-analytics" else "b" * 32
+        if request.operation == "run":
+            block = RowBlock(
+                columns=(Column(name="value", data_type="INTEGER"),),
+                rows=((1,),),
+                start_row=0,
+                end_of_result=True,
+            )
+            result = QueryRunResult(result_id=result_id, block=block).model_dump(mode="json")
+        elif request.operation == "export":
+            assert request.export is not None
+            assert request.export.result_id == result_id
+            result = SnapshotExportResult.from_bytes(f"source\n{resource_id}\n".encode()).model_dump(mode="json")
+        else:
+            raise AssertionError(f"Unexpected operation: {request.operation}")
+        return PgWorkerResponse(request_id=request.request_id, result=result)
 
     async def aclose(self) -> None:
         pass
@@ -112,3 +135,56 @@ async def _check_database_routes() -> None:
         malformed = await http.get("/database/demo-analytics/catalog", headers={"Authorization": f"Bearer {first}"})
         assert malformed.status_code == 502
         assert malformed.json()["detail"]["code"] == "internal"
+
+
+def test_export_remains_available_after_running_on_another_resource() -> None:
+    asyncio.run(_check_cross_resource_export())
+
+
+async def _check_cross_resource_export() -> None:
+    sessions = ViewerSessions(b"k" * 32)
+    first = DatabaseResource(
+        id="demo-analytics",
+        label="Demo Analytics",
+        team_id="T123",
+        allowed_user_ids=frozenset({"U123"}),
+        host="db",
+        port=5432,
+        database="rowside_demo",
+        username="rowside_reader",
+        password_file=Path("unused"),
+        docker_network="rowside-pg-demo_database",
+        transport="isolated_local",
+    )
+    second = first.model_copy(update={"id": "other-resource", "label": "Other Resource"})
+    app = FastAPI()
+    app.include_router(
+        create_database_query_router(
+            sessions, DatabaseResourceRegistry(resources=(first, second)), _TwoResourceClient()
+        )
+    )
+    bearer = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    headers = {"Authorization": f"Bearer {bearer}"}
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+        for resource_id in (first.id, second.id):
+            run = await http.post(
+                "/database/query/run",
+                headers=headers,
+                json={"resource_id": resource_id, "sql": "SELECT 1", "start_row": 0, "end_row": 1},
+            )
+            assert run.status_code == 200
+        export = await http.post(
+            "/database/query/export/csv",
+            headers=headers,
+            json={"resource_id": first.id, "result_id": "a" * 32},
+        )
+        assert export.status_code == 200, export.text
+        download = await http.get(export.json()["download_path"])
+        assert download.status_code == 200
+        assert "demo-analytics" in download.text
+        wrong_result = await http.post(
+            "/database/query/export/csv",
+            headers=headers,
+            json={"resource_id": second.id, "result_id": "a" * 32},
+        )
+        assert wrong_result.status_code == 409

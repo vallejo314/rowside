@@ -1,6 +1,7 @@
 """Validate one PostgreSQL read and stream it into a bounded local snapshot."""
 
 import json
+from collections.abc import Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from time import monotonic
@@ -24,28 +25,24 @@ MAX_PG_ROWS = 10_000
 MAX_PG_COLUMNS = 128
 MAX_PG_RESULT_BYTES = 16 * 1024 * 1024
 MAX_PG_CELL_BYTES = 256 * 1024
-PG_FETCH_ROWS = 32
+MAX_PG_ROW_BYTES = 2 * 1024 * 1024
+PG_FETCH_ROWS = 1
 PG_TIMEOUT_MS = 15_000
 PG_TOTAL_SECONDS = 25
 
 _SAFE_FUNCTIONS = frozenset(
     {
         "abs",
-        "array_agg",
         "avg",
         "btrim",
         "ceil",
         "ceiling",
         "char_length",
-        "concat",
-        "concat_ws",
         "count",
         "date_part",
         "date_trunc",
         "floor",
         "greatest",
-        "json_agg",
-        "jsonb_agg",
         "least",
         "left",
         "length",
@@ -55,9 +52,7 @@ _SAFE_FUNCTIONS = frozenset(
         "min",
         "nullif",
         "round",
-        "repeat",
         "rtrim",
-        "string_agg",
         "substring",
         "sum",
         "to_char",
@@ -81,15 +76,21 @@ _PG_TYPES: dict[int, str] = {
     1083: "TIME",
     1114: "TIMESTAMP",
     1184: "TIMESTAMPTZ",
-    1700: "DECIMAL(38,18)",
     2950: "UUID",
     114: "JSON",
     3802: "JSON",
 }
 
 
-def validate_pg_read(sql: str) -> None:
-    """Accept one SELECT tree without write clauses or arbitrary function calls."""
+def validate_pg_read(sql: str) -> str:
+    """Normalize one accepted SELECT for the server-side transfer guard.
+
+    Returns:
+        SQL without comments or a statement terminator, ready to embed as a subquery.
+
+    Raises:
+        InvalidSqlError: If the query violates the reader's SQL policy.
+    """
     try:
         tree = postgast.parse(sql)
     except postgast.PgQueryError as error:
@@ -107,6 +108,9 @@ def validate_pg_read(sql: str) -> None:
                 raise InvalidSqlError("System catalog relations are unavailable in read queries")
         if kind == "FuncCall" and not _safe_function(node):
             raise InvalidSqlError("Query calls a function outside the read allowlist")
+        if kind == "A_Expr" and any(part.string.sval == "||" for part in node.name):
+            raise InvalidSqlError("String and array concatenation are unavailable in read queries")
+    return postgast.deparse(tree)
 
 
 def materialize_pg_read(
@@ -120,7 +124,7 @@ def materialize_pg_read(
     first_page: RowRequest | None = None,
 ) -> str:
     """Fetch a server cursor in bounded batches and publish only a complete snapshot."""
-    validate_pg_read(sql)
+    normalized_sql = validate_pg_read(sql)
     result_id = uuid4().hex
     deadline = monotonic() + PG_TOTAL_SECONDS
     local = store.new_connection(result_id)
@@ -131,6 +135,8 @@ def materialize_pg_read(
         with connection.transaction():
             connection.execute("SET TRANSACTION READ ONLY")
             connection.execute(f"SET LOCAL statement_timeout = {PG_TIMEOUT_MS}")
+            connection.execute("SET LOCAL work_mem = '4MB'")
+            connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
             connection.execute("SET LOCAL search_path = pg_catalog, public")
             unsafe = connection.execute(
                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc AS p "
@@ -140,39 +146,48 @@ def materialize_pg_read(
             ).fetchone()
             if unsafe is None or unsafe[0]:
                 raise DatabaseAccessDenied("Reader role can execute untrusted source functions")
-            with connection.cursor(name=f"rowside_{result_id}") as cursor:
-                cursor.execute(sql)
+            with connection.cursor(name=f"rowside_describe_{result_id}") as cursor:
+                cursor.execute(normalized_sql)
                 description = cursor.description
                 if description is None:
                     raise InvalidSqlError("Query must return columns")
-                columns = tuple(Column(name=item.name, data_type=_column_type(item)) for item in description)
-                if not columns or len(columns) > MAX_PG_COLUMNS:
-                    raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_PG_COLUMNS} columns")
-                if len({column.name.casefold() for column in columns}) != len(columns):
-                    raise InvalidSqlError("Query result columns need unique names; add AS aliases")
-                order_column = f"spv_order_{result_id}"
-                if order_column.casefold() in {column.name.casefold() for column in columns}:
-                    raise InvalidSqlError("Query column conflicts with internal result ordering")
-                table_name = f"spv_result_{result_id}"
-                declarations = ", ".join(f"{quoted_identifier(column.name)} {column.data_type}" for column in columns)
-                local.execute(
-                    f"CREATE TABLE {quoted_identifier(table_name)} "
-                    f"({quoted_identifier(order_column)} BIGINT, {declarations})"
-                )
-                placeholders = ", ".join("?" for _ in range(len(columns) + 1))
-                insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
-                if monotonic() >= deadline:
-                    raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
+                source_columns = tuple(description)
+            columns = tuple(Column(name=item.name, data_type=_column_type(item)) for item in source_columns)
+            if not columns or len(columns) > MAX_PG_COLUMNS:
+                raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_PG_COLUMNS} columns")
+            if len({column.name.casefold() for column in columns}) != len(columns):
+                raise InvalidSqlError("Query result columns need unique names; add AS aliases")
+            order_column = f"spv_order_{result_id}"
+            guard_column = f"spv_guard_{result_id}"
+            if {order_column.casefold(), guard_column.casefold()} & {column.name.casefold() for column in columns}:
+                raise InvalidSqlError("Query column conflicts with internal result ordering")
+            table_name = f"spv_result_{result_id}"
+            declarations = ", ".join(f"{quoted_identifier(column.name)} {column.data_type}" for column in columns)
+            local.execute(
+                f"CREATE TABLE {quoted_identifier(table_name)} "
+                f"({quoted_identifier(order_column)} BIGINT, {declarations})"
+            )
+            placeholders = ", ".join("?" for _ in range(len(columns) + 1))
+            insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
+            if monotonic() >= deadline:
+                raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
+            guarded_sql = _guarded_query(normalized_sql, source_columns, guard_column)
+            with connection.cursor(name=f"rowside_{result_id}") as cursor:
+                cursor.execute(guarded_sql)
                 while rows := cursor.fetchmany(PG_FETCH_ROWS):
                     if monotonic() >= deadline:
                         raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
                     batch: list[tuple[object, ...]] = []
                     for row in rows:
+                        if row[-1] == 1:
+                            raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
+                        if row[-1] == 2:
+                            raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
                         count += 1
                         if count > MAX_PG_ROWS:
                             raise SqlSnapshotTooLargeError(f"Result exceeds {MAX_PG_ROWS:,} rows; add WHERE or LIMIT")
                         values = tuple(
-                            _snapshot_value(value, column) for value, column in zip(row, columns, strict=True)
+                            _snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True)
                         )
                         for value in values:
                             cell_size = _cell_bytes(value)
@@ -223,10 +238,37 @@ def _safe_function(node: Any) -> bool:
     return len(names) == 2 and names[0] == "pg_catalog" and names[1] in _SAFE_FUNCTIONS
 
 
+def _guarded_query(sql: str, columns: Sequence[psycopg.Column], marker: str) -> str:
+    """Keep oversized values on the server while preserving result types."""
+    projections: list[str] = []
+    sizes: list[str] = []
+    measurements: list[str] = []
+    for index, item in enumerate(columns):
+        name = quoted_identifier(item.name)
+        value = f"q.{name}"
+        measured = value if item.type_code == 17 else f"{value}::text"
+        size = quoted_identifier(f"size_{index}")
+        measurements.append(f"COALESCE(octet_length({measured}), 0)::bigint AS {size}")
+        sizes.append(f"spv_sizes.{size}")
+        projections.append(f"CASE WHEN spv_limit.accepted THEN {value} ELSE NULL END AS {name}")
+    cell_ok = " AND ".join(f"{size} <= {MAX_PG_CELL_BYTES}" for size in sizes)
+    row_ok = f"({' + '.join(sizes)}) <= {MAX_PG_ROW_BYTES}"
+    marker_sql = "CASE WHEN NOT spv_limit.cell_ok THEN 1 WHEN NOT spv_limit.row_ok THEN 2 ELSE 0 END"
+    return (
+        f"SELECT {', '.join(projections)}, {marker_sql} AS {quoted_identifier(marker)} "
+        f"FROM ({sql}) AS q "
+        f"CROSS JOIN LATERAL (SELECT {', '.join(measurements)} OFFSET 0) AS spv_sizes "
+        f"CROSS JOIN LATERAL (SELECT ({cell_ok}) AS cell_ok, {row_ok} AS row_ok, "
+        f"({cell_ok}) AND {row_ok} AS accepted OFFSET 0) AS spv_limit"
+    )
+
+
 def _column_type(item: psycopg.Column) -> str:
-    if item.type_code == 1700 and item.precision is not None and item.scale is not None:
-        if 1 <= item.precision <= 38 and 0 <= item.scale <= item.precision:
-            return f"DECIMAL({item.precision},{item.scale})"
+    if item.type_code == 1700:
+        if item.precision is not None and item.scale is not None:
+            if 1 <= item.precision <= 38 and 0 <= item.scale <= item.precision:
+                return f"DECIMAL({item.precision},{item.scale})"
+        return "VARCHAR"
     return _PG_TYPES.get(item.type_code, "VARCHAR")
 
 

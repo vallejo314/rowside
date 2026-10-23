@@ -137,7 +137,7 @@ def create_database_query_router(
             start_row=request.start_row, end_row=request.end_row, sorts=request.sorts, filters=request.filters
         )
         result = await execute(request.resource_id, viewer, "run", QueryRunResult, sql=request.sql, rows=rows)
-        downloads.activate_result(viewer.session_id, result.result_id)
+        downloads.activate_result(_download_owner(viewer.session_id, request.resource_id), result.result_id)
         return result
 
     @router.post("/database/query/rows")
@@ -184,7 +184,9 @@ def create_database_query_router(
             return result.content
 
         try:
-            ticket = await downloads.prepare(viewer.session_id, request.result_id, format, produce)
+            ticket = await downloads.prepare(
+                _download_owner(viewer.session_id, request.resource_id), request.result_id, format, produce
+            )
         except ExportDownloadCapacityError as error:
             raise HTTPException(status_code=503, detail="Too many pending downloads") from error
         except ExportTooLargeError as error:
@@ -213,3 +215,8 @@ class _ValueResult(BaseModel):
 
     kind: str
     values: tuple[str | None, ...] | None = None
+
+
+def _download_owner(session_id: str, resource_id: str) -> str:
+    """Keep each resource's current export independent within one viewer session."""
+    return f"{session_id}:{resource_id}"

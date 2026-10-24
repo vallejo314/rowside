@@ -1,7 +1,9 @@
 """Check guarded StarRocks transfer into shared snapshots."""
 
+from collections import deque
 from decimal import Decimal
 from typing import Any, cast
+from uuid import UUID
 
 import pymysql
 import pytest
@@ -10,7 +12,7 @@ from pymysql.constants import FIELD_TYPE
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.starrocks_snapshot import _column_type, _guarded_query, materialize_starrocks_read
-from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError
+from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.row_request import RowRequest
 
 
@@ -19,7 +21,7 @@ class _Cursor:
         self.connection = connection
         self.streaming = streaming
         self.description = connection.description
-        self.rows = list(connection.rows)
+        self.rows = deque(connection.rows)
 
     def __enter__(self) -> "_Cursor":
         return self
@@ -33,7 +35,7 @@ class _Cursor:
     def fetchone(self) -> tuple[object, ...] | None:
         if not self.rows:
             return None
-        return self.rows.pop(0)
+        return self.rows.popleft()
 
 
 class _Connection:
@@ -82,6 +84,114 @@ def test_starrocks_guard_marker_rejects_oversized_cells_before_publish() -> None
     store = DatabaseSnapshotStore()
     try:
         with pytest.raises(SqlSnapshotTooLargeError, match="cell over"):
+            materialize_starrocks_read(
+                cast(pymysql.connections.Connection, connection),
+                "SELECT * FROM orders",
+                database="rowside_demo",
+                owner="session",
+                viewer_key="T123:U123",
+                resource_id="warehouse",
+                store=store,
+            )
+    finally:
+        store.close()
+
+
+def test_starrocks_snapshot_publishes_exact_row_limit_in_order() -> None:
+    connection = _Connection(tuple((index, None, None, 0) for index in range(10_000)))
+    store = DatabaseSnapshotStore()
+    last = RowRequest(start_row=9_998, end_row=10_000)
+    try:
+        result_id = materialize_starrocks_read(
+            cast(pymysql.connections.Connection, connection),
+            "SELECT number, amount, note FROM orders",
+            database="rowside_demo",
+            owner="session",
+            viewer_key="T123:U123",
+            resource_id="warehouse",
+            store=store,
+            first_page=last,
+        )
+        with store.acquire("session", "warehouse", result_id) as (snapshot, local):
+            block = fetch_snapshot_rows(last, snapshot, connection=local)
+        assert block.rows == ((9_998, None, None), (9_999, None, None))
+    finally:
+        store.close()
+
+
+def test_starrocks_snapshot_discards_rows_after_late_limit_failure(monkeypatch: Any) -> None:
+    result_id = UUID(int=7)
+    monkeypatch.setattr("rowside.data.starrocks_snapshot.uuid4", lambda: result_id)
+    connection = _Connection(tuple((index, None, None, 0) for index in range(10_001)))
+    store = DatabaseSnapshotStore()
+    try:
+        with pytest.raises(SqlSnapshotTooLargeError, match="more than 10,000 rows"):
+            materialize_starrocks_read(
+                cast(pymysql.connections.Connection, connection),
+                "SELECT number, amount, note FROM orders",
+                database="rowside_demo",
+                owner="session",
+                viewer_key="T123:U123",
+                resource_id="warehouse",
+                store=store,
+            )
+        with pytest.raises(UnknownSqlSnapshotError):
+            with store.acquire("session", "warehouse", result_id.hex):
+                pass
+    finally:
+        store.close()
+
+
+def test_starrocks_snapshot_discards_flushed_rows_when_total_bytes_exceed_limit(monkeypatch: Any) -> None:
+    result_id = UUID(int=8)
+    monkeypatch.setattr("rowside.data.starrocks_snapshot.uuid4", lambda: result_id)
+    note = "x" * 32_000
+    connection = _Connection(((None, None, note, 0),) * 525)
+    store = DatabaseSnapshotStore()
+    try:
+        with pytest.raises(SqlSnapshotTooLargeError, match="Result exceeds 16 MiB"):
+            materialize_starrocks_read(
+                cast(pymysql.connections.Connection, connection),
+                "SELECT number, amount, note FROM orders",
+                database="rowside_demo",
+                owner="session",
+                viewer_key="T123:U123",
+                resource_id="warehouse",
+                store=store,
+            )
+        with pytest.raises(UnknownSqlSnapshotError):
+            with store.acquire("session", "warehouse", result_id.hex):
+                pass
+    finally:
+        store.close()
+
+
+def test_starrocks_snapshot_publishes_empty_result() -> None:
+    store = DatabaseSnapshotStore()
+    first = RowRequest(start_row=0, end_row=1)
+    try:
+        result_id = materialize_starrocks_read(
+            cast(pymysql.connections.Connection, _Connection(())),
+            "SELECT number, amount, note FROM orders WHERE FALSE",
+            database="rowside_demo",
+            owner="session",
+            viewer_key="T123:U123",
+            resource_id="warehouse",
+            store=store,
+            first_page=first,
+        )
+        with store.acquire("session", "warehouse", result_id) as (snapshot, local):
+            block = fetch_snapshot_rows(first, snapshot, connection=local)
+        assert block.rows == ()
+    finally:
+        store.close()
+
+
+def test_starrocks_guard_marker_rejects_oversized_rows_before_publish() -> None:
+    connection = _Connection(((None, None, None, 2),))
+    store = DatabaseSnapshotStore()
+    try:
+        with pytest.raises(SqlSnapshotTooLargeError, match="row over"):
             materialize_starrocks_read(
                 cast(pymysql.connections.Connection, connection),
                 "SELECT * FROM orders",

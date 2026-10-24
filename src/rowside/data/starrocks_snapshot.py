@@ -36,6 +36,8 @@ from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeErro
 from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
 
+_INSERT_BATCH_ROWS = 512
+
 
 def materialize_starrocks_read(
     connection: pymysql.connections.Connection,
@@ -70,8 +72,17 @@ def materialize_starrocks_read(
         columns = tuple(
             Column(name=name, data_type=_column_type(item)) for name, item in zip(names, description, strict=True)
         )
-        rows: list[tuple[object, ...]] = []
+        table_name = f"spv_result_{result_id}"
+        order_column = f"spv_order_{result_id}"
+        declarations = ", ".join(f"{quoted_identifier(column.name)} {column.data_type}" for column in columns)
+        local.execute(
+            f"CREATE TABLE {quoted_identifier(table_name)} ({quoted_identifier(order_column)} BIGINT, {declarations})"
+        )
+        placeholders = ", ".join("?" for _ in range(len(columns) + 1))
+        insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
+        batch: list[tuple[object, ...]] = []
         size = 0
+        count = 0
         with connection.cursor(SSCursor) as cursor:
             cursor.execute(guarded)
             while row := cursor.fetchone():
@@ -81,30 +92,29 @@ def materialize_starrocks_read(
                     raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
                 if row[-1] == 2:
                     raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
-                if len(rows) >= MAX_ROWS:
+                if count >= MAX_ROWS:
                     raise SqlSnapshotTooLargeError(row_limit_message(MAX_ROWS))
                 values = tuple(_snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True))
-                row_bytes = sum(_cell_bytes(value) for value in values)
-                if any(_cell_bytes(value) > MAX_CELL_BYTES for value in values):
+                cell_sizes = tuple(_cell_bytes(value) for value in values)
+                row_bytes = sum(cell_sizes)
+                if any(cell_size > MAX_CELL_BYTES for cell_size in cell_sizes):
                     raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
                 if row_bytes > MAX_ROW_BYTES:
                     raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
                 size += row_bytes
                 if size > MAX_RESULT_BYTES:
                     raise SqlSnapshotTooLargeError(RESULT_LIMIT_MESSAGE)
-                rows.append(values)
+                count += 1
+                batch.append((count, *values))
+                if len(batch) >= _INSERT_BATCH_ROWS:
+                    local.executemany(insert, batch)
+                    batch.clear()
+                    if monotonic() >= deadline:
+                        raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+        if batch:
+            local.executemany(insert, batch)
         if monotonic() >= deadline:
             raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
-        table_name = f"spv_result_{result_id}"
-        order_column = f"spv_order_{result_id}"
-        declarations = ", ".join(f"{quoted_identifier(column.name)} {column.data_type}" for column in columns)
-        local.execute(
-            f"CREATE TABLE {quoted_identifier(table_name)} ({quoted_identifier(order_column)} BIGINT, {declarations})"
-        )
-        if rows:
-            placeholders = ", ".join("?" for _ in range(len(columns) + 1))
-            insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
-            local.executemany(insert, ((index, *row) for index, row in enumerate(rows, start=1)))
         if first_page is not None:
             candidate = SqlSnapshot(
                 result_id=result_id, columns=columns, table_name=table_name, order_column=order_column

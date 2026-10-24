@@ -56,19 +56,7 @@ function useStoredViewer(api: ViewerStateApi | undefined) {
     mutationFn: (request: SaveViewRequest) => api!.saveView(request),
     retry: false,
     onMutate: cancelReads,
-    onSuccess: async (view) => {
-      await cancelReads();
-      client.setQueryData<StoredViewerState>(key, (state) =>
-        state
-          ? {
-              ...state,
-              views: [...state.views.filter((item) => item.id !== view.id), view].sort((a, b) =>
-                a.name.localeCompare(b.name),
-              ),
-            }
-          : state,
-      );
-    },
+    onSuccess: receiveRecord,
     onError: () => {
       void client.invalidateQueries({ queryKey: key });
     },

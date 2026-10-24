@@ -2,6 +2,7 @@
   --viewer-font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --viewer-font-size: 0.875rem;
   --viewer-space: 0.5rem;
+  --viewer-gap: 1rem;
   --viewer-background: #f8f8fa;
   --viewer-surface: #ffffff;
   --viewer-text: #1d1c1d;
@@ -38,13 +39,13 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
 }
 
 .demo-thread__reply {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   padding: 1rem;
   background: var(--viewer-surface);
   border: 0.0625rem solid var(--viewer-border);
@@ -70,7 +71,7 @@ body,
 .viewer {
   display: flex;
   flex-direction: column;
-  gap: clamp(0.75rem, 2vw, 1.25rem);
+  gap: var(--viewer-gap);
   height: 100dvh;
   min-height: 0;
   padding: clamp(1rem, 2.5vw, 1.5rem);
@@ -85,7 +86,7 @@ body,
   align-items: flex-end;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
+  gap: var(--viewer-gap);
 }
 
 .viewer__heading {
@@ -117,7 +118,7 @@ body,
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
   margin: 0;
   color: var(--viewer-error);
 }
@@ -128,7 +129,7 @@ body,
   flex-wrap: wrap;
   justify-content: flex-end;
   flex: 0 0 auto;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   max-inline-size: 100%;
 }
 
@@ -137,13 +138,13 @@ body,
   align-items: flex-end;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   min-inline-size: 0;
   max-inline-size: 100%;
 }
 
 .saved-views__controls + .viewer__display-controls {
-  padding-inline-start: 0.75rem;
+  padding-inline-start: var(--viewer-gap);
   border-inline-start: 0.0625rem solid var(--viewer-border);
 }
 
@@ -156,7 +157,7 @@ body,
   align-items: flex-end;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
 }
 
 .saved-views__group {
@@ -165,7 +166,7 @@ body,
   min-inline-size: 0;
   max-inline-size: 100%;
   align-items: flex-end;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
 }
 
 .saved-views__controls button {
@@ -177,7 +178,7 @@ body,
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
   margin: 0;
 }
 
@@ -247,7 +248,7 @@ body,
   align-items: flex-end;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   padding: 0.5rem 0.75rem;
   border-bottom: 0.0625rem solid var(--viewer-border);
 }
@@ -273,7 +274,7 @@ body,
 
 .viewer__query-actions {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
 }
 
 .viewer__query-header button {
@@ -288,7 +289,6 @@ body,
   }
 
   .viewer {
-    gap: 0.75rem;
     padding: 0.75rem;
   }
 
@@ -303,7 +303,7 @@ body,
 
 .viewer__mobile-controls {
   display: grid;
-  gap: 1rem;
+  gap: var(--viewer-gap);
   min-inline-size: 0;
   font-size: var(--viewer-font-size);
 }
@@ -362,7 +362,7 @@ body,
 .viewer__result-area {
   display: grid;
   flex: 0 0 auto;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
   min-inline-size: 0;
 }
 
@@ -434,7 +434,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   padding: 0.5rem 0.75rem;
   border-bottom: 0.0625rem solid var(--viewer-border);
 }
@@ -543,7 +543,7 @@ body,
 .string-filter__text-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.375rem;
+  gap: var(--viewer-gap);
 }
 
 .string-filter__text-controls .mantine-TextInput-root {
@@ -585,7 +585,7 @@ body,
 .string-filter__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
   margin-bottom: 0.5rem;
 }
 
@@ -597,7 +597,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   padding-block: 0.25rem;
 }
 

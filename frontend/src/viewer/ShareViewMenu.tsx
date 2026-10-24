@@ -86,7 +86,7 @@ export function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing,
             </Text>
           )}
           <Text size="sm">Reply in the thread where you opened this viewer.</Text>
-          <Group justify="flex-end" gap="xs">
+          <Group className={classes.actions} justify="flex-end">
             <Button type="button" variant="subtle" disabled={sharing} onClick={close}>
               Cancel
             </Button>

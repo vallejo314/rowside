@@ -10,7 +10,7 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   min-block-size: 0;
   min-inline-size: 0;
 }
@@ -36,7 +36,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
   padding: 0;
   margin: 0;
   min-inline-size: 0;
@@ -69,7 +69,7 @@
 }
 .workbook-inspection {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
   padding: 0.75rem;
   border: 0.0625rem solid var(--viewer-border);
   border-radius: 0.5rem;
@@ -77,7 +77,7 @@
 .workbook-columns {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1.25rem;
+  gap: var(--viewer-gap);
   max-block-size: 10rem;
   overflow: auto;
 }
@@ -87,7 +87,7 @@
 .workbook-selection-actions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--viewer-gap);
   min-inline-size: 0;
   max-inline-size: 100%;
 }
@@ -105,7 +105,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--viewer-gap);
 }
 .viewer--choosing {
   overflow-y: auto;

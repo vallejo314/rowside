@@ -23,6 +23,6 @@
 }
 
 .source {
-  margin-top: 1.5rem;
+  margin-top: var(--viewer-gap);
   background: var(--viewer-surface);
 }

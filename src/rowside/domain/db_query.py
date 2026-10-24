@@ -1,4 +1,4 @@
-"""Validate viewer requests and bounded PostgreSQL metadata responses."""
+"""Validate viewer requests and bounded database metadata responses."""
 
 from typing import Literal
 
@@ -53,12 +53,12 @@ class DatabaseCatalog(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    database_name: str = Field(min_length=1, max_length=255)
+    database_name: str = Field(min_length=1, max_length=256)
     columns: tuple[DatabaseColumnInfo, ...] = Field(max_length=500)
 
 
 class DatabaseQueryInterrupted(RuntimeError):
-    """Report a PostgreSQL statement interrupted by cancellation or deadline."""
+    """Report a database statement interrupted by cancellation or deadline."""
 
 
 class DatabaseSourceUnavailable(RuntimeError):

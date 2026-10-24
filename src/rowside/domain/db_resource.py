@@ -1,4 +1,4 @@
-"""Validate operator-owned PostgreSQL reader resources and Slack access."""
+"""Validate operator-owned database reader resources and Slack access."""
 
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -6,7 +6,10 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 LOCAL_DEMO_NETWORK = "rowside-pg-demo_database"
+STARROCKS_DEMO_NETWORK = "rowside-starrocks-demo_database"
+STARROCKS_SYSTEM_DATABASES = frozenset({"information_schema", "sys", "statistics", "mysql", "performance_schema"})
 type SlackUserId = Annotated[str, StringConstraints(pattern=r"^[UW][A-Z0-9]+$", max_length=32)]
+type DatabaseKind = Literal["postgres", "starrocks"]
 
 
 class DatabaseResourceInfo(BaseModel):
@@ -16,7 +19,7 @@ class DatabaseResourceInfo(BaseModel):
 
     id: str
     label: str
-    kind: Literal["postgres"] = "postgres"
+    kind: DatabaseKind = "postgres"
 
 
 class DatabaseResource(BaseModel):
@@ -26,16 +29,16 @@ class DatabaseResource(BaseModel):
 
     id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
     label: str = Field(min_length=1, max_length=80)
-    kind: Literal["postgres"] = "postgres"
+    kind: DatabaseKind = "postgres"
     team_id: str = Field(pattern=r"^T[A-Z0-9]+$", max_length=32)
     allowed_user_ids: frozenset[SlackUserId] = frozenset()
     host: str = Field(pattern=r"^[A-Za-z0-9.-]+$", max_length=253)
     port: int = Field(ge=1, le=65535)
-    database: str = Field(min_length=1, max_length=128)
+    database: str = Field(min_length=1, max_length=256)
     username: str = Field(min_length=1, max_length=128)
     password_file: Path = Field(repr=False)
     docker_network: str = Field(pattern=r"^[A-Za-z0-9_.-]+$", max_length=128)
-    transport: Literal["isolated_local", "verify_full"]
+    transport: Literal["isolated_local", "starrocks_demo", "verify_full"]
 
     def is_allowed(self, team_id: str, user_id: str) -> bool:
         """Check an explicit team and user grant for this resource."""
@@ -43,13 +46,26 @@ class DatabaseResource(BaseModel):
 
     def public_info(self) -> DatabaseResourceInfo:
         """Return a name and stable ID without connection details."""
-        return DatabaseResourceInfo(id=self.id, label=self.label)
+        return DatabaseResourceInfo(id=self.id, label=self.label, kind=self.kind)
 
     @model_validator(mode="after")
     def validate_transport(self) -> Self:
-        """Bind the plaintext exception to the isolated synthetic demo."""
+        """Enforce source-specific name and transport limits."""
         if self.docker_network in {"bridge", "host", "none"}:
             raise ValueError("A database resource requires a dedicated Docker network")
+        if self.kind == "starrocks":
+            if self.database.casefold() in STARROCKS_SYSTEM_DATABASES:
+                raise ValueError("StarRocks system databases cannot be reader sources")
+            if self.transport == "starrocks_demo":
+                if self.host != "starrocks" or self.docker_network != STARROCKS_DEMO_NETWORK:
+                    raise ValueError("Plaintext StarRocks is restricted to the isolated local demo")
+            elif self.transport != "verify_full":
+                raise ValueError("StarRocks requires verified TLS outside its isolated local demo")
+            return self
+        if len(self.database) > 128:
+            raise ValueError("PostgreSQL database name exceeds 128 characters")
+        if self.transport == "starrocks_demo":
+            raise ValueError("The StarRocks demo transport requires a StarRocks resource")
         if self.transport == "isolated_local" and (self.host != "db" or self.docker_network != LOCAL_DEMO_NETWORK):
             raise ValueError("Plaintext PostgreSQL is restricted to the isolated local demo")
         return self
@@ -84,6 +100,11 @@ class DatabaseResourceRegistry(BaseModel):
         if len(identifiers) != len(set(identifiers)):
             raise ValueError("Each database resource ID must be unique")
         return self
+
+
+def database_scope_key(resource_id: str, kind: DatabaseKind) -> str:
+    """Preserve PostgreSQL view keys while separating other database engines."""
+    return f"db:{resource_id}" if kind == "postgres" else f"db:{kind}:{resource_id}"
 
 
 def load_database_resources(

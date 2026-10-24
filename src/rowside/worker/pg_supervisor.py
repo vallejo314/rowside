@@ -1,4 +1,4 @@
-"""Keep one isolated PostgreSQL worker per provisioned resource."""
+"""Keep one isolated worker per provisioned database resource."""
 
 import asyncio
 from collections.abc import Callable
@@ -8,8 +8,8 @@ from time import monotonic
 
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE
-from rowside.worker.pg_container import PgContainerSession
+from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_STARROCKS_WORKER_IMAGE
+from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 
 PG_WORKER_IDLE_SECONDS = 600
@@ -17,7 +17,7 @@ PG_WORKER_IDLE_SECONDS = 600
 
 @dataclass
 class _Managed:
-    session: PgContainerSession
+    session: DatabaseContainerSession
     last_used: float
 
 
@@ -30,13 +30,19 @@ class DatabaseWorkerSupervisor:
         *,
         root: Path,
         image: str = DEFAULT_PG_WORKER_IMAGE,
+        starrocks_image: str = DEFAULT_STARROCKS_WORKER_IMAGE,
         limits: WorkerLimits | None = None,
-        session_factory: Callable[[DatabaseResource], PgContainerSession] | None = None,
+        session_factory: Callable[[DatabaseResource], DatabaseContainerSession] | None = None,
     ) -> None:
         """Configure worker launch from supervisor-owned profiles."""
         self._registry = registry
         self._factory = session_factory or (
-            lambda resource: PgContainerSession(resource, root=root, image=image, limits=limits)
+            lambda resource: DatabaseContainerSession(
+                resource,
+                root=root,
+                image=image if resource.kind == "postgres" else starrocks_image,
+                limits=limits,
+            )
         )
         self._sessions: dict[str, _Managed] = {}
         self._lock = asyncio.Lock()
@@ -71,7 +77,7 @@ class DatabaseWorkerSupervisor:
                 await entry.session.close()
             self._sessions.clear()
 
-    async def _get(self, resource_id: str) -> PgContainerSession:
+    async def _get(self, resource_id: str) -> DatabaseContainerSession:
         async with self._lock:
             resource = next((item for item in self._registry.resources if item.id == resource_id), None)
             if resource is None:

@@ -11,7 +11,7 @@ import {
 } from "./contracts";
 import { readMetadataResponse, readQueryResponse } from "./responses";
 
-export type DatabaseResource = { id: string; label: string; kind: "postgres" };
+export type DatabaseResource = { id: string; label: string; kind: "postgres" | "starrocks" };
 export type DatabaseColumn = {
   schema_name: string;
   table_name: string;

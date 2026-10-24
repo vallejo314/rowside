@@ -26,6 +26,7 @@ import {
   type DatabaseSavedView,
   type DatabaseSavedViewDefinition,
 } from "../api/databaseStateApi";
+import { databaseEngine } from "../database/engines";
 import { usePreparedExport } from "../export/usePreparedExport";
 import { ExportStatus } from "../export/ExportStatus";
 import { QueryGrid } from "../grid/QueryGrid";
@@ -75,7 +76,7 @@ const EMPTY_SESSION: ResourceSession = {
 };
 const theme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
 
-/** Open a granted PostgreSQL resource and keep its draft and result when switching. */
+/** Keep each granted database resource's draft and result when switching. */
 export function DatabaseReader({ token }: { token: string }) {
   const [resources, setResources] = useState<DatabaseResource[] | null>(null);
   const [resourcesError, setResourcesError] = useState<string | null>(null);
@@ -101,16 +102,20 @@ export function DatabaseReader({ token }: { token: string }) {
   const initialOpened = useRef(false);
   const shareAttempts = useRef(new Map<string, string>());
   const session = sessions[selectedId] ?? EMPTY_SESSION;
+  const selectedResource = resources?.find((resource) => resource.id === selectedId);
+  const selectedEngine = selectedResource ? databaseEngine(selectedResource.kind) : null;
   const resultId = session.result?.result_id;
   const api = useMemo(() => createDatabaseApi(token, selectedId), [token, selectedId]);
   const stateApi = useMemo(() => createDatabaseStateApi(token, selectedId), [token, selectedId]);
   const sqlConfig = useMemo(
-    () => sqlConfigForDatabaseCatalog(session.catalog ?? { database_name: "", columns: [] }),
-    [session.catalog],
+    () =>
+      selectedEngine
+        ? sqlConfigForDatabaseCatalog(session.catalog ?? { database_name: "", columns: [] }, selectedEngine)
+        : undefined,
+    [session.catalog, selectedEngine],
   );
   const exportFlow = usePreparedExport(api, session.result?.result_id, session.grid);
   const invalidateExport = exportFlow.invalidate;
-  const selectedResource = resources?.find((resource) => resource.id === selectedId);
   const pendingView = _pendingView(openingView, launch, selectedId, launchViewSettled, session);
   const showResultStatus = running || checkingResult !== null || Boolean(exportFlow.error || exportFlow.prepared);
   const resultPaneClass = `viewer__result-pane ${showResultStatus ? "" : classes.resultGap}`;
@@ -290,9 +295,9 @@ export function DatabaseReader({ token }: { token: string }) {
         if (!target) throw new Error("This shared view was deleted.");
         const definition = target.definition;
         if (
-          definition.version !== 2 ||
           definition.source.kind !== "database" ||
-          definition.source.resource_id !== selectedId
+          definition.source.resource_id !== selectedId ||
+          !selectedEngine?.acceptsSavedView(definition)
         )
           throw new Error("This view belongs to another database resource.");
         const controller = new AbortController();
@@ -322,7 +327,7 @@ export function DatabaseReader({ token }: { token: string }) {
         setViewBusy(false);
       }
     },
-    [api, selectedId, stateApi, updateSession, viewBusy, running, checkingResult, invalidateExport],
+    [api, selectedId, selectedEngine, stateApi, updateSession, viewBusy, running, checkingResult, invalidateExport],
   );
 
   useEffect(() => {
@@ -345,11 +350,11 @@ export function DatabaseReader({ token }: { token: string }) {
   }, [launch, selectedId, selectedResource, openSaved, updateSession, running, viewBusy]);
 
   const saveView = useCallback(async () => {
-    if (!selectedId || !session.result || !session.viewName.trim() || controlsBusy) return;
+    if (!selectedEngine || !session.result || !session.viewName.trim() || controlsBusy) return;
     setViewBusy(true);
     const definition: DatabaseSavedViewDefinition = {
-      version: 2,
-      source: { kind: "database", resource_id: selectedId },
+      version: 3,
+      source: { kind: "database", resource_id: selectedId, engine: selectedEngine.kind },
       sql: session.result.sql,
       grid: session.grid,
       columns: session.columns,
@@ -372,7 +377,7 @@ export function DatabaseReader({ token }: { token: string }) {
     } finally {
       setViewBusy(false);
     }
-  }, [selectedId, session, controlsBusy, stateApi, updateSession, refreshViews]);
+  }, [selectedId, selectedEngine, session, controlsBusy, stateApi, updateSession, refreshViews]);
 
   const shareView = useCallback(async () => {
     const active = session.activeView;
@@ -425,10 +430,11 @@ export function DatabaseReader({ token }: { token: string }) {
     }
   }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews]);
 
-  const catalogPane = (
+  const catalogPane = selectedEngine && (
     <DatabaseCatalogPane
       key={`catalog:${selectedId}`}
       sourceLabel={selectedResource?.label ?? "Database Source"}
+      engine={selectedEngine}
       catalog={session.catalog}
       error={session.catalogError}
       collapsed={!isNarrow && !desktopPaneOpen}
@@ -443,7 +449,7 @@ export function DatabaseReader({ token }: { token: string }) {
         if (pendingView) return;
         updateSession(selectedId, (current) => ({
           ...current,
-          draft: `SELECT * FROM ${_quoteIdentifier(schema)}.${_quoteIdentifier(relation)} LIMIT 1000`,
+          draft: selectedEngine.tableQuery(schema, relation),
         }));
         if (isNarrow) setDrawerOpen(false);
       }}
@@ -563,7 +569,7 @@ export function DatabaseReader({ token }: { token: string }) {
     <MantineProvider theme={theme} forceColorScheme={mode}>
       <main className={`viewer viewer--${mode} ag-theme-mode ${classes.page}`} data-ag-theme-mode={mode}>
         <header className={`viewer__header ${classes.header}`}>
-          <h1 className={classes.screenReaderTitle}>PostgreSQL Reader</h1>
+          <h1 className={classes.screenReaderTitle}>{selectedEngine?.readerTitle ?? "Database Reader"}</h1>
           {savedControls}
           {resultControls}
           <div className={classes.controls}>
@@ -797,10 +803,6 @@ function _OpeningMessage({ name }: { name: string }) {
       <Loader size="sm" /> <span>Opening {name}…</span>
     </div>
   );
-}
-
-function _quoteIdentifier(identifier: string): string {
-  return `"${identifier.replaceAll('"', '""')}"`;
 }
 
 function _message(cause: unknown): string {

@@ -45,6 +45,40 @@ def test_legacy_file_definition_and_database_source_are_distinct() -> None:
     assert "password" not in definition.model_dump_json()
     with pytest.raises(ValidationError):
         SavedViewDefinition(version=1, source=DatabaseSavedSource(resource_id="demo-analytics"), sql="SELECT 1")
+    with pytest.raises(ValidationError, match="Version-two database views"):
+        SavedViewDefinition(
+            version=2, source=DatabaseSavedSource(resource_id="demo-analytics", engine="starrocks"), sql="SELECT 1"
+        )
+    with pytest.raises(ValidationError, match="explicit engine"):
+        SavedViewDefinition(version=3, source=DatabaseSavedSource(resource_id="demo-analytics"), sql="SELECT 1")
+
+
+def test_same_resource_id_cannot_reinterpret_postgres_view_as_starrocks(tmp_path: Path) -> None:
+    asyncio.run(_check_engine_scopes(tmp_path))
+
+
+async def _check_engine_scopes(tmp_path: Path) -> None:
+    store = ViewerStateStore(tmp_path)
+    postgres = ViewerScope(team_id="T123", user_id="U123", file_id="db:warehouse")
+    starrocks = ViewerScope(team_id="T123", user_id="U123", file_id="db:starrocks:warehouse")
+    pg_definition = SavedViewDefinition(version=2, source=DatabaseSavedSource(resource_id="warehouse"), sql="SELECT 1")
+    sr_definition = SavedViewDefinition(
+        version=3, source=DatabaseSavedSource(resource_id="warehouse", engine="starrocks"), sql="SELECT 1"
+    )
+    try:
+        saved = await store.save_view(postgres, SaveViewRequest(name="Old query", definition=pg_definition))
+        assert (await store.load(starrocks)).views == ()
+        with pytest.raises(ValueError, match="current database resource"):
+            await store.save_view(starrocks, SaveViewRequest(name="Wrong engine", definition=pg_definition))
+        with pytest.raises(ValueError, match="current database resource"):
+            await store.save_view(postgres, SaveViewRequest(name="Wrong engine", definition=sr_definition))
+        starrocks_saved = await store.save_view(
+            starrocks, SaveViewRequest(name="StarRocks query", definition=sr_definition)
+        )
+        assert (await store.load(postgres)).views == (saved,)
+        assert (await store.load(starrocks)).views == (starrocks_saved,)
+    finally:
+        await store.close()
 
 
 def test_database_views_keep_revisions_and_authorization_scope(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ import {
   type TreeNodeData,
 } from "@mantine/core";
 import type { DatabaseCatalog, DatabaseColumn } from "../api/databaseApi";
+import type { DatabaseEngine } from "../database/engines";
 import classes from "./DatabaseCatalogPane.module.css";
 
 type NodeKind = "source" | "database" | "schemas" | "schema" | "tables" | "views" | "table" | "view" | "column";
@@ -34,6 +35,7 @@ export type DatabaseExplorerState = { search: string; expanded: Record<string, b
 
 type Props = {
   sourceLabel: string;
+  engine: DatabaseEngine;
   catalog: DatabaseCatalog | null;
   error: string | null;
   collapsed?: boolean;
@@ -46,7 +48,7 @@ type Props = {
 };
 type TreeContentProps = Pick<
   Props,
-  "sourceLabel" | "onRefresh" | "onUseQuery" | "queryDisabled" | "initialState" | "onStateChange"
+  "sourceLabel" | "engine" | "onRefresh" | "onUseQuery" | "queryDisabled" | "initialState" | "onStateChange"
 > & {
   catalog: DatabaseCatalog;
   menuOpened: boolean;
@@ -55,6 +57,7 @@ type TreeContentProps = Pick<
 
 export function DatabaseCatalogPane({
   sourceLabel,
+  engine,
   catalog,
   error,
   collapsed = false,
@@ -92,6 +95,7 @@ export function DatabaseCatalogPane({
         {catalog ? (
           <DatabaseTreeContent
             sourceLabel={sourceLabel}
+            engine={engine}
             catalog={catalog}
             menuOpened={menuOpened}
             onMenuChange={setMenuOpened}
@@ -122,6 +126,7 @@ export function DatabaseCatalogPane({
 
 function DatabaseTreeContent({
   sourceLabel,
+  engine,
   catalog,
   menuOpened,
   onMenuChange,
@@ -133,7 +138,7 @@ function DatabaseTreeContent({
 }: TreeContentProps) {
   const [search, setSearch] = useState(initialState?.search ?? "");
   const [contextTarget, setContextTarget] = useState<QueryTarget | null>(null);
-  const data = useMemo(() => _buildTree(catalog, sourceLabel, search), [catalog, sourceLabel, search]);
+  const data = useMemo(() => _buildTree(catalog, sourceLabel, search, engine), [catalog, sourceLabel, search, engine]);
   const tree = useTree({
     initialExpandedState: initialState?.expanded ?? getTreeExpandedState(data.nodes, data.defaultExpanded),
     initialSelectedState: initialState?.selected,
@@ -205,7 +210,7 @@ function DatabaseTreeContent({
           value={search}
           onChange={(event) => {
             const next = event.currentTarget.value;
-            const nextData = _buildTree(catalog, sourceLabel, next);
+            const nextData = _buildTree(catalog, sourceLabel, next, engine);
             setContextTarget(null);
             onMenuChange(false);
             tree.clearSelected();
@@ -280,7 +285,12 @@ function _PaneChevron({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function _buildTree(catalog: DatabaseCatalog, sourceLabel: string, search: string): ExplorerData {
+function _buildTree(
+  catalog: DatabaseCatalog,
+  sourceLabel: string,
+  search: string,
+  engine: DatabaseEngine,
+): ExplorerData {
   const meta = new Map<string, NodeMeta>();
   const queryTargets = new Map<string, QueryTarget>();
   const defaultExpanded: string[] = [];
@@ -344,12 +354,17 @@ function _buildTree(catalog: DatabaseCatalog, sourceLabel: string, search: strin
         },
       );
     });
-    return [add(["schema", group.name], group.name, "schema", folders, { count: relations.length })];
+    return engine.catalogGrouping === "database"
+      ? folders
+      : [add(["schema", group.name], group.name, "schema", folders, { count: relations.length })];
   });
 
-  const schemaFolder = add(["schemas"], "Schemas", "schemas", schemas, { count: schemas.length });
+  const databaseChildren =
+    engine.catalogGrouping === "database"
+      ? schemas
+      : [add(["schemas"], "Schemas", "schemas", schemas, { count: schemas.length })];
   const databaseName = catalog.database_name || "Connected Database";
-  const database = add(["database", databaseName], databaseName, "database", [schemaFolder]);
+  const database = add(["database", databaseName], databaseName, "database", databaseChildren);
   const source = add(["source"], sourceLabel, "source", [database]);
   return { nodes: [source], meta, queryTargets, defaultExpanded, visibleRelations };
 }

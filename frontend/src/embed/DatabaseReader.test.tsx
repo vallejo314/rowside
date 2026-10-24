@@ -759,6 +759,70 @@ it("saves successful SQL and shares it from the verified Slack thread", async ()
   await act(async () => root.unmount());
 });
 
+it("shows StarRocks and saves its own engine with backtick-quoted table SQL", async () => {
+  let savedDefinition: { version: number; source: { engine: string }; sql: string } | null = null;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/database/launch"))
+        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
+      if (url.endsWith("/resources")) return response([{ id: "warehouse", label: "Warehouse", kind: "starrocks" }]);
+      if (url.endsWith("/catalog"))
+        return response({
+          database_name: "rowside_demo",
+          columns: [
+            {
+              schema_name: "rowside_demo",
+              table_name: "order`s",
+              column_name: "id",
+              data_type: "BIGINT",
+              relation_kind: "table",
+            },
+          ],
+        });
+      if (url.endsWith("/state")) return response({ views: [], initial_view: null });
+      if (url.endsWith("/run")) {
+        const body = JSON.parse(String(init?.body)) as { sql: string };
+        expect(body.sql).toBe("SELECT * FROM `rowside_demo`.`order``s` LIMIT 1000");
+        return response({
+          result_id: "starrocks-result",
+          block: { columns: [{ name: "id", data_type: "BIGINT" }], rows: [[1]], start_row: 0, end_of_result: true },
+        });
+      }
+      if (url.endsWith("/views")) {
+        const body = JSON.parse(String(init?.body)) as {
+          definition: { version: number; source: { engine: string }; sql: string };
+        };
+        savedDefinition = body.definition;
+        return response({
+          id: "a".repeat(32),
+          kind: "private",
+          name: "Orders",
+          revision: 1,
+          definition: body.definition,
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }),
+  );
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  await chooseSource(node, "warehouse");
+  expect(node.querySelector("h1")?.textContent).toBe("StarRocks Reader");
+  expect(node.querySelector('[data-kind="schemas"]')).toBeNull();
+  await useRelation(node, "order`s");
+  await act(async () => button(node, "Run").click());
+  await changeInput(node.querySelector('[aria-label="View Name"]') as HTMLInputElement, "Orders");
+  await act(async () => button(node, "Save View").click());
+  expect(savedDefinition).toMatchObject({
+    version: 3,
+    source: { kind: "database", resource_id: "warehouse", engine: "starrocks" },
+  });
+  await act(async () => root.unmount());
+});
+
 function response(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }

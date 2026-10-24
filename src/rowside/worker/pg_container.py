@@ -1,4 +1,4 @@
-"""Keep one PostgreSQL worker attached and correlate concurrent responses."""
+"""Keep one database worker attached and correlate concurrent responses."""
 
 import asyncio
 import json
@@ -13,7 +13,11 @@ from pydantic import SecretStr
 
 from rowside.domain.db_resource import DatabaseResource
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, docker_pg_worker_config
+from rowside.worker.container.runtime import (
+    DEFAULT_PG_WORKER_IMAGE,
+    DEFAULT_STARROCKS_WORKER_IMAGE,
+    docker_database_worker_config,
+)
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 from rowside.worker.pg_protocol import PgWorkerCancel, PgWorkerRequest, PgWorkerResponse, PgWorkerStart
 
@@ -21,7 +25,7 @@ _STARTUP_SECONDS = 25
 _REQUEST_SECONDS = 35
 
 
-class PgContainerSession:
+class DatabaseContainerSession:
     """Own a resource container whose stdout can answer requests out of order."""
 
     def __init__(
@@ -29,16 +33,19 @@ class PgContainerSession:
         resource: DatabaseResource,
         *,
         root: Path,
-        image: str = DEFAULT_PG_WORKER_IMAGE,
+        image: str | None = None,
         limits: WorkerLimits | None = None,
     ) -> None:
         """Build a host-only container session for a registered source."""
         self._resource = resource
         self._root = root
         self._limits = limits if limits is not None else WorkerLimits()
-        self._config = docker_pg_worker_config(resource, image=image, limits=self._limits)
+        selected_image = image or (
+            DEFAULT_PG_WORKER_IMAGE if resource.kind == "postgres" else DEFAULT_STARROCKS_WORKER_IMAGE
+        )
+        self._config = docker_database_worker_config(resource, image=selected_image, limits=self._limits)
         self._response_limit = self._limits.max_response_bytes + 1024
-        self._name = f"rowside-pg-{resource.id}-{uuid4().hex}"
+        self._name = f"rowside-{resource.kind}-{resource.id}-{uuid4().hex}"
         self._docker: aiodocker.Docker | None = None
         self._container: DockerContainer | None = None
         self._stream: Stream | None = None
@@ -69,6 +76,7 @@ class PgContainerSession:
             raise WorkerProcessError("Database reader secret is empty")
         start = PgWorkerStart(
             resource_id=self._resource.id,
+            kind=self._resource.kind,
             host=self._resource.host,
             port=self._resource.port,
             database=self._resource.database,
@@ -87,7 +95,7 @@ class PgContainerSession:
                 network = await (await self._docker.networks.get(self._resource.docker_network)).show()
                 if not network.get("Internal") or network.get("EnableIPv6"):
                     raise WorkerProcessError("Database worker requires an internal Docker network")
-                if self._resource.transport == "isolated_local" and (
+                if self._resource.transport in {"isolated_local", "starrocks_demo"} and (
                     (network.get("Options") or {}).get("com.docker.network.bridge.gateway_mode_ipv4") != "isolated"
                 ):
                     raise WorkerProcessError("Local database network lacks an isolated gateway")
@@ -199,3 +207,6 @@ class PgContainerSession:
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(WorkerProcessError("Database worker stopped"))
+
+
+PgContainerSession = DatabaseContainerSession

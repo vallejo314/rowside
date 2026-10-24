@@ -1,10 +1,18 @@
 import type { ColumnLayout } from "../viewer/contracts";
 import type { ResultViewState } from "./contracts";
+import type { DatabaseResource } from "./databaseApi";
 import { readMetadataResponse } from "./responses";
 
-export type DatabaseSavedViewDefinition = {
-  version: 2;
-  source: { kind: "database"; resource_id: string };
+export type DatabaseSavedViewDefinition = (
+  | {
+      version: 2;
+      source: { kind: "database"; resource_id: string; engine?: "postgres" };
+    }
+  | {
+      version: 3;
+      source: { kind: "database"; resource_id: string; engine: DatabaseResource["kind"] };
+    }
+) & {
   sql: string;
   grid: ResultViewState;
   columns: ColumnLayout[];

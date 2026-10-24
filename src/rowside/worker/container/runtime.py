@@ -11,6 +11,7 @@ CONTAINER_SCRATCH_PATH = "/scratch"
 CONTAINER_EXPORT_PATH = "/export"
 DEFAULT_WORKER_IMAGE = "rowside-worker:local"
 DEFAULT_PG_WORKER_IMAGE = "rowside-pg-worker:local"
+DEFAULT_STARROCKS_WORKER_IMAGE = "rowside-starrocks-worker:local"
 WORKER_UID = 65532
 
 
@@ -69,7 +70,16 @@ def docker_worker_config(source: Path, *, image: str, limits: WorkerLimits | Non
 def docker_pg_worker_config(
     resource: DatabaseResource, *, image: str = DEFAULT_PG_WORKER_IMAGE, limits: WorkerLimits | None = None
 ) -> dict[str, Any]:
-    """Constrain one networked worker to its provisioned database network."""
+    """Reject non-PostgreSQL resources before building a PostgreSQL worker."""
+    if resource.kind != "postgres":
+        raise ValueError("PostgreSQL worker requires a PostgreSQL resource")
+    return docker_database_worker_config(resource, image=image, limits=limits)
+
+
+def docker_database_worker_config(
+    resource: DatabaseResource, *, image: str, limits: WorkerLimits | None = None
+) -> dict[str, Any]:
+    """Constrain one database worker to its provisioned network."""
     if not image or image.startswith("-"):
         raise ValueError("Container image reference is invalid")
     limits = limits if limits is not None else WorkerLimits()

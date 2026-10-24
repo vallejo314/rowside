@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
+from rowside.domain.db_resource import DatabaseKind
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
 from rowside.domain.query_session import QueryApplyRequest
 from rowside.domain.row_request import MAX_SORT_KEYS, SortKey, validate_sort_columns
@@ -51,6 +52,7 @@ class DatabaseSavedSource(StateModel):
 
     kind: Literal["database"] = "database"
     resource_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
+    engine: DatabaseKind = "postgres"
 
 
 type ViewSource = Annotated[SavedSource | DatabaseSavedSource, Field(discriminator="kind")]
@@ -83,7 +85,7 @@ class ColumnLayout(StateModel):
 class SavedViewDefinition(StateModel):
     """Store a versioned query and display state without rows, credentials, or transient IDs."""
 
-    version: Literal[1, 2] = 1
+    version: Literal[1, 2, 3] = 1
     source: ViewSource
     sql: str = Field(min_length=1, max_length=MAX_SQL_CHARACTERS)
     grid: SavedGridState = Field(default_factory=SavedGridState)
@@ -118,6 +120,11 @@ class SavedViewDefinition(StateModel):
         """Require an unambiguous layout and nonblank SQL."""
         if (self.version == 1) != isinstance(self.source, SavedSource):
             raise ValueError("The view version does not match its source kind")
+        if isinstance(self.source, DatabaseSavedSource):
+            if self.version == 2 and self.source.engine != "postgres":
+                raise ValueError("Version-two database views belong to PostgreSQL")
+            if self.version == 3 and "engine" not in self.source.model_fields_set:
+                raise ValueError("Version-three database views require an explicit engine")
         names = [column.column for column in self.columns]
         if len(names) != len(set(names)):
             raise ValueError("Each layout column may appear only once")

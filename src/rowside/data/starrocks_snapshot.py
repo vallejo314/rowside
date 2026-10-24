@@ -1,0 +1,231 @@
+"""Copy a bounded StarRocks result into an owner-scoped DuckDB snapshot."""
+
+import json
+from datetime import date, datetime, time
+from decimal import Decimal
+from time import monotonic
+from typing import Any
+from uuid import uuid4
+
+import duckdb
+import pymysql
+import sqlglot
+from pymysql.constants import FIELD_TYPE
+from pymysql.cursors import SSCursor
+from sqlglot import exp
+
+from rowside.data.db_snapshot import DatabaseSnapshotStore
+from rowside.data.snapshot_query import fetch_snapshot_rows
+from rowside.data.sql_identifiers import quoted_identifier
+from rowside.data.sql_snapshot import SqlSnapshot
+from rowside.data.starrocks_query import validate_starrocks_read
+from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted, DatabaseSourceUnavailable
+from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError
+from rowside.domain.row_request import RowRequest
+from rowside.domain.schema import Column
+
+MAX_STARROCKS_ROWS = 10_000
+MAX_STARROCKS_COLUMNS = 128
+MAX_STARROCKS_RESULT_BYTES = 16 * 1024 * 1024
+MAX_STARROCKS_CELL_BYTES = 256 * 1024
+MAX_STARROCKS_ROW_BYTES = 2 * 1024 * 1024
+STARROCKS_TOTAL_SECONDS = 25
+
+
+def materialize_starrocks_read(
+    connection: pymysql.connections.Connection,
+    sql: str,
+    *,
+    database: str,
+    owner: str,
+    viewer_key: str,
+    resource_id: str,
+    store: DatabaseSnapshotStore,
+    first_page: RowRequest | None = None,
+) -> str:
+    """Read rows within the limits, then publish the completed result."""
+    normalized = validate_starrocks_read(sql, database)
+    result_id = uuid4().hex
+    deadline = monotonic() + STARROCKS_TOTAL_SECONDS
+    marker = f"spv_guard_{result_id}"
+    local = store.new_connection(result_id)
+    published = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT * FROM ({normalized}) AS spv_describe LIMIT 0")
+            description = cursor.description
+        if description is None or not 0 < len(description) <= MAX_STARROCKS_COLUMNS:
+            raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_STARROCKS_COLUMNS} columns")
+        names = tuple(str(item[0]) for item in description)
+        if any(not name for name in names) or len({name.casefold() for name in names}) != len(names):
+            raise InvalidSqlError("Query result columns need unique names; add AS aliases")
+        if marker.casefold() in {name.casefold() for name in names}:
+            raise InvalidSqlError("Query column conflicts with internal result ordering")
+        guarded = _guarded_query(normalized, names, marker)
+        columns = tuple(
+            Column(name=name, data_type=_column_type(item)) for name, item in zip(names, description, strict=True)
+        )
+        rows: list[tuple[object, ...]] = []
+        size = 0
+        with connection.cursor(SSCursor) as cursor:
+            cursor.execute(guarded)
+            while row := cursor.fetchone():
+                if monotonic() >= deadline:
+                    raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+                if row[-1] == 1:
+                    raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
+                if row[-1] == 2:
+                    raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
+                if len(rows) >= MAX_STARROCKS_ROWS:
+                    raise SqlSnapshotTooLargeError(f"Result exceeds {MAX_STARROCKS_ROWS:,} rows; add WHERE or LIMIT")
+                values = tuple(_snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True))
+                row_bytes = sum(_cell_bytes(value) for value in values)
+                if any(_cell_bytes(value) > MAX_STARROCKS_CELL_BYTES for value in values):
+                    raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
+                if row_bytes > MAX_STARROCKS_ROW_BYTES:
+                    raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
+                size += row_bytes
+                if size > MAX_STARROCKS_RESULT_BYTES:
+                    raise SqlSnapshotTooLargeError("Result exceeds 16 MiB; narrow the query")
+                rows.append(values)
+        if monotonic() >= deadline:
+            raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+        table_name = f"spv_result_{result_id}"
+        order_column = f"spv_order_{result_id}"
+        declarations = ", ".join(f"{quoted_identifier(column.name)} {column.data_type}" for column in columns)
+        local.execute(
+            f"CREATE TABLE {quoted_identifier(table_name)} ({quoted_identifier(order_column)} BIGINT, {declarations})"
+        )
+        if rows:
+            placeholders = ", ".join("?" for _ in range(len(columns) + 1))
+            insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
+            local.executemany(insert, ((index, *row) for index, row in enumerate(rows, start=1)))
+        if first_page is not None:
+            candidate = SqlSnapshot(
+                result_id=result_id, columns=columns, table_name=table_name, order_column=order_column
+            )
+            fetch_snapshot_rows(first_page, candidate, connection=local)
+        store.publish(
+            owner=owner,
+            viewer_key=viewer_key,
+            resource_id=resource_id,
+            result_id=result_id,
+            columns=columns,
+            table_name=table_name,
+            order_column=order_column,
+            connection=local,
+            size_bytes=size,
+        )
+        published = True
+        return result_id
+    except pymysql.Error as error:
+        message = str(error).casefold()
+        if "access denied" in message or "permission denied" in message:
+            raise DatabaseAccessDenied("Reader role cannot access this StarRocks object") from error
+        if "timeout" in message or "timed out" in message:
+            raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline") from error
+        if isinstance(error, pymysql.OperationalError):
+            raise DatabaseSourceUnavailable("StarRocks read could not complete") from error
+        raise InvalidSqlError("StarRocks could not complete this read query") from error
+    except duckdb.Error as error:
+        raise InvalidSqlError("StarRocks could not complete this read query") from error
+    finally:
+        if not published:
+            local.close()
+
+
+def _guarded_query(sql: str, names: tuple[str, ...], marker: str) -> str:
+    order = _outer_order(sql, names)
+    sizes = [f"COALESCE(LENGTH(CAST(q.{_sr_identifier(name)} AS STRING)), 0)" for name in names]
+    cell_ok = " AND ".join(f"{size} <= {MAX_STARROCKS_CELL_BYTES}" for size in sizes)
+    row_ok = f"({' + '.join(sizes)}) <= {MAX_STARROCKS_ROW_BYTES}"
+    flag = f"CASE WHEN NOT ({cell_ok}) THEN 1 WHEN NOT ({row_ok}) THEN 2 ELSE 0 END"
+    projected = ", ".join(
+        f"CASE WHEN guarded.{_sr_identifier(marker)} = 0 THEN guarded.{_sr_identifier(name)} "
+        f"ELSE NULL END AS {_sr_identifier(name)}"
+        for name in names
+    )
+    return (
+        f"SELECT {projected}, guarded.{_sr_identifier(marker)} FROM "
+        f"(SELECT q.*, {flag} AS {_sr_identifier(marker)} FROM ({sql}) AS q) AS guarded "
+        f"{order} "
+        f"LIMIT {MAX_STARROCKS_ROWS + 1}"
+    )
+
+
+def _outer_order(sql: str, names: tuple[str, ...]) -> str:
+    statement = sqlglot.parse_one(sql, read="starrocks")
+    order = statement.args.get("order")
+    if not isinstance(order, exp.Order):
+        return ""
+    outputs = {name.casefold(): name for name in names}
+    terms: list[str] = []
+    for ordered in order.expressions:
+        if not isinstance(ordered, exp.Ordered):
+            raise InvalidSqlError("ORDER BY must use output columns")
+        expression = ordered.this
+        if isinstance(expression, exp.Column) and expression.name.casefold() in outputs:
+            key = f"guarded.{_sr_identifier(outputs[expression.name.casefold()])}"
+        elif isinstance(expression, exp.Literal) and expression.is_int and 1 <= int(expression.this) <= len(names):
+            key = f"guarded.{_sr_identifier(names[int(expression.this) - 1])}"
+        else:
+            raise InvalidSqlError("ORDER BY must use output columns")
+        direction = "DESC" if ordered.args.get("desc") else "ASC"
+        nulls_first = ordered.args.get("nulls_first")
+        nulls = "" if nulls_first is None else " NULLS FIRST" if nulls_first else " NULLS LAST"
+        terms.append(f"{key} {direction}{nulls}")
+    return "ORDER BY " + ", ".join(terms)
+
+
+def _sr_identifier(name: str) -> str:
+    return "`" + name.replace("`", "``") + "`"
+
+
+def _column_type(item: Any) -> str:
+    type_code = item[1]
+    if type_code in {FIELD_TYPE.TINY, FIELD_TYPE.SHORT, FIELD_TYPE.LONG, FIELD_TYPE.INT24, FIELD_TYPE.YEAR}:
+        return "BIGINT"
+    if type_code == FIELD_TYPE.LONGLONG:
+        return "HUGEINT"
+    if type_code == FIELD_TYPE.FLOAT:
+        return "FLOAT"
+    if type_code == FIELD_TYPE.DOUBLE:
+        return "DOUBLE"
+    if type_code in {FIELD_TYPE.DECIMAL, FIELD_TYPE.NEWDECIMAL}:
+        width, scale = item[4], item[5]
+        # StarRocks 4.0 reports DECIMAL display width, including three or four extra characters.
+        precision = width - (4 if scale else 3) if isinstance(width, int) and isinstance(scale, int) else None
+        if isinstance(precision, int) and isinstance(scale, int) and 1 <= precision <= 38 and 0 <= scale <= precision:
+            return f"DECIMAL({precision},{scale})"
+        return "VARCHAR"
+    if type_code == FIELD_TYPE.DATE:
+        return "DATE"
+    if type_code in {FIELD_TYPE.DATETIME, FIELD_TYPE.TIMESTAMP}:
+        return "TIMESTAMP"
+    if type_code in {FIELD_TYPE.BLOB, FIELD_TYPE.TINY_BLOB, FIELD_TYPE.MEDIUM_BLOB, FIELD_TYPE.LONG_BLOB}:
+        return "BLOB"
+    if type_code == FIELD_TYPE.JSON:
+        return "JSON"
+    return "VARCHAR"
+
+
+def _snapshot_value(value: object, column: Column) -> object:
+    if value is None:
+        return None
+    if column.data_type == "BLOB":
+        return bytes(value) if isinstance(value, (bytes, bytearray, memoryview)) else str(value).encode("utf-8")
+    if column.data_type == "JSON":
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    if column.data_type == "VARCHAR" and not isinstance(value, str):
+        return str(value)
+    return value
+
+
+def _cell_bytes(value: object) -> int:
+    if value is None:
+        return 1
+    if isinstance(value, bytes):
+        return len(value)
+    if isinstance(value, (Decimal, datetime, date, time)):
+        return len(str(value).encode("utf-8"))
+    return len(str(value).encode("utf-8"))

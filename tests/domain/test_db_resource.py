@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from rowside.domain.db_resource import DatabaseResourceRegistry, load_database_resources
+from rowside.domain.db_resource import (
+    DatabaseResource,
+    DatabaseResourceRegistry,
+    database_scope_key,
+    load_database_resources,
+)
 
 
 def test_registry_lists_only_granted_public_source_details(tmp_path: Path) -> None:
@@ -55,6 +60,63 @@ def test_registry_rejects_unsafe_local_endpoint_and_duplicate_ids(tmp_path: Path
     data["resources"].append(dict(data["resources"][0]))
     with pytest.raises(ValueError, match="must be unique"):
         DatabaseResourceRegistry.model_validate(data)
+
+
+def test_starrocks_resource_has_distinct_public_kind_and_requires_verified_tls() -> None:
+    fields = {
+        "id": "warehouse",
+        "label": "Warehouse",
+        "kind": "starrocks",
+        "team_id": "T123",
+        "allowed_user_ids": ["U123"],
+        "host": "starrocks.example.com",
+        "port": 9030,
+        "database": "d" * 256,
+        "username": "reader",
+        "password_file": "reader.secret",
+        "docker_network": "rowside-starrocks",
+        "transport": "verify_full",
+    }
+    resource = DatabaseResource.model_validate(fields)
+    registry = DatabaseResourceRegistry(resources=(resource,))
+
+    assert [item.model_dump() for item in registry.allowed("T123", "U123")] == [
+        {"id": "warehouse", "label": "Warehouse", "kind": "starrocks"}
+    ]
+    assert registry.allowed("T123", "U999") == ()
+    with pytest.raises(LookupError, match="unavailable"):
+        registry.require("warehouse", "T123", "U999")
+    with pytest.raises(ValueError, match="verified TLS"):
+        DatabaseResource.model_validate({**fields, "transport": "isolated_local"})
+    with pytest.raises(ValueError, match="PostgreSQL database name"):
+        DatabaseResource.model_validate({**fields, "kind": "postgres"})
+    with pytest.raises(ValueError, match="system databases"):
+        DatabaseResource.model_validate({**fields, "database": "information_schema"})
+    assert database_scope_key("warehouse", "starrocks") == "db:starrocks:warehouse"
+    assert database_scope_key("warehouse", "postgres") == "db:warehouse"
+
+
+def test_starrocks_plaintext_is_confined_to_its_named_demo_network() -> None:
+    fields = {
+        "id": "warehouse",
+        "label": "Warehouse",
+        "kind": "starrocks",
+        "team_id": "T123",
+        "host": "starrocks",
+        "port": 9030,
+        "database": "rowside_demo",
+        "username": "reader",
+        "password_file": "reader.secret",
+        "docker_network": "rowside-starrocks-demo_database",
+        "transport": "starrocks_demo",
+    }
+    assert DatabaseResource.model_validate(fields).transport == "starrocks_demo"
+    with pytest.raises(ValueError, match="isolated local demo"):
+        DatabaseResource.model_validate({**fields, "docker_network": "rowside-pg-demo_database"})
+    with pytest.raises(ValueError, match="isolated local demo"):
+        DatabaseResource.model_validate({**fields, "host": "other"})
+    with pytest.raises(ValueError, match="requires a StarRocks resource"):
+        DatabaseResource.model_validate({**fields, "kind": "postgres"})
 
 
 def _config(root: Path) -> Path:

@@ -1,0 +1,26 @@
+FROM ghcr.io/prefix-dev/pixi:0.81.0 AS build
+
+WORKDIR /app
+COPY pyproject.toml pixi.lock ./
+COPY src ./src
+RUN pixi install --locked -e default
+RUN pixi shell-hook -e default -s bash > /shell-hook
+
+FROM debian:trixie-slim
+
+WORKDIR /app
+COPY --from=build /app/.pixi/envs/default /app/.pixi/envs/default
+COPY --from=build /app/src /app/src
+COPY --from=build /shell-hook /shell-hook
+RUN mkdir /export
+RUN printf '#!/usr/bin/env bash\n' > /entrypoint.sh \
+    && cat /shell-hook >> /entrypoint.sh \
+    && printf '\nexec "$@"\n' >> /entrypoint.sh \
+    && chmod 0755 /entrypoint.sh
+
+ENV PATH=/app/.pixi/envs/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PYTHONPATH=/app/src
+ENV PYTHONDONTWRITEBYTECODE=1
+USER 65532:65532
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "-I", "-B", "-m", "rowside.worker.starrocks_main"]

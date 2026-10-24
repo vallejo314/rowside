@@ -8,7 +8,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.domain.db_resource import DatabaseResourceRegistry, database_scope_key
 from rowside.domain.saved_view import DatabaseSavedSource, SavedSource, SavedView
 from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext, ViewMessage
 from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
@@ -68,7 +68,8 @@ def shared_card_metadata(viewer_origin: str, view: SavedView) -> dict[str, Any]:
         entity = metadata["entities"][0]
         entity["url"] = database_shared_view_url(viewer_origin, source.resource_id, view.id)
         entity["external_ref"] = {"id": view.id, "type": DB_SHARED_VIEW_REF_TYPE}
-        entity["entity_payload"]["attributes"]["title"]["text"] = f"PostgreSQL Reader - {view.name}"
+        engine_label = "StarRocks" if source.engine == "starrocks" else "PostgreSQL"
+        entity["entity_payload"]["attributes"]["title"]["text"] = f"{engine_label} Reader - {view.name}"
         entity["entity_payload"]["custom_fields"] = [
             {"key": "source", "label": "Source", "type": "string", "value": source.resource_id}
         ]
@@ -110,8 +111,14 @@ async def present_database_shared_details(
     if not isinstance(source, DatabaseSavedSource):
         raise InvalidFileCard("Shared view has a different source kind")
     require_database_shared_card(opened, viewer_origin, source.resource_id)
-    resources.require(source.resource_id, opened.team_id, opened.user_id)
-    scope = ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=f"db:{source.resource_id}")
+    resource = resources.require(source.resource_id, opened.team_id, opened.user_id)
+    if resource.kind != source.engine:
+        raise InvalidFileCard("Shared view belongs to a different database engine")
+    scope = ViewerScope(
+        team_id=opened.team_id,
+        user_id=opened.user_id,
+        file_id=database_scope_key(resource.id, resource.kind),
+    )
     target = await store.get_shared(scope, opened.entity_id)
     thread = (
         SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)

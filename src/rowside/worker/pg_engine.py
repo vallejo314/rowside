@@ -16,14 +16,7 @@ from pydantic import ValidationError
 
 from rowside.data.pg_query import materialize_pg_read
 from rowside.data.pg_snapshot import PgSnapshotStore
-from rowside.data.snapshot_query import (
-    fetch_snapshot_csv,
-    fetch_snapshot_json_rows,
-    fetch_snapshot_parquet,
-    fetch_snapshot_rows,
-    fetch_snapshot_values,
-    fetch_snapshot_xlsx,
-)
+from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.domain.db_query import (
     DatabaseAccessDenied,
     DatabaseCatalog,
@@ -39,6 +32,7 @@ from rowside.domain.query_errors import (
     UnknownSqlSnapshotError,
 )
 from rowside.domain.query_session import QueryRunResult
+from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
 from rowside.worker.pg_protocol import PgWorkerCancel, PgWorkerRequest, PgWorkerResponse, PgWorkerStart
 
 MAX_PENDING_REQUESTS = 40
@@ -57,6 +51,8 @@ class PgWorkerEngine:
 
     def __init__(self, start: PgWorkerStart, store: PgSnapshotStore) -> None:
         """Open a low-idle pool for the worker's single configured source."""
+        if start.kind != "postgres" or start.transport == "starrocks_demo":
+            raise ValueError("PostgreSQL worker requires a PostgreSQL source")
         self._store = store
         self._resource_id = start.resource_id
         self._max_export_bytes = start.max_export_bytes
@@ -273,34 +269,9 @@ class PgWorkerEngine:
                 finally:
                     with self._lock:
                         self._active[request.request_id].connection = None
-        with self._store.acquire(request.owner, self._resource_id, _result_id(request)) as (snapshot, local):
-            if request.operation == "rows":
-                assert request.page is not None
-                return fetch_snapshot_rows(request.page, snapshot, connection=local)
-            if request.operation == "json":
-                assert request.page is not None
-                return fetch_snapshot_json_rows(request.page, snapshot, connection=local)
-            if request.operation == "values":
-                assert request.values is not None
-                return fetch_snapshot_values(request.values.column, snapshot, connection=local)
-            assert request.export is not None and request.format is not None
-            if request.format == "csv":
-                return fetch_snapshot_csv(request.export, snapshot, connection=local, max_bytes=self._max_export_bytes)
-            if request.format == "parquet":
-                return fetch_snapshot_parquet(
-                    request.export,
-                    snapshot,
-                    connection=local,
-                    output_path=self._store.export_path(snapshot.result_id),
-                    max_bytes=self._max_export_bytes,
-                )
-            return fetch_snapshot_xlsx(
-                request.export,
-                snapshot,
-                connection=local,
-                output_path=self._store.export_path(snapshot.result_id).with_suffix(".xlsx"),
-                max_bytes=self._max_export_bytes,
-            )
+        return execute_database_snapshot_operation(
+            request, store=self._store, resource_id=self._resource_id, max_export_bytes=self._max_export_bytes
+        )
 
     def _metadata(self, connection: psycopg.Connection[Any]) -> DatabaseCatalog:
         with connection.transaction():
@@ -351,6 +322,8 @@ def serve_pg_worker() -> None:
         start = PgWorkerStart.model_validate_json(first)
     except ValidationError:
         return
+    if start.kind != "postgres" or start.transport == "starrocks_demo":
+        return
     engine = PgWorkerEngine(start, PgSnapshotStore(export_directory=Path("/export")))
     sys.stdout.write("READY\n")
     sys.stdout.flush()
@@ -366,12 +339,3 @@ def serve_pg_worker() -> None:
                 continue
     finally:
         engine.close()
-
-
-def _result_id(request: PgWorkerRequest) -> str:
-    if request.page is not None:
-        return request.page.result_id
-    if request.values is not None:
-        return request.values.result_id
-    assert request.export is not None
-    return request.export.result_id

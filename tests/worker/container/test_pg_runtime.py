@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from rowside.domain.db_resource import DatabaseResource
 from rowside.worker.container.runtime import docker_pg_worker_config, docker_worker_config
 
@@ -31,3 +33,21 @@ def test_database_worker_has_only_provisioned_network_and_no_secret_in_docker_co
     source = tmp_path / "source"
     source.write_bytes(b"data")
     assert docker_worker_config(source, image="rowside-worker:local")["HostConfig"]["NetworkMode"] == "none"
+
+
+def test_postgres_container_rejects_starrocks_resource() -> None:
+    resource = DatabaseResource(
+        id="warehouse",
+        label="Warehouse",
+        kind="starrocks",
+        team_id="T123",
+        host="starrocks.example.com",
+        port=9030,
+        database="analytics",
+        username="reader",
+        password_file=Path("reader.secret"),
+        docker_network="rowside-starrocks",
+        transport="verify_full",
+    )
+    with pytest.raises(ValueError, match="PostgreSQL resource"):
+        docker_pg_worker_config(resource)

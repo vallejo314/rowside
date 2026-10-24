@@ -1,0 +1,18 @@
+name: rowside-starrocks-demo
+
+services:
+  starrocks:
+    image: starrocks/allin1-ubuntu:4.0.14
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 4.0
+    pids_limit: 2048
+    networks:
+      - database
+
+networks:
+  database:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

@@ -75,6 +75,21 @@ class _CatalogClient:
         pass
 
 
+class _StarRocksClient:
+    def __init__(self) -> None:
+        self.requests: list[str] = []
+
+    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        self.requests.append(resource_id)
+        return PgWorkerResponse(
+            request_id=request.request_id,
+            result=DatabaseCatalog(database_name="rowside_demo", columns=()).model_dump(mode="json"),
+        )
+
+    async def aclose(self) -> None:
+        pass
+
+
 class _TwoResourceClient:
     async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
         result_id = "a" * 32 if resource_id == "demo-analytics" else "b" * 32
@@ -100,6 +115,40 @@ class _TwoResourceClient:
 
 def test_database_routes_bind_resource_and_result_owner() -> None:
     asyncio.run(_check_database_routes())
+
+
+def test_database_routes_dispatch_starrocks_only_for_granted_users() -> None:
+    asyncio.run(_check_starrocks_dispatch())
+
+
+async def _check_starrocks_dispatch() -> None:
+    sessions = ViewerSessions(b"k" * 32)
+    resource = DatabaseResource(
+        id="warehouse",
+        label="Warehouse",
+        kind="starrocks",
+        team_id="T123",
+        allowed_user_ids=frozenset({"U123"}),
+        host="starrocks.example.com",
+        port=9030,
+        database="analytics",
+        username="reader",
+        password_file=Path("unused"),
+        docker_network="rowside-starrocks",
+        transport="verify_full",
+    )
+    client = _StarRocksClient()
+    app = FastAPI()
+    app.include_router(create_database_query_router(sessions, DatabaseResourceRegistry(resources=(resource,)), client))
+    allowed = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    denied = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U999"))).token
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+        allowed_catalog = await http.get("/database/warehouse/catalog", headers={"Authorization": f"Bearer {allowed}"})
+        denied_catalog = await http.get("/database/warehouse/catalog", headers={"Authorization": f"Bearer {denied}"})
+        assert allowed_catalog.status_code == 200
+        assert denied_catalog.status_code == 404
+        assert denied_catalog.json() == {"detail": "Database resource is unavailable"}
+    assert client.requests == ["warehouse"]
 
 
 async def _check_database_routes() -> None:

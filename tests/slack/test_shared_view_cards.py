@@ -127,6 +127,44 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
                     sessions=sessions,
                     viewer_origin=origin,
                 )
+            replacement = DatabaseResource(
+                id=resource.id,
+                label="Replacement",
+                kind="starrocks",
+                team_id="T123",
+                allowed_user_ids=frozenset({"U456"}),
+                host="starrocks",
+                port=9030,
+                database="rowside_demo",
+                username="reader",
+                password_file=Path("unused"),
+                docker_network="rowside-starrocks-demo_database",
+                transport="starrocks_demo",
+            )
+            with pytest.raises(InvalidFileCard, match="different database engine"):
+                await present_database_shared_details(
+                    opened,
+                    store=store,
+                    resources=DatabaseResourceRegistry(resources=(replacement,)),
+                    bot_client=cast(AsyncWebClient, bot),
+                    sessions=sessions,
+                    viewer_origin=origin,
+                )
+            starrocks_view = shared.model_copy(
+                update={
+                    "definition": SavedViewDefinition(
+                        version=3,
+                        source=DatabaseSavedSource(resource_id=resource.id, engine="starrocks"),
+                        sql="SELECT * FROM orders",
+                    )
+                }
+            )
+            assert (
+                shared_card_metadata(origin, starrocks_view)["entities"][0]["entity_payload"]["attributes"]["title"][
+                    "text"
+                ]
+                == "StarRocks Reader - Orders"
+            )
         finally:
             await store.close()
 

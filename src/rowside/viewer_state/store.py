@@ -10,8 +10,10 @@ import duckdb
 from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
+from rowside.domain.db_resource import database_scope_key
 from rowside.domain.saved_view import (
     CopyToPrivateRequest,
+    DatabaseSavedSource,
     DeleteViewRequest,
     Preferences,
     PreferenceUpdate,
@@ -550,7 +552,10 @@ class ViewerStateStore:
 
 
 def _source_key(source: ViewSource) -> str:
-    return source.file_id if isinstance(source, SavedSource) else f"db:{source.resource_id}"
+    if isinstance(source, SavedSource):
+        return source.file_id
+    assert isinstance(source, DatabaseSavedSource)
+    return database_scope_key(source.resource_id, source.engine)
 
 
 def _parse_source(raw: str) -> ViewSource:

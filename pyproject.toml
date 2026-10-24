@@ -23,6 +23,8 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "psycopg-pool>=3.2,<4",
     "postgast==0.2.0",
+    "PyMySQL>=1.2.3,<2",
+    "sqlglot>=30.22,<31",
 ]
 
 [tool.pixi.workspace]
@@ -40,22 +42,28 @@ ruff = ">=0.13,<1"
 mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
 
+[tool.pixi.feature.dev.pypi-dependencies]
+types-PyMySQL = ">=1.2.0.20260923,<1.3"
+
 [tool.pixi.feature.dev.tasks]
 demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"], description = "Run the local API and Vite demo" }
 worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.worker -t rowside-worker:local .", description = "Build the local file-worker image" }
 pg-worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.pg-worker -t rowside-pg-worker:local .", description = "Build the local PostgreSQL worker image" }
+starrocks-worker-image-build = { cmd = "docker build --platform linux/amd64 -f Dockerfile.starrocks-worker -t rowside-starrocks-worker:local .", description = "Build the local StarRocks worker image" }
 pg-integration-test = { cmd = "python -m pytest tests/worker/test_pg_integration.py -q --basetemp .tools/pytest-pg-check", env = { ROWSIDE_PG_INTEGRATION = "1" }, depends-on = ["pg-worker-image-build"], description = "Test the disposable PostgreSQL reader project" }
+starrocks-integration-test = { cmd = "python -m pytest tests/worker/test_starrocks_integration.py -q --basetemp .tools/pytest-starrocks-check", env = { ROWSIDE_STARROCKS_INTEGRATION = "1" }, depends-on = ["starrocks-worker-image-build"], description = "Test the disposable StarRocks reader project" }
 api-web-demo = { cmd = "python -m scripts.web_demo api", depends-on = ["worker-image-build"], description = "Run only the local demo API" }
 fixture-parquet = { cmd = "python -m rowside.demo.fixtures.orders", description = "Generate synthetic Parquet orders" }
 fixture-excel = { cmd = "python -m rowside.demo.fixtures.workbook", description = "Generate the synthetic Excel workbook" }
 pg-demo = { cmd = "python -m sql.demo.manage", description = "Manage the PostgreSQL demo: up, check, status, probe, configure, stop, reset" }
+starrocks-demo = { cmd = "python -m sql.starrocks_demo.manage", description = "Manage the isolated StarRocks demo: up, check, configure, status, stop, reset" }
 pg-reader-demo = { cmd = "python -m scripts.pg_reader_demo", depends-on = ["pg-worker-image-build"], description = "Run a fixed read through the isolated PostgreSQL worker" }
 post-example-card = { cmd = "python -m scripts.post_example_card", description = "Post a synthetic file or database card to Slack" }
 slack-manifest = { cmd = "python -m scripts.slack_manifest", description = "Render the Rowside Slack app manifest" }
 download-example-slack-file = { cmd = "python -m rowside.demo.fixtures.slack_download", description = "Download the recorded synthetic Slack file" }
 frontend-install = { cmd = "npm --prefix frontend ci", description = "Install locked frontend dependencies" }
 frontend-web-demo = { cmd = "python -m scripts.web_demo frontend", description = "Run only the local Vite demo" }
-hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "pg-worker-image-build", "frontend-build"], description = "Run the Slack-hosted API and private supervisor" }
+hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "pg-worker-image-build", "starrocks-worker-image-build", "frontend-build"], description = "Run the Slack-hosted API and private supervisor" }
 frontend-build = { cmd = "npm --prefix frontend run build", description = "Typecheck and build the frontend" }
 frontend-test = { cmd = "npm --prefix frontend test", description = "Run frontend tests" }
 frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
@@ -65,8 +73,8 @@ lint = { cmd = "ruff check src tests scripts sql", description = "Lint Python so
 format = { cmd = "ruff format src tests scripts sql", description = "Format Python source and tests" }
 format-check = { cmd = "ruff format --check src tests scripts sql", description = "Check Python formatting" }
 typecheck = { cmd = "mypy src tests scripts sql", description = "Typecheck Python source and tests" }
-test = { cmd = "python -m pytest", depends-on = ["worker-image-build"], description = "Run Python tests after building the worker image" }
-check = { depends-on = ["lint", "format-check", "typecheck", "test", "pg-integration-test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"], description = "Run all Python and frontend checks" }
+test = { cmd = "python -m pytest --basetemp .tools/pytest-check", depends-on = ["worker-image-build"], description = "Run Python tests after building the worker image" }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "pg-integration-test", "starrocks-integration-test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"], description = "Run all Python and frontend checks" }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }

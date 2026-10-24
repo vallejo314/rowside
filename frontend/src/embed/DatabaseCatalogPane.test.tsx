@@ -4,8 +4,10 @@ import { createRoot } from "react-dom/client";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DatabaseCatalog } from "../api/databaseApi";
+import { databaseEngine } from "../database/engines";
 import { DatabaseCatalogPane } from "./DatabaseCatalogPane";
 
+const postgres = databaseEngine("postgres");
 const catalog: DatabaseCatalog = {
   database_name: "rowside_demo",
   columns: [
@@ -50,6 +52,7 @@ it("shows a database tree with schema and relation counts, then selects a filter
       <MantineProvider>
         <DatabaseCatalogPane
           sourceLabel="Demo Analytics"
+          engine={postgres}
           catalog={catalog}
           error={null}
           onRefresh={onRefresh}
@@ -134,6 +137,7 @@ it("offers retry after a catalog error and shows the connected database when no 
       <MantineProvider>
         <DatabaseCatalogPane
           sourceLabel="Demo Analytics"
+          engine={postgres}
           catalog={null}
           error="Database unavailable"
           onRefresh={onRefresh}
@@ -150,6 +154,7 @@ it("offers retry after a catalog error and shows the connected database when no 
       <MantineProvider>
         <DatabaseCatalogPane
           sourceLabel="Demo Analytics"
+          engine={postgres}
           catalog={{ database_name: "empty_db", columns: [] }}
           error={null}
           onRefresh={onRefresh}
@@ -165,6 +170,7 @@ it("offers retry after a catalog error and shows the connected database when no 
       <MantineProvider>
         <DatabaseCatalogPane
           sourceLabel="Demo Analytics"
+          engine={postgres}
           catalog={{ columns: [] }}
           error={null}
           onRefresh={onRefresh}
@@ -187,6 +193,7 @@ it("selects a relation with Enter from the focused tree item", async () => {
       <MantineProvider>
         <DatabaseCatalogPane
           sourceLabel="Demo Analytics"
+          engine={postgres}
           catalog={catalog}
           error={null}
           onRefresh={vi.fn()}
@@ -218,6 +225,7 @@ it("disables pane and context-menu query actions while a saved view opens", asyn
       <MantineProvider>
         <DatabaseCatalogPane
           sourceLabel="Demo Analytics"
+          engine={postgres}
           catalog={catalog}
           error={null}
           queryDisabled

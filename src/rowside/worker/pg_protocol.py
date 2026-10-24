@@ -1,98 +1,15 @@
-"""Correlate concurrent PostgreSQL worker requests without exposing source credentials."""
+"""Preserve PostgreSQL worker imports through the shared database protocol."""
 
-from typing import Any, Literal, Self
+from rowside.worker.db_protocol import (
+    DatabaseOperation,
+    DatabaseWorkerCancel,
+    DatabaseWorkerRequest,
+    DatabaseWorkerResponse,
+    DatabaseWorkerStart,
+)
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
-
-from rowside.domain.export import ExportFormat
-from rowside.domain.query_request import MAX_SQL_CHARACTERS
-from rowside.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
-from rowside.domain.row_request import RowRequest
-from rowside.domain.worker_limits import MIB
-
-type PgOperation = Literal["run", "rows", "json", "values", "export", "metadata"]
-
-
-class PgWorkerStart(BaseModel):
-    """Receive one supervisor-owned source identity through attached stdin."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    resource_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
-    host: str
-    port: int = Field(ge=1, le=65535)
-    database: str
-    username: str
-    password: SecretStr
-    transport: Literal["isolated_local", "verify_full"]
-    pool_max: int = Field(default=3, ge=1, le=8)
-    max_export_bytes: int = Field(default=32 * MIB, ge=MIB)
-    max_response_bytes: int = Field(default=48 * MIB, ge=24 * MIB)
-    export_timeout_seconds: int = Field(default=60, ge=1, le=600)
-
-
-class PgWorkerRequest(BaseModel):
-    """Bind each operation to its authenticated viewer and result owner."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    owner: str = Field(min_length=1, max_length=128)
-    viewer_key: str = Field(min_length=1, max_length=128)
-    operation: PgOperation
-    sql: str | None = Field(default=None, max_length=MAX_SQL_CHARACTERS)
-    rows: RowRequest | None = None
-    page: SnapshotRowRequest | None = None
-    values: SnapshotValuesRequest | None = None
-    export: SnapshotExportRequest | None = None
-    format: ExportFormat | None = None
-
-    @model_validator(mode="after")
-    def require_payload(self) -> Self:
-        """Reject ambiguous or incomplete worker operations."""
-        present = {
-            name for name in ("sql", "rows", "page", "values", "export", "format") if getattr(self, name) is not None
-        }
-        required = {
-            "run": {"sql", "rows"},
-            "rows": {"page"},
-            "json": {"page"},
-            "values": {"values"},
-            "export": {"export", "format"},
-            "metadata": set(),
-        }
-        if present != required[self.operation]:
-            raise ValueError("Invalid PostgreSQL worker request payload")
-        return self
-
-
-class PgWorkerCancel(BaseModel):
-    """Cancel only the named queued or active execution."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    cancel_request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-
-
-class PgWorkerResponse(BaseModel):
-    """Return one correlated result or a structured, redacted failure."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    request_id: str
-    result: Any = None
-    error: (
-        Literal[
-            "invalid_sql",
-            "result_too_large",
-            "expired_result",
-            "timeout",
-            "cancelled",
-            "source_unavailable",
-            "access_denied",
-            "capacity",
-            "internal",
-        ]
-        | None
-    ) = None
-    detail: str | None = None
+PgOperation = DatabaseOperation
+PgWorkerCancel = DatabaseWorkerCancel
+PgWorkerRequest = DatabaseWorkerRequest
+PgWorkerResponse = DatabaseWorkerResponse
+PgWorkerStart = DatabaseWorkerStart

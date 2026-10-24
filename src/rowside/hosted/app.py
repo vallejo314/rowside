@@ -19,7 +19,7 @@ from rowside.auth.api import (
 from rowside.auth.bolt_oauth import create_bolt_user_oauth
 from rowside.auth.slack_oauth_api import create_slack_oauth_router
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.domain.db_resource import load_database_resources
+from rowside.domain.db_resource import database_scope_key, load_database_resources
 from rowside.domain.export import EXPORT_FILE_SPECS
 from rowside.domain.viewer_launch import ViewerLaunchContext
 from rowside.domain.viewer_scope import ViewerScope
@@ -171,13 +171,13 @@ def create_hosted_app(
         """Recheck the resource grant before every database state operation."""
         identity = database_identity_from_authorization(authorization, sessions)
         try:
-            db_resources.require(resource_id, identity.scope.team_id, identity.scope.user_id)
+            resource = db_resources.require(resource_id, identity.scope.team_id, identity.scope.user_id)
         except LookupError as error:
             raise HTTPException(status_code=404, detail="Database resource is unavailable") from error
         return ViewerScope(
             team_id=identity.scope.team_id,
             user_id=identity.scope.user_id,
-            file_id=f"db:{resource_id}",
+            file_id=database_scope_key(resource.id, resource.kind),
         )
 
     def database_launch_context(request: Request) -> ViewerLaunchContext:

@@ -201,10 +201,8 @@ class PgWorkerEngine:
             return PgWorkerResponse(
                 request_id=request.request_id, error="invalid_sql", detail="Query is invalid or disallowed"
             )
-        except (SqlSnapshotTooLargeError, RowBlockTooLargeError):
-            return PgWorkerResponse(
-                request_id=request.request_id, error="result_too_large", detail="Result exceeds a reader limit"
-            )
+        except (SqlSnapshotTooLargeError, RowBlockTooLargeError) as error:
+            return PgWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except UnknownSqlSnapshotError:
             return PgWorkerResponse(
                 request_id=request.request_id, error="expired_result", detail="Result expired; run the query again"
@@ -221,10 +219,8 @@ class PgWorkerEngine:
             return PgWorkerResponse(
                 request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
             )
-        except ExcelExportError:
-            return PgWorkerResponse(
-                request_id=request.request_id, error="result_too_large", detail="Export exceeds a reader limit"
-            )
+        except ExcelExportError as error:
+            return PgWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except (DatabaseSourceUnavailable, PoolTimeout, TooManyRequests, psycopg.OperationalError):
             return PgWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="Database is unavailable"

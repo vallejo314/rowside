@@ -77,7 +77,10 @@ def materialize_starrocks_read(
                 if row[-1] == 2:
                     raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
                 if len(rows) >= MAX_STARROCKS_ROWS:
-                    raise SqlSnapshotTooLargeError(f"Result exceeds {MAX_STARROCKS_ROWS:,} rows; add WHERE or LIMIT")
+                    raise SqlSnapshotTooLargeError(
+                        f"Query returns more than {MAX_STARROCKS_ROWS:,} rows. "
+                        "Add WHERE or LIMIT to run and export a smaller result."
+                    )
                 values = tuple(_snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True))
                 row_bytes = sum(_cell_bytes(value) for value in values)
                 if any(_cell_bytes(value) > MAX_STARROCKS_CELL_BYTES for value in values):

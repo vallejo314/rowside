@@ -40,7 +40,7 @@ vi.mock("../sql/SqlEditor", () => ({
         value={sqlDraft}
         onChange={(event) => onSqlDraftChange(event.currentTarget.value)}
       />
-      <button onClick={() => void onRun(sqlDraft)}>Run</button>
+      <button onClick={() => void onRun(sqlDraft).catch(() => {})}>Run</button>
       <button onClick={() => onSqlDraftChange("DELETE FROM demo.orders")}>Edit Draft</button>
     </div>
   ),
@@ -567,6 +567,56 @@ it("shows a placeholder until an initial shared view and its result are ready", 
   await act(async () => root.unmount());
 });
 
+it("identifies the older export when a new query exceeds the row limit", async () => {
+  let runs = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/database/launch"))
+        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
+      if (url.endsWith("/resources"))
+        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
+      if (url.endsWith("/catalog")) return response({ database_name: "rowside_demo", columns: [] });
+      if (url.endsWith("/state")) return response({ views: [], initial_view: null });
+      if (url.endsWith("/run")) {
+        if (++runs === 1)
+          return response({
+            result_id: "old-result",
+            block: { columns: [{ name: "id", data_type: "INTEGER" }], rows: [[1]], start_row: 0, end_of_result: true },
+          });
+        return new Response(
+          JSON.stringify({
+            detail: {
+              code: "result_too_large",
+              message: "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result.",
+            },
+          }),
+          { status: 413 },
+        );
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }),
+  );
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  await chooseSource(node, "demo-analytics");
+  await changeInput(
+    node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement,
+    "SELECT id FROM demo.orders LIMIT 1",
+  );
+  await act(async () => button(node, "Run").click());
+  await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT id FROM demo.orders");
+  await act(async () => button(node, "Run").click());
+
+  expect(runs).toBe(2);
+  expect(node.textContent).toContain("Grid old-result");
+  expect(node.querySelector('[aria-label="Export Query Result"]')).not.toBeNull();
+  expect(node.textContent).toContain("The previous query result is still shown. Export downloads that result.");
+  await act(async () => root.unmount());
+});
+
 it("keeps the previous query and result while another saved view opens or fails", async () => {
   const view = {
     kind: "private",
@@ -650,6 +700,7 @@ it("keeps the previous query and result while another saved view opens or fails"
 
   await act(async () => failRun(new Error("View query failed")));
   expect(node.textContent).toContain("View query failed");
+  expect(node.textContent).toContain("The previous query result is still shown. Export downloads that result.");
   expect(node.textContent).not.toContain("Opening Paid Orders…");
   expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe("SELECT 1");
   expect(node.querySelector('[data-result-id="old-result"]')).toBe(oldGrid);

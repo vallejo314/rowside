@@ -185,7 +185,10 @@ def materialize_pg_read(
                             raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
                         count += 1
                         if count > MAX_PG_ROWS:
-                            raise SqlSnapshotTooLargeError(f"Result exceeds {MAX_PG_ROWS:,} rows; add WHERE or LIMIT")
+                            raise SqlSnapshotTooLargeError(
+                                f"Query returns more than {MAX_PG_ROWS:,} rows. "
+                                "Add WHERE or LIMIT to run and export a smaller result."
+                            )
                         values = tuple(
                             _snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True)
                         )

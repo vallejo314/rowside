@@ -59,6 +59,7 @@ type PendingView = { name: string; first: boolean };
 
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 const NARROW_QUERY = "(max-width: 64rem)";
+const PREVIOUS_RESULT_NOTICE = "The previous query result is still shown. Export downloads that result.";
 const EMPTY_SESSION: ResourceSession = {
   draft: "",
   catalog: null,
@@ -269,6 +270,13 @@ export function DatabaseReader({ token }: { token: string }) {
             activeView: null,
             notice: null,
           }));
+      } catch (cause) {
+        if (!controller.signal.aborted)
+          updateSession(selectedId, (current) => ({
+            ...current,
+            notice: current.result ? PREVIOUS_RESULT_NOTICE : null,
+          }));
+        throw cause;
       } finally {
         if (runRequest.current === controller) {
           runRequest.current = null;
@@ -317,9 +325,10 @@ export function DatabaseReader({ token }: { token: string }) {
             notice: null,
           }));
       } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "Could not open the saved view.";
         updateSession(selectedId, (current) => ({
           ...current,
-          notice: cause instanceof Error ? cause.message : "Could not open the saved view.",
+          notice: current.result ? `${message} ${PREVIOUS_RESULT_NOTICE}` : message,
         }));
       } finally {
         runRequest.current = null;

@@ -50,3 +50,20 @@ it("shows a structured PostgreSQL validation message", async () => {
     createDatabaseApi("private-token", "demo-analytics").fetchRun("DELETE FROM demo.orders"),
   ).rejects.toThrow("Only one SELECT is allowed");
 });
+
+it("shows the database row limit when a query cannot be exported", async () => {
+  const message = "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result.";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ detail: { code: "result_too_large", message } }), {
+          status: 413,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ),
+  );
+  await expect(
+    createDatabaseApi("private-token", "demo-analytics").fetchRun("SELECT * FROM demo.orders"),
+  ).rejects.toThrow(message);
+});

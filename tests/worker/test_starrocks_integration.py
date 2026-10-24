@@ -118,6 +118,9 @@ async def _exercise_worker(tmp_path: Path, project: str) -> None:
             )
         )
         assert too_many.error == "result_too_large"
+        assert too_many.detail == (
+            "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result."
+        )
         private = await session.request(
             _request("run", sql="SELECT * FROM private_orders", rows=RowRequest(start_row=0, end_row=1))
         )

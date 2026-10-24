@@ -176,10 +176,8 @@ class StarRocksWorkerEngine:
             return PgWorkerResponse(
                 request_id=request.request_id, error="invalid_sql", detail="Query is invalid or disallowed"
             )
-        except (SqlSnapshotTooLargeError, RowBlockTooLargeError, ExcelExportError):
-            return PgWorkerResponse(
-                request_id=request.request_id, error="result_too_large", detail="Result exceeds a reader limit"
-            )
+        except (SqlSnapshotTooLargeError, RowBlockTooLargeError, ExcelExportError) as error:
+            return PgWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except UnknownSqlSnapshotError:
             return PgWorkerResponse(
                 request_id=request.request_id, error="expired_result", detail="Result expired; run the query again"

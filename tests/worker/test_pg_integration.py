@@ -262,7 +262,7 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
         wide_row_sql += " FROM demo.orders WHERE order_id = 10003"
         wide_row = await session.request(_request("run", sql=wide_row_sql, rows=RowRequest(start_row=0, end_row=1)))
         assert wide_row.error == "result_too_large"
-        assert wide_row.detail == "Result exceeds a reader limit"
+        assert wide_row.detail == "Result contains a row over 2 MiB"
         too_many = await session.request(
             _request(
                 "run",
@@ -271,6 +271,9 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
             )
         )
         assert too_many.error == "result_too_large"
+        assert too_many.detail == (
+            "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result."
+        )
         slow_request = _request(
             "run",
             sql=(

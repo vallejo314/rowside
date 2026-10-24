@@ -1,103 +1,70 @@
 // @vitest-environment jsdom
-import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import { MantineProvider } from "@mantine/core";
-import { expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { ShareViewMenu } from "./ShareViewMenu";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it("focuses the share form and returns focus after Escape or Cancel", async () => {
   _setupDom();
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
   const share = vi.fn(async () => true);
-  try {
-    await act(async () =>
-      root.render(
-        <MantineProvider>
-          <ShareHarness onShare={share} />
-        </MantineProvider>,
-      ),
-    );
-    const trigger = container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => trigger.click());
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(panel.textContent).toContain("Share View");
-    const name = panel.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')!;
-    expect(name.value).toBe("Orders");
-    expect(document.activeElement).toBe(name);
-    await act(async () => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-    await act(async () => trigger.click());
-    const cancel = [...document.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!;
-    await act(async () => cancel.click());
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-    expect(share).not.toHaveBeenCalled();
-  } finally {
-    act(() => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-  }
+  render(
+    <MantineProvider>
+      <ShareHarness onShare={share} />
+    </MantineProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Share View" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  const panel = await screen.findByRole("dialog");
+  expect(panel.textContent).toContain("Share View");
+  const name = within(panel).getByRole("textbox", { name: "Shared View Name" }) as HTMLInputElement;
+  expect(name.value).toBe("Orders");
+  expect(document.activeElement).toBe(name);
+  fireEvent.keyDown(name, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(share).not.toHaveBeenCalled();
 });
 
 it("keeps the entered name for a retry and closes only after sharing succeeds", async () => {
   _setupDom();
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
   const share = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  try {
-    await act(async () =>
-      root.render(
-        <MantineProvider>
-          <ShareHarness onShare={share} />
-        </MantineProvider>,
-      ),
-    );
-    const trigger = container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
-    await act(async () => trigger.click());
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " Team Orders ");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () =>
-      document
-        .querySelector("[role=dialog] form")!
-        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-    );
-    expect(share).toHaveBeenCalledExactlyOnceWith("Team Orders");
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    await act(async () =>
-      root.render(
-        <MantineProvider>
-          <ShareHarness onShare={share} error="Could not share this view." />
-        </MantineProvider>,
-      ),
-    );
-    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe("Could not share this view.");
-    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    await act(async () => trigger.click());
-    expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')!.value).toBe(
-      " Team Orders ",
-    );
-    await act(async () =>
-      document
-        .querySelector("[role=dialog] form")!
-        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-    );
-    expect(share).toHaveBeenCalledTimes(2);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  } finally {
-    act(() => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-  }
+  const { rerender } = render(
+    <MantineProvider>
+      <ShareHarness onShare={share} />
+    </MantineProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Share View" });
+  fireEvent.click(trigger);
+  const input = screen.getByRole("textbox", { name: "Shared View Name" }) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: " Team Orders " } });
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  await waitFor(() => expect(share).toHaveBeenCalledExactlyOnceWith("Team Orders"));
+  expect(screen.queryByRole("dialog")).not.toBeNull();
+  rerender(
+    <MantineProvider>
+      <ShareHarness onShare={share} error="Could not share this view." />
+    </MantineProvider>,
+  );
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("Could not share this view.");
+  fireEvent.keyDown(input, { key: "Escape" });
+  fireEvent.click(trigger);
+  expect((screen.getByRole("textbox", { name: "Shared View Name" }) as HTMLInputElement).value).toBe(" Team Orders ");
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(share).toHaveBeenCalledTimes(2);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
 function ShareHarness({ onShare, error }: { onShare: (name: string) => Promise<boolean>; error?: string }) {

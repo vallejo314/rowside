@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { MantineProvider } from "@mantine/core";
+import { cleanup, render, waitFor, within } from "@testing-library/react";
 import _ from "lodash";
-import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbookPicker } from "./WorkbookPicker";
-import type { WorkbookApi, WorkbookCatalog, WorkbookDataset } from "./contracts";
+import type { WorkbookApi, WorkbookCatalog } from "./contracts";
+import { workbookDatasetFactory } from "./testFactories";
 
 vi.mock("./WorkbookGrid", () => ({
   WorkbookGrid: ({
@@ -35,16 +36,15 @@ const catalog: WorkbookCatalog = {
     { sheet_id: "2", name: "Hidden", hidden: true, tables: [] },
   ],
 };
-const dataset: WorkbookDataset = {
-  dataset_id: "a".repeat(32),
-  sheet_name: "Orders",
+const dataset = workbookDatasetFactory.build({
   rectangle: { top: 4, left: 2, bottom: 6, right: 4 },
-  columns: [{ name: "id", data_type: "VARCHAR" }],
-  row_count: 2,
   warnings: [catalog.notice],
-};
+});
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("workbook selection confirmation", () => {
   it("requires full inspection, then commits the named Table explicitly", async () => {
@@ -64,7 +64,7 @@ describe("workbook selection confirmation", () => {
       await act(async () => button(ui.container, "Use Selection").click());
       expect(selected).toHaveBeenCalledWith(dataset, { sheet_id: "1", table_name: "OrdersData", has_headers: true });
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -85,7 +85,7 @@ describe("workbook selection confirmation", () => {
       expect(button(ui.container, "Use Selection").disabled).toBe(true);
       expect(api.select).not.toHaveBeenCalled();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -101,7 +101,7 @@ describe("workbook selection confirmation", () => {
       expect(cancel).toHaveBeenCalledOnce();
       expect(selected).not.toHaveBeenCalled();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -116,7 +116,7 @@ describe("workbook selection confirmation", () => {
       expect(ui.container.textContent).toContain("missing at B21");
       expect(selected).not.toHaveBeenCalled();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 });
@@ -143,18 +143,15 @@ async function mount(api: WorkbookApi, onSelect = vi.fn(), onCancel?: () => void
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <WorkbookPicker api={api} onSelect={onSelect} onCancel={onCancel} />
-      </MantineProvider>,
-    ),
+  const ui = render(
+    <MantineProvider>
+      <WorkbookPicker api={api} onSelect={onSelect} onCancel={onCancel} />
+    </MantineProvider>,
   );
-  return { root, container };
+  await waitFor(() => expect(ui.queryByText("Reading workbook…")).toBeNull());
+  return ui;
 }
 
 function button(container: HTMLElement, text: string): HTMLButtonElement {
-  return [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === text)!;
+  return within(container).getByRole("button", { name: text }) as HTMLButtonElement;
 }

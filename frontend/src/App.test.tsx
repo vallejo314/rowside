@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { act, StrictMode } from "react";
-import { createRoot } from "react-dom/client";
+import { cleanup, render, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/contracts";
+import { queryRunResponseFactory } from "./api/testFactories";
 import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/contracts";
+import { workbookDatasetFactory } from "./workbook/testFactories";
 import type { SavedView, StoredViewerState } from "./viewer/contracts";
+import { savedViewFactory } from "./viewer/testFactories";
 const captured = vi.hoisted(() => ({ viewer: null as import("./viewer/ViewerController").ViewerController | null }));
 vi.mock("./viewer/ViewerController", async (importOriginal) => {
   const original = await importOriginal<typeof import("./viewer/ViewerController")>();
@@ -20,14 +23,11 @@ vi.mock("./viewer/ViewerController", async (importOriginal) => {
   };
 });
 
-const selected: WorkbookDataset = {
+const selected = workbookDatasetFactory.build({
   dataset_id: "a".repeat(32),
-  sheet_name: "Orders",
   rectangle: { top: 4, left: 2, bottom: 6, right: 2 },
-  columns: [{ name: "id", data_type: "VARCHAR" }],
-  row_count: 2,
   warnings: ["Uses saved formula results."],
-};
+});
 beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
@@ -61,8 +61,8 @@ vi.mock("./grid/QueryGrid", () => ({
 vi.mock("./json/JsonResultView", () => ({ JsonResultView: () => <div>JSON result</div> }));
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
-  document.body.replaceChildren();
 });
 
 describe("workbook startup", () => {
@@ -115,7 +115,7 @@ describe("workbook startup", () => {
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Saved Workbook · Shared");
       expect(ui.container.querySelector(".viewer__result-pane")).not.toBeNull();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -132,7 +132,7 @@ describe("workbook startup", () => {
       expect(ui.container.textContent).toContain("Query result grid");
       expect(document.activeElement).toBe(ui.container.querySelector("#query-heading"));
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -155,7 +155,7 @@ describe("workbook startup", () => {
       expect(api.fetchRun).toHaveBeenCalledWith(sql, expect.any(AbortSignal), selected.dataset_id);
       expect(ui.container.textContent).toContain("Query result grid");
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -174,7 +174,7 @@ describe("workbook startup", () => {
       expect(result?.hasAttribute("hidden")).toBe(false);
       expect(api.fetchRun).toHaveBeenCalledOnce();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -194,7 +194,7 @@ describe("workbook startup", () => {
       expect(result?.hasAttribute("hidden")).toBe(false);
       expect(api.fetchRun).toHaveBeenCalledOnce();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -220,7 +220,7 @@ describe("workbook startup", () => {
         "SELECT * FROM data",
       );
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -242,7 +242,7 @@ describe("workbook startup", () => {
       expect(document.activeElement).toBe(button(ui.container, "Change Dataset"));
       expect(ui.container.textContent).toContain("Query result grid");
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -259,7 +259,7 @@ describe("workbook startup", () => {
       expect(ui.container.textContent).not.toContain("Slack file lookup unavailable");
       expect(document.activeElement).toBe(ui.container.querySelector(".workbook-picker h2"));
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 });
@@ -315,7 +315,7 @@ describe("SQL draft and result lifecycle", () => {
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(api.fetchRun).toHaveBeenCalledOnce();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -335,7 +335,7 @@ describe("SQL draft and result lifecycle", () => {
       expect(document.activeElement).toBe(ui.container.querySelector("#query-heading"));
       expect(api.fetchRun).not.toHaveBeenCalled();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -401,7 +401,7 @@ describe("SQL draft and result lifecycle", () => {
         "/api/export/ready",
       );
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -443,7 +443,7 @@ describe("SQL draft and result lifecycle", () => {
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(api.fetchRun).toHaveBeenCalledTimes(3);
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -473,7 +473,7 @@ describe("SQL draft and result lifecycle", () => {
       );
       expect(api.fetchRun).toHaveBeenCalledTimes(2);
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 });
@@ -495,20 +495,7 @@ describe("private saved views", () => {
     );
     const api = fakeApi();
     vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
-    const view: SavedView = {
-      kind: "private",
-      id: "a".repeat(32),
-      name: "Orders",
-      revision: 1,
-      definition: {
-        version: 1,
-        source: { file_id: "F1", workbook: null },
-        sql: "SELECT * FROM data",
-        grid: { sorts: [], filters: {} },
-        columns: [],
-        result_view: "table",
-      },
-    };
+    const view = savedViewFactory.build({ definition: { sql: "SELECT * FROM data" } });
     vi.mocked(api.fetchApply).mockResolvedValue({
       result_id: "d".repeat(32),
       block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
@@ -565,27 +552,14 @@ describe("private saved views", () => {
       );
       expect(api.state.shareView).not.toHaveBeenCalled();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
   it.each([false, true])("shares, updates, copies, and deletes views (focus moved=%s)", async (focusMoved) => {
     const api = fakeApi();
     vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
-    const original: SavedView = {
-      kind: "private",
-      id: "a".repeat(32),
-      name: "Orders",
-      revision: 1,
-      definition: {
-        version: 1,
-        source: { file_id: "F1", workbook: null },
-        sql: "SELECT id FROM data",
-        grid: { sorts: [], filters: {} },
-        columns: [],
-        result_view: "table",
-      },
-    };
+    const original = savedViewFactory.build();
     let records = [original];
     let finishShare!: () => void;
     const shareReady = new Promise<void>((resolve) => {
@@ -689,7 +663,7 @@ describe("private saved views", () => {
       expect(records).toHaveLength(2);
       expect(api.state.deleteView).not.toHaveBeenCalled();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -703,20 +677,12 @@ describe("private saved views", () => {
     async (deleted, retry) => {
       const api = fakeApi();
       vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
-      const view: SavedView = {
+      const view = savedViewFactory.build({
         kind: "shared",
-        id: "a".repeat(32),
         name: "Shared Orders",
         revision: 3,
-        definition: {
-          version: 1,
-          source: { file_id: "F1", workbook: null },
-          sql: "SELECT id FROM data LIMIT 1",
-          grid: { sorts: [], filters: {} },
-          columns: [],
-          result_view: "table",
-        },
-      };
+        definition: { sql: "SELECT id FROM data LIMIT 1" },
+      });
       api.state = {
         sessionKey: `initial-shared-${deleted}`,
         load: vi.fn(async () => ({
@@ -767,7 +733,7 @@ describe("private saved views", () => {
         }
         expect(ui.container.querySelector(".viewer__result-pane")?.hasAttribute("hidden")).toBe(false);
       } finally {
-        act(() => ui.root.unmount());
+        ui.unmount();
       }
     },
   );
@@ -808,7 +774,7 @@ describe("private saved views", () => {
             next.dataset_id,
           );
       } finally {
-        act(() => ui.root.unmount());
+        ui.unmount();
       }
     },
   );
@@ -853,25 +819,16 @@ describe("private saved views", () => {
       );
       expect(ui.container.textContent).not.toContain("Loading data…");
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
   it("suppresses the default query when source identification finishes during restoration", async () => {
     const api = fakeApi();
-    const view: SavedView = {
-      kind: "private",
+    const view = savedViewFactory.build({
       id: "saved",
       name: "Saved Orders",
-      revision: 1,
-      definition: {
-        version: 1,
-        source: { file_id: "F1", workbook: null },
-        sql: "SELECT id FROM data LIMIT 1",
-        grid: { sorts: [], filters: {} },
-        columns: [],
-        result_view: "table",
-      },
-    };
+      definition: { sql: "SELECT id FROM data LIMIT 1" },
+    });
     api.state = {
       sessionKey: "restoration-race",
       load: vi.fn(async () => ({
@@ -925,7 +882,7 @@ describe("private saved views", () => {
       );
       expect(ui.container.textContent).not.toContain("Loading data…");
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -971,7 +928,7 @@ describe("private saved views", () => {
         has_headers: true,
       });
       expect(JSON.stringify(records[0].definition)).not.toContain(selected.dataset_id);
-      act(() => ui.root.unmount());
+      ui.unmount();
       vi.mocked(api.fetchRun).mockClear();
       vi.mocked(api.workbook!.select).mockClear();
       ui = await mount(api);
@@ -1014,27 +971,17 @@ describe("private saved views", () => {
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(button(ui.container, "Save View")).toBeDefined();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
   it("keeps private deletion unavailable without changing the selected view or result", async () => {
     const api = fakeApi();
     vi.mocked(api.fetchSource).mockResolvedValue({ kind: "generated", filename: "orders.parquet" });
-    const view: SavedView = {
-      id: "a".repeat(32),
+    const view = savedViewFactory.build({
       name: "Active Orders",
-      kind: "private",
       revision: 3,
-      definition: {
-        version: 1,
-        source: { file_id: "F1", workbook: null },
-        sql: "SELECT id FROM data",
-        grid: { sorts: [], filters: {} },
-        columns: [],
-        result_view: "table",
-      },
-    };
+    });
     let records = [view];
     api.state = {
       sessionKey: "delete-view-test",
@@ -1079,7 +1026,7 @@ describe("private saved views", () => {
       expect(api.fetchApply).toHaveBeenCalledOnce();
       expect(api.fetchRun).toHaveBeenCalledOnce();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 
@@ -1113,7 +1060,7 @@ describe("private saved views", () => {
     const ui = await mount(first);
     try {
       const firstSignal = vi.mocked(first.state!.load).mock.calls[0][0]!;
-      await act(async () => ui.root.render(<App api={second} />));
+      await act(async () => ui.rerender(<App api={second} />));
       expect(firstSignal.aborted).toBe(true);
       await act(async () =>
         finish({
@@ -1126,7 +1073,7 @@ describe("private saved views", () => {
       expect(ui.container.querySelector("main")?.classList.contains("viewer--dark")).toBe(true);
       expect(second.state!.load).toHaveBeenCalledOnce();
     } finally {
-      act(() => ui.root.unmount());
+      ui.unmount();
     }
   });
 });
@@ -1140,10 +1087,12 @@ function fakeApi(dataset = selected): ViewerApi {
       reader: { format: "xlsx" as const },
     })),
     fetchSchema: vi.fn(async () => ({ columns: selected.columns })),
-    fetchRun: vi.fn(async () => ({
-      result_id: "b".repeat(32),
-      block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
-    })),
+    fetchRun: vi.fn(async () =>
+      queryRunResponseFactory.build({
+        result_id: "b".repeat(32),
+        block: { columns: selected.columns, rows: [["001"]] },
+      }),
+    ),
     fetchRows: vi.fn(),
     fetchJson: vi.fn(),
     fetchExport: vi.fn(),
@@ -1165,13 +1114,11 @@ function fakeApi(dataset = selected): ViewerApi {
   };
 }
 
-async function mount(api: ViewerApi, strict = false) {
+async function mount(api: ViewerApi, strict = false): Promise<RenderResult> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const root = createRoot(container);
-  await act(async () =>
-    root.render(
+  let ui!: RenderResult;
+  await act(async () => {
+    ui = render(
       strict ? (
         <StrictMode>
           <App api={api} />
@@ -1179,9 +1126,9 @@ async function mount(api: ViewerApi, strict = false) {
       ) : (
         <App api={api} />
       ),
-    ),
-  );
-  return { root, container };
+    );
+  });
+  return ui;
 }
 
 function button(container: HTMLElement, text: string): HTMLButtonElement | undefined {

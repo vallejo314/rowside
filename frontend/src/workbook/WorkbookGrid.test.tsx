@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import type { CellRangeParams, GridApi } from "ag-grid-community";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbookGrid } from "./WorkbookGrid";
@@ -34,7 +34,10 @@ vi.mock("ag-grid-react", async () => {
   };
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("worksheet selection synchronization", () => {
   it("ignores delayed programmatic callbacks instead of clipping a native Table to the preview", async () => {
@@ -61,41 +64,30 @@ describe("worksheet selection synchronization", () => {
     const preview: WorkbookPreview = { rectangle: { top: 4, left: 2, bottom: 53, right: 21 }, rows: [], merges: [] };
     const selected = { top: 4, left: 2, bottom: 212, right: 7 };
     const onSelect = vi.fn();
-    const root = createRoot(document.createElement("div"));
-    try {
-      await act(async () =>
-        root.render(<WorkbookGrid preview={preview} selectedRectangle={selected} onSelect={onSelect} />),
-      );
-      expect(state.ranges[0].endRow.rowIndex).toBe(49);
-      expect(onSelect).not.toHaveBeenCalled();
-      await act(async () =>
-        root.render(
-          <WorkbookGrid
-            preview={preview}
-            selectedRectangle={{ top: 10, left: 4, bottom: 11, right: 5 }}
-            onSelect={onSelect}
-          />,
-        ),
-      );
-      expect(state.ranges[0].startRow.rowIndex).toBe(6);
-      expect(state.ranges[0].columns.map((column) => column.getColId())).toEqual(["4", "5"]);
-      expect(onSelect).not.toHaveBeenCalled();
-      await act(async () =>
-        root.render(
-          <WorkbookGrid
-            preview={preview}
-            selectedRectangle={{ top: 100, left: 2, bottom: 200, right: 7 }}
-            onSelect={onSelect}
-          />,
-        ),
-      );
-      expect(state.ranges).toEqual([]);
-      expect(onSelect).not.toHaveBeenCalled();
-      state.ranges = [{ startRow: { rowIndex: 1 }, endRow: { rowIndex: 2 }, columns: [{ getColId: () => "2" }] }];
-      await act(async () => state.props?.onRangeSelectionChanged({ api: state.api! }));
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith({ top: 5, bottom: 6, left: 2, right: 2 });
-    } finally {
-      act(() => root.unmount());
-    }
+    const { rerender } = render(<WorkbookGrid preview={preview} selectedRectangle={selected} onSelect={onSelect} />);
+    await waitFor(() => expect(state.ranges[0].endRow.rowIndex).toBe(49));
+    expect(onSelect).not.toHaveBeenCalled();
+    rerender(
+      <WorkbookGrid
+        preview={preview}
+        selectedRectangle={{ top: 10, left: 4, bottom: 11, right: 5 }}
+        onSelect={onSelect}
+      />,
+    );
+    await waitFor(() => expect(state.ranges[0].startRow.rowIndex).toBe(6));
+    expect(state.ranges[0].columns.map((column) => column.getColId())).toEqual(["4", "5"]);
+    expect(onSelect).not.toHaveBeenCalled();
+    rerender(
+      <WorkbookGrid
+        preview={preview}
+        selectedRectangle={{ top: 100, left: 2, bottom: 200, right: 7 }}
+        onSelect={onSelect}
+      />,
+    );
+    await waitFor(() => expect(state.ranges).toEqual([]));
+    expect(onSelect).not.toHaveBeenCalled();
+    state.ranges = [{ startRow: { rowIndex: 1 }, endRow: { rowIndex: 2 }, columns: [{ getColId: () => "2" }] }];
+    await act(async () => state.props?.onRangeSelectionChanged({ api: state.api! }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ top: 5, bottom: 6, left: 2, right: 2 });
   });
 });

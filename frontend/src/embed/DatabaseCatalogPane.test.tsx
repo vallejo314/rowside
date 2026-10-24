@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { MantineProvider } from "@mantine/core";
+import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DatabaseCatalog } from "../api/databaseApi";
 import { databaseEngine } from "../database/engines";
@@ -37,29 +37,24 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
-  document.body.replaceChildren();
 });
 
 it("shows a database tree with schema and relation counts, then selects a filtered view", async () => {
   const onUseQuery = vi.fn();
   const onRefresh = vi.fn();
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <DatabaseCatalogPane
-          sourceLabel="Demo Analytics"
-          engine={postgres}
-          catalog={catalog}
-          error={null}
-          onRefresh={onRefresh}
-          onUseQuery={onUseQuery}
-        />
-      </MantineProvider>,
-    ),
+  const { container: node } = render(
+    <MantineProvider>
+      <DatabaseCatalogPane
+        sourceLabel="Demo Analytics"
+        engine={postgres}
+        catalog={catalog}
+        error={null}
+        onRefresh={onRefresh}
+        onUseQuery={onUseQuery}
+      />
+    </MantineProvider>,
   );
 
   expect(node.querySelector('[role="tree"]')).not.toBeNull();
@@ -124,83 +119,67 @@ it("shows a database tree with schema and relation counts, then selects a filter
   expect(onUseQuery).toHaveBeenLastCalledWith("two", "orders");
   await act(async () => button(node, "Refresh Schema").click());
   expect(onRefresh).toHaveBeenCalledOnce();
-  await act(async () => root.unmount());
 });
 
 it("offers retry after a catalog error and shows the connected database when no relations are granted", async () => {
   const onRefresh = vi.fn();
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <DatabaseCatalogPane
-          sourceLabel="Demo Analytics"
-          engine={postgres}
-          catalog={null}
-          error="Database unavailable"
-          onRefresh={onRefresh}
-          onUseQuery={vi.fn()}
-        />
-      </MantineProvider>,
-    ),
+  const { container: node, rerender } = render(
+    <MantineProvider>
+      <DatabaseCatalogPane
+        sourceLabel="Demo Analytics"
+        engine={postgres}
+        catalog={null}
+        error="Database unavailable"
+        onRefresh={onRefresh}
+        onUseQuery={vi.fn()}
+      />
+    </MantineProvider>,
   );
   expect(node.querySelector('[role="alert"]')?.textContent).toContain("Database unavailable");
   await act(async () => button(node, "Retry Schema").click());
   expect(onRefresh).toHaveBeenCalledOnce();
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <DatabaseCatalogPane
-          sourceLabel="Demo Analytics"
-          engine={postgres}
-          catalog={{ database_name: "empty_db", columns: [] }}
-          error={null}
-          onRefresh={onRefresh}
-          onUseQuery={vi.fn()}
-        />
-      </MantineProvider>,
-    ),
+  rerender(
+    <MantineProvider>
+      <DatabaseCatalogPane
+        sourceLabel="Demo Analytics"
+        engine={postgres}
+        catalog={{ database_name: "empty_db", columns: [] }}
+        error={null}
+        onRefresh={onRefresh}
+        onUseQuery={vi.fn()}
+      />
+    </MantineProvider>,
   );
   expect(node.textContent).toContain("No readable tables or views were found.");
   expect(node.querySelector('[data-kind="database"]')?.textContent).toContain("empty_db");
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <DatabaseCatalogPane
-          sourceLabel="Demo Analytics"
-          engine={postgres}
-          catalog={{ columns: [] }}
-          error={null}
-          onRefresh={onRefresh}
-          onUseQuery={vi.fn()}
-        />
-      </MantineProvider>,
-    ),
+  rerender(
+    <MantineProvider>
+      <DatabaseCatalogPane
+        sourceLabel="Demo Analytics"
+        engine={postgres}
+        catalog={{ columns: [] }}
+        error={null}
+        onRefresh={onRefresh}
+        onUseQuery={vi.fn()}
+      />
+    </MantineProvider>,
   );
   expect(node.querySelector('[data-kind="database"]')?.textContent).toContain("Connected Database");
-  await act(async () => root.unmount());
 });
 
 it("selects a relation with Enter from the focused tree item", async () => {
   const onUseQuery = vi.fn();
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <DatabaseCatalogPane
-          sourceLabel="Demo Analytics"
-          engine={postgres}
-          catalog={catalog}
-          error={null}
-          onRefresh={vi.fn()}
-          onUseQuery={onUseQuery}
-        />
-      </MantineProvider>,
-    ),
+  const { container: node } = render(
+    <MantineProvider>
+      <DatabaseCatalogPane
+        sourceLabel="Demo Analytics"
+        engine={postgres}
+        catalog={catalog}
+        error={null}
+        onRefresh={vi.fn()}
+        onUseQuery={onUseQuery}
+      />
+    </MantineProvider>,
   );
   await act(async () => button(node, "Expand All").click());
   const item = node.querySelector('[data-kind="table"]')?.closest<HTMLElement>('[role="treeitem"]');
@@ -212,28 +191,22 @@ it("selects a relation with Enter from the focused tree item", async () => {
   expect(button(node, "Use Query").disabled).toBe(false);
   await act(async () => button(node, "Use Query").click());
   expect(onUseQuery).toHaveBeenCalledWith("one", "orders");
-  await act(async () => root.unmount());
 });
 
 it("disables pane and context-menu query actions while a saved view opens", async () => {
   const onUseQuery = vi.fn();
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () =>
-    root.render(
-      <MantineProvider>
-        <DatabaseCatalogPane
-          sourceLabel="Demo Analytics"
-          engine={postgres}
-          catalog={catalog}
-          error={null}
-          queryDisabled
-          onRefresh={vi.fn()}
-          onUseQuery={onUseQuery}
-        />
-      </MantineProvider>,
-    ),
+  const { container: node } = render(
+    <MantineProvider>
+      <DatabaseCatalogPane
+        sourceLabel="Demo Analytics"
+        engine={postgres}
+        catalog={catalog}
+        error={null}
+        queryDisabled
+        onRefresh={vi.fn()}
+        onUseQuery={onUseQuery}
+      />
+    </MantineProvider>,
   );
   await act(async () => button(node, "Expand All").click());
   const table = node.querySelector<HTMLElement>('[data-kind="table"]');
@@ -250,13 +223,8 @@ it("disables pane and context-menu query actions while a saved view opens", asyn
   expect(menuItem.disabled).toBe(true);
   await act(async () => menuItem.click());
   expect(onUseQuery).not.toHaveBeenCalled();
-  await act(async () => root.unmount());
 });
 
 function button(node: HTMLElement, label: string): HTMLButtonElement {
-  const found = [...node.querySelectorAll("button")].find(
-    (item) => item.textContent === label || item.getAttribute("aria-label") === label,
-  );
-  if (!found) throw new Error(`Missing button: ${label}`);
-  return found;
+  return within(node).getByRole("button", { name: label }) as HTMLButtonElement;
 }

@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryRunResponse, ViewerApi } from "../api/contracts";
+import { queryRunResponseFactory } from "../api/testFactories";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
+import { workbookDatasetFactory } from "../workbook/testFactories";
 import type { SavedView, SavedViewDefinition } from "./contracts";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
+import { savedViewFactory } from "./testFactories";
 
 const block = {
   columns: [{ name: "status", data_type: "VARCHAR" }],
@@ -11,14 +14,12 @@ const block = {
   end_of_result: true,
 };
 const selection: WorkbookSelection = { sheet_id: "1", table_name: "Orders", has_headers: true };
-const dataset: WorkbookDataset = {
+const dataset = workbookDatasetFactory.build({
   dataset_id: "new-dataset",
-  sheet_name: "Orders",
   rectangle: { top: 1, left: 1, bottom: 2, right: 1 },
   columns: block.columns,
   row_count: 1,
-  warnings: [],
-};
+});
 const definition: SavedViewDefinition = {
   version: 1,
   source: { file_id: "F1", workbook: null },
@@ -32,13 +33,7 @@ describe("shared viewer operations", () => {
   it("keeps record mutations exclusive and publishes the selected update target", async () => {
     const { viewer } = setup();
     await viewer.runQuery();
-    const record: SavedView = {
-      kind: "private",
-      id: "a".repeat(32),
-      revision: 1,
-      name: "Orders",
-      definition: viewer.getDefinition()!,
-    };
+    const record = savedViewFactory.build({ definition: viewer.getDefinition()! });
     let finish!: (view: SavedView) => void;
     const saving = viewer.saveView(
       async () =>
@@ -62,13 +57,7 @@ describe("shared viewer operations", () => {
   it("allows sharing after flex widths change with the viewport", async () => {
     const { viewer } = setup();
     const flexible = { ...definition, columns: [{ ...definition.columns[0], flex: 1, width: 120 }] };
-    const record: SavedView = {
-      kind: "private",
-      id: "a".repeat(32),
-      revision: 1,
-      name: "Orders",
-      definition: flexible,
-    };
+    const record = savedViewFactory.build({ definition: flexible });
     await viewer.applySavedView(record);
     const snapshot = viewer.getSnapshot();
     viewer.observeColumnLayout(
@@ -117,7 +106,7 @@ describe("shared viewer operations", () => {
 
   it("opens a newer shared definition returned by a confirmed publication retry", async () => {
     const { api, viewer } = setup();
-    const original: SavedView = { kind: "private", id: "a".repeat(32), revision: 1, name: "Orders", definition };
+    const original = savedViewFactory.build({ definition });
     await viewer.applySavedView(original);
     const newer: SavedView = {
       ...original,
@@ -352,7 +341,7 @@ function setup() {
   const api: ViewerApi = {
     fetchSource: vi.fn(),
     fetchSchema: vi.fn(),
-    fetchRun: vi.fn(async () => ({ result_id: "result", block })),
+    fetchRun: vi.fn(async () => queryRunResponseFactory.build({ result_id: "result", block })),
     fetchRows: vi.fn(),
     fetchValues: vi.fn(),
     fetchJson: vi.fn(),

@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, useLayoutEffect } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { cleanup, render, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoApi } from "../api/demoApi";
 import type { ExportLink, ResultViewState, ViewerApi } from "../api/contracts";
 import { EXPIRED_EXPORT_MESSAGE, usePreparedExport } from "./usePreparedExport";
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLElement;
+let rendered: RenderResult | null;
 let flow: ReturnType<typeof usePreparedExport>;
 const state: ResultViewState = { sorts: [], filters: {} };
 const link: ExportLink = { download_path: "/api/example/query/download/csv/ticket", expires_in_seconds: 120 };
@@ -17,14 +17,11 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-10-17T12:00:00Z"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => true) });
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
+  rendered = null;
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
+  cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -139,7 +136,10 @@ describe("prepared export lifecycle", () => {
 });
 
 function _render(api: ViewerApi, resultId = "result-a") {
-  act(() => root.render(<Harness api={api} resultId={resultId} />));
+  const harness = <Harness api={api} resultId={resultId} />;
+  if (rendered) rendered.rerender(harness);
+  else rendered = render(harness);
+  container = rendered.container;
 }
 
 function Harness({ api, resultId }: { api: ViewerApi; resultId: string }) {

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, useLayoutEffect } from "react";
-import { createRoot } from "react-dom/client";
+import { act } from "react";
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Preferences, SavedView, StoredViewerState, ViewerStateApi } from "./contracts";
+import type { Preferences, StoredViewerState, ViewerStateApi } from "./contracts";
+import { savedViewFactory } from "./testFactories";
 import { useStoredViewer } from "./useStoredViewer";
 
 describe("preference write ordering", () => {
@@ -31,30 +32,17 @@ describe("preference write ordering", () => {
         .mockResolvedValue({ theme: "dark", revision: 2 }),
     };
     const client = new QueryClient();
-    const root = createRoot(document.createElement("div"));
-    let stored!: ReturnType<typeof useStoredViewer>;
-    function Harness() {
-      const current = useStoredViewer(api);
-      useLayoutEffect(() => {
-        stored = current;
-      });
-      return null;
-    }
+    const { result, unmount } = renderHook(() => useStoredViewer(api), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
     try {
-      await act(async () =>
-        root.render(
-          <QueryClientProvider client={client}>
-            <Harness />
-          </QueryClientProvider>,
-        ),
-      );
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(stored.data?.preferences.revision).toBe(0);
+      expect(result.current.data?.preferences.revision).toBe(0);
       await act(async () => {
-        stored.savePreferences.mutate("light");
-        stored.savePreferences.mutate("dark");
+        result.current.savePreferences.mutate("light");
+        result.current.savePreferences.mutate("dark");
       });
       expect(api.savePreferences).toHaveBeenCalledExactlyOnceWith("light", 0);
       await act(async () => {
@@ -64,9 +52,9 @@ describe("preference write ordering", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(api.savePreferences).toHaveBeenNthCalledWith(2, "dark", 1);
-      expect(stored.data?.preferences).toEqual({ theme: "dark", revision: 2 });
+      expect(result.current.data?.preferences).toEqual({ theme: "dark", revision: 2 });
     } finally {
-      act(() => root.unmount());
+      unmount();
       client.clear();
       vi.useRealTimers();
       vi.unstubAllGlobals();
@@ -80,20 +68,11 @@ describe("metadata read ordering", () => {
     async (scenario) => {
       vi.useFakeTimers();
       vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-      const view: SavedView = {
-        kind: "private",
+      const view = savedViewFactory.build({
         id: "saved",
         name: "Old",
-        revision: 1,
-        definition: {
-          version: 1,
-          source: { file_id: "F1", workbook: null },
-          sql: "SELECT 1",
-          grid: { sorts: [], filters: {} },
-          columns: [],
-          result_view: "table",
-        },
-      };
+        definition: { sql: "SELECT 1" },
+      });
       const initial: StoredViewerState = {
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
         preferences: { theme: "dark", revision: 0 },
@@ -130,28 +109,15 @@ describe("metadata read ordering", () => {
         }),
       };
       const client = new QueryClient();
-      const root = createRoot(document.createElement("div"));
       const key = ["viewer-state", "T1", "U1", "F1"];
-      let stored!: ReturnType<typeof useStoredViewer>;
-      function Harness() {
-        const current = useStoredViewer(api);
-        useLayoutEffect(() => {
-          stored = current;
-        });
-        return null;
-      }
+      const { result, unmount } = renderHook(() => useStoredViewer(api), {
+        wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+      });
       try {
-        await act(async () =>
-          root.render(
-            <QueryClientProvider client={client}>
-              <Harness />
-            </QueryClientProvider>,
-          ),
-        );
         await act(async () => {
           await vi.advanceTimersByTimeAsync(0);
         });
-        expect(stored.data).toEqual(initial);
+        expect(result.current.data).toEqual(initial);
         const read = () => {
           void client.refetchQueries({ queryKey: key });
         };
@@ -159,10 +125,10 @@ describe("metadata read ordering", () => {
         await act(async () => {
           if (scenario.endsWith("before")) read();
           mutation = scenario.startsWith("save")
-            ? stored.saveView.mutateAsync({ name: "New", definition: view.definition })
+            ? result.current.saveView.mutateAsync({ name: "New", definition: view.definition })
             : scenario.startsWith("delete")
-              ? stored.deleteView.mutateAsync({ view_id: view.id, expected_revision: 1 })
-              : stored.savePreferences.mutateAsync("light");
+              ? result.current.deleteView.mutateAsync({ view_id: view.id, expected_revision: 1 })
+              : result.current.savePreferences.mutateAsync("light");
         });
         if (scenario.endsWith("during")) await act(async () => read());
         await act(async () => {
@@ -181,7 +147,7 @@ describe("metadata read ordering", () => {
           scenario.startsWith("preferences") ? { theme: "light", revision: 1 } : initial.preferences,
         );
       } finally {
-        act(() => root.unmount());
+        unmount();
         client.clear();
         vi.useRealTimers();
         vi.unstubAllGlobals();

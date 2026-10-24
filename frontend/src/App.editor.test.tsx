@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from "@uiw/react-codemirror";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { cleanup, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/contracts";
@@ -25,9 +25,6 @@ it("resets the real editor after editing and saving a view", async () => {
       getBoundingClientRect: () => new DOMRect(),
     }),
   );
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
   const block = {
     columns: [{ name: "amount", data_type: "BIGINT" }],
     rows: [[35]],
@@ -69,14 +66,14 @@ it("resets the real editor after editing and saving a view", async () => {
       savePreferences: vi.fn(),
     },
   };
-  const button = (label: string) =>
-    [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
   const flush = (milliseconds = 10) =>
     act(async () => {
       await new Promise((resolve) => setTimeout(resolve, milliseconds));
     });
   try {
-    await act(async () => root.render(<App api={api} />));
+    const { container } = render(<App api={api} />);
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
     await flush();
     const editor = EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
     const sql = "SELECT * FROM data WHERE amount > 30";
@@ -106,8 +103,7 @@ it("resets the real editor after editing and saving a view", async () => {
     await act(async () => button("Run").click());
     expect(api.fetchRun).toHaveBeenLastCalledWith("SELECT * FROM data", expect.any(AbortSignal), undefined);
   } finally {
-    act(() => root.unmount());
-    container.remove();
+    cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }

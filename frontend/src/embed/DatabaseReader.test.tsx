@@ -1,8 +1,35 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, render, type RenderResult } from "@testing-library/react";
+import { Factory } from "fishery";
+import { http, HttpResponse, type HttpHandler } from "msw";
+import { setupServer } from "msw/node";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { DatabaseCatalog, DatabaseResource } from "../api/databaseApi";
+import type {
+  DatabaseLaunch,
+  DatabaseSavedView,
+  DatabaseSavedViewDefinition,
+  DatabaseStoredState,
+} from "../api/databaseStateApi";
+import { queryRunResponseFactory } from "../api/testFactories";
 import { DatabaseReader } from "./DatabaseReader";
+
+const savedViewFactory = Factory.define<DatabaseSavedView>(({ sequence }) => ({
+  kind: "private",
+  id: sequence.toString(16).padStart(32, "0"),
+  name: "Orders",
+  revision: 1,
+  definition: {
+    version: 2,
+    source: { kind: "database", resource_id: "demo-analytics" },
+    sql: "SELECT status FROM demo.orders",
+    grid: { sorts: [], filters: {} },
+    columns: [],
+    result_view: "table",
+  },
+}));
+const server = setupServer();
 
 const gridEvents = vi.hoisted(() => ({
   states: new Map<
@@ -83,6 +110,8 @@ vi.mock("../grid/QueryGrid", () => ({
 vi.mock("../grid/gridSetup", () => ({ viewerTheme: {} }));
 vi.mock("../json/JsonResultView", () => ({ JsonResultView: () => <div>JSON result</div> }));
 
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+
 beforeEach(() => {
   gridEvents.states.clear();
   gridEvents.columns.clear();
@@ -104,9 +133,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  server.resetHandlers();
   vi.unstubAllGlobals();
-  document.body.replaceChildren();
 });
+afterAll(() => server.close());
 
 it.each([
   ["valid", 200],
@@ -115,60 +146,39 @@ it.each([
   ["session expired", 401],
 ])("checks a %s result when switching back without rerunning SQL", async (_label, status) => {
   let runs = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/database/launch"))
-        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-      if (url.endsWith("/resources"))
-        return response([
-          { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
-          { id: "other-data", label: "Other Data", kind: "postgres" },
-        ]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "demo",
-              table_name: "orders",
-              column_name: "id",
-              data_type: "integer",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views: [], initial_view: null });
-      if (url.endsWith("/rows")) {
-        if (status === 200) return response({ columns: [], rows: [], start_row: 0, end_of_result: true });
-        return new Response(
-          JSON.stringify({
-            detail:
-              status === 410
-                ? { code: "expired_result", message: "Result expired" }
-                : status === 401
-                  ? "Invalid or expired viewer session"
-                  : "Database resource is unavailable",
-          }),
-          { status },
-        );
-      }
-      if (url.endsWith("/run")) {
-        runs++;
-        const body = JSON.parse(String(init?.body)) as { resource_id: string; sql: string };
-        expect(body).toMatchObject({ resource_id: "demo-analytics", sql: 'SELECT * FROM "demo"."orders" LIMIT 1000' });
-        return response({
-          result_id: "result-1",
-          block: { columns: [{ name: "id", data_type: "INTEGER" }], rows: [[1]], start_row: 0, end_of_result: true },
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  _mockReader({
+    resources: [
+      { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
+      { id: "other-data", label: "Other Data", kind: "postgres" },
+    ],
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+      ],
+    },
+    rows: () => {
+      if (status === 200) return response({ columns: [], rows: [], start_row: 0, end_of_result: true });
+      return new Response(
+        JSON.stringify({
+          detail:
+            status === 410
+              ? { code: "expired_result", message: "Result expired" }
+              : status === 401
+                ? "Invalid or expired viewer session"
+                : "Database resource is unavailable",
+        }),
+        { status },
+      );
+    },
+    run: async (request) => {
+      runs++;
+      const body = (await request.json()) as { resource_id: string; sql: string };
+      expect(body).toMatchObject({ resource_id: "demo-analytics", sql: 'SELECT * FROM "demo"."orders" LIMIT 1000' });
+      return response(queryRunResponseFactory.build({ result_id: "result-1" }));
+    },
+  });
+  const { container: node, unmount } = await _mountReader();
 
   await chooseSource(node, "demo-analytics");
   const header = node.querySelector("header.viewer__header");
@@ -224,7 +234,7 @@ it.each([
     );
   }
   expect(runs).toBe(1);
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("opens the explorer as a narrow drawer and quotes a selected relation without running it", async () => {
@@ -234,32 +244,23 @@ it("opens the explorer as a narrow drawer and quotes a selected relation without
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  const fetcher = vi.fn(async (url: string) => {
-    if (url.endsWith("/database/launch"))
-      return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-    if (url.endsWith("/resources"))
-      return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-    if (url.endsWith("/catalog"))
-      return response({
-        database_name: "rowside_demo",
-        columns: [
-          {
-            schema_name: "demo",
-            table_name: 'odd"name',
-            column_name: "id",
-            data_type: "integer",
-            relation_kind: "table",
-          },
-        ],
-      });
-    if (url.endsWith("/state")) return response({ views: [], initial_view: null });
-    throw new Error(`Unexpected request: ${url}`);
+  const run = vi.fn(async () => response(queryRunResponseFactory.build()));
+  _mockReader({
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        {
+          schema_name: "demo",
+          table_name: 'odd"name',
+          column_name: "id",
+          data_type: "integer",
+          relation_kind: "table",
+        },
+      ],
+    },
+    run,
   });
-  vi.stubGlobal("fetch", fetcher);
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
 
   expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
@@ -305,8 +306,8 @@ it("opens the explorer as a narrow drawer and quotes a selected relation without
     'SELECT * FROM "demo"."odd""name" LIMIT 1000',
   );
   expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
-  expect(fetcher.mock.calls.some(([url]) => url.endsWith("/run"))).toBe(false);
-  await act(async () => root.unmount());
+  expect(run).not.toHaveBeenCalled();
+  unmount();
 });
 
 it("keeps explorer search and tree state across a breakpoint change without reopening the drawer", async () => {
@@ -324,34 +325,15 @@ it("keeps explorer search and tree state across a breakpoint change without reop
     narrow = matches;
     await act(async () => listeners.forEach((listener) => listener({ matches })));
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/database/launch"))
-        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-      if (url.endsWith("/resources"))
-        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "demo",
-              table_name: "orders",
-              column_name: "id",
-              data_type: "integer",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views: [] });
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  _mockReader({
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+      ],
+    },
+  });
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
   await changeInput(node.querySelector('[aria-label="Search Database"]') as HTMLInputElement, "orders");
   await act(async () => (node.querySelector('[data-kind="table"]') as HTMLElement).click());
@@ -377,44 +359,21 @@ it("keeps explorer search and tree state across a breakpoint change without reop
   expect((dialog.querySelector('[aria-label="Search Database"]') as HTMLInputElement).value).toBe("orders");
   expect(button(dialog, "Use Query").disabled).toBe(false);
   expect(dialog.querySelector('[data-kind="table"]')).toBeNull();
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("ignores grid callbacks from a result replaced by a newer Run", async () => {
   let runs = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/database/launch"))
-        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-      if (url.endsWith("/resources"))
-        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "demo",
-              table_name: "orders",
-              column_name: "id",
-              data_type: "integer",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views: [] });
-      if (url.endsWith("/run"))
-        return response({
-          result_id: `result-${++runs}`,
-          block: { columns: [{ name: "id", data_type: "INTEGER" }], rows: [[1]], start_row: 0, end_of_result: true },
-        });
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  _mockReader({
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+      ],
+    },
+    run: () => response(queryRunResponseFactory.build({ result_id: `result-${++runs}` })),
+  });
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
   await useRelation(node, "orders");
   await act(async () => button(node, "Run").click());
@@ -428,115 +387,79 @@ it("ignores grid callbacks from a result replaced by a newer Run", async () => {
   const current = node.querySelector('[data-result-id="result-2"]');
   expect(current?.textContent).toContain('"sorts":[]');
   expect(current?.textContent).toMatch(/\s0$/);
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("opens a shared Item with its saved filters on the first Run", async () => {
-  const definition = {
-    version: 2,
-    source: { kind: "database", resource_id: "demo-analytics" },
-    sql: "SELECT status FROM demo.orders",
-    grid: {
-      sorts: [{ column: "status", direction: "asc" }],
-      filters: { status: { kind: "text", operator: "equals", value: "paid" } },
+  const view = savedViewFactory.build({
+    kind: "shared",
+    name: "Paid Orders",
+    definition: {
+      grid: {
+        sorts: [{ column: "status", direction: "asc" }],
+        filters: { status: { kind: "text", operator: "equals", value: "paid" } },
+      },
     },
-    columns: [],
-    result_view: "table",
-  };
-  const view = { kind: "shared", id: "a".repeat(32), name: "Paid Orders", revision: 1, definition };
-  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/database/launch"))
-      return response({
-        resource_id: "demo-analytics",
-        launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: view.id },
-        initial_view: { source: definition.source, view },
-      });
-    if (url.endsWith("/resources"))
-      return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-    if (url.endsWith("/catalog")) return response({ database_name: "rowside_demo", columns: [] });
-    if (url.endsWith("/state")) return response({ views: [view], initial_view: null });
-    if (url.endsWith("/run")) {
-      expect(JSON.parse(String(init?.body))).toMatchObject({
-        resource_id: "demo-analytics",
-        sql: definition.sql,
-        sorts: definition.grid.sorts,
-        filters: definition.grid.filters,
-      });
-      return response({
+  });
+  const { definition } = view;
+  const run = vi.fn(async (request: Request) => {
+    expect(await request.json()).toMatchObject({
+      resource_id: "demo-analytics",
+      sql: definition.sql,
+      sorts: definition.grid.sorts,
+      filters: definition.grid.filters,
+    });
+    return response(
+      queryRunResponseFactory.build({
         result_id: "saved-result",
         block: {
           columns: [{ name: "status", data_type: "VARCHAR" }],
           rows: [["paid"]],
-          start_row: 0,
-          end_of_result: true,
         },
-      });
-    }
-    throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
   });
-  vi.stubGlobal("fetch", fetcher);
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  _mockReader({
+    launch: {
+      resource_id: "demo-analytics",
+      launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: view.id },
+      initial_view: { source: definition.source, view },
+    },
+    state: { views: [view], initial_view: null },
+    run,
+  });
+  const { container: node, unmount } = await _mountReader();
   expect(node.textContent).toContain("Grid saved-result");
   expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe(definition.sql);
-  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/run"))).toHaveLength(1);
-  await act(async () => root.unmount());
+  expect(run).toHaveBeenCalledOnce();
+  unmount();
 });
 
 it("shows a placeholder until an initial shared view and its result are ready", async () => {
-  const view = {
+  const view = savedViewFactory.build({
     kind: "shared",
-    id: "a".repeat(32),
     name: "Paid Orders",
-    revision: 1,
-    definition: {
-      version: 2,
-      source: { kind: "database", resource_id: "demo-analytics" },
-      sql: "SELECT status FROM demo.orders",
-      grid: { sorts: [], filters: {} },
-      columns: [],
-      result_view: "table",
-    },
-  };
+  });
   let finishRun: (result: Response) => void = () => {};
   const run = new Promise<Response>((resolve) => {
     finishRun = resolve;
   });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/database/launch"))
-        return response({
-          resource_id: "demo-analytics",
-          launch: { thread: null, shared_view_id: view.id },
-          initial_view: { source: view.definition.source, view },
-        });
-      if (url.endsWith("/resources"))
-        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "demo",
-              table_name: "orders",
-              column_name: "id",
-              data_type: "integer",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views: [view], initial_view: null });
-      if (url.endsWith("/run")) return run;
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  _mockReader({
+    launch: {
+      resource_id: "demo-analytics",
+      launch: { thread: null, shared_view_id: view.id },
+      initial_view: { source: view.definition.source, view },
+    },
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+      ],
+    },
+    state: { views: [view], initial_view: null },
+    run: () => run,
+  });
+  const { container: node, unmount } = await _mountReader();
 
   expect(node.querySelector('[role="status"]')?.textContent).toContain("Opening Paid Orders…");
   expect(node.querySelector('[aria-label="SQL draft"]')).toBeNull();
@@ -550,57 +473,40 @@ it("shows a placeholder until an initial shared view and its result are ready", 
 
   await act(async () =>
     finishRun(
-      response({
-        result_id: "paid-result",
-        block: {
-          columns: [{ name: "status", data_type: "VARCHAR" }],
-          rows: [["paid"]],
-          start_row: 0,
-          end_of_result: true,
-        },
-      }),
+      response(
+        queryRunResponseFactory.build({
+          result_id: "paid-result",
+          block: {
+            columns: [{ name: "status", data_type: "VARCHAR" }],
+            rows: [["paid"]],
+          },
+        }),
+      ),
     ),
   );
   expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe(view.definition.sql);
   expect(node.textContent).toContain("Grid paid-result");
   expect(node.textContent).not.toContain("Opening Paid Orders…");
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("identifies the older export when a new query exceeds the row limit", async () => {
   let runs = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/database/launch"))
-        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-      if (url.endsWith("/resources"))
-        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-      if (url.endsWith("/catalog")) return response({ database_name: "rowside_demo", columns: [] });
-      if (url.endsWith("/state")) return response({ views: [], initial_view: null });
-      if (url.endsWith("/run")) {
-        if (++runs === 1)
-          return response({
-            result_id: "old-result",
-            block: { columns: [{ name: "id", data_type: "INTEGER" }], rows: [[1]], start_row: 0, end_of_result: true },
-          });
-        return new Response(
-          JSON.stringify({
-            detail: {
-              code: "result_too_large",
-              message: "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result.",
-            },
-          }),
-          { status: 413 },
-        );
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  _mockReader({
+    run: () => {
+      if (++runs === 1) return response(queryRunResponseFactory.build({ result_id: "old-result" }));
+      return new Response(
+        JSON.stringify({
+          detail: {
+            code: "result_too_large",
+            message: "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result.",
+          },
+        }),
+        { status: 413 },
+      );
+    },
+  });
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
   await changeInput(
     node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement,
@@ -614,24 +520,13 @@ it("identifies the older export when a new query exceeds the row limit", async (
   expect(node.textContent).toContain("Grid old-result");
   expect(node.querySelector('[aria-label="Export Query Result"]')).not.toBeNull();
   expect(node.textContent).toContain("The previous query result is still shown. Export downloads that result.");
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("keeps the previous query and result while another saved view opens or fails", async () => {
-  const view = {
-    kind: "private",
-    id: "b".repeat(32),
+  const view = savedViewFactory.build({
     name: "Paid Orders",
-    revision: 1,
-    definition: {
-      version: 2,
-      source: { kind: "database", resource_id: "demo-analytics" },
-      sql: "SELECT status FROM demo.orders",
-      grid: { sorts: [], filters: {} },
-      columns: [],
-      result_view: "table",
-    },
-  };
+  });
   let failRun: (cause: Error) => void = () => {};
   const failingRun = new Promise<Response>((_, reject) => {
     failRun = reject;
@@ -641,42 +536,26 @@ it("keeps the previous query and result while another saved view opens or fails"
     finishRetry = resolve;
   });
   let runs = 0;
+  _mockReader({
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+      ],
+    },
+    state: { views: [view], initial_view: null },
+  });
+  // MSW returns HTTP 500 when a handler throws, so this test stubs fetch to reject.
+  const interceptedFetch = globalThis.fetch;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/database/launch"))
-        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-      if (url.endsWith("/resources"))
-        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "demo",
-              table_name: "orders",
-              column_name: "id",
-              data_type: "integer",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views: [view], initial_view: null });
-      if (url.endsWith("/run")) {
-        if (++runs === 1)
-          return response({
-            result_id: "old-result",
-            block: { columns: [{ name: "id", data_type: "INTEGER" }], rows: [[1]], start_row: 0, end_of_result: true },
-          });
-        return runs === 2 ? failingRun : retryRun;
-      }
-      throw new Error(`Unexpected request: ${url}`);
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/run")) return interceptedFetch(input, init);
+      if (++runs === 1) return Promise.resolve(response(queryRunResponseFactory.build({ result_id: "old-result" })));
+      return runs === 2 ? failingRun : retryRun;
     }),
   );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
   await useRelation(node, "orders");
   await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT 1");
@@ -714,87 +593,74 @@ it("keeps the previous query and result while another saved view opens or fails"
   expect(node.querySelector('[data-result-id="old-result"]')).toBe(oldGrid);
   await act(async () =>
     finishRetry(
-      response({
-        result_id: "new-result",
-        block: {
-          columns: [{ name: "status", data_type: "VARCHAR" }],
-          rows: [["paid"]],
-          start_row: 0,
-          end_of_result: true,
-        },
-      }),
+      response(
+        queryRunResponseFactory.build({
+          result_id: "new-result",
+          block: {
+            columns: [{ name: "status", data_type: "VARCHAR" }],
+            rows: [["paid"]],
+          },
+        }),
+      ),
     ),
   );
   expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe(view.definition.sql);
   expect(node.textContent).toContain("Grid new-result");
   expect(node.textContent).not.toContain("Grid old-result");
   expect(button(node, "Use Query").disabled).toBe(false);
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("saves successful SQL and shares it from the verified Slack thread", async () => {
   let runs = 0;
   let savedSql = "";
   let sharingOperation = "";
-  let views: unknown[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/database/launch"))
-        return response({
-          resource_id: null,
-          launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
-          initial_view: null,
-        });
-      if (url.endsWith("/resources"))
-        return response([{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "demo",
-              table_name: "orders",
-              column_name: "id",
-              data_type: "integer",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views, initial_view: null });
-      if (url.endsWith("/run"))
-        return response({
-          result_id: `result-${++runs}`,
-          block: { columns: [{ name: "id", data_type: "INTEGER" }], rows: [[1]], start_row: 0, end_of_result: true },
-        });
-      if (url.endsWith("/views/share")) {
-        const body = JSON.parse(String(init?.body)) as { operation_id: string; private_view_id: string };
+  let views: DatabaseSavedView[] = [];
+  _mockReader({
+    launch: {
+      resource_id: null,
+      launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
+      initial_view: null,
+    },
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+      ],
+    },
+    state: () => ({ views, initial_view: null }),
+    run: () => response(queryRunResponseFactory.build({ result_id: `result-${++runs}` })),
+    handlers: [
+      http.post("*/api/viewer/database/:resourceId/views/share", async ({ request }) => {
+        const body = (await request.json()) as { operation_id: string; private_view_id: string };
         sharingOperation = body.operation_id;
         expect(body.private_view_id).toBe("b".repeat(32));
-        const shared = {
+        const shared: DatabaseSavedView = {
           id: "c".repeat(32),
           kind: "shared",
           name: "Orders",
           revision: 1,
-          definition: (views[0] as { definition: unknown }).definition,
+          definition: views[0].definition,
         };
         views = [...views, shared];
-        return response(shared);
-      }
-      if (url.endsWith("/views")) {
-        const body = JSON.parse(String(init?.body)) as { name: string; definition: { sql: string } };
+        return HttpResponse.json(shared);
+      }),
+      http.post("*/api/viewer/database/:resourceId/views", async ({ request }) => {
+        const body = (await request.json()) as { name: string; definition: DatabaseSavedViewDefinition };
         savedSql = body.definition.sql;
-        const view = { id: "b".repeat(32), kind: "private", name: body.name, revision: 1, definition: body.definition };
+        const view: DatabaseSavedView = {
+          id: "b".repeat(32),
+          kind: "private",
+          name: body.name,
+          revision: 1,
+          definition: body.definition,
+        };
         views = [view];
-        return response(view);
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+        return HttpResponse.json(view);
+      }),
+    ],
+  });
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
   await useRelation(node, "orders");
   await act(async () => button(node, "Run").click());
@@ -807,59 +673,52 @@ it("saves successful SQL and shares it from the verified Slack thread", async ()
   await act(async () => button(node, "Share View").click());
   expect(sharingOperation).toMatch(/^[0-9a-f]{32}$/);
   expect(node.textContent).toContain("Copy to Private");
-  await act(async () => root.unmount());
+  unmount();
 });
 
 it("shows StarRocks and saves its own engine with backtick-quoted table SQL", async () => {
   let savedDefinition: { version: number; source: { engine: string }; sql: string } | null = null;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/database/launch"))
-        return response({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null });
-      if (url.endsWith("/resources")) return response([{ id: "warehouse", label: "Warehouse", kind: "starrocks" }]);
-      if (url.endsWith("/catalog"))
-        return response({
-          database_name: "rowside_demo",
-          columns: [
-            {
-              schema_name: "rowside_demo",
-              table_name: "order`s",
-              column_name: "id",
-              data_type: "BIGINT",
-              relation_kind: "table",
-            },
-          ],
-        });
-      if (url.endsWith("/state")) return response({ views: [], initial_view: null });
-      if (url.endsWith("/run")) {
-        const body = JSON.parse(String(init?.body)) as { sql: string };
-        expect(body.sql).toBe("SELECT * FROM `rowside_demo`.`order``s` LIMIT 1000");
-        return response({
+  _mockReader({
+    resources: [{ id: "warehouse", label: "Warehouse", kind: "starrocks" }],
+    catalog: {
+      database_name: "rowside_demo",
+      columns: [
+        {
+          schema_name: "rowside_demo",
+          table_name: "order`s",
+          column_name: "id",
+          data_type: "BIGINT",
+          relation_kind: "table",
+        },
+      ],
+    },
+    run: async (request) => {
+      const body = (await request.json()) as { sql: string };
+      expect(body.sql).toBe("SELECT * FROM `rowside_demo`.`order``s` LIMIT 1000");
+      return response(
+        queryRunResponseFactory.build({
           result_id: "starrocks-result",
-          block: { columns: [{ name: "id", data_type: "BIGINT" }], rows: [[1]], start_row: 0, end_of_result: true },
-        });
-      }
-      if (url.endsWith("/views")) {
-        const body = JSON.parse(String(init?.body)) as {
+          block: { columns: [{ name: "id", data_type: "BIGINT" }] },
+        }),
+      );
+    },
+    handlers: [
+      http.post("*/api/viewer/database/:resourceId/views", async ({ request }) => {
+        const body = (await request.json()) as {
           definition: { version: number; source: { engine: string }; sql: string };
         };
         savedDefinition = body.definition;
-        return response({
+        return HttpResponse.json({
           id: "a".repeat(32),
           kind: "private",
           name: "Orders",
           revision: 1,
           definition: body.definition,
         });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    }),
-  );
-  const node = document.createElement("div");
-  document.body.append(node);
-  const root = createRoot(node);
-  await act(async () => root.render(<DatabaseReader token="private-token" />));
+      }),
+    ],
+  });
+  const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "warehouse");
   expect(node.querySelector("h1")?.textContent).toBe("StarRocks Reader");
   expect(node.querySelector('[data-kind="schemas"]')).toBeNull();
@@ -871,8 +730,48 @@ it("shows StarRocks and saves its own engine with backtick-quoted table SQL", as
     version: 3,
     source: { kind: "database", resource_id: "warehouse", engine: "starrocks" },
   });
-  await act(async () => root.unmount());
+  unmount();
 });
+
+type ReaderMocks = {
+  launch?: DatabaseLaunch;
+  resources?: DatabaseResource[];
+  catalog?: DatabaseCatalog;
+  state?: DatabaseStoredState | (() => DatabaseStoredState);
+  run?: (request: Request) => Response | Promise<Response>;
+  rows?: (request: Request) => Response | Promise<Response>;
+  handlers?: HttpHandler[];
+};
+
+function _mockReader({
+  launch = { resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null },
+  resources = [{ id: "demo-analytics", label: "Demo Analytics", kind: "postgres" }],
+  catalog = { database_name: "rowside_demo", columns: [] },
+  state = { views: [], initial_view: null },
+  run,
+  rows,
+  handlers = [],
+}: ReaderMocks = {}): void {
+  const routes: HttpHandler[] = [
+    http.get("*/api/viewer/database/launch", () => HttpResponse.json(launch)),
+    http.get("*/api/viewer/database/resources", () => HttpResponse.json(resources)),
+    http.get("*/api/viewer/database/:resourceId/catalog", () => HttpResponse.json(catalog)),
+    http.get("*/api/viewer/database/:resourceId/state", () =>
+      HttpResponse.json(typeof state === "function" ? state() : state),
+    ),
+  ];
+  if (run) routes.push(http.post("*/api/viewer/database/query/run", ({ request }) => run(request)));
+  if (rows) routes.push(http.post("*/api/viewer/database/query/rows", ({ request }) => rows(request)));
+  server.use(...routes, ...handlers);
+}
+
+async function _mountReader(): Promise<RenderResult> {
+  let ui!: RenderResult;
+  await act(async () => {
+    ui = render(<DatabaseReader token="private-token" />);
+  });
+  return ui;
+}
 
 function response(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });

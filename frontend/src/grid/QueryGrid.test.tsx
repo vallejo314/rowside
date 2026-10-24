@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, forwardRef, useImperativeHandle, useLayoutEffect } from "react";
-import { createRoot } from "react-dom/client";
+import { cleanup, render } from "@testing-library/react";
 import type { AgGridReact, AgGridReactProps } from "ag-grid-react";
 import { describe, expect, it, vi } from "vitest";
 import type { QueryRow } from "../api/contracts";
@@ -23,18 +23,14 @@ describe("grid clipboard feedback", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
-    const container = document.createElement("div");
-    const root = createRoot(container);
+    const { container } = render(
+      <QueryGrid
+        resultId="result-a"
+        firstBlock={{ columns: [], rows: [], start_row: 0, end_of_result: true }}
+        theme="legacy"
+      />,
+    );
     try {
-      act(() =>
-        root.render(
-          <QueryGrid
-            resultId="result-a"
-            firstBlock={{ columns: [], rows: [], start_row: 0, end_of_result: true }}
-            theme="legacy"
-          />,
-        ),
-      );
       await act(async () => {
         gridProps.sendToClipboard!({ data: "cells" } as Parameters<
           NonNullable<AgGridReactProps<QueryRow>["sendToClipboard"]>
@@ -42,7 +38,7 @@ describe("grid clipboard feedback", () => {
       });
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("Copy was blocked by the browser.");
     } finally {
-      act(() => root.unmount());
+      cleanup();
       vi.unstubAllGlobals();
     }
   });
@@ -60,18 +56,14 @@ describe("grid clipboard feedback", () => {
       );
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
       Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
-      const container = document.createElement("div");
-      const root = createRoot(container);
+      const { container } = render(
+        <QueryGrid
+          resultId="result-a"
+          firstBlock={{ columns: [], rows: [], start_row: 0, end_of_result: true }}
+          theme="legacy"
+        />,
+      );
       try {
-        act(() =>
-          root.render(
-            <QueryGrid
-              resultId="result-a"
-              firstBlock={{ columns: [], rows: [], start_row: 0, end_of_result: true }}
-              theme="legacy"
-            />,
-          ),
-        );
         act(() => {
           gridProps.sendToClipboard!({ data: "older" } as Parameters<
             NonNullable<AgGridReactProps<QueryRow>["sendToClipboard"]>
@@ -92,7 +84,7 @@ describe("grid clipboard feedback", () => {
         });
         expect(container.querySelector('[role="alert"]') !== null).toBe(!latestSucceeds);
       } finally {
-        act(() => root.unmount());
+        cleanup();
         vi.unstubAllGlobals();
       }
     },

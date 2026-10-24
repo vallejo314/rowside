@@ -44,6 +44,7 @@ ipykernel = ">=7.4.0,<8"
 
 [tool.pixi.feature.dev.pypi-dependencies]
 types-PyMySQL = ">=1.2.0.20260923,<1.3"
+polyfactory = ">=3.5,<4"
 
 [tool.pixi.feature.dev.tasks]
 demo = { cmd = "python -m scripts.web_demo both", depends-on = ["worker-image-build"], description = "Run the local API and Vite demo" }

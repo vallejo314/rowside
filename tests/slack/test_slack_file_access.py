@@ -15,7 +15,6 @@ from rowside.domain.source_reader import CsvReader, JsonReader, ParquetReader
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.file_access import (
-    APP_FILE_REF_TYPE,
     SlackFileAccessDenied,
     SlackFileLookupUnavailable,
     SlackUserReauthorizationRequired,
@@ -24,6 +23,8 @@ from rowside.slack.file_access import (
     authorize_work_object_file,
 )
 from rowside.slack.file_url import private_slack_file_target
+from tests.factories.slack_file import SlackFileMetadataFactory
+from tests.factories.work_object import WorkObjectOpenFactory
 
 
 def test_matching_user_token_can_open_visible_parquet() -> None:
@@ -237,27 +238,9 @@ def test_private_download_url_cannot_redirect_token_to_another_host() -> None:
 def _client() -> AsyncMock:
     client = AsyncMock(spec=AsyncWebClient)
     client.auth_test.return_value = {"team_id": "T123", "user_id": "U123"}
-    client.files_info.return_value = {
-        "file": {
-            "id": "F123",
-            "name": "orders.parquet",
-            "size": 1024,
-            "file_access": "visible",
-            "is_external": False,
-            "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
-        }
-    }
+    client.files_info.return_value = {"file": SlackFileMetadataFactory.build(id="F123")}
     return client
 
 
 def _opened() -> WorkObjectOpen:
-    return WorkObjectOpen(
-        team_id="T123",
-        user_id="U123",
-        entity_id="F123",
-        entity_type=APP_FILE_REF_TYPE,
-        entity_url="https://viewer.example.com/files/F123",
-        channel_id="C123",
-        message_ts="123.456",
-        trigger_id="trigger-123",
-    )
+    return WorkObjectOpenFactory.build(entity_id="F123")

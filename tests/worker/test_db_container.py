@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from rowside.domain.db_resource import DatabaseResource
 from rowside.worker.errors import WorkerProcessError
 from rowside.worker.pg_container import DatabaseContainerSession
+from tests.factories.db_resource import StarRocksResourceFactory
 
 
 class _Network:
@@ -52,15 +52,11 @@ class _Docker:
 
 def test_starrocks_demo_rejects_a_host_accessible_bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "reader.secret").write_text("synthetic", encoding="utf-8")
-    resource = DatabaseResource(
+    resource = StarRocksResourceFactory.build(
         id="starrocks-demo",
         label="StarRocks Demo",
-        kind="starrocks",
-        team_id="T123",
         host="starrocks",
-        port=9030,
         database="rowside_demo",
-        username="reader",
         password_file=Path("reader.secret"),
         docker_network="rowside-starrocks-demo_database",
         transport="starrocks_demo",

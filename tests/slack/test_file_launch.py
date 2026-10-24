@@ -1,7 +1,6 @@
 """Check the signed Slack event to authorized viewer launch chain."""
 
 import asyncio
-import json
 from time import time
 from typing import cast
 from unittest.mock import AsyncMock
@@ -11,10 +10,12 @@ from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.slack.file_access import APP_FILE_REF_TYPE, SlackFileAccessDenied
+from rowside.slack.file_access import SlackFileAccessDenied
 from rowside.slack.file_launch import issue_verified_file_launch
 from rowside.slack.present_file_details import present_file_details
 from rowside.slack.work_object_open import UntrustedSlackRequest
+from tests.factories.slack_file import SlackFileMetadataFactory
+from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
 def test_verified_slack_user_receives_one_file_scoped_launch() -> None:
@@ -136,21 +137,7 @@ def test_file_denial_never_presents_an_embed() -> None:
 
 
 def _event_body() -> bytes:
-    return json.dumps(
-        {
-            "type": "event_callback",
-            "team_id": "T123",
-            "event": {
-                "type": "entity_details_requested",
-                "user": "U123",
-                "external_ref": {"id": "F123", "type": APP_FILE_REF_TYPE},
-                "entity_url": "https://viewer.example.com/files/F123",
-                "channel": "C123",
-                "message_ts": "123.456",
-                "trigger_id": "trigger-123",
-            },
-        }
-    ).encode("utf-8")
+    return work_object_event_body(WorkObjectOpenFactory.build(entity_id="F123"))
 
 
 def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:
@@ -163,14 +150,5 @@ def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:
 def _client() -> AsyncMock:
     client = AsyncMock(spec=AsyncWebClient)
     client.auth_test.return_value = {"team_id": "T123", "user_id": "U123"}
-    client.files_info.return_value = {
-        "file": {
-            "id": "F123",
-            "name": "orders.parquet",
-            "size": 1024,
-            "file_access": "visible",
-            "is_external": False,
-            "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
-        }
-    }
+    client.files_info.return_value = {"file": SlackFileMetadataFactory.build(id="F123")}
     return client

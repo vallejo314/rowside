@@ -9,6 +9,7 @@ import pytest
 
 import rowside.demo.fixtures.slack_download as slack_fixture
 from rowside.slack import file_download
+from tests.factories.slack_file import SlackFileMetadataFactory
 
 
 def test_downloads_only_the_recorded_parquet_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,14 +92,12 @@ def _fake_slack(
 ) -> Mock:
     client = Mock()
     client.files_info.return_value = {
-        "file": {
-            "id": "F123",
-            "name": "example-orders.parquet",
-            "size": len(body) if reported_size is None else reported_size,
-            "file_access": "visible",
-            "is_external": False,
-            "url_private_download": url,
-        }
+        "file": SlackFileMetadataFactory.build(
+            id="F123",
+            name="example-orders.parquet",
+            size=len(body) if reported_size is None else reported_size,
+            url_private_download=url,
+        )
     }
     monkeypatch.setattr(slack_fixture, "WebClient", lambda token: client)
     response = Mock(status=status)

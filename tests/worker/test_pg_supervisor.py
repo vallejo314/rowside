@@ -8,23 +8,16 @@ import pytest
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
+from tests.factories.db_resource import StarRocksResourceFactory
 
 
 def test_supervisor_uses_starrocks_image_for_starrocks_resource(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    resource = DatabaseResource(
+    resource = StarRocksResourceFactory.build(
         id="warehouse",
         label="Warehouse",
-        kind="starrocks",
-        team_id="T123",
-        host="starrocks.example.com",
-        port=9030,
-        database="analytics",
-        username="reader",
         password_file=Path("reader.secret"),
-        docker_network="rowside-starrocks",
-        transport="verify_full",
     )
     images: list[str] = []
 

@@ -8,7 +8,7 @@ import pytest
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
+from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.domain.saved_view import (
     DatabaseSavedSource,
     DeleteViewRequest,
@@ -35,6 +35,8 @@ from rowside.slack.shared_views import (
 from rowside.slack.work_object_details import InvalidFileCard
 from rowside.viewer_state.publishing import PublicationError, ViewSharing
 from rowside.viewer_state.store import StateConflict, ViewerStateStore
+from tests.factories.db_resource import DatabaseResourceFactory, StarRocksResourceFactory
+from tests.factories.slack_file import SlackFileMetadataFactory
 
 
 def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_path: Path) -> None:
@@ -42,18 +44,10 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
         store = ViewerStateStore(tmp_path)
         sessions = ViewerSessions(b"s" * 32)
         owner = ViewerScope(team_id="T123", user_id="U123", file_id="db:demo-analytics")
-        resource = DatabaseResource(
+        resource = DatabaseResourceFactory.build(
             id="demo-analytics",
             label="Demo Analytics",
-            team_id="T123",
             allowed_user_ids=frozenset({"U123", "U456"}),
-            host="db",
-            port=5432,
-            database="rowside_demo",
-            username="reader",
-            password_file=Path("unused"),
-            docker_network="rowside-pg-demo_database",
-            transport="isolated_local",
         )
         registry = DatabaseResourceRegistry(resources=(resource,))
         bot = AsyncMock()
@@ -127,17 +121,12 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
                     sessions=sessions,
                     viewer_origin=origin,
                 )
-            replacement = DatabaseResource(
+            replacement = StarRocksResourceFactory.build(
                 id=resource.id,
                 label="Replacement",
-                kind="starrocks",
-                team_id="T123",
                 allowed_user_ids=frozenset({"U456"}),
                 host="starrocks",
-                port=9030,
                 database="rowside_demo",
-                username="reader",
-                password_file=Path("unused"),
                 docker_network="rowside-starrocks-demo_database",
                 transport="starrocks_demo",
             )
@@ -208,14 +197,9 @@ def test_shared_card_open_authorizes_the_recipient_and_retains_thread_and_delete
         user = AsyncMock()
         user.auth_test.return_value = {"team_id": "T1", "user_id": "U2"}
         user.files_info.return_value = {
-            "file": {
-                "id": "F123",
-                "name": "orders.parquet",
-                "size": 1024,
-                "is_external": False,
-                "url_private_download": "https://files.slack.com/files-pri/T1-F123/download/orders.parquet",
-                "file_access": "visible",
-            }
+            "file": SlackFileMetadataFactory.build(
+                id="F123", url_private_download="https://files.slack.com/files-pri/T1-F123/download/orders.parquet"
+            )
         }
         try:
             private = await store.save_view(

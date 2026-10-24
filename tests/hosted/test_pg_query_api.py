@@ -1,20 +1,20 @@
 """Verify database routes recheck grants and bind results to viewer sessions."""
 
 import asyncio
-from pathlib import Path
 
 import httpx2
 from fastapi import FastAPI
 
 from rowside.auth.viewer_sessions import ViewerSessions
 from rowside.domain.db_query import DatabaseCatalog
-from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
+from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
 from rowside.domain.row_block import RowBlock
 from rowside.domain.schema import Column
 from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.hosted.pg_query_api import create_database_query_router
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
+from tests.factories.db_resource import DatabaseResourceFactory, StarRocksResourceFactory
 
 _RESULT_ID = "a" * 32
 
@@ -123,19 +123,10 @@ def test_database_routes_dispatch_starrocks_only_for_granted_users() -> None:
 
 async def _check_starrocks_dispatch() -> None:
     sessions = ViewerSessions(b"k" * 32)
-    resource = DatabaseResource(
+    resource = StarRocksResourceFactory.build(
         id="warehouse",
         label="Warehouse",
-        kind="starrocks",
-        team_id="T123",
         allowed_user_ids=frozenset({"U123"}),
-        host="starrocks.example.com",
-        port=9030,
-        database="analytics",
-        username="reader",
-        password_file=Path("unused"),
-        docker_network="rowside-starrocks",
-        transport="verify_full",
     )
     client = _StarRocksClient()
     app = FastAPI()
@@ -153,18 +144,11 @@ async def _check_starrocks_dispatch() -> None:
 
 async def _check_database_routes() -> None:
     sessions = ViewerSessions(b"k" * 32)
-    resource = DatabaseResource(
+    resource = DatabaseResourceFactory.build(
         id="demo-analytics",
         label="Demo Analytics",
-        team_id="T123",
         allowed_user_ids=frozenset({"U123"}),
-        host="db",
-        port=5432,
-        database="rowside_demo",
         username="rowside_reader",
-        password_file=Path("unused"),
-        docker_network="rowside-pg-demo_database",
-        transport="isolated_local",
     )
     client = _Client()
     registry = DatabaseResourceRegistry(resources=(resource,))
@@ -215,18 +199,11 @@ def test_export_remains_available_after_running_on_another_resource() -> None:
 
 async def _check_cross_resource_export() -> None:
     sessions = ViewerSessions(b"k" * 32)
-    first = DatabaseResource(
+    first = DatabaseResourceFactory.build(
         id="demo-analytics",
         label="Demo Analytics",
-        team_id="T123",
         allowed_user_ids=frozenset({"U123"}),
-        host="db",
-        port=5432,
-        database="rowside_demo",
         username="rowside_reader",
-        password_file=Path("unused"),
-        docker_network="rowside-pg-demo_database",
-        transport="isolated_local",
     )
     second = first.model_copy(update={"id": "other-resource", "label": "Other Resource"})
     app = FastAPI()

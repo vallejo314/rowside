@@ -17,7 +17,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from rowside.auth.bolt_oauth import BoltUserOAuth, create_bolt_user_oauth
 from rowside.auth.slack_oauth_api import create_slack_oauth_router
 from rowside.domain.work_object_open import WorkObjectOpen
-from rowside.slack.file_access import APP_FILE_REF_TYPE
+from tests.factories.work_object import WorkObjectOpenFactory
 
 
 def test_bolt_stores_the_user_grant_after_browser_state_validation(tmp_path: Path) -> None:
@@ -242,13 +242,4 @@ def _local_path(url: str) -> str:
 
 
 def _opened() -> WorkObjectOpen:
-    return WorkObjectOpen(
-        team_id="T123",
-        user_id="U123",
-        entity_id="F123",
-        entity_type=APP_FILE_REF_TYPE,
-        entity_url="https://viewer.example.com/files/F123",
-        channel_id="C123",
-        message_ts="123.456",
-        trigger_id="trigger-123",
-    )
+    return WorkObjectOpenFactory.build(entity_id="F123")

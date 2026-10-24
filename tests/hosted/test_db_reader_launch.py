@@ -9,13 +9,14 @@ from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
-from pydantic import SecretBytes, SecretStr
+from pydantic import SecretStr
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.hosted.app import create_hosted_app
-from rowside.hosted.config import HostedPilotConfig
 from rowside.slack.db_reader_card import DB_READER_REF_TYPE, database_reader_card_metadata
+from tests.factories.hosted_config import HostedPilotConfigFactory
+from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
 def test_signed_item_issues_db_scope_without_file_oauth_and_rejects_file_routes(tmp_path: Path) -> None:
@@ -127,19 +128,13 @@ def _app(tmp_path: Path) -> tuple[TestClient, AsyncMock, Event, SignatureVerifie
         ),
         encoding="utf-8",
     )
-    config = HostedPilotConfig(
+    config = HostedPilotConfigFactory.build(
         team_id="T123",
-        bot_token=SecretStr("xoxb-test"),
         signing_secret=SecretStr("test signing secret"),
-        client_id="test-client-id",
-        client_secret=SecretStr("test-client-secret"),
         viewer_origin="https://viewer.example.com",
-        viewer_signing_key=SecretBytes(b"v" * 32),
         oauth_database=tmp_path / "oauth.sqlite3",
         private_file_root=tmp_path / "private",
         state_directory=tmp_path / "viewer-state",
-        supervisor_url="http://127.0.0.1:9009",
-        supervisor_api_token=SecretStr("s" * 32),
         db_resources_file=registry,
         workspace_root=tmp_path,
     )
@@ -164,21 +159,13 @@ def _app(tmp_path: Path) -> tuple[TestClient, AsyncMock, Event, SignatureVerifie
 
 
 def _click(user_id: str, *, entity_url: str = "https://viewer.example.com/reader") -> bytes:
-    return json.dumps(
-        {
-            "type": "event_callback",
-            "team_id": "T123",
-            "event": {
-                "type": "entity_details_requested",
-                "user": user_id,
-                "external_ref": {"id": "reader", "type": DB_READER_REF_TYPE},
-                "entity_url": entity_url,
-                "channel": "C123",
-                "message_ts": "123.456",
-                "trigger_id": "trigger-123",
-            },
-        }
-    ).encode()
+    opened = WorkObjectOpenFactory.build(
+        user_id=user_id,
+        entity_id="reader",
+        entity_type=DB_READER_REF_TYPE,
+        entity_url=entity_url,
+    )
+    return work_object_event_body(opened)
 
 
 def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:

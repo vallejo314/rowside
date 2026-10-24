@@ -25,6 +25,8 @@ from rowside.slack.file_access import APP_FILE_REF_TYPE, UserTokenLookup
 from rowside.slack.present_file_details import present_checked_file_details
 from rowside.slack.work_object_details import InvalidFileCard
 from rowside.slack.work_object_handler import create_work_object_handler
+from tests.factories.slack_file import SlackFileMetadataFactory
+from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
 def test_missing_user_token_prompts_auth_without_presenting_a_file(
@@ -171,14 +173,10 @@ def test_other_card_is_rejected_before_auth_or_file_lookup(has_token: bool, tmp_
 def test_presenter_rejects_other_card_before_issuing_ticket() -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
-    opened = WorkObjectOpen(
-        team_id="T123",
-        user_id="U123",
+    opened = WorkObjectOpenFactory.build(
         entity_id="F123",
         entity_type=APP_FILE_REF_TYPE,
         entity_url="https://other.example.com/files/F123",
-        channel_id="C123",
-        message_ts="123.456",
         trigger_id="trigger-123",
     )
 
@@ -215,14 +213,10 @@ def test_auth_prompt_rejects_a_non_https_url() -> None:
         viewer_origin="https://viewer.example.com",
         user_client_factory=lambda _token: cast(AsyncWebClient, user),
     )
-    opened = WorkObjectOpen(
-        team_id="T123",
-        user_id="U123",
+    opened = WorkObjectOpenFactory.build(
         entity_id="F123",
         entity_type=APP_FILE_REF_TYPE,
         entity_url="https://viewer.example.com/files/F123",
-        channel_id="C123",
-        message_ts="123.456",
         trigger_id="trigger-123",
     )
 
@@ -268,35 +262,12 @@ def _app(
 def _user_client() -> AsyncMock:
     client = AsyncMock(spec=AsyncWebClient)
     client.auth_test.return_value = {"team_id": "T123", "user_id": "U123"}
-    client.files_info.return_value = {
-        "file": {
-            "id": "F123",
-            "name": "orders.parquet",
-            "size": 1024,
-            "file_access": "visible",
-            "is_external": False,
-            "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
-        }
-    }
+    client.files_info.return_value = {"file": SlackFileMetadataFactory.build(id="F123")}
     return client
 
 
 def _body() -> bytes:
-    return json.dumps(
-        {
-            "type": "event_callback",
-            "team_id": "T123",
-            "event": {
-                "type": "entity_details_requested",
-                "user": "U123",
-                "external_ref": {"id": "F123", "type": APP_FILE_REF_TYPE},
-                "entity_url": "https://viewer.example.com/files/F123",
-                "channel": "C123",
-                "message_ts": "123.456",
-                "trigger_id": "trigger-123",
-            },
-        }
-    ).encode()
+    return work_object_event_body(WorkObjectOpenFactory.build(entity_id="F123"))
 
 
 def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:

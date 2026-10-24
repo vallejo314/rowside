@@ -19,11 +19,11 @@ from rowside.demo.web.server import create_app
 from rowside.demo.web.session_manager import DemoSessionManager
 from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
 from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
-from rowside.domain.row_block import RowBlock
 from rowside.domain.schema import ResultSchema
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.worker.container.runner import ContainerWorkerSession
 from rowside.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+from tests.factories.row_block import EmptyRowBlockFactory
 
 
 @pytest.fixture
@@ -253,7 +253,7 @@ def test_demo_excel_rejection_keeps_public_status_and_message(
 ) -> None:
     source = tmp_path / "source"
     source.write_bytes(b"source")
-    result = QueryRunResult(result_id="a" * 32, block=RowBlock(columns=(), rows=(), start_row=0, end_of_result=True))
+    result = QueryRunResult(result_id="a" * 32, block=EmptyRowBlockFactory.build())
     monkeypatch.setattr(DemoSessionManager, "run_query", AsyncMock(return_value=result))
     monkeypatch.setattr(DemoSessionManager, "fetch_query_export", AsyncMock(side_effect=ExcelExportError(reason)))
     with TestClient(create_app(source)) as client:
@@ -271,7 +271,7 @@ def test_demo_excel_rejection_keeps_public_status_and_message(
 def test_demo_xlsx_download_consumes_its_ticket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "source"
     source.write_bytes(b"source")
-    result = QueryRunResult(result_id="a" * 32, block=RowBlock(columns=(), rows=(), start_row=0, end_of_result=True))
+    result = QueryRunResult(result_id="a" * 32, block=EmptyRowBlockFactory.build())
     payload = b"PK-complete-workbook-bytes"
     monkeypatch.setattr(DemoSessionManager, "run_query", AsyncMock(return_value=result))
     monkeypatch.setattr(

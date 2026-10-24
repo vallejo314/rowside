@@ -46,6 +46,7 @@ from rowside.worker.errors import (
 )
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
+from tests.factories.row_block import EmptyRowBlockFactory
 
 
 def test_supervisor_runs_one_worker_and_removes_its_private_file(tmp_path: Path) -> None:
@@ -527,17 +528,17 @@ class _FakeWorker:
     async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
         return QueryApplyResult(
             result_id="0" * 32,
-            block=RowBlock(columns=(), rows=(), start_row=request.start_row, end_of_result=True),
+            block=EmptyRowBlockFactory.build(start_row=request.start_row),
         )
 
     async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
         return QueryRunResult(
             result_id="0" * 32,
-            block=RowBlock(columns=(), rows=(), start_row=request.start_row, end_of_result=True),
+            block=EmptyRowBlockFactory.build(start_row=request.start_row),
         )
 
     async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
-        return RowBlock(columns=(), rows=(), start_row=request.start_row, end_of_result=True)
+        return EmptyRowBlockFactory.build(start_row=request.start_row)
 
     async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
         return SnapshotJsonPage(records=(), start_row=request.start_row, end_of_result=True)

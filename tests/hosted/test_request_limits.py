@@ -13,7 +13,6 @@ from rowside.auth.api import create_viewer_auth_router
 from rowside.auth.viewer_sessions import ViewerSessions
 from rowside.domain.query_request import MAX_SQL_CHARACTERS, QueryRowRequest
 from rowside.domain.query_session import QueryRunResult
-from rowside.domain.row_block import RowBlock
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.hosted.query_api import create_hosted_query_router
 from rowside.hosted.query_manager import HostedQueryManager
@@ -22,6 +21,7 @@ from rowside.hosted.request_limits import (
     MAX_VIEWER_BODY_BYTES,
     ViewerRequestLimitsMiddleware,
 )
+from tests.factories.row_block import EmptyRowBlockFactory
 
 
 @pytest.mark.parametrize("content_length", [None, "1", str(MAX_VIEWER_BODY_BYTES * 2)])
@@ -157,4 +157,4 @@ class _RecordingManager:
 
     async def run_query(self, scope: ViewerScope, request: QueryRowRequest) -> QueryRunResult:
         self.requests.append(request)
-        return QueryRunResult(result_id="0" * 32, block=RowBlock(columns=(), rows=(), start_row=0, end_of_result=True))
+        return QueryRunResult(result_id="0" * 32, block=EmptyRowBlockFactory.build())

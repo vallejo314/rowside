@@ -1,6 +1,5 @@
 """Check that hosted OAuth and viewer sessions use the same user's Slack grant."""
 
-import json
 import logging
 from pathlib import Path
 from threading import Event
@@ -11,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretBytes, SecretStr
+from pydantic import SecretStr
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
@@ -40,9 +39,10 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.hosted.app import create_hosted_app
-from rowside.hosted.config import HostedPilotConfig
 from rowside.hosted.request_limits import MAX_SESSION_BODY_BYTES
-from rowside.slack.file_access import APP_FILE_REF_TYPE
+from tests.factories.hosted_config import HostedPilotConfigFactory
+from tests.factories.slack_file import SlackFileMetadataFactory
+from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
 @pytest.mark.parametrize(
@@ -57,18 +57,13 @@ from rowside.slack.file_access import APP_FILE_REF_TYPE
 def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, filename: str, file_bytes: bytes, reader: FileReader
 ) -> None:
-    config = HostedPilotConfig(
+    config = HostedPilotConfigFactory.build(
         team_id="T123",
         bot_token=SecretStr("xoxb-test"),
         signing_secret=SecretStr("test signing secret"),
-        client_id="test-client-id",
-        client_secret=SecretStr("test-client-secret"),
         viewer_origin="https://viewer.example.com",
-        viewer_signing_key=SecretBytes(b"v" * 32),
         oauth_database=tmp_path / "oauth.sqlite3",
         private_file_root=tmp_path / "private",
-        supervisor_url="http://127.0.0.1:9009",
-        supervisor_api_token=SecretStr("s" * 32),
     )
     oauth = AsyncMock(spec=AsyncWebClient)
     oauth.oauth_v2_access.return_value = {
@@ -88,14 +83,12 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     user = AsyncMock(spec=AsyncWebClient)
     user.auth_test.return_value = {"team_id": "T123", "user_id": "U123"}
     user.files_info.return_value = {
-        "file": {
-            "id": "F123",
-            "name": filename,
-            "size": len(file_bytes),
-            "file_access": "visible",
-            "is_external": False,
-            "url_private_download": f"https://files.slack.com/files-pri/T123-F123/download/{filename}",
-        }
+        "file": SlackFileMetadataFactory.build(
+            id="F123",
+            name=filename,
+            size=len(file_bytes),
+            url_private_download=f"https://files.slack.com/files-pri/T123-F123/download/{filename}",
+        )
     }
 
     def user_client_for(token: str) -> AsyncWebClient:
@@ -284,21 +277,7 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
 
 
 def _work_object_event() -> bytes:
-    return json.dumps(
-        {
-            "type": "event_callback",
-            "team_id": "T123",
-            "event": {
-                "type": "entity_details_requested",
-                "user": "U123",
-                "external_ref": {"id": "F123", "type": APP_FILE_REF_TYPE},
-                "entity_url": "https://viewer.example.com/files/F123",
-                "channel": "C123",
-                "message_ts": "123.456",
-                "trigger_id": "trigger-123",
-            },
-        }
-    ).encode()
+    return work_object_event_body(WorkObjectOpenFactory.build(entity_id="F123"))
 
 
 def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:

@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import SecretBytes, SecretStr
 
 from rowside.hosted.app import create_hosted_app
 from rowside.hosted.config import HostedPilotConfig
 from rowside.worker.supervisor import entrypoint as supervisor_entrypoint
+from tests.factories.hosted_config import HostedPilotConfigFactory
 
 
 def test_hosted_app_loads_explicit_database_resources(tmp_path: Path) -> None:
@@ -41,18 +41,10 @@ def test_supervisor_loads_the_same_registry_without_slack_credentials(
 
 
 def _hosted_config(root: Path, registry_path: Path) -> HostedPilotConfig:
-    return HostedPilotConfig(
+    return HostedPilotConfigFactory.build(
         team_id="T123",
-        bot_token=SecretStr("xoxb-test"),
-        signing_secret=SecretStr("test signing secret"),
-        client_id="test-client-id",
-        client_secret=SecretStr("test-client-secret"),
-        viewer_origin="https://viewer.example.com",
-        viewer_signing_key=SecretBytes(b"v" * 32),
         oauth_database=root / "oauth.sqlite3",
         private_file_root=root / "private",
-        supervisor_url="http://127.0.0.1:9009",
-        supervisor_api_token=SecretStr("s" * 32),
         db_resources_file=registry_path,
         workspace_root=root,
     )

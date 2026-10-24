@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from rowside.auth.api import database_identity_from_authorization
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
+from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.domain.saved_view import (
     DatabaseSavedSource,
     SavedSource,
@@ -24,6 +24,7 @@ from rowside.hosted.db_resource_api import create_database_resource_router
 from rowside.viewer_state.api import create_state_router
 from rowside.viewer_state.publishing import ViewSharing
 from rowside.viewer_state.store import ViewerStateStore
+from tests.factories.db_resource import DatabaseResourceFactory
 
 
 class _Publisher:
@@ -88,18 +89,10 @@ def test_database_views_keep_revisions_and_authorization_scope(tmp_path: Path) -
 async def _exercise_database_views(tmp_path: Path) -> None:
     store = ViewerStateStore(tmp_path)
     sessions = ViewerSessions(b"s" * 32)
-    resource = DatabaseResource(
+    resource = DatabaseResourceFactory.build(
         id="demo-analytics",
         label="Demo Analytics",
-        team_id="T123",
         allowed_user_ids=frozenset({"U123", "U456"}),
-        host="db",
-        port=5432,
-        database="rowside_demo",
-        username="reader",
-        password_file=Path("unused"),
-        docker_network="rowside-pg-demo_database",
-        transport="isolated_local",
     )
     registry = DatabaseResourceRegistry(resources=(resource,))
     definition = SavedViewDefinition(

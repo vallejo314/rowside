@@ -17,7 +17,7 @@ from rowside.auth.bolt_oauth import create_bolt_user_oauth
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.bolt_events import create_work_object_bolt_app
 from rowside.slack.events_api import MAX_SLACK_EVENT_BYTES, create_slack_events_router
-from rowside.slack.file_access import APP_FILE_REF_TYPE
+from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
 def test_signed_url_verification_echoes_the_challenge(tmp_path: Path) -> None:
@@ -166,18 +166,4 @@ def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:
 
 
 def _event_body() -> bytes:
-    return json.dumps(
-        {
-            "type": "event_callback",
-            "team_id": "T123",
-            "event": {
-                "type": "entity_details_requested",
-                "user": "U123",
-                "external_ref": {"id": "F123", "type": APP_FILE_REF_TYPE},
-                "entity_url": "https://viewer.example.com/files/F123",
-                "channel": "C123",
-                "message_ts": "123.456",
-                "trigger_id": "trigger-123",
-            },
-        }
-    ).encode()
+    return work_object_event_body(WorkObjectOpenFactory.build(entity_id="F123"))

@@ -13,6 +13,7 @@ from rowside.domain.viewer_scope import ViewerScope
 from rowside.hosted.file_source import MissingSlackUserToken, SlackFileDownload, SlackFilePreparer
 from rowside.slack.file_access import SlackFileAccessDenied
 from rowside.slack.file_download import SlackFileDownloadError
+from tests.factories.slack_file import SlackFileMetadataFactory
 
 
 def test_prepares_only_the_file_visible_to_the_viewer_and_removes_it(tmp_path: Path) -> None:
@@ -129,14 +130,5 @@ def _preparer(tmp_path: Path, user: AsyncMock, *, download: SlackFileDownload) -
 def _user_client() -> AsyncMock:
     client = AsyncMock(spec=AsyncWebClient)
     client.auth_test.return_value = {"team_id": "T123", "user_id": "U123"}
-    client.files_info.return_value = {
-        "file": {
-            "id": "F123",
-            "name": "orders.parquet",
-            "size": 15,
-            "file_access": "visible",
-            "is_external": False,
-            "url_private_download": "https://files.slack.com/files-pri/T123-F123/download/orders.parquet",
-        }
-    }
+    client.files_info.return_value = {"file": SlackFileMetadataFactory.build(id="F123", size=15)}
     return client

@@ -16,6 +16,7 @@ from rowside.slack.work_object_details import (
     file_details_metadata,
     file_entity_url,
 )
+from tests.factories.work_object import WorkObjectOpenFactory
 
 
 def test_public_card_declares_embed_without_a_launch_ticket() -> None:
@@ -74,13 +75,4 @@ def test_embed_urls_require_a_plain_non_slack_https_origin(origin: str) -> None:
 
 
 def _opened() -> WorkObjectOpen:
-    return WorkObjectOpen(
-        team_id="T123",
-        user_id="U123",
-        entity_id="F123",
-        entity_type=APP_FILE_REF_TYPE,
-        entity_url="https://viewer.example.com/files/F123",
-        channel_id="C123",
-        message_ts="123.456",
-        trigger_id="trigger-123",
-    )
+    return WorkObjectOpenFactory.build(entity_id="F123")

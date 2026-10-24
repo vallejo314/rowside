@@ -7,6 +7,7 @@ import httpx2
 from fastapi import FastAPI
 
 from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.domain.db_query import DatabaseCatalog
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
 from rowside.domain.row_block import RowBlock
@@ -57,6 +58,18 @@ class _Client:
 class _MalformedClient:
     async def execute(self, _resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
         return PgWorkerResponse(request_id=request.request_id, result={"columns": "not columns"})
+
+    async def aclose(self) -> None:
+        pass
+
+
+class _CatalogClient:
+    async def execute(self, _resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        assert request.operation == "metadata"
+        return PgWorkerResponse(
+            request_id=request.request_id,
+            result=DatabaseCatalog(database_name="rowside_demo", columns=()).model_dump(mode="json"),
+        )
 
     async def aclose(self) -> None:
         pass
@@ -135,6 +148,16 @@ async def _check_database_routes() -> None:
         malformed = await http.get("/database/demo-analytics/catalog", headers={"Authorization": f"Bearer {first}"})
         assert malformed.status_code == 502
         assert malformed.json()["detail"]["code"] == "internal"
+    catalog_app = FastAPI()
+    catalog_app.include_router(create_database_query_router(sessions, registry, _CatalogClient()))
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=catalog_app), base_url="http://test") as http:
+        catalog = await http.get("/database/demo-analytics/catalog", headers={"Authorization": f"Bearer {first}"})
+        denied_catalog = await http.get(
+            "/database/demo-analytics/catalog", headers={"Authorization": f"Bearer {denied}"}
+        )
+        assert catalog.status_code == 200
+        assert catalog.json() == {"database_name": "rowside_demo", "columns": []}
+        assert denied_catalog.status_code == 404
 
 
 def test_export_remains_available_after_running_on_another_resource() -> None:

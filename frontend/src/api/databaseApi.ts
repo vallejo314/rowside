@@ -19,7 +19,7 @@ export type DatabaseColumn = {
   data_type: string;
   relation_kind: "table" | "view";
 };
-export type DatabaseCatalog = { columns: DatabaseColumn[] };
+export type DatabaseCatalog = { database_name?: string; columns: DatabaseColumn[] };
 
 export function createDatabaseApi(token: string, resourceId: string) {
   const authorization = { Authorization: `Bearer ${token}` };

@@ -47,7 +47,7 @@ def _entity(viewer_origin: str) -> dict[str, Any]:
         "entity_type": _ITEM_TYPE,
         "entity_payload": {
             "attributes": {
-                "title": {"text": "Rowside SQL Reader"},
+                "title": {"text": "PostgreSQL Reader"},
                 "display_type": "Data Reader",
                 "product_name": "Rowside",
                 "full_size_preview": {"is_supported": True, "mime_type": "application/vnd.slack-embed"},

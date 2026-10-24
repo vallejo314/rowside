@@ -39,7 +39,7 @@ def test_twenty_viewers_share_three_jobs(monkeypatch: Any) -> None:
         sleep(0.01)
         with lock:
             active -= 1
-        return DatabaseCatalog(columns=())
+        return DatabaseCatalog(database_name="demo", columns=())
 
     monkeypatch.setattr(engine, "_operation", operation)
     monkeypatch.setattr(engine, "_write", replies.append)

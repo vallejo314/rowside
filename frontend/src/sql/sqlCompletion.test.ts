@@ -23,6 +23,7 @@ describe("SQL schema completion", () => {
 
 it("keeps PostgreSQL metadata names as literal completion keys", () => {
   const config = sqlConfigForDatabaseCatalog({
+    database_name: "example",
     columns: [
       {
         schema_name: "__proto__",

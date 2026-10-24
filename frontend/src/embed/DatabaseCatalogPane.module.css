@@ -1,0 +1,157 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100%;
+  overflow: hidden;
+  border: 0.0625rem solid var(--viewer-border);
+  border-radius: 0.35rem;
+  background: var(--viewer-surface);
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 0.0625rem solid var(--viewer-border);
+  background: color-mix(in srgb, var(--viewer-surface) 78%, var(--viewer-muted));
+}
+
+.heading svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.pane[data-collapsed] .heading {
+  justify-content: center;
+  padding-inline: 0.25rem;
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.content[hidden] {
+  display: none;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 0.0625rem solid var(--viewer-border);
+}
+
+.toolbar svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.toolbar button:last-child {
+  margin-left: auto;
+}
+
+.search {
+  padding: 0.5rem;
+}
+
+.scroll {
+  max-height: max(12rem, calc(100dvh - 11rem));
+}
+
+.node {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.65rem;
+  min-width: 0;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.node:hover {
+  background: color-mix(in srgb, var(--viewer-surface) 85%, var(--viewer-muted));
+}
+
+.node[data-selected] {
+  background: var(--mantine-color-teal-light);
+}
+
+.node[data-kind="source"],
+.node[data-kind="database"],
+.node[data-kind="schema"] {
+  font-weight: 600;
+}
+
+.chevron {
+  flex: 0 0 0.65rem;
+  color: var(--viewer-muted);
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.icon {
+  flex: 0 0 0.9rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  color: var(--mantine-color-cyan-5);
+}
+
+.node[data-kind="table"] .icon,
+.node[data-kind="view"] .icon {
+  color: var(--mantine-color-teal-5);
+}
+
+.node[data-kind="column"] .icon {
+  color: var(--viewer-muted);
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.count,
+.detail {
+  flex: 0 0 auto;
+  color: var(--viewer-muted);
+  font-size: 0.72rem;
+}
+
+.count {
+  color: var(--mantine-color-cyan-5);
+}
+
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status,
+.empty {
+  padding: 0.75rem;
+  color: var(--viewer-muted);
+}
+
+.status p,
+.empty {
+  margin: 0;
+}
+
+.status button {
+  margin-top: 0.75rem;
+}

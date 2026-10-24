@@ -125,7 +125,7 @@ def create_database_query_router(
     async def catalog(
         resource_id: str, viewer: Annotated[DatabaseSessionIdentity, Depends(identity)]
     ) -> DatabaseCatalog:
-        """List bounded granted columns without exposing source connection details."""
+        """List granted database metadata without exposing the host or credentials."""
         return await execute(resource_id, viewer, "metadata", DatabaseCatalog)
 
     @router.post("/database/query/run")

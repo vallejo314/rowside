@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, MantineProvider, NativeSelect, TextInput, createTheme } from "@mantine/core";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  Drawer,
+  Loader,
+  LoadingOverlay,
+  MantineProvider,
+  NativeSelect,
+  Skeleton,
+  TextInput,
+  createTheme,
+} from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { type QueryRunResponse, type ResultViewState, EXPORT_FORMATS, type ExportFormat } from "../api/contracts";
 import { ApiRequestError, ExpiredResultError } from "../api/responses";
 import {
@@ -24,6 +35,7 @@ import { ResultArea } from "../ResultArea";
 import { SqlEditor } from "../sql/SqlEditor";
 import { sqlConfigForDatabaseCatalog } from "../sql/sqlCompletion";
 import type { ColumnLayout } from "../viewer/contracts";
+import { DatabaseCatalogPane, type DatabaseExplorerState } from "./DatabaseCatalogPane";
 import classes from "./DatabaseReader.module.css";
 
 type ResourceSession = {
@@ -41,8 +53,11 @@ type ResourceSession = {
   viewName: string;
   notice: string | null;
 };
+type OpeningView = { resourceId: string; name: string };
+type PendingView = { name: string; first: boolean };
 
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
+const NARROW_QUERY = "(max-width: 64rem)";
 const EMPTY_SESSION: ResourceSession = {
   draft: "",
   catalog: null,
@@ -71,8 +86,16 @@ export function DatabaseReader({ token }: { token: string }) {
   const [running, setRunning] = useState(false);
   const [checkingResult, setCheckingResult] = useState<string | null>(null);
   const [viewBusy, setViewBusy] = useState(false);
+  const [openingView, setOpeningView] = useState<OpeningView | null>(null);
   const [launch, setLaunch] = useState<DatabaseLaunch | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launchViewSettled, setLaunchViewSettled] = useState(false);
+  const [desktopPaneOpen, setDesktopPaneOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const explorerSnapshot = useRef<{ resourceId: string; state: DatabaseExplorerState } | null>(null);
+  const isNarrow = useMediaQuery(NARROW_QUERY, window.matchMedia(NARROW_QUERY).matches, {
+    getInitialValueInEffect: false,
+  });
   const controlsBusy = running || viewBusy || checkingResult !== null;
   const runRequest = useRef<AbortController | null>(null);
   const initialOpened = useRef(false);
@@ -81,10 +104,16 @@ export function DatabaseReader({ token }: { token: string }) {
   const resultId = session.result?.result_id;
   const api = useMemo(() => createDatabaseApi(token, selectedId), [token, selectedId]);
   const stateApi = useMemo(() => createDatabaseStateApi(token, selectedId), [token, selectedId]);
-  const sqlConfig = useMemo(() => sqlConfigForDatabaseCatalog(session.catalog ?? { columns: [] }), [session.catalog]);
+  const sqlConfig = useMemo(
+    () => sqlConfigForDatabaseCatalog(session.catalog ?? { database_name: "", columns: [] }),
+    [session.catalog],
+  );
   const exportFlow = usePreparedExport(api, session.result?.result_id, session.grid);
   const invalidateExport = exportFlow.invalidate;
   const selectedResource = resources?.find((resource) => resource.id === selectedId);
+  const pendingView = _pendingView(openingView, launch, selectedId, launchViewSettled, session);
+  const showResultStatus = running || checkingResult !== null || Boolean(exportFlow.error || exportFlow.prepared);
+  const resultPaneClass = `viewer__result-pane ${showResultStatus ? "" : classes.resultGap}`;
 
   const updateSession = useCallback((id: string, update: (current: ResourceSession) => ResourceSession) => {
     setSessions((current) => {
@@ -93,6 +122,10 @@ export function DatabaseReader({ token }: { token: string }) {
       return next === previous ? current : { ...current, [id]: next };
     });
   }, []);
+
+  useEffect(() => {
+    if (!isNarrow) setDrawerOpen(false);
+  }, [isNarrow]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -250,6 +283,7 @@ export function DatabaseReader({ token }: { token: string }) {
     async (selected: DatabaseSavedView, fresh = false) => {
       if (viewBusy || running || checkingResult || !selectedId) return;
       setViewBusy(true);
+      setOpeningView({ resourceId: selectedId, name: selected.name });
       invalidateExport();
       try {
         const target = fresh || selected.kind === "private" ? selected : (await stateApi.getShared(selected.id)).view;
@@ -284,6 +318,7 @@ export function DatabaseReader({ token }: { token: string }) {
         }));
       } finally {
         runRequest.current = null;
+        setOpeningView(null);
         setViewBusy(false);
       }
     },
@@ -301,8 +336,12 @@ export function DatabaseReader({ token }: { token: string }) {
     )
       return;
     initialOpened.current = true;
-    if (launch.initial_view.view) void openSaved(launch.initial_view.view, true);
-    else updateSession(selectedId, (current) => ({ ...current, notice: "This shared view was deleted." }));
+    if (launch.initial_view.view)
+      void openSaved(launch.initial_view.view, true).finally(() => setLaunchViewSettled(true));
+    else {
+      updateSession(selectedId, (current) => ({ ...current, notice: "This shared view was deleted." }));
+      setLaunchViewSettled(true);
+    }
   }, [launch, selectedId, selectedResource, openSaved, updateSession, running, viewBusy]);
 
   const saveView = useCallback(async () => {
@@ -386,35 +425,147 @@ export function DatabaseReader({ token }: { token: string }) {
     }
   }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews]);
 
-  const catalogRelations = useMemo(() => {
-    const relations = new Map<string, { schema: string; table: string; kind: "table" | "view"; columns: string[] }>();
-    for (const column of session.catalog?.columns ?? []) {
-      const key = `${column.schema_name}\u0000${column.table_name}`;
-      const relation = relations.get(key) ?? {
-        schema: column.schema_name,
-        table: column.table_name,
-        kind: column.relation_kind,
-        columns: [],
-      };
-      relation.columns.push(`${column.column_name} · ${column.data_type}`);
-      relations.set(key, relation);
-    }
-    return [...relations.values()];
-  }, [session.catalog]);
+  const catalogPane = (
+    <DatabaseCatalogPane
+      key={`catalog:${selectedId}`}
+      sourceLabel={selectedResource?.label ?? "Database Source"}
+      catalog={session.catalog}
+      error={session.catalogError}
+      collapsed={!isNarrow && !desktopPaneOpen}
+      queryDisabled={pendingView !== null}
+      initialState={explorerSnapshot.current?.resourceId === selectedId ? explorerSnapshot.current.state : null}
+      onStateChange={(state) => {
+        explorerSnapshot.current = { resourceId: selectedId, state };
+      }}
+      onToggle={isNarrow ? undefined : () => setDesktopPaneOpen((open) => !open)}
+      onRefresh={() => updateSession(selectedId, (current) => ({ ...current, catalog: null, catalogError: null }))}
+      onUseQuery={(schema, relation) => {
+        if (pendingView) return;
+        updateSession(selectedId, (current) => ({
+          ...current,
+          draft: `SELECT * FROM ${_quoteIdentifier(schema)}.${_quoteIdentifier(relation)} LIMIT 1000`,
+        }));
+        if (isNarrow) setDrawerOpen(false);
+      }}
+    />
+  );
+  const savedControls = selectedResource && (
+    <section className={classes.saved} aria-label="Saved Views">
+      <label className={classes.control}>
+        <span>Saved Views</span>
+        <NativeSelect
+          aria-label="Saved Views"
+          value={session.activeView ? `${session.activeView.kind}:${session.activeView.id}` : ""}
+          disabled={controlsBusy || !session.views}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            const selected = session.views?.find((item) => `${item.kind}:${item.id}` === value);
+            if (selected) void openSaved(selected);
+            else
+              updateSession(selectedId, (current) => ({
+                ...current,
+                activeView: null,
+                viewName: "",
+                notice: null,
+              }));
+          }}
+        >
+          <option value="">New View</option>
+          {(["private", "shared"] as const).map((kind) => (
+            <optgroup key={kind} label={kind === "private" ? "Private Views" : "Shared Views"}>
+              {session.views
+                ?.filter((view) => view.kind === kind)
+                .map((view) => (
+                  <option key={view.id} value={`${view.kind}:${view.id}`}>
+                    {view.name}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </NativeSelect>
+      </label>
+      <label className={classes.control}>
+        <span>View Name</span>
+        <TextInput
+          aria-label="View Name"
+          value={session.viewName}
+          maxLength={100}
+          disabled={controlsBusy}
+          onChange={(event) => {
+            const viewName = event.currentTarget.value;
+            updateSession(selectedId, (current) => ({ ...current, viewName }));
+          }}
+        />
+      </label>
+      <Button
+        variant="light"
+        disabled={!session.result || !session.viewName.trim() || controlsBusy}
+        onClick={() => void saveView()}
+      >
+        {session.activeView ? "Update View" : "Save View"}
+      </Button>
+      {session.activeView?.kind === "private" && (
+        <Button variant="light" disabled={!launch?.launch.thread || controlsBusy} onClick={() => void shareView()}>
+          Share View
+        </Button>
+      )}
+      {session.activeView?.kind === "shared" && (
+        <Button variant="light" disabled={controlsBusy} onClick={() => void copyView()}>
+          Copy to Private
+        </Button>
+      )}
+      {session.activeView && (
+        <Button variant="light" color="red" disabled={controlsBusy} onClick={() => void deleteView()}>
+          Delete View
+        </Button>
+      )}
+    </section>
+  );
+  const resultControls = selectedResource && session.result && (
+    <section className={classes.resultControls} aria-label="Result Controls">
+      <label className={classes.control}>
+        <span>View</span>
+        <NativeSelect
+          aria-label="Result View"
+          value={session.resultView}
+          disabled={controlsBusy}
+          onChange={(event) => {
+            const resultView = event.currentTarget.value as "table" | "json";
+            updateSession(selectedId, (current) => ({ ...current, resultView }));
+          }}
+        >
+          <option value="table">Table</option>
+          <option value="json">JSON</option>
+        </NativeSelect>
+      </label>
+      <label className={classes.control}>
+        <span>Export</span>
+        <NativeSelect
+          aria-label="Export Query Result"
+          value=""
+          disabled={exportFlow.exporting || controlsBusy}
+          onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
+        >
+          <option value="" disabled>
+            {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
+          </option>
+          {EXPORT_FORMATS.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+    </section>
+  );
 
   return (
     <MantineProvider theme={theme} forceColorScheme={mode}>
       <main className={`viewer viewer--${mode} ag-theme-mode ${classes.page}`} data-ag-theme-mode={mode}>
-        <header className="viewer__header">
-          <div className="viewer__heading">
-            <p className="viewer__eyebrow">POSTGRESQL READER</p>
-            <h1>{selectedResource?.label ?? "SQL Reader"}</h1>
-            <p className="viewer__description">
-              {selectedResource
-                ? "Run a read query against this configured source."
-                : "Choose an authorized source to begin."}
-            </p>
-          </div>
+        <header className={`viewer__header ${classes.header}`}>
+          <h1 className={classes.screenReaderTitle}>PostgreSQL Reader</h1>
+          {savedControls}
+          {resultControls}
           <div className={classes.controls}>
             <label className={classes.control}>
               <span>Source</span>
@@ -424,6 +575,7 @@ export function DatabaseReader({ token }: { token: string }) {
                 disabled={controlsBusy || !resources}
                 onChange={(event) => {
                   invalidateExport();
+                  explorerSnapshot.current = null;
                   const nextId = event.currentTarget.value;
                   const prior = sessions[nextId]?.result;
                   setCheckingResult(prior ? `${nextId}:${prior.result_id}` : null);
@@ -467,254 +619,183 @@ export function DatabaseReader({ token }: { token: string }) {
           </p>
         )}
         {selectedResource && (
-          <>
-            <section className={classes.saved} aria-label="Saved Views">
-              <label className={classes.control}>
-                <span>Saved Views</span>
-                <NativeSelect
-                  aria-label="Saved Views"
-                  value={session.activeView ? `${session.activeView.kind}:${session.activeView.id}` : ""}
-                  disabled={controlsBusy || !session.views}
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    const selected = session.views?.find((item) => `${item.kind}:${item.id}` === value);
-                    if (selected) void openSaved(selected);
-                    else
-                      updateSession(selectedId, (current) => ({
-                        ...current,
-                        activeView: null,
-                        viewName: "",
-                        notice: null,
-                      }));
-                  }}
-                >
-                  <option value="">New View</option>
-                  {(["private", "shared"] as const).map((kind) => (
-                    <optgroup key={kind} label={kind === "private" ? "Private Views" : "Shared Views"}>
-                      {session.views
-                        ?.filter((view) => view.kind === kind)
-                        .map((view) => (
-                          <option key={view.id} value={`${view.kind}:${view.id}`}>
-                            {view.name}
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))}
-                </NativeSelect>
-              </label>
-              <label className={classes.control}>
-                <span>View Name</span>
-                <TextInput
-                  aria-label="View Name"
-                  value={session.viewName}
-                  maxLength={100}
-                  disabled={controlsBusy}
-                  onChange={(event) => {
-                    const viewName = event.currentTarget.value;
-                    updateSession(selectedId, (current) => ({ ...current, viewName }));
-                  }}
-                />
-              </label>
-              <Button
-                variant="light"
-                disabled={!session.result || !session.viewName.trim() || controlsBusy}
-                onClick={() => void saveView()}
+          <div
+            className={`${classes.workspace} ${isNarrow ? "" : desktopPaneOpen ? classes.workspaceWithPane : classes.workspaceWithCollapsedPane}`}
+          >
+            {isNarrow ? (
+              <Drawer
+                opened={drawerOpen}
+                onClose={() => setDrawerOpen(false)}
+                title="Database Explorer"
+                size="min(24rem, 90vw)"
+                keepMounted
               >
-                {session.activeView ? "Update View" : "Save View"}
-              </Button>
-              {session.activeView?.kind === "private" && (
+                <div id="database-schema-pane">{catalogPane}</div>
+              </Drawer>
+            ) : (
+              <aside id="database-schema-pane" className={classes.catalogColumn}>
+                {catalogPane}
+              </aside>
+            )}
+            <div className={classes.queryWorkspace}>
+              {isNarrow && (
                 <Button
-                  variant="light"
-                  disabled={!launch?.launch.thread || controlsBusy}
-                  onClick={() => void shareView()}
-                >
-                  Share View
-                </Button>
-              )}
-              {session.activeView?.kind === "shared" && (
-                <Button variant="light" disabled={controlsBusy} onClick={() => void copyView()}>
-                  Copy to Private
-                </Button>
-              )}
-              {session.activeView && (
-                <Button variant="subtle" color="red" disabled={controlsBusy} onClick={() => void deleteView()}>
-                  Delete View
-                </Button>
-              )}
-            </section>
-            {!session.views && !session.viewsError && <p role="status">Loading saved views…</p>}
-            {session.viewsError && (
-              <p className="viewer__error" role="alert">
-                {session.viewsError}{" "}
-                <Button
+                  className={classes.paneToggle}
                   size="xs"
                   variant="subtle"
-                  onClick={() => updateSession(selectedId, (current) => ({ ...current, viewsError: null }))}
+                  aria-controls="database-schema-pane"
+                  aria-expanded={drawerOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => setDrawerOpen(true)}
                 >
-                  Retry Saved Views
+                  Browse Database
                 </Button>
-              </p>
-            )}
-            {session.notice && (
-              <p className="viewer__error" role="alert">
-                {session.notice}
-              </p>
-            )}
-            <section className={classes.catalog} aria-label="Database Schema">
-              <div className={classes.sectionHeading}>
-                <h2>Schema</h2>
-                {session.catalogError && (
+              )}
+              {!session.views && !session.viewsError && <p role="status">Loading saved views…</p>}
+              {session.viewsError && (
+                <p className="viewer__error" role="alert">
+                  {session.viewsError}{" "}
                   <Button
                     size="xs"
-                    variant="light"
-                    onClick={() => updateSession(selectedId, (current) => ({ ...current, catalogError: null }))}
+                    variant="subtle"
+                    onClick={() => updateSession(selectedId, (current) => ({ ...current, viewsError: null }))}
                   >
-                    Retry Schema
+                    Retry Saved Views
                   </Button>
-                )}
-              </div>
-              {!session.catalog && !session.catalogError && <p role="status">Loading schema…</p>}
-              {session.catalogError && (
-                <p className="viewer__error" role="alert">
-                  {session.catalogError}
                 </p>
               )}
-              {session.catalog && catalogRelations.length === 0 && <p>No readable tables or views were found.</p>}
-              <div className={classes.relations}>
-                {catalogRelations.map((relation) => (
-                  <details key={`${relation.schema}.${relation.table}`} className={classes.relation}>
-                    <summary>
-                      {relation.schema}.{relation.table} <span>{relation.kind}</span>
-                    </summary>
-                    <ul>
-                      {relation.columns.map((column) => (
-                        <li key={column}>{column}</li>
-                      ))}
-                    </ul>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      onClick={() =>
-                        updateSession(selectedId, (current) => ({
-                          ...current,
-                          draft: `SELECT * FROM ${_quoteIdentifier(relation.schema)}.${_quoteIdentifier(relation.table)} LIMIT 1000`,
-                        }))
-                      }
-                    >
-                      Use Query
-                    </Button>
-                  </details>
-                ))}
-              </div>
-            </section>
-            <SqlEditor
-              key={selectedId}
-              mode={mode}
-              sqlDraft={session.draft}
-              defaultSql=""
-              sqlConfig={sqlConfig}
-              onSqlDraftChange={(draft) => updateSession(selectedId, (current) => ({ ...current, draft }))}
-              onRun={runQuery}
-              disabled={controlsBusy}
-            />
-            <ResultArea
-              feedback={
-                running ? (
-                  <p role="status">Running query…</p>
-                ) : checkingResult ? (
-                  <p role="status">Checking saved result…</p>
-                ) : null
-              }
-            >
-              {session.result && (
-                <div className={classes.resultActions}>
-                  <span>Result from the last successful Run</span>
-                  <label className={classes.control}>
-                    <span>View</span>
-                    <NativeSelect
-                      aria-label="Result View"
-                      value={session.resultView}
-                      disabled={controlsBusy}
-                      onChange={(event) => {
-                        const resultView = event.currentTarget.value as "table" | "json";
-                        updateSession(selectedId, (current) => ({
-                          ...current,
-                          resultView,
-                        }));
-                      }}
-                    >
-                      <option value="table">Table</option>
-                      <option value="json">JSON</option>
-                    </NativeSelect>
-                  </label>
-                  <label className={classes.control}>
-                    <span>Export</span>
-                    <NativeSelect
-                      aria-label="Export Query Result"
-                      value=""
-                      disabled={exportFlow.exporting || controlsBusy}
-                      onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
-                    >
-                      <option value="" disabled>
-                        {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
-                      </option>
-                      {EXPORT_FORMATS.map(({ value, label }) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </label>
-                </div>
-              )}
-              {exportFlow.error && (
+              {session.notice && (
                 <p className="viewer__error" role="alert">
-                  {exportFlow.error}
+                  {session.notice}
                 </p>
               )}
-              {exportFlow.prepared && (
-                <ExportStatus
-                  prepared={exportFlow.prepared}
-                  copied={exportFlow.copied}
-                  linkInputRef={exportFlow.linkInputRef}
-                  onCopy={() => void exportFlow.copyLink()}
+              <_SavedViewStage pending={pendingView}>
+                <SqlEditor
+                  key={selectedId}
+                  mode={mode}
+                  sqlDraft={session.draft}
+                  defaultSql=""
+                  sqlConfig={sqlConfig}
+                  onSqlDraftChange={(draft) => updateSession(selectedId, (current) => ({ ...current, draft }))}
+                  onRun={runQuery}
+                  disabled={controlsBusy}
                 />
-              )}
-            </ResultArea>
-            {session.result && !checkingResult && (
-              <>
-                <div className="viewer__result-pane" hidden={session.resultView !== "table"}>
-                  <QueryGrid
-                    key={session.result.result_id}
-                    resultId={session.result.result_id}
-                    firstBlock={session.result.block}
-                    theme={viewerTheme}
-                    fetchRows={api.fetchRows}
-                    fetchValues={api.fetchValues}
-                    initialGridState={session.grid}
-                    firstBlockState={session.firstBlockState}
-                    columnLayout={session.columns}
-                    onColumnLayoutChange={observeColumns}
-                    onResultViewStateChange={observeGrid}
-                  />
-                </div>
-                {session.resultView === "json" && (
-                  <div className="viewer__result-pane">
-                    <JsonResultView
-                      key={`${session.result.result_id}:${JSON.stringify(session.grid)}`}
-                      resultId={session.result.result_id}
-                      gridState={session.grid}
-                      visible
-                      fetchJson={api.fetchJson}
-                    />
-                  </div>
+                {showResultStatus && (
+                  <ResultArea
+                    feedback={
+                      running ? (
+                        <p role="status">Running query…</p>
+                      ) : checkingResult ? (
+                        <p role="status">Checking saved result…</p>
+                      ) : null
+                    }
+                  >
+                    {(exportFlow.error || exportFlow.prepared) && (
+                      <>
+                        {exportFlow.error && (
+                          <p className="viewer__error" role="alert">
+                            {exportFlow.error}
+                          </p>
+                        )}
+                        {exportFlow.prepared && (
+                          <ExportStatus
+                            prepared={exportFlow.prepared}
+                            copied={exportFlow.copied}
+                            linkInputRef={exportFlow.linkInputRef}
+                            onCopy={() => void exportFlow.copyLink()}
+                          />
+                        )}
+                      </>
+                    )}
+                  </ResultArea>
                 )}
-              </>
-            )}
-          </>
+                {session.result && !checkingResult && (
+                  <>
+                    <div className={resultPaneClass} hidden={session.resultView !== "table"}>
+                      <QueryGrid
+                        key={session.result.result_id}
+                        resultId={session.result.result_id}
+                        firstBlock={session.result.block}
+                        theme={viewerTheme}
+                        fetchRows={api.fetchRows}
+                        fetchValues={api.fetchValues}
+                        initialGridState={session.grid}
+                        firstBlockState={session.firstBlockState}
+                        columnLayout={session.columns}
+                        onColumnLayoutChange={observeColumns}
+                        onResultViewStateChange={observeGrid}
+                      />
+                    </div>
+                    {session.resultView === "json" && (
+                      <div className={resultPaneClass}>
+                        <JsonResultView
+                          key={`${session.result.result_id}:${JSON.stringify(session.grid)}`}
+                          resultId={session.result.result_id}
+                          gridState={session.grid}
+                          visible
+                          fetchJson={api.fetchJson}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </_SavedViewStage>
+            </div>
+          </div>
         )}
       </main>
     </MantineProvider>
+  );
+}
+
+function _pendingView(
+  opening: OpeningView | null,
+  launch: DatabaseLaunch | null,
+  resourceId: string,
+  launchViewSettled: boolean,
+  session: ResourceSession,
+): PendingView | null {
+  const name =
+    opening?.resourceId === resourceId
+      ? opening.name
+      : launch?.initial_view && launch.resource_id === resourceId && !launchViewSettled
+        ? (launch.initial_view.view?.name ?? "Saved View")
+        : null;
+  return name === null ? null : { name, first: !session.draft && !session.result };
+}
+
+function _SavedViewStage({ pending, children }: { pending: PendingView | null; children: ReactNode }) {
+  if (pending?.first)
+    return (
+      <div className={classes.initialView} aria-busy="true">
+        <_OpeningMessage name={pending.name} />
+        <Skeleton className={classes.mutedSkeleton} height="8rem" radius="sm" />
+        <Skeleton className={`${classes.mutedSkeleton} ${classes.resultSkeleton}`} radius="sm" />
+      </div>
+    );
+  return (
+    <div className={classes.queryStage} aria-busy={pending ? "true" : undefined}>
+      <div className={classes.queryStageContent} inert={Boolean(pending)}>
+        {children}
+      </div>
+      {pending && (
+        <LoadingOverlay
+          visible
+          overlayProps={{ backgroundOpacity: 0.5 }}
+          loaderProps={{
+            children: <_OpeningMessage name={pending.name} />,
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function _OpeningMessage({ name }: { name: string }) {
+  return (
+    <div className={classes.openingMessage} role="status">
+      <Loader size="sm" /> <span>Opening {name}…</span>
+    </div>
   );
 }
 

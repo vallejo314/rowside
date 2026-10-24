@@ -77,7 +77,7 @@ The dry run can reuse the channel from the last database or example-file card. E
 
 ## Walk through the reader
 
-Open the Item card in Slack and choose **Demo Analytics** from the resource picker. Expand `demo.orders`, `demo.customers`, and `demo.order_items` under **Schema**. **Use Query** fills the editor with a bounded SELECT for the selected table; the current result stays on screen until you press **Run**.
+Open the Item card in Slack and select **Demo Analytics**. In **Database**, expand `demo` and **Tables**, then select `orders`, `customers`, or `order_items`. Expand a table to see its columns. **Use Query** or a table's right-click **Query...** action inserts a quoted `SELECT ... LIMIT 1000` into the editor. Press **Run** to execute it; the current result stays visible until then. On a wide screen, the header chevrons collapse the pane. In a narrow Slack panel, **Browse Database** opens it.
 
 For a joined and aggregated result, paste this query and press **Run**:
 

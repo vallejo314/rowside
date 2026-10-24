@@ -14,8 +14,118 @@
   flex: 1 0 22rem;
 }
 
+.page .header {
+  justify-content: flex-start;
+}
+
+.screenReaderTitle {
+  position: absolute;
+  inline-size: 0.0625rem;
+  block-size: 0.0625rem;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.workspace {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 1rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspaceWithPane {
+  grid-template-columns: 22rem minmax(0, 1fr);
+}
+
+.workspaceWithCollapsedPane {
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+}
+
+.catalogColumn {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.queryWorkspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.queryStage,
+.queryStageContent,
+.initialView {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.queryStage {
+  position: relative;
+}
+
+.resultGap {
+  margin-block-start: 0.5rem;
+}
+
+.initialView {
+  gap: 0.75rem;
+}
+
+.mutedSkeleton[data-animate]::after {
+  animation: mutedSkeletonPulse 1500ms linear infinite;
+}
+
+@keyframes mutedSkeletonPulse {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.openingMessage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding-inline: 0.75rem;
+  color: var(--viewer-muted);
+  text-align: center;
+}
+
+.openingMessage span {
+  overflow-wrap: anywhere;
+}
+
+.initialView .openingMessage {
+  justify-content: flex-start;
+}
+
+.resultSkeleton {
+  flex: 1 1 auto;
+  min-height: 12rem;
+}
+
+.paneToggle {
+  align-self: flex-start;
+}
+
 .controls,
-.resultActions,
+.resultControls,
 .saved {
   display: flex;
   flex-wrap: wrap;
@@ -23,10 +133,20 @@
   gap: 0.75rem;
 }
 
+.controls {
+  margin-left: auto;
+}
+
 .saved {
-  margin: 1rem 0;
+  flex: 1 1 32rem;
+  min-width: 0;
+  margin: 0;
   align-items: end;
-  flex-shrink: 0;
+}
+
+.resultControls {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .control {
@@ -37,64 +157,18 @@
   font-size: 0.8rem;
 }
 
-.catalog {
-  margin: 1rem 0;
-  padding: 1rem;
-  flex-shrink: 0;
-  border: 0.0625rem solid var(--viewer-border);
-  border-radius: 0.5rem;
-  background: var(--viewer-surface);
-}
+@media (max-width: 64rem) {
+  .controls {
+    order: 1;
+    margin-left: 0;
+  }
 
-.sectionHeading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
+  .saved {
+    order: 2;
+    flex-basis: 100%;
+  }
 
-.sectionHeading h2 {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
-.relations {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 0.5rem;
-  max-height: 15rem;
-  overflow: auto;
-}
-
-.relation {
-  padding: 0.5rem;
-  border: 0.0625rem solid var(--viewer-border);
-  border-radius: 0.4rem;
-}
-
-.relation summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.relation summary span {
-  margin-left: 0.5rem;
-  color: var(--viewer-muted);
-  font-size: 0.75rem;
-}
-
-.relation ul {
-  max-height: 8rem;
-  padding-left: 1.25rem;
-  overflow: auto;
-  font-size: 0.8rem;
-}
-
-.resultActions {
-  padding: 0.5rem 0;
-}
-
-.resultActions > span {
-  margin-right: auto;
-  color: var(--viewer-muted);
-  font-size: 0.8rem;
+  .resultControls {
+    order: 3;
+  }
 }

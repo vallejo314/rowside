@@ -49,10 +49,11 @@ class DatabaseColumnInfo(BaseModel):
 
 
 class DatabaseCatalog(BaseModel):
-    """Return a bounded list of granted columns."""
+    """Describe the connected database and its readable columns."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    database_name: str = Field(min_length=1, max_length=255)
     columns: tuple[DatabaseColumnInfo, ...] = Field(max_length=500)
 
 

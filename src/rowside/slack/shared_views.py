@@ -68,7 +68,7 @@ def shared_card_metadata(viewer_origin: str, view: SavedView) -> dict[str, Any]:
         entity = metadata["entities"][0]
         entity["url"] = database_shared_view_url(viewer_origin, source.resource_id, view.id)
         entity["external_ref"] = {"id": view.id, "type": DB_SHARED_VIEW_REF_TYPE}
-        entity["entity_payload"]["attributes"]["title"]["text"] = view.name
+        entity["entity_payload"]["attributes"]["title"]["text"] = f"PostgreSQL Reader - {view.name}"
         entity["entity_payload"]["custom_fields"] = [
             {"key": "source", "label": "Source", "type": "string", "value": source.resource_id}
         ]

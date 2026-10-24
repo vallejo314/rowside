@@ -306,6 +306,9 @@ class PgWorkerEngine:
         with connection.transaction():
             connection.execute("SET TRANSACTION READ ONLY")
             connection.execute("SET LOCAL statement_timeout = 5000")
+            database_name_row = connection.execute("SELECT current_database()").fetchone()
+            if database_name_row is None or not isinstance(database_name_row[0], str):
+                raise DatabaseSourceUnavailable("Database name is unavailable")
             rows = connection.execute(
                 "SELECT c.table_schema, c.table_name, c.column_name, c.data_type, t.table_type "
                 "FROM information_schema.columns AS c "
@@ -317,6 +320,7 @@ class PgWorkerEngine:
         if len(rows) > 500:
             raise SqlSnapshotTooLargeError("Metadata exceeds 500 columns")
         return DatabaseCatalog(
+            database_name=database_name_row[0],
             columns=tuple(
                 DatabaseColumnInfo(
                     schema_name=row[0],
@@ -326,7 +330,7 @@ class PgWorkerEngine:
                     relation_kind="view" if row[4] == "VIEW" else "table",
                 )
                 for row in rows
-            )
+            ),
         )
 
     def _write(self, response: PgWorkerResponse) -> None:

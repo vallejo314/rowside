@@ -96,6 +96,7 @@ def test_public_item_card_contains_no_resource_connection_details() -> None:
     entity = card["entities"][0]
     assert entity["external_ref"] == {"id": "reader", "type": DB_READER_REF_TYPE}
     assert entity["entity_type"] == "slack#/entities/item"
+    assert entity["entity_payload"]["attributes"]["title"]["text"] == "PostgreSQL Reader"
     assert "?ticket=" not in json.dumps(card)
 
 

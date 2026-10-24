@@ -108,6 +108,7 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
     try:
         metadata = await session.request(_request("metadata"))
         assert metadata.error is None, metadata
+        assert metadata.result["database_name"] == "rowside_demo"
         assert any(item["table_name"] == "orders" for item in metadata.result["columns"])
         run = await session.request(
             _request(

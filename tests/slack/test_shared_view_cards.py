@@ -78,6 +78,9 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
             )
             metadata = shared_card_metadata(origin, shared)
             assert metadata["entities"][0]["entity_type"] == "slack#/entities/item"
+            assert metadata["entities"][0]["entity_payload"]["attributes"]["title"]["text"] == (
+                "PostgreSQL Reader - Orders"
+            )
             assert "SELECT" not in str(metadata)
             opened = WorkObjectOpen(
                 team_id="T123",
@@ -99,6 +102,7 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
                 viewer_origin=origin,
             )
             details = bot.api_call.call_args.kwargs["json"]["metadata"]
+            assert details["entity_payload"]["attributes"]["title"]["text"] == "PostgreSQL Reader - Orders"
             ticket = parse_qs(
                 urlsplit(details["entity_payload"]["attributes"]["full_size_preview"]["preview_url"]).query
             )["ticket"][0]

@@ -144,7 +144,7 @@ def test_streamed_result_is_stable_and_owner_bound() -> None:
 def test_large_result_stops_after_first_bounded_batch(monkeypatch: pytest.MonkeyPatch) -> None:
     import rowside.data.pg_query as pg_query
 
-    monkeypatch.setattr(pg_query, "MAX_PG_ROWS", 2)
+    monkeypatch.setattr(pg_query, "MAX_ROWS", 2)
     source = _Connection([(1,), (2,), (3,), (4,)])
     store = PgSnapshotStore()
     with pytest.raises(SqlSnapshotTooLargeError, match="rows"):

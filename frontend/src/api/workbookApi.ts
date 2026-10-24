@@ -8,7 +8,7 @@ import type {
 import { readMetadataResponse } from "./responses";
 
 /** Share the workbook transport between the hosted viewer and the fixed-file demo. */
-export function createWorkbookApi(prefix: string, headers: Record<string, string> = {}): WorkbookApi {
+function createWorkbookApi(prefix: string, headers: Record<string, string> = {}): WorkbookApi {
   const post = async <T>(path: string, request: unknown, signal?: AbortSignal): Promise<T> =>
     readMetadataResponse<T>(
       await fetch(`${prefix}/workbook/${path}`, {
@@ -26,3 +26,5 @@ export function createWorkbookApi(prefix: string, headers: Record<string, string
     select: (request, signal) => post<WorkbookDataset>("select", request, signal),
   };
 }
+
+export { createWorkbookApi };

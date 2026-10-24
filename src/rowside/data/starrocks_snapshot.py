@@ -14,6 +14,18 @@ from pymysql.constants import FIELD_TYPE
 from pymysql.cursors import SSCursor
 from sqlglot import exp
 
+from rowside.data.database_read_policy import (
+    CELL_LIMIT_MESSAGE,
+    MAX_CELL_BYTES,
+    MAX_COLUMNS,
+    MAX_RESULT_BYTES,
+    MAX_ROW_BYTES,
+    MAX_ROWS,
+    RESULT_LIMIT_MESSAGE,
+    ROW_LIMIT_MESSAGE,
+    TOTAL_SECONDS,
+    row_limit_message,
+)
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.sql_identifiers import quoted_identifier
@@ -23,13 +35,6 @@ from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupt
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError
 from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
-
-MAX_STARROCKS_ROWS = 10_000
-MAX_STARROCKS_COLUMNS = 128
-MAX_STARROCKS_RESULT_BYTES = 16 * 1024 * 1024
-MAX_STARROCKS_CELL_BYTES = 256 * 1024
-MAX_STARROCKS_ROW_BYTES = 2 * 1024 * 1024
-STARROCKS_TOTAL_SECONDS = 25
 
 
 def materialize_starrocks_read(
@@ -46,7 +51,7 @@ def materialize_starrocks_read(
     """Read rows within the limits, then publish the completed result."""
     normalized = validate_starrocks_read(sql, database)
     result_id = uuid4().hex
-    deadline = monotonic() + STARROCKS_TOTAL_SECONDS
+    deadline = monotonic() + TOTAL_SECONDS
     marker = f"spv_guard_{result_id}"
     local = store.new_connection(result_id)
     published = False
@@ -54,8 +59,8 @@ def materialize_starrocks_read(
         with connection.cursor() as cursor:
             cursor.execute(f"SELECT * FROM ({normalized}) AS spv_describe LIMIT 0")
             description = cursor.description
-        if description is None or not 0 < len(description) <= MAX_STARROCKS_COLUMNS:
-            raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_STARROCKS_COLUMNS} columns")
+        if description is None or not 0 < len(description) <= MAX_COLUMNS:
+            raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_COLUMNS} columns")
         names = tuple(str(item[0]) for item in description)
         if any(not name for name in names) or len({name.casefold() for name in names}) != len(names):
             raise InvalidSqlError("Query result columns need unique names; add AS aliases")
@@ -73,23 +78,20 @@ def materialize_starrocks_read(
                 if monotonic() >= deadline:
                     raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
                 if row[-1] == 1:
-                    raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
+                    raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
                 if row[-1] == 2:
-                    raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
-                if len(rows) >= MAX_STARROCKS_ROWS:
-                    raise SqlSnapshotTooLargeError(
-                        f"Query returns more than {MAX_STARROCKS_ROWS:,} rows. "
-                        "Add WHERE or LIMIT to run and export a smaller result."
-                    )
+                    raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
+                if len(rows) >= MAX_ROWS:
+                    raise SqlSnapshotTooLargeError(row_limit_message(MAX_ROWS))
                 values = tuple(_snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True))
                 row_bytes = sum(_cell_bytes(value) for value in values)
-                if any(_cell_bytes(value) > MAX_STARROCKS_CELL_BYTES for value in values):
-                    raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
-                if row_bytes > MAX_STARROCKS_ROW_BYTES:
-                    raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
+                if any(_cell_bytes(value) > MAX_CELL_BYTES for value in values):
+                    raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
+                if row_bytes > MAX_ROW_BYTES:
+                    raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
                 size += row_bytes
-                if size > MAX_STARROCKS_RESULT_BYTES:
-                    raise SqlSnapshotTooLargeError("Result exceeds 16 MiB; narrow the query")
+                if size > MAX_RESULT_BYTES:
+                    raise SqlSnapshotTooLargeError(RESULT_LIMIT_MESSAGE)
                 rows.append(values)
         if monotonic() >= deadline:
             raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
@@ -140,8 +142,8 @@ def materialize_starrocks_read(
 def _guarded_query(sql: str, names: tuple[str, ...], marker: str) -> str:
     order = _outer_order(sql, names)
     sizes = [f"COALESCE(LENGTH(CAST(q.{_sr_identifier(name)} AS STRING)), 0)" for name in names]
-    cell_ok = " AND ".join(f"{size} <= {MAX_STARROCKS_CELL_BYTES}" for size in sizes)
-    row_ok = f"({' + '.join(sizes)}) <= {MAX_STARROCKS_ROW_BYTES}"
+    cell_ok = " AND ".join(f"{size} <= {MAX_CELL_BYTES}" for size in sizes)
+    row_ok = f"({' + '.join(sizes)}) <= {MAX_ROW_BYTES}"
     flag = f"CASE WHEN NOT ({cell_ok}) THEN 1 WHEN NOT ({row_ok}) THEN 2 ELSE 0 END"
     projected = ", ".join(
         f"CASE WHEN guarded.{_sr_identifier(marker)} = 0 THEN guarded.{_sr_identifier(name)} "
@@ -152,7 +154,7 @@ def _guarded_query(sql: str, names: tuple[str, ...], marker: str) -> str:
         f"SELECT {projected}, guarded.{_sr_identifier(marker)} FROM "
         f"(SELECT q.*, {flag} AS {_sr_identifier(marker)} FROM ({sql}) AS q) AS guarded "
         f"{order} "
-        f"LIMIT {MAX_STARROCKS_ROWS + 1}"
+        f"LIMIT {MAX_ROWS + 1}"
     )
 
 

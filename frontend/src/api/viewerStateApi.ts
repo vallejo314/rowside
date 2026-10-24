@@ -11,7 +11,7 @@ import { readMetadataResponse } from "./responses";
 let sessionSequence = 0;
 
 /** Keep the demo and authenticated host on the same metadata contract. */
-export function createViewerStateApi(
+function createViewerStateApi(
   prefix: string,
   authorization: Record<string, string> = {},
   initialSharedView: string | null = null,
@@ -73,3 +73,5 @@ export function createViewerStateApi(
     },
   };
 }
+
+export { createViewerStateApi };

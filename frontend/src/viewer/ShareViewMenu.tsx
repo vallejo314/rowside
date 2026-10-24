@@ -13,7 +13,7 @@ type ShareViewMenuProps = {
 };
 
 /** Show the controlled share name while Mantine handles dialog focus and dismissal. */
-export function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error, onShare }: ShareViewMenuProps) {
+function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error, onShare }: ShareViewMenuProps) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -99,3 +99,5 @@ export function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing,
     </>
   );
 }
+
+export { ShareViewMenu };

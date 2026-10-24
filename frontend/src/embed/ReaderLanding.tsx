@@ -2,7 +2,7 @@ import { MantineProvider, Paper, Text } from "@mantine/core";
 import classes from "./ReaderLanding.module.css";
 
 /** Explain the Slack-only entry point when an Item link opens in a browser. */
-export function ReaderLanding() {
+function ReaderLanding() {
   return (
     <MantineProvider forceColorScheme="dark">
       <main className={classes.page}>
@@ -17,3 +17,5 @@ export function ReaderLanding() {
     </MantineProvider>
   );
 }
+
+export { ReaderLanding };

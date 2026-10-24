@@ -11,17 +11,17 @@ import {
 } from "./contracts";
 import { readMetadataResponse, readQueryResponse } from "./responses";
 
-export type DatabaseResource = { id: string; label: string; kind: "postgres" | "starrocks" };
-export type DatabaseColumn = {
+type DatabaseResource = { id: string; label: string; kind: "postgres" | "starrocks" };
+type DatabaseColumn = {
   schema_name: string;
   table_name: string;
   column_name: string;
   data_type: string;
   relation_kind: "table" | "view";
 };
-export type DatabaseCatalog = { database_name?: string; columns: DatabaseColumn[] };
+type DatabaseCatalog = { database_name?: string; columns: DatabaseColumn[] };
 
-export function createDatabaseApi(token: string, resourceId: string) {
+function createDatabaseApi(token: string, resourceId: string) {
   const authorization = { Authorization: `Bearer ${token}` };
   const jsonHeaders = { ...authorization, "Content-Type": "application/json" };
   const post = async <T>(path: string, body: object, signal?: AbortSignal): Promise<T> =>
@@ -68,7 +68,7 @@ export function createDatabaseApi(token: string, resourceId: string) {
   };
 }
 
-export async function fetchDatabaseResources(token: string, signal?: AbortSignal): Promise<DatabaseResource[]> {
+async function fetchDatabaseResources(token: string, signal?: AbortSignal): Promise<DatabaseResource[]> {
   return readMetadataResponse(
     await fetch("/api/viewer/database/resources", {
       headers: { Authorization: `Bearer ${token}` },
@@ -76,3 +76,5 @@ export async function fetchDatabaseResources(token: string, signal?: AbortSignal
     }),
   );
 }
+
+export { type DatabaseResource, type DatabaseColumn, type DatabaseCatalog, createDatabaseApi, fetchDatabaseResources };

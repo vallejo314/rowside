@@ -10,7 +10,7 @@ import { columnLetters } from "./ranges";
 type PreviewRow = { row: number; cells: WorkbookPreviewCell[] };
 
 /** Keep source coordinates fixed while selecting a rectangle within the loaded window. */
-export function WorkbookGrid({
+function WorkbookGrid({
   preview,
   selectedRectangle,
   onSelect,
@@ -131,3 +131,5 @@ function _selectedRectangle(api: GridApi<PreviewRow>, window: CellRectangle): Ce
     right: _.max(columns)!,
   };
 }
+
+export { WorkbookGrid };

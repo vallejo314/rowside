@@ -1,10 +1,10 @@
 import _ from "lodash";
 import type { ExportLink } from "./contracts";
 
-export const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
+const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
 
 /** Decode an API response and surface a useful expired-result message. */
-export async function readQueryResponse<T>(response: Response): Promise<T> {
+async function readQueryResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const detail = _errorDetail(payload);
@@ -22,9 +22,9 @@ export async function readQueryResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export class ExpiredResultError extends Error {}
+class ExpiredResultError extends Error {}
 
-export class ApiRequestError extends Error {
+class ApiRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
@@ -34,7 +34,7 @@ export class ApiRequestError extends Error {
 }
 
 /** Surface API details while keeping the response shape typed at this boundary. */
-export async function readMetadataResponse<T>(response: Response): Promise<T> {
+async function readMetadataResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const detail = _errorDetail(payload);
@@ -43,7 +43,7 @@ export async function readMetadataResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function readExportLink(response: Response): Promise<ExportLink> {
+async function readExportLink(response: Response): Promise<ExportLink> {
   if (response.ok && response.headers.get("Content-Type")?.toLowerCase().startsWith("text/csv")) {
     throw new Error("Restart hosted-demo to enable export downloads, then reopen the file card.");
   }
@@ -80,3 +80,12 @@ function isUnsupportedExportFormat(payload: unknown): boolean {
     )
   );
 }
+
+export {
+  EXPIRED_RESULT_MESSAGE,
+  readQueryResponse,
+  ExpiredResultError,
+  ApiRequestError,
+  readMetadataResponse,
+  readExportLink,
+};

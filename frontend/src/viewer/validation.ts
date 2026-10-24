@@ -3,7 +3,7 @@ import type { ColumnLayout, SavedViewDefinition } from "./contracts";
 import type { WorkbookSelection } from "../workbook/contracts";
 
 /** Validate commands before they change local state or send a request. */
-export function validateDefinition(value: SavedViewDefinition): void {
+function validateDefinition(value: SavedViewDefinition): void {
   _requireFields(value, ["version", "source", "sql", "grid", "columns", "result_view"]);
   _requireValue(value?.version === 1, "Unsupported saved view version.");
   _requireFields(value.source, ["file_id", "workbook"]);
@@ -15,7 +15,7 @@ export function validateDefinition(value: SavedViewDefinition): void {
   if (value.source.workbook !== null) validateWorkbookSelection(value.source.workbook);
 }
 
-export function validateWorkbookSelection(selection: WorkbookSelection): void {
+function validateWorkbookSelection(selection: WorkbookSelection): void {
   _requireFields(selection, ["sheet_id", "table_name", "rectangle", "has_headers"]);
   _requireValue(
     typeof selection.sheet_id === "string" && /^\d{1,20}$/.test(selection.sheet_id),
@@ -37,12 +37,12 @@ export function validateWorkbookSelection(selection: WorkbookSelection): void {
   }
 }
 
-export function validateSql(sql: string): void {
+function validateSql(sql: string): void {
   _requireText(sql, 32_768, "SQL");
   _requireValue(Boolean(sql.trim()), "Enter SQL before running the query.");
 }
 
-export function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
+function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
   _requireFields(grid, ["sorts", "filters"]);
   _requireValue(Boolean(grid && Array.isArray(grid.sorts) && grid.sorts.length <= 10), "Use at most 10 sort columns.");
   const names = new Set<string>();
@@ -84,7 +84,7 @@ export function validateGridState(grid: ResultViewState, schema?: ResultSchema):
   }
 }
 
-export function validateColumnLayout(layout: ColumnLayout[]): void {
+function validateColumnLayout(layout: ColumnLayout[]): void {
   _requireValue(Array.isArray(layout) && layout.length <= 200, "Use at most 200 layout columns.");
   const names = new Set<string>();
   for (const column of layout) {
@@ -127,3 +127,5 @@ function _requireText(value: string, max: number, label: string): void {
 function _requireValue(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
+
+export { validateDefinition, validateWorkbookSelection, validateSql, validateGridState, validateColumnLayout };

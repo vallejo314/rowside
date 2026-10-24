@@ -13,7 +13,7 @@ import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";
 
 /** Bind all hosted viewer requests to one in-memory bearer token. */
-export function createHostedApi(token: string): ViewerApi {
+function createHostedApi(token: string): ViewerApi {
   const authorization = { Authorization: `Bearer ${token}` };
   const jsonHeaders = { ...authorization, "Content-Type": "application/json" };
   return {
@@ -97,3 +97,5 @@ export function createHostedApi(token: string): ViewerApi {
     },
   };
 }
+
+export { createHostedApi };

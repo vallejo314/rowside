@@ -8,10 +8,12 @@ const engines: Record<DatabaseResource["kind"], DatabaseEngine> = {
   starrocks: starrocksEngine,
 };
 
-export function databaseEngine(kind: DatabaseResource["kind"]): DatabaseEngine {
+function databaseEngine(kind: DatabaseResource["kind"]): DatabaseEngine {
   const engine = engines[kind];
   if (!engine) throw new Error("Unsupported database engine");
   return engine;
 }
 
 export type { DatabaseEngine } from "./types";
+
+export { databaseEngine };

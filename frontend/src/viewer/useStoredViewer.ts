@@ -13,7 +13,7 @@ import type {
 } from "./contracts";
 
 /** Cache private and shared records within the current authentication session. */
-export function useStoredViewer(api: ViewerStateApi | undefined) {
+function useStoredViewer(api: ViewerStateApi | undefined) {
   const client = useQueryClient();
   const session = useQuery({
     queryKey: ["viewer-session", api?.sessionKey],
@@ -153,3 +153,5 @@ export function useStoredViewer(api: ViewerStateApi | undefined) {
 function _requestWithoutKind(request: DeleteViewRequest): DeleteViewRequest {
   return { view_id: request.view_id, expected_revision: request.expected_revision };
 }
+
+export { useStoredViewer };

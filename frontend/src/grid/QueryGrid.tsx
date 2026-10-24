@@ -38,7 +38,7 @@ type QueryGridProps = {
 };
 
 /** Display arbitrary SQL result columns with paged reads from the active worker. */
-export function QueryGrid({
+function QueryGrid({
   resultId,
   firstBlock,
   theme,
@@ -244,3 +244,5 @@ export function QueryGrid({
     </>
   );
 }
+
+export { QueryGrid };

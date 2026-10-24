@@ -1,7 +1,7 @@
 import { MySQL } from "@codemirror/lang-sql";
 import type { DatabaseEngine } from "./types";
 
-export const starrocksEngine: DatabaseEngine = {
+const starrocksEngine: DatabaseEngine = {
   kind: "starrocks",
   readerTitle: "StarRocks Reader",
   editorDialect: MySQL,
@@ -16,3 +16,5 @@ export const starrocksEngine: DatabaseEngine = {
 function _quoteIdentifier(identifier: string): string {
   return `\`${identifier.replaceAll("`", "``")}\``;
 }
+
+export { starrocksEngine };

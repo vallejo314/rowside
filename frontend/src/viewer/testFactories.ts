@@ -1,7 +1,7 @@
 import { Factory } from "fishery";
 import type { SavedView } from "./contracts";
 
-export const savedViewFactory = Factory.define<SavedView>(({ sequence }) => ({
+const savedViewFactory = Factory.define<SavedView>(({ sequence }) => ({
   kind: "private",
   id: sequence.toString(16).padStart(32, "0"),
   revision: 1,
@@ -15,3 +15,5 @@ export const savedViewFactory = Factory.define<SavedView>(({ sequence }) => ({
     result_view: "table",
   },
 }));
+
+export { savedViewFactory };

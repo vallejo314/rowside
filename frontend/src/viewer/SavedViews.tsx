@@ -15,7 +15,7 @@ type SavedViewsProps = {
 };
 
 /** Select private or shared records and make the current update target explicit. */
-export function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsProps) {
+function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsProps) {
   const { activeView: selected } = useSyncExternalStore(viewer.subscribe, viewer.getSnapshot);
   const key = selected ? `${selected.kind}:${selected.id}:${selected.revision}` : "new";
   const [nameDraft, setNameDraft] = useState<{ key: string; value: string } | null>(null);
@@ -260,3 +260,5 @@ function _message(error: unknown): string {
 function _operationId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+export { SavedViews };

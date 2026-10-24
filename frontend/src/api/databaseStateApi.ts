@@ -3,7 +3,7 @@ import type { ResultViewState } from "./contracts";
 import type { DatabaseResource } from "./databaseApi";
 import { readMetadataResponse } from "./responses";
 
-export type DatabaseSavedViewDefinition = (
+type DatabaseSavedViewDefinition = (
   | {
       version: 2;
       source: { kind: "database"; resource_id: string; engine?: "postgres" };
@@ -18,7 +18,7 @@ export type DatabaseSavedViewDefinition = (
   columns: ColumnLayout[];
   result_view: "table" | "json";
 };
-export type DatabaseSavedView = {
+type DatabaseSavedView = {
   kind: "private" | "shared";
   id: string;
   name: string;
@@ -26,18 +26,18 @@ export type DatabaseSavedView = {
   definition: DatabaseSavedViewDefinition;
   reply_warning?: string | null;
 };
-export type DatabaseSharedTarget = {
+type DatabaseSharedTarget = {
   source: DatabaseSavedViewDefinition["source"];
   view: DatabaseSavedView | null;
 };
-export type DatabaseLaunch = {
+type DatabaseLaunch = {
   resource_id: string | null;
   launch: { thread: { channel_id: string; thread_ts: string } | null; shared_view_id: string | null };
   initial_view: DatabaseSharedTarget | null;
 };
-export type DatabaseStoredState = { views: DatabaseSavedView[]; initial_view: DatabaseSharedTarget | null };
+type DatabaseStoredState = { views: DatabaseSavedView[]; initial_view: DatabaseSharedTarget | null };
 
-export function createDatabaseStateApi(token: string, resourceId: string) {
+function createDatabaseStateApi(token: string, resourceId: string) {
   const prefix = `/api/viewer/database/${encodeURIComponent(resourceId)}`;
   const authorization = { Authorization: `Bearer ${token}` };
   const headers = { ...authorization, "Content-Type": "application/json" };
@@ -81,7 +81,7 @@ export function createDatabaseStateApi(token: string, resourceId: string) {
   };
 }
 
-export async function fetchDatabaseLaunch(token: string, signal?: AbortSignal): Promise<DatabaseLaunch> {
+async function fetchDatabaseLaunch(token: string, signal?: AbortSignal): Promise<DatabaseLaunch> {
   return readMetadataResponse(
     await fetch("/api/viewer/database/launch", {
       headers: { Authorization: `Bearer ${token}` },
@@ -89,3 +89,13 @@ export async function fetchDatabaseLaunch(token: string, signal?: AbortSignal): 
     }),
   );
 }
+
+export {
+  type DatabaseSavedViewDefinition,
+  type DatabaseSavedView,
+  type DatabaseSharedTarget,
+  type DatabaseLaunch,
+  type DatabaseStoredState,
+  createDatabaseStateApi,
+  fetchDatabaseLaunch,
+};

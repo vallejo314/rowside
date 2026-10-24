@@ -17,18 +17,18 @@ import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";
 
 /** Identify the fixed source file selected by the demo API. */
-export async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
+async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
   return readMetadataResponse<DemoSourceInfo>(await fetch("/api/example/source", { signal }));
 }
 
 /** Read source columns for SQL completion, allowing stale requests to be canceled. */
-export async function fetchDemoSchema(signal?: AbortSignal, datasetId?: string): Promise<ResultSchema> {
+async function fetchDemoSchema(signal?: AbortSignal, datasetId?: string): Promise<ResultSchema> {
   const suffix = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
   return readMetadataResponse<ResultSchema>(await fetch(`/api/example/schema${suffix}`, { signal }));
 }
 
 /** Load distinct choices from a string column in the current SQL result. */
-export async function fetchQueryValues(resultId: string, column: string): Promise<ValueOptionsResult> {
+async function fetchQueryValues(resultId: string, column: string): Promise<ValueOptionsResult> {
   return readMetadataResponse<ValueOptionsResult>(
     await fetch("/api/example/query/values", {
       method: "POST",
@@ -39,7 +39,7 @@ export async function fetchQueryValues(resultId: string, column: string): Promis
 }
 
 /** Store one SQL result and return its first grid block. */
-export async function fetchQueryRun(
+async function fetchQueryRun(
   sql: string,
   signal?: AbortSignal,
   datasetId?: string,
@@ -62,7 +62,7 @@ export async function fetchQueryRun(
 }
 
 /** Request one SQL result page from the local demo worker. */
-export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
+async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
   const response = await fetch("/api/example/query/rows", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -73,7 +73,7 @@ export async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSi
 }
 
 /** Fetch one formatted page from the local demo's stored SQL result. */
-export async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> {
+async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> {
   return readQueryResponse<JsonResultPage>(
     await fetch("/api/example/query/json", {
       method: "POST",
@@ -85,7 +85,7 @@ export async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: Abor
 }
 
 /** Prepare a one-time demo download with the grid's current order and filters. */
-export async function fetchDemoExport(
+async function fetchDemoExport(
   format: ExportFormat,
   resultId: string,
   state: ResultViewState,
@@ -101,7 +101,7 @@ export async function fetchDemoExport(
 }
 
 /** Keep the generated-file demo on its existing API routes. */
-export const demoApi: ViewerApi = {
+const demoApi: ViewerApi = {
   state: createViewerStateApi(
     "/api/example",
     {},
@@ -125,4 +125,15 @@ export const demoApi: ViewerApi = {
       }),
     );
   },
+};
+
+export {
+  fetchDemoSource,
+  fetchDemoSchema,
+  fetchQueryValues,
+  fetchQueryRun,
+  fetchQueryRows,
+  fetchDemoJsonPage,
+  fetchDemoExport,
+  demoApi,
 };

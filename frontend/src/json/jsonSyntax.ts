@@ -1,10 +1,10 @@
 import { jsonLanguage } from "@codemirror/lang-json";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
 
-export type JsonToken = { text: string; className: string };
+type JsonToken = { text: string; className: string };
 
 /** Tokenize one server-formatted JSON object without parsing numbers into JavaScript values. */
-export function highlightJsonLines(record: string): JsonToken[][] {
+function highlightJsonLines(record: string): JsonToken[][] {
   const lines: JsonToken[][] = [[]];
   highlightCode(
     record,
@@ -17,3 +17,5 @@ export function highlightJsonLines(record: string): JsonToken[][] {
   );
   return lines;
 }
+
+export { type JsonToken, highlightJsonLines };

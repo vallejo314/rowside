@@ -20,7 +20,7 @@ type PickerProps = {
 };
 
 /** Discover native Tables or inspect a custom rectangle before committing it. */
-export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
+function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   const [catalog, setCatalog] = useState<WorkbookCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -423,3 +423,5 @@ export function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Could not read the workbook.";
 }
+
+export { WorkbookPicker };

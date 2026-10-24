@@ -21,10 +21,10 @@ import {
   validateWorkbookSelection,
 } from "./validation";
 
-export const DEFAULT_SQL = "SELECT * FROM data";
+const DEFAULT_SQL = "SELECT * FROM data";
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 
-export type ViewerSnapshot = ViewerQueryState & {
+type ViewerSnapshot = ViewerQueryState & {
   revision: number;
   fileId: string | null;
   dataset: WorkbookDataset | null;
@@ -43,7 +43,7 @@ export type ViewerSnapshot = ViewerQueryState & {
 };
 
 /** Coordinate query execution, saved-record actions, and active-view state. */
-export class ViewerController {
+class ViewerController {
   private _state: ViewerSnapshot = {
     ...createViewerQueryState(DEFAULT_SQL),
     revision: 0,
@@ -526,7 +526,7 @@ export class ViewerController {
   }
 }
 
-export function reconcileColumnLayout(layout: ColumnLayout[], schema: ResultSchema): ColumnLayout[] {
+function reconcileColumnLayout(layout: ColumnLayout[], schema: ResultSchema): ColumnLayout[] {
   const types = new Map(schema.columns.map((column) => [column.name, column.data_type]));
   const retained = layout.filter((column) => types.get(column.column) === column.data_type);
   const known = new Set(retained.map((column) => column.column));
@@ -548,3 +548,5 @@ export function reconcileColumnLayout(layout: ColumnLayout[], schema: ResultSche
 function _errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Could not update the view.";
 }
+
+export { DEFAULT_SQL, type ViewerSnapshot, ViewerController, reconcileColumnLayout };

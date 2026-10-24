@@ -1,7 +1,7 @@
 import type { ResultViewState } from "../api/contracts";
 import type { WorkbookSelection } from "../workbook/contracts";
 
-export type ColumnLayout = {
+type ColumnLayout = {
   column: string;
   data_type: string;
   width: number;
@@ -10,8 +10,8 @@ export type ColumnLayout = {
   pinned: "left" | "right" | null;
 };
 
-export type SavedSource = { file_id: string; workbook: WorkbookSelection | null };
-export type SavedViewDefinition = {
+type SavedSource = { file_id: string; workbook: WorkbookSelection | null };
+type SavedViewDefinition = {
   version: 1;
   source: SavedSource;
   sql: string;
@@ -19,48 +19,48 @@ export type SavedViewDefinition = {
   columns: ColumnLayout[];
   result_view: "table" | "json";
 };
-export type ViewKind = "private" | "shared";
-export type ViewReference = { kind: ViewKind; id: string; revision: number };
-export type SavedView = ViewReference & {
+type ViewKind = "private" | "shared";
+type ViewReference = { kind: ViewKind; id: string; revision: number };
+type SavedView = ViewReference & {
   name: string;
   definition: SavedViewDefinition;
   reply_warning?: string | null;
 };
-export type SharedViewTarget = { source: SavedSource; view: SavedView | null };
-export type ViewerLaunchContext = {
+type SharedViewTarget = { source: SavedSource; view: SavedView | null };
+type ViewerLaunchContext = {
   thread: { channel_id: string; thread_ts: string } | null;
   shared_view_id: string | null;
 };
-export type Preferences = { theme: "dark" | "light"; revision: number };
-export type StoredViewerState = {
+type Preferences = { theme: "dark" | "light"; revision: number };
+type StoredViewerState = {
   scope: { team_id: string; user_id: string; file_id: string };
   preferences: Preferences;
   views: SavedView[];
   launch?: ViewerLaunchContext;
   initial_view?: SharedViewTarget | null;
 };
-export type SaveViewRequest = {
+type SaveViewRequest = {
   name: string;
   definition: SavedViewDefinition;
   view_id?: string;
   expected_revision?: number;
 };
-export type DeleteViewRequest = { view_id: string; expected_revision: number };
-export type ShareViewRequest = {
+type DeleteViewRequest = { view_id: string; expected_revision: number };
+type ShareViewRequest = {
   private_view_id: string;
   expected_revision: number;
   name: string;
   operation_id: string;
 };
-export type CopyToPrivateRequest = { shared_view_id: string; expected_revision: number };
-export type UpdateSharedViewRequest = {
+type CopyToPrivateRequest = { shared_view_id: string; expected_revision: number };
+type UpdateSharedViewRequest = {
   view_id: string;
   expected_revision: number;
   name: string;
   definition: SavedViewDefinition;
 };
-export type DeletedView = { id: string };
-export type ViewerStateApi = {
+type DeletedView = { id: string };
+type ViewerStateApi = {
   sessionKey: string;
   load: (signal?: AbortSignal) => Promise<StoredViewerState>;
   saveView: (request: SaveViewRequest) => Promise<SavedView>;
@@ -73,8 +73,29 @@ export type ViewerStateApi = {
   savePreferences: (theme: Preferences["theme"], expectedRevision: number) => Promise<Preferences>;
 };
 
-export type ViewOperationOutcome =
+type ViewOperationOutcome =
   | { status: "success"; revision: number }
   | { status: "conflict"; revision: number }
   | { status: "cancelled" }
   | { status: "error"; message: string };
+
+export {
+  type ColumnLayout,
+  type SavedSource,
+  type SavedViewDefinition,
+  type ViewKind,
+  type ViewReference,
+  type SavedView,
+  type SharedViewTarget,
+  type ViewerLaunchContext,
+  type Preferences,
+  type StoredViewerState,
+  type SaveViewRequest,
+  type DeleteViewRequest,
+  type ShareViewRequest,
+  type CopyToPrivateRequest,
+  type UpdateSharedViewRequest,
+  type DeletedView,
+  type ViewerStateApi,
+  type ViewOperationOutcome,
+};

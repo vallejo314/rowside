@@ -1,7 +1,7 @@
 import { Factory } from "fishery";
 import type { QueryRunResponse } from "./contracts";
 
-export const queryRunResponseFactory = Factory.define<QueryRunResponse>(({ sequence }) => ({
+const queryRunResponseFactory = Factory.define<QueryRunResponse>(({ sequence }) => ({
   result_id: `result-${sequence}`,
   block: {
     columns: [{ name: "id", data_type: "INTEGER" }],
@@ -10,3 +10,5 @@ export const queryRunResponseFactory = Factory.define<QueryRunResponse>(({ seque
     end_of_result: true,
   },
 }));
+
+export { queryRunResponseFactory };

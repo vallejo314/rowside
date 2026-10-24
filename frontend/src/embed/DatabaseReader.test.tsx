@@ -676,6 +676,189 @@ it("saves successful SQL and shares it from the verified Slack thread", async ()
   unmount();
 });
 
+it("copies a shared view to private and deletes the copy without losing its result", async () => {
+  const shared = savedViewFactory.build({ kind: "shared", name: "Team Orders" });
+  const copied = savedViewFactory.build({ name: "Team Orders Copy", definition: shared.definition });
+  let views = [shared];
+  const operations: Array<{ path: string; body: unknown }> = [];
+  _mockReader({
+    launch: {
+      resource_id: "demo-analytics",
+      launch: { thread: null, shared_view_id: shared.id },
+      initial_view: { source: shared.definition.source, view: shared },
+    },
+    state: () => ({ views, initial_view: null }),
+    run: () => response(queryRunResponseFactory.build({ result_id: "shared-result" })),
+    handlers: [
+      http.post("*/api/viewer/database/:resourceId/shared-views/copy-private", async ({ request }) => {
+        operations.push({ path: "copy", body: await request.json() });
+        views = [shared, copied];
+        return HttpResponse.json(copied);
+      }),
+      http.post("*/api/viewer/database/:resourceId/views/delete", async ({ request }) => {
+        operations.push({ path: "delete", body: await request.json() });
+        views = [shared];
+        return HttpResponse.json({});
+      }),
+    ],
+  });
+  const { container: node, unmount } = await _mountReader();
+  expect(node.textContent).toContain("Grid shared-result");
+
+  await act(async () => button(node, "Copy to Private").click());
+  expect(operations[0]).toEqual({
+    path: "copy",
+    body: { shared_view_id: shared.id, expected_revision: shared.revision },
+  });
+  await vi.waitFor(() =>
+    expect((node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement).value).toBe(
+      `private:${copied.id}`,
+    ),
+  );
+  expect(node.textContent).toContain("Grid shared-result");
+
+  await act(async () => button(node, "Delete View").click());
+  expect(operations[1]).toEqual({
+    path: "delete",
+    body: { view_id: copied.id, expected_revision: copied.revision },
+  });
+  await vi.waitFor(() =>
+    expect((node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement).value).toBe(""),
+  );
+  expect(node.textContent).toContain("Grid shared-result");
+  unmount();
+});
+
+it("exports the retained result after a failed Run using that result's grid state", async () => {
+  let runs = 0;
+  const exports: unknown[] = [];
+  _mockReader({
+    run: () =>
+      ++runs === 1
+        ? response(queryRunResponseFactory.build({ result_id: "retained-result" }))
+        : new Response(JSON.stringify({ detail: { code: "result_too_large", message: "Too many rows" } }), {
+            status: 413,
+          }),
+    handlers: [
+      http.post("*/api/viewer/database/query/export/csv", async ({ request }) => {
+        exports.push(await request.json());
+        return HttpResponse.json({ download_path: "/api/export/retained.csv", expires_in_seconds: 60 });
+      }),
+    ],
+  });
+  const { container: node, unmount } = await _mountReader();
+  await chooseSource(node, "demo-analytics");
+  await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT 1");
+  await act(async () => button(node, "Run").click());
+  await act(async () =>
+    gridEvents.states.get("retained-result")?.({ sorts: [{ column: "id", direction: "desc" }], filters: {} }),
+  );
+  await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT 2");
+  await act(async () => button(node, "Run").click());
+  await act(async () => {
+    const select = node.querySelector('[aria-label="Export Query Result"]') as HTMLSelectElement;
+    select.value = "csv";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(exports).toEqual([
+    {
+      resource_id: "demo-analytics",
+      result_id: "retained-result",
+      sorts: [{ column: "id", direction: "desc" }],
+      filters: {},
+    },
+  ]);
+  expect(node.textContent).toContain("The previous query result is still shown. Export downloads that result.");
+  unmount();
+});
+
+it("keeps a late Run response with the resource that started it", async () => {
+  let finishRun: (result: Response) => void = () => {};
+  const pendingRun = new Promise<Response>((resolve) => {
+    finishRun = resolve;
+  });
+  _mockReader({
+    launch: (request) => ({
+      resource_id: request.headers.get("Authorization") === "Bearer next-token" ? "other-data" : null,
+      launch: { thread: null, shared_view_id: null },
+      initial_view: null,
+    }),
+    resources: [
+      { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
+      { id: "other-data", label: "Other Data", kind: "postgres" },
+    ],
+    run: () => pendingRun,
+    rows: () => response({ columns: [], rows: [], start_row: 0, end_of_result: true }),
+  });
+  const ui = await _mountReader();
+  const node = ui.container;
+  await chooseSource(node, "demo-analytics");
+  await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT 1");
+  await act(async () => button(node, "Run").click());
+
+  await act(async () => ui.rerender(<DatabaseReader token="next-token" />));
+  await vi.waitFor(() =>
+    expect((node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement).value).toBe("other-data"),
+  );
+  await act(async () => finishRun(response(queryRunResponseFactory.build({ result_id: "old-resource-result" }))));
+  expect(node.textContent).not.toContain("Grid old-resource-result");
+  await chooseSource(node, "demo-analytics");
+  await vi.waitFor(() => expect(node.textContent).toContain("Grid old-resource-result"));
+  ui.unmount();
+});
+
+it("keeps a late shared-view open with the resource that started it", async () => {
+  const shared = savedViewFactory.build({ kind: "shared", name: "Team Orders" });
+  let finishShared: (result: Response) => void = () => {};
+  let requested = false;
+  const pendingShared = new Promise<Response>((resolve) => {
+    finishShared = resolve;
+  });
+  _mockReader({
+    launch: (request) => ({
+      resource_id: request.headers.get("Authorization") === "Bearer next-token" ? "other-data" : null,
+      launch: { thread: null, shared_view_id: null },
+      initial_view: null,
+    }),
+    resources: [
+      { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
+      { id: "other-data", label: "Other Data", kind: "postgres" },
+    ],
+    state: { views: [shared], initial_view: null },
+    run: () => response(queryRunResponseFactory.build({ result_id: "shared-resource-result" })),
+    rows: () => response({ columns: [], rows: [], start_row: 0, end_of_result: true }),
+    handlers: [
+      http.get("*/api/viewer/database/:resourceId/shared-views/:viewId", () => {
+        requested = true;
+        return pendingShared;
+      }),
+    ],
+  });
+  const ui = await _mountReader();
+  const node = ui.container;
+  await chooseSource(node, "demo-analytics");
+  await act(async () => {
+    const select = node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement;
+    select.value = `shared:${shared.id}`;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(requested).toBe(true));
+
+  await act(async () => ui.rerender(<DatabaseReader token="next-token" />));
+  await vi.waitFor(() =>
+    expect((node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement).value).toBe("other-data"),
+  );
+  await act(async () => finishShared(response({ source: shared.definition.source, view: shared })));
+  await vi.waitFor(() => expect(button(node, "Run").disabled).toBe(false));
+  expect(node.textContent).not.toContain("Grid shared-resource-result");
+  await chooseSource(node, "demo-analytics");
+  await vi.waitFor(() => expect(node.textContent).toContain("Grid shared-resource-result"));
+  expect((node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement).value).toBe(
+    `shared:${shared.id}`,
+  );
+  ui.unmount();
+});
+
 it("shows StarRocks and saves its own engine with backtick-quoted table SQL", async () => {
   let savedDefinition: { version: number; source: { engine: string }; sql: string } | null = null;
   _mockReader({
@@ -734,7 +917,7 @@ it("shows StarRocks and saves its own engine with backtick-quoted table SQL", as
 });
 
 type ReaderMocks = {
-  launch?: DatabaseLaunch;
+  launch?: DatabaseLaunch | ((request: Request) => DatabaseLaunch);
   resources?: DatabaseResource[];
   catalog?: DatabaseCatalog;
   state?: DatabaseStoredState | (() => DatabaseStoredState);
@@ -753,7 +936,9 @@ function _mockReader({
   handlers = [],
 }: ReaderMocks = {}): void {
   const routes: HttpHandler[] = [
-    http.get("*/api/viewer/database/launch", () => HttpResponse.json(launch)),
+    http.get("*/api/viewer/database/launch", ({ request }) =>
+      HttpResponse.json(typeof launch === "function" ? launch(request) : launch),
+    ),
     http.get("*/api/viewer/database/resources", () => HttpResponse.json(resources)),
     http.get("*/api/viewer/database/:resourceId/catalog", () => HttpResponse.json(catalog)),
     http.get("*/api/viewer/database/:resourceId/state", () =>

@@ -12,6 +12,18 @@ import duckdb
 import postgast
 import psycopg
 
+from rowside.data.database_read_policy import (
+    CELL_LIMIT_MESSAGE,
+    MAX_CELL_BYTES,
+    MAX_COLUMNS,
+    MAX_RESULT_BYTES,
+    MAX_ROW_BYTES,
+    MAX_ROWS,
+    RESULT_LIMIT_MESSAGE,
+    ROW_LIMIT_MESSAGE,
+    TOTAL_SECONDS,
+    row_limit_message,
+)
 from rowside.data.pg_snapshot import PgSnapshotStore
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.sql_identifiers import quoted_identifier
@@ -21,14 +33,8 @@ from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeErro
 from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
 
-MAX_PG_ROWS = 10_000
-MAX_PG_COLUMNS = 128
-MAX_PG_RESULT_BYTES = 16 * 1024 * 1024
-MAX_PG_CELL_BYTES = 256 * 1024
-MAX_PG_ROW_BYTES = 2 * 1024 * 1024
 PG_FETCH_ROWS = 1
 PG_TIMEOUT_MS = 15_000
-PG_TOTAL_SECONDS = 25
 
 _SAFE_FUNCTIONS = frozenset(
     {
@@ -126,7 +132,7 @@ def materialize_pg_read(
     """Fetch a server cursor in bounded batches and publish only a complete snapshot."""
     normalized_sql = validate_pg_read(sql)
     result_id = uuid4().hex
-    deadline = monotonic() + PG_TOTAL_SECONDS
+    deadline = monotonic() + TOTAL_SECONDS
     local = store.new_connection(result_id)
     published = False
     size = 0
@@ -153,8 +159,8 @@ def materialize_pg_read(
                     raise InvalidSqlError("Query must return columns")
                 source_columns = tuple(description)
             columns = tuple(Column(name=item.name, data_type=_column_type(item)) for item in source_columns)
-            if not columns or len(columns) > MAX_PG_COLUMNS:
-                raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_PG_COLUMNS} columns")
+            if not columns or len(columns) > MAX_COLUMNS:
+                raise SqlSnapshotTooLargeError(f"Result supports 1 to {MAX_COLUMNS} columns")
             if len({column.name.casefold() for column in columns}) != len(columns):
                 raise InvalidSqlError("Query result columns need unique names; add AS aliases")
             order_column = f"spv_order_{result_id}"
@@ -180,25 +186,22 @@ def materialize_pg_read(
                     batch: list[tuple[object, ...]] = []
                     for row in rows:
                         if row[-1] == 1:
-                            raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
+                            raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
                         if row[-1] == 2:
-                            raise SqlSnapshotTooLargeError("Result contains a row over 2 MiB")
+                            raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
                         count += 1
-                        if count > MAX_PG_ROWS:
-                            raise SqlSnapshotTooLargeError(
-                                f"Query returns more than {MAX_PG_ROWS:,} rows. "
-                                "Add WHERE or LIMIT to run and export a smaller result."
-                            )
+                        if count > MAX_ROWS:
+                            raise SqlSnapshotTooLargeError(row_limit_message(MAX_ROWS))
                         values = tuple(
                             _snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True)
                         )
                         for value in values:
                             cell_size = _cell_bytes(value)
-                            if cell_size > MAX_PG_CELL_BYTES:
-                                raise SqlSnapshotTooLargeError("Result contains a cell over 256 KiB")
+                            if cell_size > MAX_CELL_BYTES:
+                                raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
                             size += cell_size
-                        if size > MAX_PG_RESULT_BYTES:
-                            raise SqlSnapshotTooLargeError("Result exceeds 16 MiB; narrow the query")
+                        if size > MAX_RESULT_BYTES:
+                            raise SqlSnapshotTooLargeError(RESULT_LIMIT_MESSAGE)
                         batch.append((count, *values))
                     local.executemany(insert, batch)
                     if monotonic() >= deadline:
@@ -254,8 +257,8 @@ def _guarded_query(sql: str, columns: Sequence[psycopg.Column], marker: str) -> 
         measurements.append(f"COALESCE(octet_length({measured}), 0)::bigint AS {size}")
         sizes.append(f"spv_sizes.{size}")
         projections.append(f"CASE WHEN spv_limit.accepted THEN {value} ELSE NULL END AS {name}")
-    cell_ok = " AND ".join(f"{size} <= {MAX_PG_CELL_BYTES}" for size in sizes)
-    row_ok = f"({' + '.join(sizes)}) <= {MAX_PG_ROW_BYTES}"
+    cell_ok = " AND ".join(f"{size} <= {MAX_CELL_BYTES}" for size in sizes)
+    row_ok = f"({' + '.join(sizes)}) <= {MAX_ROW_BYTES}"
     marker_sql = "CASE WHEN NOT spv_limit.cell_ok THEN 1 WHEN NOT spv_limit.row_ok THEN 2 ELSE 0 END"
     return (
         f"SELECT {', '.join(projections)}, {marker_sql} AS {quoted_identifier(marker)} "

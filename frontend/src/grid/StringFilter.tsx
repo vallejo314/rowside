@@ -11,7 +11,7 @@ type StringFilterProps = {
 };
 
 /** Render text conditions and an on-demand value picker for a string column. */
-export function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringFilterProps) {
+function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringFilterProps) {
   const inputId = useId();
   const pickerId = useId();
   const [operator, setOperator] = useState<"contains" | "equals">(model?.kind === "text" ? model.operator : "contains");
@@ -154,3 +154,5 @@ export function StringFilter({ columnLabel, model, onModelChange, loadValues }: 
     </div>
   );
 }
+
+export { StringFilter };

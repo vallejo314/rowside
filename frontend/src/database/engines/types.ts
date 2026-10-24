@@ -2,7 +2,7 @@ import type { SQLConfig } from "@codemirror/lang-sql";
 import type { DatabaseCatalog, DatabaseResource } from "../../api/databaseApi";
 import type { DatabaseSavedViewDefinition } from "../../api/databaseStateApi";
 
-export type DatabaseEngine = {
+type DatabaseEngine = {
   kind: DatabaseResource["kind"];
   readerTitle: string;
   editorDialect: SQLConfig["dialect"];
@@ -11,3 +11,5 @@ export type DatabaseEngine = {
   tableQuery: (namespace: string, relation: string) => string;
   acceptsSavedView: (definition: DatabaseSavedViewDefinition) => boolean;
 };
+
+export { type DatabaseEngine };

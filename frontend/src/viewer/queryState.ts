@@ -1,28 +1,28 @@
 import type { QueryRowBlock, QueryRunResponse } from "../api/contracts";
 
-export type ExecutedQueryResult = {
+type ExecutedQueryResult = {
   sql: string;
   datasetId: string | null;
   resultId: string;
   firstBlock: QueryRowBlock;
 };
 
-export type ViewerQueryState = {
+type ViewerQueryState = {
   sqlDraft: string;
   queryResult: ExecutedQueryResult | null;
 };
 
-export type ViewerQueryAction =
+type ViewerQueryAction =
   | { type: "setSqlDraft"; sql: string }
   | { type: "querySucceeded"; sql: string; datasetId: string | null; response: QueryRunResponse }
   | { type: "resetQuery"; sql: string };
 
-export function createViewerQueryState(sql: string): ViewerQueryState {
+function createViewerQueryState(sql: string): ViewerQueryState {
   return { sqlDraft: sql, queryResult: null };
 }
 
 /** Keep the submitted SQL with its result while the draft changes independently. */
-export function viewerQueryReducer(state: ViewerQueryState, action: ViewerQueryAction): ViewerQueryState {
+function viewerQueryReducer(state: ViewerQueryState, action: ViewerQueryAction): ViewerQueryState {
   switch (action.type) {
     case "setSqlDraft":
       return { ...state, sqlDraft: action.sql };
@@ -40,3 +40,11 @@ export function viewerQueryReducer(state: ViewerQueryState, action: ViewerQueryA
       return createViewerQueryState(action.sql);
   }
 }
+
+export {
+  type ExecutedQueryResult,
+  type ViewerQueryState,
+  type ViewerQueryAction,
+  createViewerQueryState,
+  viewerQueryReducer,
+};

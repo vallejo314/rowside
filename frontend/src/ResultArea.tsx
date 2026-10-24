@@ -6,7 +6,7 @@ type ResultAreaProps = {
 };
 
 /** Keep query feedback and result actions in separate slots. */
-export function ResultArea({ feedback, children }: ResultAreaProps) {
+function ResultArea({ feedback, children }: ResultAreaProps) {
   if (!feedback && !children) return null;
 
   return (
@@ -16,3 +16,5 @@ export function ResultArea({ feedback, children }: ResultAreaProps) {
     </section>
   );
 }
+
+export { ResultArea };

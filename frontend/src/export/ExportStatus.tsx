@@ -11,7 +11,7 @@ type ExportStatusProps = {
 };
 
 /** Show the download link for a prepared export. */
-export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportStatusProps) {
+function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportStatusProps) {
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (
     <div className="viewer__export-ready" role="status">
@@ -33,3 +33,5 @@ export function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportS
     </div>
   );
 }
+
+export { ExportStatus };

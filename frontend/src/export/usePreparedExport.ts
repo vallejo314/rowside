@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ResultViewState } from "../api/contracts";
 import { type ExportFormat, type ViewerApi } from "../api/contracts";
 
-export type PreparedExport = {
+type PreparedExport = {
   url: string;
   resultId: string;
   stateKey: string;
@@ -10,10 +10,10 @@ export type PreparedExport = {
   expiresAt: number;
 };
 
-export const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
+const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
 
 /** Track a prepared download across query changes and clipboard requests. */
-export function usePreparedExport(
+function usePreparedExport(
   api: Pick<ViewerApi, "fetchExport">,
   resultId: string | undefined,
   gridState: ResultViewState,
@@ -149,3 +149,5 @@ export function usePreparedExport(
 
   return { exporting, error, prepared: current, copied, linkInputRef, prepare, invalidate, copyLink };
 }
+
+export { type PreparedExport, EXPIRED_EXPORT_MESSAGE, usePreparedExport };

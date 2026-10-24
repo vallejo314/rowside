@@ -27,7 +27,7 @@ type SqlEditorProps = {
 };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
-export function SqlEditor({
+function SqlEditor({
   mode,
   sqlDraft,
   defaultSql,
@@ -167,3 +167,5 @@ export function SqlEditor({
     </section>
   );
 }
+
+export { SqlEditor };

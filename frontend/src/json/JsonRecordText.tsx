@@ -2,10 +2,10 @@ import { useMemo } from "react";
 import { JsonFeedRecord } from "./jsonResultFeed";
 import { highlightJsonLines, type JsonToken } from "./jsonSyntax";
 
-export type JsonDisplayContext = { endOfResult: boolean; nextLine: number };
+type JsonDisplayContext = { endOfResult: boolean; nextLine: number };
 
 /** Render one SQL result object as highlighted JSON with continuous line numbers. */
-export function JsonRecordText({ record, last }: { record: JsonFeedRecord; last: boolean }) {
+function JsonRecordText({ record, last }: { record: JsonFeedRecord; last: boolean }) {
   const lines = useMemo(() => highlightJsonLines(record.text), [record.text]);
   return (
     <div className="viewer__json-record">
@@ -22,12 +22,12 @@ export function JsonRecordText({ record, last }: { record: JsonFeedRecord; last:
 }
 
 /** Place the opening bracket inside the scrolling document. */
-export function JsonDocumentHeader() {
+function JsonDocumentHeader() {
   return <JsonLine number={1} tokens={[{ text: "[", className: "" }]} />;
 }
 
 /** Close the JSON array after the final server page arrives. */
-export function JsonDocumentFooter({ context }: { context: JsonDisplayContext }) {
+function JsonDocumentFooter({ context }: { context: JsonDisplayContext }) {
   if (!context.endOfResult) return null;
   return <JsonLine number={context.nextLine} tokens={[{ text: "]", className: "" }]} />;
 }
@@ -50,3 +50,5 @@ function JsonLine({ number, tokens, suffix = "" }: { number: number; tokens: Jso
     </div>
   );
 }
+
+export { type JsonDisplayContext, JsonRecordText, JsonDocumentHeader, JsonDocumentFooter };

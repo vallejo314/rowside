@@ -4,7 +4,7 @@ import type { DatabaseCatalog } from "../api/databaseApi";
 import type { DatabaseEngine } from "../database/engines";
 
 /** Expose the selected dataset's columns under the editor's data table. */
-export function sqlConfigForSchema(schema: ResultSchema): SQLConfig {
+function sqlConfigForSchema(schema: ResultSchema): SQLConfig {
   return {
     schema: {
       data: schema.columns.map(({ name, data_type }) => ({ label: name, type: "property", detail: data_type })),
@@ -13,7 +13,7 @@ export function sqlConfigForSchema(schema: ResultSchema): SQLConfig {
   };
 }
 
-export function sqlConfigForDatabaseCatalog(catalog: DatabaseCatalog, engine: DatabaseEngine): SQLConfig {
+function sqlConfigForDatabaseCatalog(catalog: DatabaseCatalog, engine: DatabaseEngine): SQLConfig {
   const schemas: Record<string, Record<string, SQLNamespace>> = Object.create(null);
   for (const column of catalog.columns) {
     const relations = (schemas[column.schema_name] ??= Object.create(null));
@@ -26,3 +26,5 @@ export function sqlConfigForDatabaseCatalog(catalog: DatabaseCatalog, engine: Da
     defaultSchema: engine.defaultSchema(catalog),
   };
 }
+
+export { sqlConfigForSchema, sqlConfigForDatabaseCatalog };

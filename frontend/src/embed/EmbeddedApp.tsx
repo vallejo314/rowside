@@ -8,7 +8,7 @@ type ViewerLaunch = { token: string; source: "file" | "database" };
 let launchExchange: { ticket: string; promise: Promise<ViewerLaunch> } | null = null;
 
 /** Exchange the Work Object ticket once, then keep the viewer token in memory. */
-export function EmbeddedApp({ ticket }: { ticket: string | null }) {
+function EmbeddedApp({ ticket }: { ticket: string | null }) {
   const [launch, setLaunch] = useState<ViewerLaunch | null>(null);
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => (launch?.source === "file" ? createHostedApi(launch.token) : null), [launch]);
@@ -63,3 +63,5 @@ function _exchangeTicket(ticket: string): Promise<ViewerLaunch> {
   launchExchange = { ticket, promise };
   return promise;
 }
+
+export { EmbeddedApp };

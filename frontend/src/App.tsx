@@ -26,7 +26,7 @@ const COMPACT_QUERY = "(max-width: 48rem)";
 const mantineTheme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
 
 /** Render the selected file with SQL, result views, and export controls. */
-export function App({ api = demoApi }: { api?: ViewerApi }) {
+function App({ api = demoApi }: { api?: ViewerApi }) {
   return <ViewerSession key={api.state?.sessionKey} api={api} />;
 }
 
@@ -514,3 +514,5 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     </MantineProvider>
   );
 }
+
+export { App };

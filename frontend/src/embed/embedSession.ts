@@ -1,5 +1,5 @@
 /** Remove a launch ticket when the iframe's sandbox permits URL changes. */
-export function takeLaunchTicket(currentUrl: string, replaceUrl: (path: string) => void): string | null {
+function takeLaunchTicket(currentUrl: string, replaceUrl: (path: string) => void): string | null {
   const url = new URL(currentUrl);
   const ticket = url.searchParams.get("ticket");
   url.searchParams.delete("ticket");
@@ -10,3 +10,5 @@ export function takeLaunchTicket(currentUrl: string, replaceUrl: (path: string) 
   }
   return ticket;
 }
+
+export { takeLaunchTicket };

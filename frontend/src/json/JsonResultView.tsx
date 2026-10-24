@@ -32,7 +32,7 @@ type JsonResultViewProps = {
 };
 
 /** Read one continuous JSON result while loading more rows ahead of the viewport. */
-export function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultViewProps) {
+function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultViewProps) {
   const [feed, setFeed] = useState(EMPTY_JSON_FEED);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,3 +185,5 @@ export function JsonResultView({ resultId, gridState, visible, fetchJson }: Json
     </section>
   );
 }
+
+export { JsonResultView };

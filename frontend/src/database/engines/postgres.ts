@@ -1,7 +1,7 @@
 import { PostgreSQL } from "@codemirror/lang-sql";
 import type { DatabaseEngine } from "./types";
 
-export const postgresEngine: DatabaseEngine = {
+const postgresEngine: DatabaseEngine = {
   kind: "postgres",
   readerTitle: "PostgreSQL Reader",
   editorDialect: PostgreSQL,
@@ -17,3 +17,5 @@ export const postgresEngine: DatabaseEngine = {
 function _quoteIdentifier(identifier: string): string {
   return `"${identifier.replaceAll('"', '""')}"`;
 }
+
+export { postgresEngine };

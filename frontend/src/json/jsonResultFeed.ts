@@ -1,17 +1,17 @@
 import { type JsonResultPage } from "../api/contracts";
 
-export const JSON_PAGE_SIZE = 25;
-export const MAX_CACHED_JSON_PAGES = 8;
-export const JSON_ROWS_CHANGED_MESSAGE = "The JSON rows changed while loading. Run the query again.";
+const JSON_PAGE_SIZE = 25;
+const MAX_CACHED_JSON_PAGES = 8;
+const JSON_ROWS_CHANGED_MESSAGE = "The JSON rows changed while loading. Run the query again.";
 
-export type JsonFeedRecord = {
+type JsonFeedRecord = {
   text: string;
   row: number;
   firstLine: number;
   lineCount: number;
 };
 
-export type JsonFeed = {
+type JsonFeed = {
   pages: ReadonlyMap<number, readonly JsonFeedRecord[]>;
   pageFirstLines: readonly number[];
   pageLineCounts: readonly (readonly number[])[];
@@ -20,7 +20,7 @@ export type JsonFeed = {
   endOfResult: boolean;
 };
 
-export const EMPTY_JSON_FEED: JsonFeed = {
+const EMPTY_JSON_FEED: JsonFeed = {
   pages: new Map(),
   pageFirstLines: [],
   pageLineCounts: [],
@@ -30,7 +30,7 @@ export const EMPTY_JSON_FEED: JsonFeed = {
 };
 
 /** Add the next server page and retain its line counts after its text is evicted. */
-export function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
+function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   if (
     current.endOfResult ||
     page.start_row !== current.nextRow ||
@@ -58,7 +58,7 @@ export function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFee
 }
 
 /** Restore an evicted page at its original row and physical line numbers. */
-export function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
+function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   const pageIndex = page.start_row / JSON_PAGE_SIZE;
   const lineCounts = current.pageLineCounts[pageIndex];
   const expectedEnd = current.endOfResult && page.start_row + page.records.length === current.nextRow;
@@ -82,12 +82,7 @@ export function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFe
 }
 
 /** Choose a missing viewport page before fetching ahead at the result tail. */
-export function nextJsonPageStart(
-  feed: JsonFeed,
-  startIndex: number,
-  endIndex: number,
-  prefetchRows: number,
-): number | null {
+function nextJsonPageStart(feed: JsonFeed, startIndex: number, endIndex: number, prefetchRows: number): number | null {
   if (feed.nextRow === 0) return feed.endOfResult ? null : 0;
   const firstRow = Math.max(0, Math.min(startIndex, feed.nextRow - 1) - prefetchRows);
   const lastRow = Math.min(feed.nextRow - 1, Math.max(endIndex, 0) + prefetchRows);
@@ -102,12 +97,12 @@ export function nextJsonPageStart(
   return null;
 }
 
-export function jsonRecordAt(feed: JsonFeed, index: number): JsonFeedRecord | undefined {
+function jsonRecordAt(feed: JsonFeed, index: number): JsonFeedRecord | undefined {
   const pageStart = Math.floor(index / JSON_PAGE_SIZE) * JSON_PAGE_SIZE;
   return feed.pages.get(pageStart)?.[index - pageStart];
 }
 
-export function jsonLineAt(feed: JsonFeed, index: number): number {
+function jsonLineAt(feed: JsonFeed, index: number): number {
   const pageIndex = Math.floor(index / JSON_PAGE_SIZE);
   const lineCounts = feed.pageLineCounts[pageIndex];
   let line = feed.pageFirstLines[pageIndex];
@@ -126,3 +121,17 @@ function _cachePage(
   if (pages.size > MAX_CACHED_JSON_PAGES) pages.delete(pages.keys().next().value!);
   return pages;
 }
+
+export {
+  JSON_PAGE_SIZE,
+  MAX_CACHED_JSON_PAGES,
+  JSON_ROWS_CHANGED_MESSAGE,
+  type JsonFeedRecord,
+  type JsonFeed,
+  EMPTY_JSON_FEED,
+  appendJsonPage,
+  restoreJsonPage,
+  nextJsonPageStart,
+  jsonRecordAt,
+  jsonLineAt,
+};

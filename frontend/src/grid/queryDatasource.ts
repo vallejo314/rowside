@@ -12,7 +12,7 @@ import { fetchQueryRows } from "../api/demoApi";
 import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
 
 /** Feed positional SQL results into an infinite grid with stable column keys. */
-export function createQueryDatasource(
+function createQueryDatasource(
   resultId: string,
   firstBlock: QueryRowBlock,
   onError: (message: string | null) => void,
@@ -108,3 +108,5 @@ export function createQueryDatasource(
     },
   };
 }
+
+export { createQueryDatasource };

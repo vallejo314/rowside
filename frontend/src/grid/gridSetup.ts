@@ -22,7 +22,7 @@ ModuleRegistry.registerModules([
   ClipboardModule,
 ]);
 
-export const viewerTheme = themeQuartz.withParams({
+const viewerTheme = themeQuartz.withParams({
   backgroundColor: "var(--viewer-surface)",
   foregroundColor: "var(--viewer-text)",
   borderColor: "var(--viewer-border)",
@@ -31,3 +31,5 @@ export const viewerTheme = themeQuartz.withParams({
   fontSize: "var(--viewer-font-size)",
   spacing: "var(--viewer-space)",
 });
+
+export { viewerTheme };

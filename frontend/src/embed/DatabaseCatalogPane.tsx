@@ -31,7 +31,7 @@ type ExplorerData = {
   defaultExpanded: string[];
   visibleRelations: number;
 };
-export type DatabaseExplorerState = { search: string; expanded: Record<string, boolean>; selected: string[] };
+type DatabaseExplorerState = { search: string; expanded: Record<string, boolean>; selected: string[] };
 
 type Props = {
   sourceLabel: string;
@@ -55,7 +55,7 @@ type TreeContentProps = Pick<
   onMenuChange: (opened: boolean) => void;
 };
 
-export function DatabaseCatalogPane({
+function DatabaseCatalogPane({
   sourceLabel,
   engine,
   catalog,
@@ -461,3 +461,5 @@ function _ToolbarIcon({ kind }: { kind: "refresh" | "collapse" | "expand" }) {
     </svg>
   );
 }
+
+export { type DatabaseExplorerState, DatabaseCatalogPane };

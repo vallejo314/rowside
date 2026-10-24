@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 type Reply = { ts: string; text: string; viewer_path: string };
 
 /** Preview local shared-view replies with links that open the normal viewer. */
-export function DemoThread() {
+function DemoThread() {
   const [replies, setReplies] = useState<Reply[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -75,3 +75,5 @@ function _isReply(value: unknown): value is Reply {
     /^\/\?shared_view=[a-f0-9]{32}$/.test(reply.viewer_path)
   );
 }
+
+export { DemoThread };

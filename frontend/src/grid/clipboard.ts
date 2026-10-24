@@ -1,5 +1,5 @@
 /** Match the CSV export's protection while preserving numeric cell values. */
-export function spreadsheetSafeClipboardValue(value: unknown): unknown {
+function spreadsheetSafeClipboardValue(value: unknown): unknown {
   // eslint-disable-next-line no-control-regex -- CSV formula detection also skips leading NUL characters.
   if (typeof value === "string" && /^[ \t\r\n\v\f\u00a0\ufeff\x00]*[=+\-@＝＋－＠]/u.test(value)) {
     return `\t${value}`;
@@ -8,7 +8,7 @@ export function spreadsheetSafeClipboardValue(value: unknown): unknown {
 }
 
 /** Report clipboard denial after trying both supported browser paths. */
-export async function copyGridText(text: string): Promise<boolean> {
+async function copyGridText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -33,3 +33,5 @@ export async function copyGridText(text: string): Promise<boolean> {
     if (previousFocus instanceof HTMLElement) previousFocus.focus();
   }
 }
+
+export { spreadsheetSafeClipboardValue, copyGridText };

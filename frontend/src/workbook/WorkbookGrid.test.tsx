@@ -64,7 +64,9 @@ describe("worksheet selection synchronization", () => {
     const preview: WorkbookPreview = { rectangle: { top: 4, left: 2, bottom: 53, right: 21 }, rows: [], merges: [] };
     const selected = { top: 4, left: 2, bottom: 212, right: 7 };
     const onSelect = vi.fn();
-    const { rerender } = render(<WorkbookGrid preview={preview} selectedRectangle={selected} onSelect={onSelect} />);
+    const { container, rerender } = render(
+      <WorkbookGrid preview={preview} selectedRectangle={selected} onSelect={onSelect} />,
+    );
     await waitFor(() => expect(state.ranges[0].endRow.rowIndex).toBe(49));
     expect(onSelect).not.toHaveBeenCalled();
     rerender(
@@ -89,5 +91,9 @@ describe("worksheet selection synchronization", () => {
     state.ranges = [{ startRow: { rowIndex: 1 }, endRow: { rowIndex: 2 }, columns: [{ getColId: () => "2" }] }];
     await act(async () => state.props?.onRangeSelectionChanged({ api: state.api! }));
     expect(onSelect).toHaveBeenCalledExactlyOnceWith({ top: 5, bottom: 6, left: 2, right: 2 });
+    rerender(<WorkbookGrid preview={preview} selectedRectangle={selected} onSelect={onSelect} disabled />);
+    expect(container.querySelector<HTMLElement>(".workbook-grid")?.hasAttribute("inert")).toBe(true);
+    await act(async () => state.props?.onRangeSelectionChanged({ api: state.api! }));
+    expect(onSelect).toHaveBeenCalledOnce();
   });
 });

@@ -14,10 +14,12 @@ function WorkbookGrid({
   preview,
   selectedRectangle,
   onSelect,
+  disabled = false,
 }: {
   preview: WorkbookPreview;
   selectedRectangle: CellRectangle | null;
   onSelect: (range: CellRectangle) => void;
+  disabled?: boolean;
 }) {
   const [gridApi, setGridApi] = useState<GridApi<PreviewRow> | null>(null);
   const synchronizingSelection = useRef(false);
@@ -96,7 +98,7 @@ function WorkbookGrid({
   );
 
   return (
-    <section className="viewer__grid workbook-grid" aria-label="Worksheet cell preview">
+    <section className="viewer__grid workbook-grid" aria-label="Worksheet cell preview" inert={disabled}>
       <AgGridReact<PreviewRow>
         onGridReady={({ api }) => setGridApi(api)}
         theme={viewerTheme}
@@ -108,7 +110,7 @@ function WorkbookGrid({
         suppressCutToClipboard
         processCellForClipboard={({ value }) => spreadsheetSafeClipboardValue(value)}
         onRangeSelectionChanged={({ api }) => {
-          if (synchronizingSelection.current) return;
+          if (disabled || synchronizingSelection.current) return;
           const rectangle = _selectedRectangle(api, preview.rectangle);
           // Grid callbacks can arrive after the programmatic update has finished.
           if (_.isEqual(rectangle, clippedSelection)) return;

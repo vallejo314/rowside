@@ -349,13 +349,23 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           {currentPreviewError && (
             <p className="viewer__error" role="alert">
               {currentPreviewError}{" "}
-              <Button variant="subtle" size="xs" onClick={() => setPreviewAttempt((value) => value + 1)}>
+              <Button
+                variant="subtle"
+                size="xs"
+                disabled={Boolean(busy)}
+                onClick={() => setPreviewAttempt((value) => value + 1)}
+              >
                 Retry Preview
               </Button>
             </p>
           )}
           {currentPreview && (
-            <WorkbookGrid preview={currentPreview} selectedRectangle={rectangle} onSelect={selectRectangle} />
+            <WorkbookGrid
+              preview={currentPreview}
+              selectedRectangle={rectangle}
+              onSelect={selectRectangle}
+              disabled={Boolean(busy)}
+            />
           )}
           {!rectangle && (
             <p className="viewer__error" role="alert">

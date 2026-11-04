@@ -68,9 +68,11 @@ afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
 
 it.each([
-  { label: "wide", width: 1280 },
-  { label: "narrow", width: 600 },
-])("requires inspection before importing with the real grid at $label width", async ({ width }) => {
+  { label: "wide Table", width: 1280, customRange: false },
+  { label: "narrow Table", width: 600, customRange: false },
+  { label: "wide range", width: 1280, customRange: true },
+  { label: "narrow range", width: 600, customRange: true },
+])("requires inspection before importing a $label", async ({ width, customRange }) => {
   await page.viewport(width, 900);
   const onSelect = vi.fn();
   const inspected: WorkbookSelection[] = [];
@@ -79,12 +81,18 @@ it.each([
     http.get("/api/browser-test/workbook", () => HttpResponse.json(catalog)),
     http.post("/api/browser-test/workbook/preview", () => HttpResponse.json(preview)),
     http.post("/api/browser-test/workbook/inspect", async ({ request }) => {
-      inspected.push((await request.json()) as WorkbookSelection);
-      return HttpResponse.json(inspection);
+      const selection = (await request.json()) as WorkbookSelection;
+      inspected.push(selection);
+      return HttpResponse.json(
+        selection.rectangle ? { ...inspection, rectangle: selection.rectangle, row_count: 1 } : inspection,
+      );
     }),
     http.post("/api/browser-test/workbook/select", async ({ request }) => {
-      selected.push((await request.json()) as WorkbookSelection);
-      return HttpResponse.json(dataset);
+      const selection = (await request.json()) as WorkbookSelection;
+      selected.push(selection);
+      return HttpResponse.json(
+        selection.rectangle ? { ...dataset, rectangle: selection.rectangle, row_count: 1 } : dataset,
+      );
     }),
   );
   await render(
@@ -112,11 +120,25 @@ it.each([
   await page.getByRole("button", { name: "Preview Selection", exact: true }).click();
   await expect.element(page.getByRole("region", { name: "Selection column names and types" })).toBeVisible();
   await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
-  const selection = { sheet_id: "orders", table_name: "OrdersData", has_headers: true };
-  expect(inspected).toEqual([selection]);
+  const tableSelection = { sheet_id: "orders", table_name: "OrdersData", has_headers: true };
+  expect(inspected).toEqual([tableSelection]);
   expect(selected).toEqual([]);
   await expect.element(confirm).toBeEnabled();
+  const selection: WorkbookSelection = customRange
+    ? { sheet_id: "orders", rectangle: { top: 4, left: 2, bottom: 5, right: 4 }, has_headers: true }
+    : tableSelection;
+  if (customRange) {
+    await userEvent.selectOptions(page.getByRole("combobox", { name: "Table or Range" }), "");
+    await page.getByRole("textbox", { name: "Cell Range" }).fill("B4:D5");
+    await expect.element(confirm).toBeDisabled();
+    expect(inspected).toEqual([tableSelection]);
+    await page.getByRole("button", { name: "Preview Selection", exact: true }).click();
+    await expect.element(page.getByRole("region", { name: "Selection column names and types" })).toBeVisible();
+    expect(inspected).toEqual([tableSelection, selection]);
+    await expect.element(confirm).toBeEnabled();
+  }
   await confirm.click();
-  await expect.poll(() => onSelect.mock.calls).toEqual([[dataset, selection]]);
+  const imported = customRange ? { ...dataset, rectangle: selection.rectangle, row_count: 1 } : dataset;
+  await expect.poll(() => onSelect.mock.calls).toEqual([[imported, selection]]);
   expect(selected).toEqual([selection]);
 });

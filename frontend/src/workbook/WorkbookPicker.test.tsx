@@ -214,6 +214,24 @@ describe("workbook selection confirmation", () => {
     }
   });
 
+  it("does not retry a failed preview while an import is pending", async () => {
+    const api = fakeApi();
+    vi.mocked(api.preview).mockRejectedValueOnce(new Error("Preview unavailable"));
+    let finish!: (value: Awaited<ReturnType<WorkbookApi["select"]>>) => void;
+    vi.mocked(api.select).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const ui = await mount(api);
+    try {
+      await waitFor(() => expect(ui.getByRole("button", { name: "Retry Preview" })).toBeDefined());
+      await act(async () => button(ui.container, "Preview Selection").click());
+      await act(async () => button(ui.container, "Use Selection").click());
+      expect(button(ui.container, "Retry Preview").disabled).toBe(true);
+      expect(api.preview).toHaveBeenCalledOnce();
+      await act(async () => finish(dataset));
+    } finally {
+      ui.unmount();
+    }
+  });
+
   it("aborts an inspection when its workbook API changes", async () => {
     const api = fakeApi();
     const replacement = fakeApi();

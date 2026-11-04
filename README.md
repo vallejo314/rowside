@@ -15,6 +15,7 @@ Install [Pixi](https://pixi.sh) and Docker with Linux containers. Docker Desktop
 ```bash
 pixi install --locked -e dev
 pixi run -e dev frontend-install
+pixi run -e dev frontend-browser-install
 pixi run -e dev fixture-parquet
 pixi run -e dev check
 pixi run -e dev demo
@@ -22,7 +23,9 @@ pixi run -e dev demo
 
 `demo` starts the FastAPI and Vite development servers together. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter stores the result in a worker-local DuckDB temporary table. AG Grid loads 50-row blocks, applies sorting and filtering, and loads picker values from that stored result. The View dropdown shows the same SQL result as a table or as bounded, formatted JSON pages; JSON follows the grid's current sorts and filters. The worker keeps at most two results; each expires after ten idle minutes or when LRU eviction removes it. Results above 100,000 rows need a narrower query. The example fixture has 400 orders and is stored under ignored `data/`. This local demo has no Slack event or embed routes. Stop it before starting `hosted-demo` on the default API port 8000.
 
-`pixi run -e dev check` builds the worker image, runs the Python checks, checks frontend lint and formatting, builds the frontend, and runs Vitest. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
+`pixi run -e dev check` builds the worker image, runs the Python checks, runs frontend lint and formatting checks, builds the frontend, and runs both Vitest projects: unit tests and Chromium browser tests. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
+
+Run `frontend-browser-install` once after installing dependencies, and again when the Playwright version changes. It downloads Chromium to Playwright's user cache. Run `pixi run -e dev frontend-test` for the unit suite or `pixi run -e dev frontend-browser-test` for browser tests. The browser task generates MSW's worker in ignored `frontend/.browser-public/` and starts a temporary test server; it does not use the demo server. Browser tests live beside their components as `*.browser.test.tsx` and use the real grid and styles.
 
 `ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
 

@@ -67,6 +67,8 @@ frontend-web-demo = { cmd = "python -m scripts.web_demo frontend", description =
 hosted-demo = { cmd = "python -m scripts.hosted_demo", depends-on = ["worker-image-build", "pg-worker-image-build", "starrocks-worker-image-build", "frontend-build"], description = "Run the Slack-hosted API and private supervisor" }
 frontend-build = { cmd = "npm --prefix frontend run build", description = "Typecheck and build the frontend" }
 frontend-test = { cmd = "npm --prefix frontend test", description = "Run frontend tests" }
+frontend-browser-install = { cmd = "npm --prefix frontend run browser:install", description = "Install Chromium for frontend browser tests" }
+frontend-browser-test = { cmd = "npm --prefix frontend run test:browser", description = "Run frontend tests in Chromium with Vitest Browser Mode" }
 frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
 frontend-format = { cmd = "npm --prefix frontend run format", description = "Format frontend source" }
 frontend-format-check = { cmd = "npm --prefix frontend run format-check", description = "Check frontend formatting" }
@@ -75,7 +77,7 @@ format = { cmd = "ruff format src tests scripts sql", description = "Format Pyth
 format-check = { cmd = "ruff format --check src tests scripts sql", description = "Check Python formatting" }
 typecheck = { cmd = "mypy src tests scripts sql", description = "Typecheck Python source and tests" }
 test = { cmd = "python -m pytest --basetemp .tools/pytest-check", depends-on = ["worker-image-build"], description = "Run Python tests after building the worker image" }
-check = { depends-on = ["lint", "format-check", "typecheck", "test", "pg-integration-test", "starrocks-integration-test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test"], description = "Run all Python and frontend checks" }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "pg-integration-test", "starrocks-integration-test", "frontend-lint", "frontend-format-check", "frontend-build", "frontend-test", "frontend-browser-test"], description = "Run all Python and frontend checks" }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }

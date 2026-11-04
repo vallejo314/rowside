@@ -72,7 +72,8 @@ describe("workbook selection confirmation", () => {
     const api = fakeApi();
     const ui = await mount(api);
     try {
-      await act(async () => button(ui.container, "Drag source cells").click());
+      const selectCells = await ui.findByRole("button", { name: "Drag source cells" });
+      await act(async () => selectCells.click());
       const input = ui.container.querySelector<HTMLInputElement>('input[placeholder="B4:G212"]')!;
       expect(input.value).toBe("B14:D17");
       await act(async () => button(ui.container, "Preview Selection").click());

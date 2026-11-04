@@ -35,6 +35,8 @@ var/
 # Frontend dependencies
 node_modules/
 .npm-cache/
+frontend/.browser-public/
+frontend/**/__screenshots__/
 
 # OS files
 .DS_Store

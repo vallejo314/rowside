@@ -524,6 +524,7 @@ describe("private saved views", () => {
         views.value = `private:${view.id}`;
         views.dispatchEvent(new Event("change", { bubbles: true }));
       });
+      await click(drawer, "View Actions");
       await click(drawer, "Share View");
       const name = document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')!;
       await act(async () => {
@@ -537,6 +538,7 @@ describe("private saved views", () => {
       expect(document.querySelector('[role="dialog"]')).toBeNull();
 
       await click(ui.container, "Controls");
+      await click(document.body, "View Actions");
       await click(document.body, "Share View");
       expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')?.value).toBe(
         "Team Orders",
@@ -546,6 +548,7 @@ describe("private saved views", () => {
         viewport.matches = false;
         listeners.forEach((listener) => listener({ matches: false } as MediaQueryListEvent));
       });
+      await click(ui.container, "View Actions");
       await click(ui.container, "Share View");
       expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')?.value).toBe(
         "Team Orders",
@@ -616,6 +619,7 @@ describe("private saved views", () => {
         dropdown.value = `private:${original.id}`;
         dropdown.dispatchEvent(new Event("change", { bubbles: true }));
       });
+      await click(ui.container, "View Actions");
       expect(ui.container.textContent).toContain("Share View");
       await click(ui.container, "Share View");
       await act(async () => {
@@ -647,6 +651,7 @@ describe("private saved views", () => {
       expect(api.state.saveView).not.toHaveBeenCalled();
       await editSql(ui.container, "SELECT count(*) FROM data");
       const result = ui.container.querySelector(".viewer__result-pane");
+      await click(ui.container, "View Actions");
       await click(ui.container, "Copy to Private");
       await flushMetadata();
       expect(api.state.copyToPrivate).toHaveBeenCalledWith({ shared_view_id: "b".repeat(32), expected_revision: 2 });
@@ -658,6 +663,7 @@ describe("private saved views", () => {
       );
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(records).toHaveLength(2);
+      await click(ui.container, "View Actions");
       expect(button(ui.container, "Delete Private View")?.disabled).toBe(true);
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(records).toHaveLength(2);
@@ -1009,8 +1015,9 @@ describe("private saved views", () => {
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders · Private");
       expect(ui.container.textContent).not.toContain("Opened “Active Orders”.");
       expect(button(ui.container, "Update Private View")).toBeDefined();
+      await click(ui.container, "View Actions");
       const deleteButton = button(ui.container, "Delete Private View")!;
-      expect(deleteButton.previousElementSibling?.textContent).toBe("Update Private View");
+      expect(deleteButton.closest('[role="menu"]')).not.toBeNull();
       expect(deleteButton.disabled).toBe(true);
       const result = ui.container.querySelector(".viewer__result-pane");
 

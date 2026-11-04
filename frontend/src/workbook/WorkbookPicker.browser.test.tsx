@@ -1,3 +1,7 @@
+/**
+ * Exercise the picker, grid, and API adapter in Chromium. MSW supplies workbook
+ * responses. The test covers UI confirmation and focus, not workbook parsing.
+ */
 import { MantineProvider } from "@mantine/core";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";

@@ -92,7 +92,9 @@ it("resets the real editor after editing and saving a view", async () => {
     await act(async () => button("Save View").click());
     await flush();
     expect(records[0].definition.sql).toBe(sql);
+    await act(async () => button("View Actions").click());
     expect(button("Delete Private View").disabled).toBe(true);
+    await act(async () => button("View Actions").click());
     expect(editor.state.doc.toString()).toBe(sql);
     expect(button("Reset").disabled).toBe(false);
     await act(async () => button("Reset").click());

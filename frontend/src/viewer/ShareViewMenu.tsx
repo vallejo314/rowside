@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button, Group, Modal, Text, TextInput } from "@mantine/core";
 import classes from "./ShareViewMenu.module.css";
+
+// Apply to every focusable dialog control so Escape cannot also dismiss the Controls drawer.
+const escapeTargetProps = { "data-mantine-stop-propagation": "true" };
 
 type ShareViewMenuProps = {
   name: string;
@@ -9,11 +12,29 @@ type ShareViewMenuProps = {
   canShare: boolean;
   sharing: boolean;
   error?: string | null;
+  /** Resolve true after sharing succeeds. Returning false keeps the dialog open for retry. */
   onShare: (name: string) => Promise<boolean>;
+  /** Focus destination for renderTrigger. Use the visible trigger because its menu item disappears. */
+  actionMenuTrigger?: RefObject<HTMLButtonElement | null>;
+  /** Render a trigger tree with the open callback. The caller applies disabled and canShare restrictions. */
+  renderTrigger?: (open: () => void) => ReactNode;
 };
 
-/** Show the controlled share name while Mantine handles dialog focus and dismissal. */
-function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error, onShare }: ShareViewMenuProps) {
+/**
+ * Confirm sharing with the caller-owned name draft and mutation. Keep the dialog
+ * beside the trigger tree so closing a custom action menu does not hide it.
+ */
+function ShareViewMenu({
+  name,
+  onNameChange,
+  disabled,
+  canShare,
+  sharing,
+  error,
+  onShare,
+  actionMenuTrigger,
+  renderTrigger,
+}: ShareViewMenuProps) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -27,7 +48,7 @@ function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error,
   function close() {
     const focusInside = nameInput.current?.closest('[role="dialog"]')?.contains(document.activeElement);
     setOpen(false);
-    if (focusInside) trigger.current?.focus();
+    if (focusInside) (actionMenuTrigger?.current ?? trigger.current)?.focus();
   }
 
   async function share() {
@@ -39,21 +60,25 @@ function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error,
 
   return (
     <>
-      <Button
-        ref={trigger}
-        variant="light"
-        disabled={disabled || !canShare}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={
-          canShare
-            ? "Share the saved private definition into this viewer's Slack thread."
-            : "Open the viewer from a Slack message to share into its thread."
-        }
-        onClick={() => setOpen(true)}
-      >
-        Share View
-      </Button>
+      {renderTrigger ? (
+        renderTrigger(() => setOpen(true))
+      ) : (
+        <Button
+          ref={trigger}
+          variant="light"
+          disabled={disabled || !canShare}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          title={
+            canShare
+              ? "Share the saved private definition into this viewer's Slack thread."
+              : "Open the viewer from a Slack message to share into its thread."
+          }
+          onClick={() => setOpen(true)}
+        >
+          Share View
+        </Button>
+      )}
       <Modal
         opened={open}
         onClose={close}
@@ -62,6 +87,15 @@ function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error,
         size="sm"
         returnFocus={false}
         transitionProps={{ duration: 0 }}
+        // Mantine checks the focused target before React can keep Escape inside Share.
+        attributes={{ content: escapeTargetProps }}
+        closeButtonProps={{ ...escapeTargetProps, "aria-label": "Close Share View" }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.stopPropagation();
+            close();
+          }
+        }}
       >
         <form
           className={classes.form}
@@ -73,6 +107,7 @@ function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error,
           <TextInput
             ref={nameInput}
             data-autofocus
+            {...escapeTargetProps}
             label="Shared View Name"
             aria-label="Shared View Name"
             maxLength={100}
@@ -87,10 +122,15 @@ function ShareViewMenu({ name, onNameChange, disabled, canShare, sharing, error,
           )}
           <Text size="sm">Reply in the thread where you opened this viewer.</Text>
           <Group className={classes.actions} justify="flex-end">
-            <Button type="button" variant="subtle" disabled={sharing} onClick={close}>
+            <Button {...escapeTargetProps} type="button" variant="subtle" disabled={sharing} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" loading={sharing} disabled={!name.trim() || disabled || !canShare}>
+            <Button
+              {...escapeTargetProps}
+              type="submit"
+              loading={sharing}
+              disabled={!name.trim() || disabled || !canShare}
+            >
               {sharing ? "Sharing…" : "Share"}
             </Button>
           </Group>

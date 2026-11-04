@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { MantineProvider } from "@mantine/core";
-import { cleanup, render, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import _ from "lodash";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbookPicker } from "./WorkbookPicker";
@@ -47,6 +47,57 @@ afterEach(() => {
 });
 
 describe("workbook selection confirmation", () => {
+  it("shows native Table headers and resets selection on a hidden worksheet", async () => {
+    const api = fakeApi();
+    const table = { ...catalog.sheets[0].tables[0], header_rows: 0, totals_rows: 1 };
+    vi.mocked(api.catalog).mockResolvedValue({
+      ...catalog,
+      sheets: [{ ...catalog.sheets[0], tables: [table] }, catalog.sheets[1]],
+    });
+    const ui = await mount(api);
+    const headers = ui.getByLabelText("First selected row contains headers") as HTMLInputElement;
+    expect(headers.checked).toBe(false);
+    expect(headers.disabled).toBe(true);
+    await act(async () => button(ui.container, "Preview Selection").click());
+    expect(api.inspect).toHaveBeenLastCalledWith(
+      { sheet_id: "1", table_name: "OrdersData", has_headers: true },
+      expect.any(AbortSignal),
+    );
+    fireEvent.click(ui.getByLabelText("Show Hidden Worksheets"));
+    expect(button(ui.container, "Use Selection").disabled).toBe(false);
+    fireEvent.change(ui.getByLabelText("Worksheet"), { target: { value: "2" } });
+    expect(ui.queryByRole("region", { name: "Selection column names and types" })).toBeNull();
+    expect(button(ui.container, "Use Selection").disabled).toBe(true);
+    expect((ui.getByLabelText("Cell Range") as HTMLInputElement).value).toBe("A1:D20");
+    fireEvent.click(ui.getByLabelText("Show Hidden Worksheets"));
+    expect((ui.getByLabelText("Worksheet") as HTMLSelectElement).selectedOptions[0].textContent).toContain("Hidden");
+    await act(async () => button(ui.container, "Preview Selection").click());
+    expect(api.inspect).toHaveBeenLastCalledWith(
+      { sheet_id: "2", rectangle: { top: 1, left: 1, bottom: 20, right: 4 }, has_headers: true },
+      expect.any(AbortSignal),
+    );
+    expect(api.select).not.toHaveBeenCalled();
+  });
+
+  it("requires a fresh inspection after changing a Table to a typed range", async () => {
+    const api = fakeApi();
+    const ui = await mount(api);
+    await act(async () => button(ui.container, "Preview Selection").click());
+    fireEvent.change(ui.getByLabelText("Table or Range"), { target: { value: "" } });
+    expect(button(ui.container, "Use Selection").disabled).toBe(true);
+    fireEvent.change(ui.getByLabelText("Cell Range"), { target: { value: "B4:A1" } });
+    expect(button(ui.container, "Preview Selection").disabled).toBe(true);
+    expect(ui.getByRole("alert").textContent).toContain("Enter a valid rectangle");
+    fireEvent.change(ui.getByLabelText("Cell Range"), { target: { value: " $b$14:$d$17 " } });
+    await act(async () => button(ui.container, "Preview Selection").click());
+    expect(api.inspect).toHaveBeenLastCalledWith(
+      { sheet_id: "1", rectangle: { top: 14, left: 2, bottom: 17, right: 4 }, has_headers: true },
+      expect.any(AbortSignal),
+    );
+    expect(button(ui.container, "Use Selection").disabled).toBe(false);
+    expect(api.select).not.toHaveBeenCalled();
+  });
+
   it("requires full inspection, then commits the named Table explicitly", async () => {
     const api = fakeApi();
     const selected = vi.fn();

@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
 import type {
   CellRectangle,
   WorkbookApi,
   WorkbookCatalog,
   WorkbookDataset,
-  WorkbookInspection,
   WorkbookPreview,
   WorkbookSelection,
 } from "./contracts";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, parseRange, rangeAddress } from "./ranges";
 import { WorkbookGrid } from "./WorkbookGrid";
+import {
+  createWorkbookSelectionState,
+  resolveWorkbookSelection,
+  workbookSelectionReducer,
+  type WorkbookSelectionAction,
+} from "./workbookSelection";
 import "./workbook.css";
 
 type PickerProps = {
@@ -19,22 +24,29 @@ type PickerProps = {
   onCancel?: () => void;
 };
 
-/** Discover native Tables or inspect a custom rectangle before committing it. */
+/**
+ * Inspect a native Table or custom range before importing it. The selection reducer
+ * owns drafts and inspection validity. This component owns requests, preview
+ * navigation, errors, and onSelect publication. Inspection does not publish a dataset.
+ */
 function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   const [catalog, setCatalog] = useState<WorkbookCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [sheetId, setSheetId] = useState("");
+  const [selectionState, dispatchSelection] = useReducer(
+    workbookSelectionReducer,
+    undefined,
+    createWorkbookSelectionState,
+  );
+  const { sheet, tableName, rangeText, hasHeaders, inspection: currentInspection } = selectionState;
+  const sheetId = sheet?.sheet_id ?? "";
+  const { table, rectangle, selection, selectionKey } = resolveWorkbookSelection(selectionState);
   const [showHidden, setShowHidden] = useState(false);
-  const [tableName, setTableName] = useState("");
-  const [rangeText, setRangeText] = useState("A1:D20");
-  const [hasHeaders, setHasHeaders] = useState(true);
   const [windowStart, setWindowStart] = useState({ top: 1, left: 1 });
   const [jumpText, setJumpText] = useState("A1");
   const [preview, setPreview] = useState<{ key: string; result: WorkbookPreview } | null>(null);
   const [previewError, setPreviewError] = useState<{ key: string; message: string } | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
-  const [inspection, setInspection] = useState<{ key: string; result: WorkbookInspection } | null>(null);
   const [busy, setBusy] = useState<"inspect" | "select" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const operation = useRef<AbortController | null>(null);
@@ -53,11 +65,9 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
         setCatalog(next);
         setCatalogError(null);
         const first = next.sheets.find((sheet) => !sheet.hidden);
-        setSheetId(first?.sheet_id ?? "");
+        dispatchSelection({ type: "sheet", sheet: first ?? null });
         const table = first?.tables[0];
-        setTableName(table?.name ?? "");
         if (table) {
-          setRangeText(rangeAddress(table.rectangle));
           setWindowStart({ top: table.rectangle.top, left: table.rectangle.left });
         }
       })
@@ -86,26 +96,18 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   }, [api, sheetId, windowStart, windowKey]);
   useEffect(() => () => operation.current?.abort(), []);
 
-  const sheet = catalog?.sheets.find((candidate) => candidate.sheet_id === sheetId);
-  const table = sheet?.tables.find((candidate) => candidate.name === tableName);
-  const rectangle = table?.rectangle ?? parseRange(rangeText);
-  const selection = useMemo<WorkbookSelection | null>(() => {
-    if (!sheetId) return null;
-    if (tableName) return { sheet_id: sheetId, table_name: tableName, has_headers: true };
-    const range = parseRange(rangeText);
-    return range ? { sheet_id: sheetId, rectangle: range, has_headers: hasHeaders } : null;
-  }, [sheetId, tableName, rangeText, hasHeaders]);
-  const selectionKey = JSON.stringify(selection);
-  const currentInspection = inspection?.key === selectionKey ? inspection.result : null;
   const currentPreview = preview?.key === windowKey ? preview.result : null;
   const currentPreviewError = previewError?.key === windowKey ? previewError.message : null;
 
-  function selectRectangle(next: CellRectangle) {
+  /** Route user edits through the reducer and clear errors from the previous selection. */
+  function changeSelection(action: WorkbookSelectionAction) {
     if (busy) return;
-    setTableName("");
-    setRangeText(rangeAddress(next));
-    setInspection(null);
+    dispatchSelection(action);
     setError(null);
+  }
+
+  function selectRectangle(next: CellRectangle) {
+    changeSelection({ type: "rectangle", rectangle: next });
   }
 
   async function inspectSelection() {
@@ -114,11 +116,11 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
     operation.current = controller;
     setBusy("inspect");
     setError(null);
-    setInspection(null);
+    dispatchSelection({ type: "inspectionStarted" });
     try {
       const result = await api.inspect(selection, controller.signal);
       if (!controller.signal.aborted) {
-        setInspection({ key: selectionKey, result });
+        dispatchSelection({ type: "inspectionReceived", selectionKey, result });
         if (rectangle)
           setWindowStart((current) =>
             current.top === rectangle.top && current.left === rectangle.left
@@ -198,11 +200,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 onChange={(event) => {
                   const next = catalog.sheets.find((candidate) => candidate.sheet_id === event.target.value);
                   const firstTable = next?.tables[0];
-                  setSheetId(next?.sheet_id ?? "");
-                  setTableName(firstTable?.name ?? "");
-                  setInspection(null);
-                  setError(null);
-                  setRangeText(firstTable ? rangeAddress(firstTable.rectangle) : "A1:D20");
+                  changeSelection({ type: "sheet", sheet: next ?? null });
                   setWindowStart(
                     firstTable
                       ? { top: firstTable.rectangle.top, left: firstTable.rectangle.left }
@@ -227,11 +225,8 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 value={tableName}
                 onChange={(event) => {
                   const next = sheet?.tables.find((candidate) => candidate.name === event.target.value);
-                  setTableName(next?.name ?? "");
-                  setInspection(null);
-                  setError(null);
+                  changeSelection({ type: "table", name: next?.name ?? "" });
                   if (next) {
-                    setRangeText(rangeAddress(next.rectangle));
                     setWindowStart({ top: next.rectangle.top, left: next.rectangle.left });
                   }
                 }}
@@ -251,9 +246,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 disabled={Boolean(table)}
                 spellCheck={false}
                 onChange={(event) => {
-                  setRangeText(event.target.value);
-                  setInspection(null);
-                  setError(null);
+                  changeSelection({ type: "range", text: event.target.value });
                 }}
                 placeholder="B4:G212"
               />
@@ -264,8 +257,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               checked={table ? table.header_rows > 0 : hasHeaders}
               disabled={Boolean(table)}
               onChange={(event) => {
-                setHasHeaders(event.target.checked);
-                setInspection(null);
+                changeSelection({ type: "headers", checked: event.target.checked });
               }}
             />
             <Checkbox

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Menu, NativeSelect, TextInput } from "@mantine/core";
 import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
 import type { SavedView, ViewOperationOutcome } from "./contracts";
@@ -14,7 +14,13 @@ type SavedViewsProps = {
   children: (controls: ReactNode, feedback: ReactNode, viewName: string | null) => ReactNode;
 };
 
-/** Select private or shared records and make the current update target explicit. */
+/**
+ * Manage saved-view drafts and actions. The caller places controls and feedback.
+ * Name and share drafts belong to the selected record revision. ViewerController
+ * owns active identity and successful query state. SavedViews reuses a share
+ * attempt ID for identical signatures. A changed selected ID, revision, or
+ * trimmed share name starts a new attempt. Success clears the attempt.
+ */
 function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsProps) {
   const { activeView: selected } = useSyncExternalStore(viewer.subscribe, viewer.getSnapshot);
   const key = selected ? `${selected.kind}:${selected.id}:${selected.revision}` : "new";
@@ -27,6 +33,8 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
   const [opening, setOpening] = useState(false);
   const [shareAttempt, setShareAttempt] = useState<{ signature: string; id: string } | null>(null);
   const selector = useRef<HTMLSelectElement>(null);
+  const actionMenuTrigger = useRef<HTMLButtonElement>(null);
+  const actionMenuDropdown = useRef<HTMLDivElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const completedFocusRequest = useRef(0);
   const busy =
@@ -40,7 +48,13 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
   useEffect(() => {
     if (focusRequest === completedFocusRequest.current || disabled || busy) return;
     completedFocusRequest.current = focusRequest;
-    if (document.activeElement === document.body) selector.current?.focus();
+    // Preserve focus moved elsewhere while the mutation was pending.
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === actionMenuTrigger.current ||
+      actionMenuDropdown.current?.contains(document.activeElement)
+    )
+      selector.current?.focus();
   }, [focusRequest, disabled, busy]);
 
   function showOutcome(result: ViewOperationOutcome) {
@@ -130,6 +144,53 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
     }
   }
 
+  function actionMenu(openShare?: () => void) {
+    if (!selected) return null;
+    return (
+      <Menu withinPortal={false} returnFocus={false} transitionProps={{ duration: 0 }}>
+        <Menu.Target>
+          <Button ref={actionMenuTrigger} variant="default" disabled={disabled || busy}>
+            View Actions
+          </Button>
+        </Menu.Target>
+        <Menu.Dropdown ref={actionMenuDropdown}>
+          {openShare && (
+            <Menu.Item
+              disabled={disabled || busy || !stored.canShare}
+              aria-haspopup="dialog"
+              onClick={openShare}
+              title={
+                stored.canShare
+                  ? "Share the saved private definition into this viewer's Slack thread."
+                  : "Open the viewer from a Slack message to share into its thread."
+              }
+            >
+              Share View
+            </Menu.Item>
+          )}
+          {selected.kind === "shared" && stored.canCopy && (
+            <Menu.Item
+              disabled={disabled || busy}
+              title="Copy the saved shared definition, replacing your private view with the same name. Current editor changes stay available."
+              onClick={() => void copy()}
+            >
+              Copy to Private
+            </Menu.Item>
+          )}
+          <Menu.Item
+            color={selected.kind === "private" ? "gray" : "red"}
+            disabled={selected.kind === "private" || disabled || busy}
+            onClick={() => void deleteView()}
+          >
+            {stored.deleteView.isPending
+              ? "Deleting…"
+              : `Delete ${selected.kind === "shared" ? "Shared" : "Private"} View`}
+          </Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
+    );
+  }
+
   const controls = (
     <div className="saved-views__controls" role="group" aria-label="Saved Views">
       <div className="saved-views__group">
@@ -195,20 +256,7 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
               ? `Update ${selected.kind === "shared" ? "Shared" : "Private"} View`
               : "Save View"}
         </Button>
-        {selected && (
-          <Button
-            className={classes.disabledDelete}
-            color={selected.kind === "private" ? "gray" : "red"}
-            variant={selected.kind === "private" ? "default" : "subtle"}
-            disabled={selected.kind === "private" || disabled || busy}
-            onClick={() => void deleteView()}
-          >
-            {stored.deleteView.isPending
-              ? "Deleting…"
-              : `Delete ${selected.kind === "shared" ? "Shared" : "Private"} View`}
-          </Button>
-        )}
-        {selected?.kind === "private" && stored.supportsSharing && (
+        {selected?.kind === "private" && stored.supportsSharing ? (
           <ShareViewMenu
             key={key}
             name={shareName}
@@ -218,17 +266,11 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
             sharing={stored.shareView.isPending}
             error={shareError?.key === key ? shareError.message : null}
             onShare={share}
+            actionMenuTrigger={actionMenuTrigger}
+            renderTrigger={actionMenu}
           />
-        )}
-        {selected?.kind === "shared" && stored.canCopy && (
-          <Button
-            variant="light"
-            disabled={disabled || busy}
-            title="Copy the saved shared definition, replacing your private view with the same name. Current editor changes stay available."
-            onClick={() => void copy()}
-          >
-            Copy to Private
-          </Button>
+        ) : (
+          actionMenu()
         )}
       </div>
     </div>

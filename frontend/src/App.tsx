@@ -326,13 +326,11 @@ function ViewerApp({ api }: { api: ViewerApi }) {
                 Controls
               </Button>
             ) : (
-              <>
-                {controls}
-                {displayControls}
-              </>
+              displayControls
             )}
           </div>
         </header>
+        {!compact && controls}
         <Drawer
           opened={compact && controlsOpen}
           onClose={() => setControlsOpen(false)}

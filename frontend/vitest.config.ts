@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
+  // The browser task generates the MSW worker here. Keep it out of application assets.
   publicDir: ".browser-public",
   test: {
     projects: [
@@ -17,6 +18,19 @@ export default defineConfig({
       },
       {
         extends: true,
+        // Prebundle App dependencies to prevent optimizer reloads during cold test collection.
+        optimizeDeps: {
+          include: [
+            "@codemirror/commands",
+            "@codemirror/lang-json",
+            "@codemirror/lang-sql",
+            "@lezer/highlight",
+            "@mantine/hooks",
+            "@tanstack/react-query",
+            "@uiw/react-codemirror",
+            "react-virtuoso",
+          ],
+        },
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.{ts,tsx}"],

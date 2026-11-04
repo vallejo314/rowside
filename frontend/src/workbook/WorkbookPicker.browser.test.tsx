@@ -97,6 +97,12 @@ it.each([
 
   await expect.element(page.getByRole("heading", { name: "Choose a Table or Cell Range" })).toHaveFocus();
   await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "Table or Range" })).toBeVisible();
+  await expect.element(page.getByRole("textbox", { name: "Cell Range" })).toBeVisible();
+  await expect.element(page.getByRole("textbox", { name: "Jump to Cell" })).toBeVisible();
+  await expect.element(page.getByText("Showing B4:D6")).toBeVisible();
+  const picker = document.querySelector<HTMLElement>(".workbook-picker")!;
+  expect(picker.scrollWidth).toBeLessThanOrEqual(picker.clientWidth + 1);
   await userEvent.tab();
   await expect.element(page.getByRole("combobox", { name: /^Worksheet/ })).toHaveFocus();
   const confirm = page.getByRole("button", { name: "Use Selection", exact: true });
@@ -105,6 +111,7 @@ it.each([
 
   await page.getByRole("button", { name: "Preview Selection", exact: true }).click();
   await expect.element(page.getByRole("region", { name: "Selection column names and types" })).toBeVisible();
+  await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
   const selection = { sheet_id: "orders", table_name: "OrdersData", has_headers: true };
   expect(inspected).toEqual([selection]);
   expect(selected).toEqual([]);

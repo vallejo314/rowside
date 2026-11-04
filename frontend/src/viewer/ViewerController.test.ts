@@ -235,6 +235,36 @@ describe("shared viewer operations", () => {
     expect((await viewer.applyView(definition)).status).toBe("success");
   });
 
+  it("releases a cancelled import and ignores a late response while keeping the old result", async () => {
+    const { api, viewer } = setup();
+    const previous = { ...dataset, dataset_id: "old-dataset" };
+    viewer.selectDataset(previous, selection);
+    await viewer.runQuery();
+    const result = viewer.getSnapshot().queryResult;
+    let finish!: (dataset: WorkbookDataset) => void;
+    vi.mocked(api.workbook!.select).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    viewer.setDatasetChooser(true);
+    const controller = new AbortController();
+    const pending = viewer.importDataset(selection, controller.signal);
+    const requestSignal = vi.mocked(api.workbook!.select).mock.lastCall![1]!;
+    controller.abort();
+    expect(requestSignal.aborted).toBe(true);
+    expect(viewer.getSnapshot().operation).toBeNull();
+    expect(viewer.setDatasetChooser(false).status).toBe("success");
+    finish(dataset);
+    expect((await pending).status).toBe("cancelled");
+    expect(viewer.getSnapshot()).toMatchObject({ dataset: previous, queryResult: result, choosingDataset: false });
+  });
+
+  it("does not start an import when its owner already cancelled", async () => {
+    const { api, viewer } = setup();
+    const controller = new AbortController();
+    controller.abort();
+    expect((await viewer.importDataset(selection, controller.signal)).status).toBe("cancelled");
+    expect(api.workbook!.select).not.toHaveBeenCalled();
+    expect(viewer.getSnapshot().operation).toBeNull();
+  });
+
   it("cancels superseded queries while allowing edits during an ordinary Run", async () => {
     const { api, viewer } = setup();
     let finish!: (result: QueryRunResponse) => void;

@@ -128,10 +128,11 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     () =>
       api.workbook && {
         ...api.workbook,
-        select: async (selection: Parameters<typeof viewer.importDataset>[0]) => {
-          const outcome = await viewer.importDataset(selection);
+        select: async (selection: Parameters<typeof viewer.importDataset>[0], signal?: AbortSignal) => {
+          const outcome = await viewer.importDataset(selection, signal);
           if (outcome.status !== "success")
             throw new Error(outcome.status === "error" ? outcome.message : "Selection was cancelled.");
+          // Success already committed the dataset. Closing the picker can then abort its signal.
           const selectedDataset = viewer.getSnapshot().dataset!;
           finishWorkbookSelection(selectedDataset);
           return selectedDataset;
@@ -375,7 +376,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           </p>
         )}
         {selectingWorkbook && workbookApi && (
-          <div className="viewer__workbook-slot" inert={viewBusy}>
+          <div className="viewer__workbook-slot" inert={viewBusy && state.operation !== "select"}>
             <WorkbookPicker
               api={workbookApi}
               onCancel={

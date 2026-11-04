@@ -284,9 +284,10 @@ class ViewerController {
     return this._success();
   };
 
-  importDataset = async (selection: WorkbookSelection): Promise<ViewOperationOutcome> => {
+  importDataset = async (selection: WorkbookSelection, signal?: AbortSignal): Promise<ViewOperationOutcome> => {
     if (this._exclusive()) return this._busy();
     if (!this._api.workbook) return { status: "error", message: "Workbook selection is unavailable." };
+    if (signal?.aborted) return { status: "cancelled" };
     try {
       selection = structuredClone(selection);
       validateWorkbookSelection(selection);
@@ -294,7 +295,14 @@ class ViewerController {
       return { status: "error", message: _errorMessage(error) };
     }
     const request = this._begin("select");
+    // A picker can close while its API ignores abort. Clear the operation now and reject any late response.
+    const abort = () => {
+      if (this._current(request)) this._cancel();
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
     try {
+      if (!this._current(request)) return { status: "cancelled" };
       const dataset = await this._api.workbook.select(selection, request.controller.signal);
       if (!this._current(request)) return { status: "cancelled" };
       this._acceptDataset(dataset, selection);
@@ -302,6 +310,7 @@ class ViewerController {
     } catch (error) {
       return this._current(request) ? { status: "error", message: _errorMessage(error) } : { status: "cancelled" };
     } finally {
+      signal?.removeEventListener("abort", abort);
       this._finish(request);
     }
   };

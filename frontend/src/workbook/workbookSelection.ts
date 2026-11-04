@@ -1,6 +1,6 @@
 /**
  * Track workbook selection drafts and inspection validity. WorkbookPicker owns
- * preview navigation, requests, and dataset publication.
+ * preview navigation and requests. The viewer owns dataset publication.
  */
 import type { CellRectangle, WorkbookInspection, WorkbookSelection, WorkbookSheet } from "./contracts";
 import { parseRange, rangeAddress } from "./ranges";

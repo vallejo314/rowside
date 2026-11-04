@@ -26,12 +26,14 @@ type PickerProps = {
 
 /**
  * Inspect a native Table or custom range before importing it. The selection reducer
- * owns drafts and inspection validity. This component owns requests, preview
- * navigation, errors, and onSelect publication. Inspection does not publish a dataset.
+ * owns drafts and inspection validity. This component owns request cancellation,
+ * preview navigation, and errors. The caller owns dataset publication after Select.
  */
 function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
-  const [catalog, setCatalog] = useState<WorkbookCatalog | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogResponse, setCatalog] = useState<{ api: WorkbookApi; result: WorkbookCatalog } | null>(null);
+  const catalog = catalogResponse?.api === api ? catalogResponse.result : null;
+  const [catalogFailure, setCatalogError] = useState<{ api: WorkbookApi; message: string } | null>(null);
+  const catalogError = catalogFailure?.api === api ? catalogFailure.message : null;
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selectionState, dispatchSelection] = useReducer(
     workbookSelectionReducer,
@@ -39,16 +41,19 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
     createWorkbookSelectionState,
   );
   const { sheet, tableName, rangeText, hasHeaders, inspection: currentInspection } = selectionState;
-  const sheetId = sheet?.sheet_id ?? "";
-  const { table, rectangle, selection, selectionKey } = resolveWorkbookSelection(selectionState);
+  const sheetId = catalog ? (sheet?.sheet_id ?? "") : "";
+  const { table, rectangle, selection: resolvedSelection, selectionKey } = resolveWorkbookSelection(selectionState);
+  const selection = catalog ? resolvedSelection : null;
   const [showHidden, setShowHidden] = useState(false);
   const [windowStart, setWindowStart] = useState({ top: 1, left: 1 });
   const [jumpText, setJumpText] = useState("A1");
-  const [preview, setPreview] = useState<{ key: string; result: WorkbookPreview } | null>(null);
-  const [previewError, setPreviewError] = useState<{ key: string; message: string } | null>(null);
+  const [preview, setPreview] = useState<{ api: WorkbookApi; key: string; result: WorkbookPreview } | null>(null);
+  const [previewError, setPreviewError] = useState<{ api: WorkbookApi; key: string; message: string } | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
-  const [busy, setBusy] = useState<"inspect" | "select" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [pendingOperation, setBusy] = useState<{ api: WorkbookApi; kind: "inspect" | "select" } | null>(null);
+  const busy = pendingOperation?.api === api ? pendingOperation.kind : null;
+  const [operationFailure, setError] = useState<{ api: WorkbookApi; message: string } | null>(null);
+  const error = operationFailure?.api === api ? operationFailure.message : null;
   const operation = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -62,17 +67,15 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
       .catalog(controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
-        setCatalog(next);
+        setCatalog({ api, result: next });
         setCatalogError(null);
         const first = next.sheets.find((sheet) => !sheet.hidden);
         dispatchSelection({ type: "sheet", sheet: first ?? null });
         const table = first?.tables[0];
-        if (table) {
-          setWindowStart({ top: table.rectangle.top, left: table.rectangle.left });
-        }
+        setWindowStart(table ? { top: table.rectangle.top, left: table.rectangle.left } : { top: 1, left: 1 });
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setCatalogError(message(failure));
+        if (!controller.signal.aborted) setCatalogError({ api, message: message(failure) });
       });
     return () => controller.abort();
   }, [api, catalogAttempt]);
@@ -85,23 +88,24 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
       .preview({ sheet_id: sheetId, ...windowStart, rows: 50, columns: 20 }, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) {
-          setPreview({ key: windowKey, result });
+          setPreview({ api, key: windowKey, result });
           setPreviewError(null);
         }
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setPreviewError({ key: windowKey, message: message(failure) });
+        if (!controller.signal.aborted) setPreviewError({ api, key: windowKey, message: message(failure) });
       });
     return () => controller.abort();
   }, [api, sheetId, windowStart, windowKey]);
-  useEffect(() => () => operation.current?.abort(), []);
+  useEffect(() => () => operation.current?.abort(), [api]);
 
-  const currentPreview = preview?.key === windowKey ? preview.result : null;
-  const currentPreviewError = previewError?.key === windowKey ? previewError.message : null;
+  const currentPreview = preview?.api === api && preview.key === windowKey ? preview.result : null;
+  const currentPreviewError = previewError?.api === api && previewError.key === windowKey ? previewError.message : null;
 
   /** Route user edits through the reducer and clear errors from the previous selection. */
   function changeSelection(action: WorkbookSelectionAction) {
     if (busy) return;
+    operation.current?.abort();
     dispatchSelection(action);
     setError(null);
   }
@@ -114,12 +118,12 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
     if (!selection || busy) return;
     const controller = new AbortController();
     operation.current = controller;
-    setBusy("inspect");
+    setBusy({ api, kind: "inspect" });
     setError(null);
     dispatchSelection({ type: "inspectionStarted" });
     try {
       const result = await api.inspect(selection, controller.signal);
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && operation.current === controller) {
         dispatchSelection({ type: "inspectionReceived", selectionKey, result });
         if (rectangle)
           setWindowStart((current) =>
@@ -129,9 +133,12 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           );
       }
     } catch (failure) {
-      if (!controller.signal.aborted) setError(message(failure));
+      if (!controller.signal.aborted && operation.current === controller) setError({ api, message: message(failure) });
     } finally {
-      if (!controller.signal.aborted) setBusy(null);
+      if (operation.current === controller) {
+        operation.current = null;
+        if (!controller.signal.aborted) setBusy(null);
+      }
     }
   }
 
@@ -139,22 +146,25 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
     if (!selection || !currentInspection || busy) return;
     const controller = new AbortController();
     operation.current = controller;
-    setBusy("select");
+    setBusy({ api, kind: "select" });
     setError(null);
     try {
       const result = await api.select(selection, controller.signal);
-      if (!controller.signal.aborted) onSelect?.(result, selection);
+      if (!controller.signal.aborted && operation.current === controller) onSelect?.(result, selection);
     } catch (failure) {
-      if (!controller.signal.aborted) setError(message(failure));
+      if (!controller.signal.aborted && operation.current === controller) setError({ api, message: message(failure) });
     } finally {
-      if (!controller.signal.aborted) setBusy(null);
+      if (operation.current === controller) {
+        operation.current = null;
+        if (!controller.signal.aborted) setBusy(null);
+      }
     }
   }
 
   function jumpToCell() {
     const cell = parseRange(jumpText);
     if (!cell || cell.top !== cell.bottom || cell.left !== cell.right) {
-      setError("Enter one cell such as B14 to move the preview.");
+      setError({ api, message: "Enter one cell such as B14 to move the preview." });
       return;
     }
     setError(null);
@@ -163,12 +173,14 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
 
   return (
     <section className="workbook-picker" aria-label="Choose workbook data">
-      <h2 ref={heading} tabIndex={-1}>
-        Choose a Table or Cell Range
-      </h2>
-      <p className="workbook-notice">
-        {catalog?.notice ?? "Uses saved formula results. Recalculate and save the workbook before uploading."}
-      </p>
+      <div className="workbook-heading">
+        <h2 ref={heading} tabIndex={-1}>
+          Choose a Table or Cell Range
+        </h2>
+        <p className="workbook-notice">
+          {catalog?.notice ?? "Uses saved formula results. Recalculate and save the workbook before uploading."}
+        </p>
+      </div>
       {catalogError && (
         <p className="viewer__error" role="alert">
           {catalogError}{" "}
@@ -267,61 +279,71 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
               onChange={(event) => setShowHidden(event.target.checked)}
             />
           </fieldset>
-          <p>
-            Drag across the loaded cells or enter an A1 range. All rows in the selection are included; native Table
-            totals are excluded.
+          <p className="workbook-guidance">
+            Drag across cells in the preview or enter an A1 range. The import includes every selected row and excludes
+            native Table totals.
           </p>
-          <div className="workbook-navigation">
-            <label>
-              Jump to Cell
-              <TextInput
-                value={jumpText}
-                disabled={Boolean(busy)}
-                onChange={(event) => setJumpText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") jumpToCell();
-                }}
-              />
-            </label>
-            <Button variant="light" size="xs" disabled={Boolean(busy)} onClick={jumpToCell}>
-              Go
-            </Button>
-            <Button
-              variant="subtle"
-              size="xs"
-              disabled={Boolean(busy) || windowStart.top === 1}
-              onClick={() => setWindowStart((current) => ({ ...current, top: Math.max(1, current.top - 50) }))}
-            >
-              Previous Rows
-            </Button>
-            <Button
-              variant="subtle"
-              size="xs"
-              disabled={Boolean(busy) || windowStart.top + 50 > MAX_SHEET_ROWS}
-              onClick={() =>
-                setWindowStart((current) => ({ ...current, top: Math.min(MAX_SHEET_ROWS, current.top + 50) }))
-              }
-            >
-              Next Rows
-            </Button>
-            <Button
-              variant="subtle"
-              size="xs"
-              disabled={Boolean(busy) || windowStart.left === 1}
-              onClick={() => setWindowStart((current) => ({ ...current, left: Math.max(1, current.left - 20) }))}
-            >
-              Previous Columns
-            </Button>
-            <Button
-              variant="subtle"
-              size="xs"
-              disabled={Boolean(busy) || windowStart.left + 20 > MAX_SHEET_COLUMNS}
-              onClick={() =>
-                setWindowStart((current) => ({ ...current, left: Math.min(MAX_SHEET_COLUMNS, current.left + 20) }))
-              }
-            >
-              Next Columns
-            </Button>
+          <div className="workbook-preview-toolbar">
+            {currentPreview && (
+              <p className="workbook-window">
+                Showing {rangeAddress(currentPreview.rectangle)}
+                {currentPreview.merges.length
+                  ? ` · Merged cells: ${currentPreview.merges.map(rangeAddress).join(", ")}`
+                  : ""}
+              </p>
+            )}
+            <div className="workbook-navigation">
+              <label>
+                Jump to Cell
+                <TextInput
+                  value={jumpText}
+                  disabled={Boolean(busy)}
+                  onChange={(event) => setJumpText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") jumpToCell();
+                  }}
+                />
+              </label>
+              <Button variant="light" size="xs" disabled={Boolean(busy)} onClick={jumpToCell}>
+                Go
+              </Button>
+              <Button
+                variant="subtle"
+                size="xs"
+                disabled={Boolean(busy) || windowStart.top === 1}
+                onClick={() => setWindowStart((current) => ({ ...current, top: Math.max(1, current.top - 50) }))}
+              >
+                Previous Rows
+              </Button>
+              <Button
+                variant="subtle"
+                size="xs"
+                disabled={Boolean(busy) || windowStart.top + 50 > MAX_SHEET_ROWS}
+                onClick={() =>
+                  setWindowStart((current) => ({ ...current, top: Math.min(MAX_SHEET_ROWS, current.top + 50) }))
+                }
+              >
+                Next Rows
+              </Button>
+              <Button
+                variant="subtle"
+                size="xs"
+                disabled={Boolean(busy) || windowStart.left === 1}
+                onClick={() => setWindowStart((current) => ({ ...current, left: Math.max(1, current.left - 20) }))}
+              >
+                Previous Columns
+              </Button>
+              <Button
+                variant="subtle"
+                size="xs"
+                disabled={Boolean(busy) || windowStart.left + 20 > MAX_SHEET_COLUMNS}
+                onClick={() =>
+                  setWindowStart((current) => ({ ...current, left: Math.min(MAX_SHEET_COLUMNS, current.left + 20) }))
+                }
+              >
+                Next Columns
+              </Button>
+            </div>
           </div>
           {sheetId && !currentPreview && !currentPreviewError && <p role="status">Loading cells…</p>}
           {currentPreviewError && (
@@ -333,15 +355,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
             </p>
           )}
           {currentPreview && (
-            <>
-              <p className="workbook-window">
-                Showing {rangeAddress(currentPreview.rectangle)}
-                {currentPreview.merges.length
-                  ? ` · Merged cells: ${currentPreview.merges.map(rangeAddress).join(", ")}`
-                  : ""}
-              </p>
-              <WorkbookGrid preview={currentPreview} selectedRectangle={rectangle} onSelect={selectRectangle} />
-            </>
+            <WorkbookGrid preview={currentPreview} selectedRectangle={rectangle} onSelect={selectRectangle} />
           )}
           {!rectangle && (
             <p className="viewer__error" role="alert">
@@ -375,7 +389,16 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           )}
           <div className="workbook-actions">
             {onCancel && (
-              <Button variant="subtle" size="xs" disabled={Boolean(busy)} onClick={onCancel}>
+              <Button
+                variant="subtle"
+                size="xs"
+                onClick={() => {
+                  operation.current?.abort();
+                  operation.current = null;
+                  setBusy(null);
+                  onCancel();
+                }}
+              >
                 Cancel
               </Button>
             )}

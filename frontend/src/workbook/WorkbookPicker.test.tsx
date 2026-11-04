@@ -171,6 +171,107 @@ describe("workbook selection confirmation", () => {
       ui.unmount();
     }
   });
+
+  it("keeps confirmation disabled after an inspection error and allows retry", async () => {
+    const api = fakeApi();
+    vi.mocked(api.inspect).mockRejectedValueOnce(new Error("Could not inspect the selected cells"));
+    const ui = await mount(api);
+    try {
+      await act(async () => button(ui.container, "Preview Selection").click());
+      expect(ui.getByRole("alert").textContent).toContain("Could not inspect the selected cells");
+      expect(button(ui.container, "Use Selection").disabled).toBe(true);
+      await act(async () => button(ui.container, "Preview Selection").click());
+      expect(ui.queryByRole("alert")).toBeNull();
+      expect(button(ui.container, "Use Selection").disabled).toBe(false);
+      expect(api.select).not.toHaveBeenCalled();
+    } finally {
+      ui.unmount();
+    }
+  });
+
+  it("hides a late preview after moving to a different window", async () => {
+    const api = fakeApi();
+    let finishOld!: (value: Awaited<ReturnType<WorkbookApi["preview"]>>) => void;
+    let finishNew!: (value: Awaited<ReturnType<WorkbookApi["preview"]>>) => void;
+    vi.mocked(api.preview)
+      .mockReturnValueOnce(new Promise((resolve) => (finishOld = resolve)))
+      .mockReturnValueOnce(new Promise((resolve) => (finishNew = resolve)));
+    const ui = await mount(api);
+    try {
+      await waitFor(() => expect(api.preview).toHaveBeenCalledOnce());
+      const oldSignal = vi.mocked(api.preview).mock.calls[0][1]!;
+      fireEvent.click(button(ui.container, "Next Rows"));
+      await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(2));
+      expect(oldSignal.aborted).toBe(true);
+      await act(async () => finishOld({ rectangle: dataset.rectangle, rows: [], merges: [] }));
+      expect(ui.container.textContent).toContain("Loading cells…");
+      await act(async () =>
+        finishNew({ rectangle: { top: 54, left: 2, bottom: 103, right: 21 }, rows: [], merges: [] }),
+      );
+      expect(ui.container.textContent).toContain("Showing B54:U103");
+    } finally {
+      ui.unmount();
+    }
+  });
+
+  it("aborts an inspection when its workbook API changes", async () => {
+    const api = fakeApi();
+    const replacement = fakeApi();
+    let finish!: (value: Awaited<ReturnType<WorkbookApi["inspect"]>>) => void;
+    vi.mocked(api.inspect).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const ui = await mount(api);
+    try {
+      fireEvent.click(button(ui.container, "Preview Selection"));
+      const signal = vi.mocked(api.inspect).mock.lastCall![1]!;
+      ui.rerender(
+        <MantineProvider>
+          <WorkbookPicker api={replacement} />
+        </MantineProvider>,
+      );
+      expect(signal.aborted).toBe(true);
+      await act(async () => finish(_.omit(dataset, "dataset_id")));
+      await waitFor(() => expect(replacement.catalog).toHaveBeenCalledOnce());
+      expect(ui.queryByRole("region", { name: "Selection column names and types" })).toBeNull();
+      expect(button(ui.container, "Use Selection").disabled).toBe(true);
+    } finally {
+      ui.unmount();
+    }
+  });
+
+  it("ignores a catalog response from the previous workbook API", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const api = fakeApi();
+    const replacement = fakeApi();
+    let finish!: (value: WorkbookCatalog) => void;
+    vi.mocked(api.catalog).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const ui = render(
+      <MantineProvider>
+        <WorkbookPicker api={api} />
+      </MantineProvider>,
+    );
+    try {
+      await waitFor(() => expect(api.catalog).toHaveBeenCalledOnce());
+      const signal = vi.mocked(api.catalog).mock.lastCall![0]!;
+      ui.rerender(
+        <MantineProvider>
+          <WorkbookPicker api={replacement} />
+        </MantineProvider>,
+      );
+      expect(signal.aborted).toBe(true);
+      await act(async () => finish({ notice: "Old workbook", sheets: [] }));
+      await waitFor(() => expect(ui.getByLabelText("Worksheet")).toBeDefined());
+      expect(ui.container.textContent).toContain(catalog.notice);
+      expect(ui.container.textContent).not.toContain("Old workbook");
+    } finally {
+      ui.unmount();
+    }
+  });
 });
 
 function fakeApi(): WorkbookApi {

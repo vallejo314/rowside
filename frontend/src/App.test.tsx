@@ -198,6 +198,31 @@ describe("workbook startup", () => {
     }
   });
 
+  it("cancels a pending replacement import without publishing its late response", async () => {
+    const api = fakeApi();
+    const ui = await mount(api);
+    try {
+      await confirmSelection(ui.container);
+      const result = ui.container.querySelector(".viewer__result-pane");
+      const oldDataset = captured.viewer!.getSnapshot().dataset;
+      let finish!: (dataset: WorkbookDataset) => void;
+      vi.mocked(api.workbook!.select).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      await click(ui.container, "Change Dataset");
+      await click(ui.container, "Preview Selection");
+      await click(ui.container, "Use Selection");
+      const requestSignal = vi.mocked(api.workbook!.select).mock.lastCall![1]!;
+      await click(ui.container, "Cancel");
+      expect(requestSignal.aborted).toBe(true);
+      expect(document.activeElement).toBe(button(ui.container, "Change Dataset"));
+      await act(async () => finish({ ...selected, dataset_id: "late-dataset" }));
+      expect(captured.viewer!.getSnapshot().dataset).toEqual(oldDataset);
+      expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
+      expect(result?.hasAttribute("hidden")).toBe(false);
+    } finally {
+      ui.unmount();
+    }
+  });
+
   it("focuses the replacement query after switching from a small to a tall dataset", async () => {
     const api = fakeApi();
     const ui = await mount(api);

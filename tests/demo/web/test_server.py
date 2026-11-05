@@ -232,7 +232,7 @@ def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
             "/api/example/query/run", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1}
         )
         assert response.status_code == 503
-        assert "fixture-parquet" in response.json()["detail"]
+        assert "setup-demo" in response.json()["detail"]
         assert client.get("/api/example/schema").status_code == 503
         assert (
             client.post("/api/example/query/values", json={"result_id": "0" * 32, "column": "status"}).status_code

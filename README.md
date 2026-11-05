@@ -10,29 +10,32 @@ The worker image uses the locked Pixi environment and Debian trixie-slim. Each c
 
 ## Local web demo
 
+`demo` runs the local fixture API with Vite. `hosted-demo` runs the Slack API with its private Docker supervisor. Both use API port 8000 by default, so run one at a time. Use root `docker compose` for PostgreSQL and StarRocks.
+
 Install [Pixi](https://pixi.sh) and Docker with Linux containers. Docker Desktop works on Windows with its WSL 2 engine. Then run:
 
 ```bash
 pixi install --locked -e dev
-pixi run -e dev frontend-install
-pixi run -e dev frontend-browser-install
-pixi run -e dev fixture-parquet
+pixi run -e dev setup-demo
 pixi run -e dev check
 pixi run -e dev demo
 ```
 
-`demo` starts the FastAPI and Vite development servers together. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter stores the result in a worker-local DuckDB temporary table. AG Grid loads 50-row blocks, applies sorting and filtering, and loads picker values from that stored result. The View dropdown shows the same SQL result as a table or as bounded, formatted JSON pages; JSON follows the grid's current sorts and filters. The worker keeps at most two results; each expires after ten idle minutes or when LRU eviction removes it. Results above 100,000 rows need a narrower query. The example fixture has 400 orders and is stored under ignored `data/`. This local demo has no Slack event or embed routes. Stop it before starting `hosted-demo` on the default API port 8000.
+`demo` starts the FastAPI and Vite development servers together after `setup-demo` has prepared the local files and worker images. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter stores the result in a worker-local DuckDB temporary table. AG Grid loads 50-row blocks, applies sorting and filtering, and loads picker values from that stored result. The View dropdown shows the same SQL result as a table or as bounded, formatted JSON pages; JSON follows the grid's current sorts and filters. The worker keeps at most two results; each expires after ten idle minutes or when LRU eviction removes it. Results above 100,000 rows need a narrower query. The example fixture has 400 orders and is stored under ignored `data/`. This local demo has no Slack event or embed routes. Stop it before starting `hosted-demo` on the default API port 8000.
 
-`pixi run -e dev check` builds the worker image, runs the Python checks, runs frontend lint and formatting checks, builds the frontend, and runs both Vitest projects: unit tests and Chromium browser tests. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for the demo and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`. On Windows, stop the dev server before rerunning `frontend-install` so npm can replace its native modules.
+`setup-demo` builds the three worker images, installs the locked frontend packages and Chromium, builds the frontend, and generates synthetic Parquet, CSV, JSON, and Excel files under ignored `data/`. It also creates the two ignored reader password files that Compose mounts. It does not start services or contact Slack. Rerun it after changing frontend or worker code or dependencies, or when you need fresh fixtures. On Windows, stop the dev server first so npm can replace its native modules. Stop the Compose stack before changing database passwords.
 
-Run `frontend-browser-install` once after installing dependencies, and again when the Playwright version changes. It downloads Chromium to Playwright's user cache. Run `pixi run -e dev frontend-test` for the unit suite or `pixi run -e dev frontend-browser-test` for browser tests. The browser task generates MSW's worker in ignored `frontend/.browser-public/` and starts a temporary test server; it does not use the demo server. Browser tests live beside their components as `*.browser.test.tsx` and use the real grid and styles.
+On an older checkout, `setup-demo` copies the existing database passwords into ignored `.env` without printing them. It refuses to overwrite a conflicting personal password. On Linux, it records your UID and GID so the Compose setup files remain readable to your account. If an earlier container made `.tools` root-owned, restore ownership before running setup. Before switching from the standalone StarRocks project, run `docker compose -f sql/starrocks_demo/compose.yaml down` once. This removes its container and network. Root Compose recreates the synthetic data. The PostgreSQL volume remains intact.
 
-`ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. `api-web-demo` and `frontend-web-demo` start either server separately if needed.
+`pixi run -e dev check` builds the worker image, runs the Python checks, runs frontend lint and formatting checks, builds the frontend, and runs both Vitest projects: unit tests and Chromium browser tests. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for setup, the demo, and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`.
 
-To use the synthetic Excel workbook in the local demo:
+`setup-demo` downloads Chromium to Playwright's user cache. Run `pixi run -e dev frontend-test` for the unit suite or `pixi run -e dev frontend-browser-test` for browser tests. The browser task generates MSW's worker in ignored `frontend/.browser-public/` and starts a temporary test server; it does not use the demo server. Browser tests live beside their components as `*.browser.test.tsx` and use the real grid and styles.
+
+`ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. To start one server separately, run `pixi run -e dev python -m scripts.web_demo api` or replace `api` with `frontend`.
+
+To use the synthetic Excel workbook created by `setup-demo`:
 
 ```bash
-pixi run -e dev fixture-excel
 ROWSIDE_DEMO_FILE=data/example-workbook.xlsx pixi run -e dev demo
 ```
 
@@ -55,12 +58,16 @@ The `post-example-card file` command uploads a synthetic Parquet, CSV, JSON, or 
 
 The hosted pilot uses a new Rowside Slack app, Docker with Linux containers, and a public HTTPS origin. It receives events over HTTP. Existing apps, user grants, and posted cards remain separate from the new app.
 
-Run `pixi task list -e dev` to see task descriptions. PostgreSQL demo actions use `pixi run pg-demo <action>`; file and database cards use `pixi run post-example-card file|db`. The [local PostgreSQL guide](docs/local-postgres-demo.md) covers the fixture and commands under `sql/demo/`.
+Run `pixi task list -e dev` to see task descriptions. File and database cards use `pixi run post-example-card file|db`. The [local PostgreSQL guide](docs/local-postgres-demo.md) covers database resource configuration and the fixture.
 
-For a new checkout, copy the example to an ignored root `.env`. Add the new app's bot token, signing secret, client ID, and client secret, and set `ROWSIDE_PUBLIC_ORIGIN` to your public HTTPS origin:
+After `setup-demo` creates the local reader files, run `docker compose up -d --wait` from the repository root to start PostgreSQL and StarRocks with their setup sidecars. Compose waits for both databases and their sidecars to become healthy. Each sidecar verifies its grants, updates only its own reader password file under `.tools/`, and stays running. Compose supplies local password defaults. `.env.example` lists those defaults, and ignored `.env` can override them. Use `docker compose ps` to inspect the stack. `docker compose stop` stops it and retains the PostgreSQL volume. `hosted-demo` and Funnel run separately. The [local database guide](docs/local-postgres-demo.md) covers the occasional Slack grant and read checks.
+
+An unchanged `docker compose up` reuses healthy setup sidecars. To recheck grants after changing database permissions, run `docker compose restart pg-setup starrocks-setup`, then `docker compose up -d --wait`.
+
+For a new checkout, copy the example only if ignored root `.env` does not exist. `setup-demo` may have created it with local database settings. Add the new app's bot token, signing secret, client ID, and client secret. Set `ROWSIDE_PUBLIC_ORIGIN` to your public HTTPS origin:
 
 ```bash
-cp .env.example .env
+test -f .env || cp .env.example .env
 ```
 
 The commands below read root `.env` by default; values already set in the process environment take precedence. If you use a separate profile such as `.tools/rowside.env`, populate it and pass `--env-file .tools/rowside.env` to each command that needs its settings. An explicit file supplies Slack and `ROWSIDE_*` settings without falling back to root `.env` or the process environment. Paths are relative to the checkout. Defaults keep OAuth grants, saved views, and downloaded files under `data/rowside/`, with posting records under `.tools/rowside/`. Obsolete `SPV_*` settings are rejected so configured limits are not silently lost.
@@ -82,7 +89,7 @@ pixi run -e dev python -m scripts.hosted_demo --dry-run
 pixi run -e dev hosted-demo
 ```
 
-The dry run reports paths, ports, and missing setting names without printing credential values. Check that `missing_values` is empty and `api_port` is 8000. `hosted-demo` builds the frontend and worker image, then starts the API and private supervisor on loopback. `ROWSIDE_API_PORT` and `ROWSIDE_SUPERVISOR_PORT` default to 8000 and 8010. The launcher checks the bot's workspace; an optional `ROWSIDE_TEAM_ID` must match. Keep both services and the public tunnel running during Slack validation.
+The dry run reports paths, ports, and missing setting names without printing credential values. Check that `missing_values` is empty and `api_port` is 8000. `hosted-demo` starts the API and private supervisor on loopback without rebuilding the frontend or worker images. `ROWSIDE_API_PORT` and `ROWSIDE_SUPERVISOR_PORT` default to 8000 and 8010. The launcher checks the bot's workspace. If set, `ROWSIDE_TEAM_ID` must match. Keep both services and the public tunnel running during Slack validation.
 
 With the hosted app running and Funnel pointing at its port, check these public routes, replacing the hostname with your own:
 

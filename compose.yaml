@@ -1,0 +1,106 @@
+name: rowside-pg-demo
+
+services:
+  db:
+    image: postgres:18.6
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 2.0
+    pids_limit: 128
+    environment:
+      POSTGRES_DB: rowside_demo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ROWSIDE_PG_ADMIN_PASSWORD:-rowside-local-admin-password}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./sql/demo/init:/docker-entrypoint-initdb.d:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rowside_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  pg-setup:
+    image: postgres:18.6
+    user: "${ROWSIDE_LOCAL_UID:-0}:${ROWSIDE_LOCAL_GID:-0}"
+    depends_on:
+      db:
+        condition: service_healthy
+        restart: true
+    network_mode: service:db
+    environment:
+      PGPASSWORD: ${ROWSIDE_PG_ADMIN_PASSWORD:-rowside-local-admin-password}
+      ROWSIDE_PG_READER_PASSWORD: ${ROWSIDE_PG_READER_PASSWORD:-rowside-local-reader-password}
+    volumes:
+      - ./sql/demo/compose-setup.sh:/setup.sh:ro
+      - type: bind
+        source: ./.tools/pg-demo-reader.secret
+        target: /local/pg-demo-reader.secret
+        bind:
+          create_host_path: false
+      # The postgres image declares this path as a volume even for its client tools.
+      - ./sql/demo/init:/var/lib/postgresql:ro
+    entrypoint: ["sh", "-ec", "rm -f /tmp/setup-complete && /setup.sh && touch /tmp/setup-complete && exec sleep infinity"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/setup-complete"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    restart: "no"
+
+  starrocks:
+    image: starrocks/allin1-ubuntu:4.0.14
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 4.0
+    pids_limit: 2048
+    networks: [starrocks_database]
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -P 9030 -u root -N -B -s -e 'SELECT 1' >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      start_period: 30s
+      retries: 70
+
+  starrocks-setup:
+    image: starrocks/allin1-ubuntu:4.0.14
+    user: "${ROWSIDE_LOCAL_UID:-0}:${ROWSIDE_LOCAL_GID:-0}"
+    depends_on:
+      starrocks:
+        condition: service_healthy
+        restart: true
+    network_mode: service:starrocks
+    environment:
+      ROWSIDE_STARROCKS_READER_PASSWORD: ${ROWSIDE_STARROCKS_READER_PASSWORD:-rowside-local-starrocks-password}
+    volumes:
+      - ./sql/starrocks_demo/compose_setup.py:/setup.py:ro
+      - type: bind
+        source: ./.tools/starrocks-demo-reader.secret
+        target: /local/starrocks-demo-reader.secret
+        bind:
+          create_host_path: false
+    entrypoint: ["sh", "-ec", "rm -f /tmp/setup-complete && python3 /setup.py && touch /tmp/setup-complete && exec sleep infinity"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/setup-complete"]
+      interval: 2s
+      timeout: 2s
+      start_period: 420s
+      retries: 20
+    restart: "no"
+
+networks:
+  database:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  starrocks_database:
+    name: rowside-starrocks-demo_database
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  pgdata:

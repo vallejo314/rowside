@@ -105,10 +105,10 @@ def create_app(
     missing_source_message = (
         "Run 'pixi run -e dev download-example-slack-file' to download the posted fixture"
         if source_kind == "slack_file"
-        else "Run 'pixi run -e dev fixture-parquet' to create example data"
+        else "Run 'pixi run -e dev setup-demo' to create example data"
     )
     if source_path.suffix.casefold() == ".xlsx":
-        missing_source_message = "Run 'pixi run -e dev fixture-excel' to create the example workbook"
+        missing_source_message = "Run 'pixi run -e dev setup-demo' to create the example workbook"
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

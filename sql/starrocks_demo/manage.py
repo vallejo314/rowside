@@ -21,28 +21,16 @@ PROJECT_NAME = "rowside-starrocks-demo"
 
 
 def main() -> int:
-    """Start, check, configure, inspect, or stop the isolated fixture."""
-    parser = argparse.ArgumentParser(prog="pixi run starrocks-demo")
-    parser.add_argument("action", choices=("up", "check", "configure", "status", "stop", "reset"))
+    """Configure the StarRocks resource after root Compose startup."""
+    parser = argparse.ArgumentParser(prog="pixi run -e dev python -m sql.starrocks_demo.manage")
+    parser.add_argument("action", choices=("configure",))
     parser.add_argument("--team-id")
     parser.add_argument("--user-id")
     args = parser.parse_args()
     if args.action == "configure" and (not args.team_id or not args.user_id):
         parser.error("Configure requires --team-id and --user-id")
     try:
-        if args.action == "up":
-            _start()
-        elif args.action == "check":
-            _check()
-        elif args.action == "configure":
-            _configure(args.team_id, args.user_id)
-        elif args.action == "status":
-            print(_compose("ps").stdout.decode("utf-8"), end="")
-        elif args.action == "stop":
-            _compose("stop")
-        else:
-            _compose("down")
-            _start()
+        _configure(args.team_id, args.user_id)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"StarRocks demo setup failed: {error}", file=sys.stderr)
         return 1
@@ -62,14 +50,7 @@ def _start() -> None:
     secret = _reader_password(create=True)
     _compose("config", "--quiet")
     print("Starting the isolated StarRocks demo project...")
-    _compose("up", "--detach")
-    deadline = monotonic() + 240
-    while monotonic() < deadline:
-        if _admin_query("SELECT @@version_comment;").returncode == 0:
-            break
-        sleep(3)
-    else:
-        raise ValueError("StarRocks did not become ready within four minutes")
+    _compose("up", "--detach", "--wait", "--wait-timeout", "240")
     _bootstrap(secret)
     _check()
 
@@ -225,7 +206,7 @@ def _reader_password(*, create: bool) -> str:
         raise ValueError("The StarRocks demo secret path must not be a symbolic link")
     if not READER_SECRET_PATH.is_file():
         if not create:
-            raise ValueError("Run 'pixi run starrocks-demo up' first")
+            raise ValueError("Start the root Compose stack first to create the ignored reader password")
         READER_SECRET_PATH.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(READER_SECRET_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:

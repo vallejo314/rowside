@@ -1,4 +1,4 @@
-"""Check the demo database's secret and reset boundaries."""
+"""Check the database fixture's secret and admin boundaries."""
 
 import subprocess
 import sys
@@ -24,16 +24,17 @@ def test_secret_file_is_generated_once_and_not_printed(tmp_path: Path, monkeypat
     assert len(path.read_text(encoding="utf-8").splitlines()) == 2
 
 
-def test_reset_action_removes_only_the_demo_volume_then_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["pg-demo", "reset"])
-    passwords = {"ROWSIDE_PG_ADMIN_PASSWORD": "admin-private", "ROWSIDE_PG_READER_PASSWORD": "reader-private"}
-    monkeypatch.setattr(pg_demo, "_load_passwords", lambda **kwargs: passwords)
-    actions: list[tuple[str, ...]] = []
-    monkeypatch.setattr(pg_demo, "_compose", lambda _passwords, *args: actions.append(args))
-    monkeypatch.setattr(pg_demo, "_start", lambda _passwords: actions.append(("start",)))
+def test_admin_command_does_not_offer_container_lifecycle_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["postgres-admin", "reset"])
+    with pytest.raises(SystemExit, match="2"):
+        pg_demo.main()
 
-    assert pg_demo.main() == 0
-    assert actions == [("down", "--volumes"), ("start",)]
+
+def test_check_reads_the_compose_reader_password(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = tmp_path / "reader.secret"
+    secret.write_text("reader-secret-for-local-compose\n", encoding="utf-8")
+    monkeypatch.setattr(pg_demo, "READER_SECRET_PATH", secret)
+    assert pg_demo._check_passwords() == {"ROWSIDE_PG_READER_PASSWORD": "reader-secret-for-local-compose"}
 
 
 def test_compose_command_targets_only_the_demo_project(monkeypatch: pytest.MonkeyPatch) -> None:

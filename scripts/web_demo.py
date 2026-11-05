@@ -87,7 +87,7 @@ def _start_frontend() -> subprocess.Popen[bytes]:
     node = shutil.which("node")
     entry = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
     if node is None or not entry.is_file():
-        raise RuntimeError("Frontend dependencies are missing; run 'pixi run -e dev frontend-install'")
+        raise RuntimeError("Frontend dependencies are missing. Run 'pixi run -e dev setup-demo'")
     return spawn([node, str(entry)], cwd=FRONTEND)
 
 

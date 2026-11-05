@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SECRETS_PATH = ROOT / ".tools" / "pg-demo.env"
 READER_SECRET_PATH = ROOT / ".tools" / "pg-demo-reader.secret"
 RESOURCES_PATH = ROOT / ".tools" / "db-resources.local.json"
-COMPOSE_PATH = Path(__file__).resolve().parent / "compose.yaml"
+COMPOSE_PATH = ROOT / "compose.yaml"
 PROJECT_NAME = "rowside-pg-demo"
 NETWORK_NAME = "rowside-pg-demo_database"
 MAX_DEMO_DB_MEMORY_MIB = 768
@@ -27,11 +27,11 @@ _READER_PASSWORD = "ROWSIDE_PG_READER_PASSWORD"
 
 
 def main() -> int:
-    """Start, inspect, stop, or explicitly reset the PostgreSQL demo."""
+    """Configure or inspect the PostgreSQL fixture launched by root Compose."""
     parser = argparse.ArgumentParser(
-        prog="pixi run pg-demo", description="Manage the synthetic Rowside PostgreSQL demo"
+        prog="pixi run -e dev python -m sql.demo.manage", description="Manage the synthetic Rowside PostgreSQL fixture"
     )
-    parser.add_argument("action", choices=("up", "check", "probe", "configure", "status", "stop", "reset"))
+    parser.add_argument("action", choices=("check", "probe", "configure"))
     parser.add_argument("--team-id", help="Workspace granted access to the synthetic database")
     parser.add_argument("--user-id", help="Slack user granted access to the synthetic database")
     args = parser.parse_args()
@@ -39,26 +39,26 @@ def main() -> int:
         parser.error("Configure requires --team-id and --user-id")
 
     try:
-        passwords = _load_passwords(create=args.action in {"up", "reset"})
-        if args.action == "up":
-            _start(passwords)
-        elif args.action == "check":
-            _verify_reader(passwords)
+        if args.action == "check":
+            _verify_reader(_check_passwords())
         elif args.action == "probe":
             _probe_network()
-        elif args.action == "configure":
-            _configure_resource(args.team_id, args.user_id)
-        elif args.action == "status":
-            print(_compose(passwords, "ps").stdout.decode("utf-8"), end="")
-        elif args.action == "stop":
-            _compose(passwords, "stop")
         else:
-            _compose(passwords, "down", "--volumes")
-            _start(passwords)
+            _configure_resource(args.team_id, args.user_id)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"PostgreSQL demo setup failed: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _check_passwords() -> dict[str, str]:
+    """Read the password file written by the root Compose setup service."""
+    if READER_SECRET_PATH.is_symlink() or not READER_SECRET_PATH.is_file():
+        raise ValueError("Run 'docker compose up -d --wait' before checking PostgreSQL")
+    password = READER_SECRET_PATH.read_text(encoding="utf-8").strip()
+    if len(password) < 16:
+        raise ValueError("The ignored PostgreSQL reader password file is incomplete")
+    return {_READER_PASSWORD: password}
 
 
 def _load_passwords(*, create: bool) -> dict[str, str]:
@@ -67,7 +67,7 @@ def _load_passwords(*, create: bool) -> dict[str, str]:
         raise ValueError("The PostgreSQL demo secret path must not be a symbolic link")
     if not SECRETS_PATH.is_file():
         if not create:
-            raise ValueError("Run 'pixi run pg-demo up' first to create the ignored local passwords")
+            raise ValueError("Start the root Compose stack first to create the ignored local passwords")
         SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(SECRETS_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
@@ -83,7 +83,8 @@ def _load_passwords(*, create: bool) -> dict[str, str]:
 def _compose(passwords: dict[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:
     """Run Compose against exactly the dedicated demo project and file."""
     environment = os.environ.copy()
-    environment[_ADMIN_PASSWORD] = passwords[_ADMIN_PASSWORD]
+    if _ADMIN_PASSWORD in passwords:
+        environment[_ADMIN_PASSWORD] = passwords[_ADMIN_PASSWORD]
     command = [
         "docker",
         "compose",
@@ -172,7 +173,7 @@ def _verify_container_limits(passwords: dict[str, str]) -> None:
         or memory > MAX_DEMO_DB_MEMORY_MIB * MIB
         or details.get("MemorySwap") != memory
     ):
-        raise ValueError("The demo PostgreSQL memory cap is inactive; run 'pixi run pg-demo up' to apply it")
+        raise ValueError("The demo PostgreSQL memory cap is inactive; run 'docker compose up -d --wait' to apply it")
 
 
 def _reader_query(
@@ -227,7 +228,7 @@ fi
 def _configure_resource(team_id: str, user_id: str) -> None:
     """Write one explicit local Slack grant without storing a password."""
     if not READER_SECRET_PATH.is_file():
-        raise ValueError("Start the PostgreSQL demo before configuring its reader resource")
+        raise ValueError("Run 'docker compose up -d --wait' before configuring the PostgreSQL resource")
     if RESOURCES_PATH.exists() or RESOURCES_PATH.is_symlink():
         raise ValueError("Local database resource config already exists; edit it explicitly")
     config: dict[str, object] = {
@@ -272,7 +273,8 @@ def _write_private_file(path: Path, content: str) -> None:
 def _compose_with_input(passwords: dict[str, str], payload: bytes, *args: str) -> subprocess.CompletedProcess[bytes]:
     """Pass private SQL or a password through stdin without exposing output."""
     environment = os.environ.copy()
-    environment[_ADMIN_PASSWORD] = passwords[_ADMIN_PASSWORD]
+    if _ADMIN_PASSWORD in passwords:
+        environment[_ADMIN_PASSWORD] = passwords[_ADMIN_PASSWORD]
     command = ["docker", "compose", "--project-name", PROJECT_NAME, "--file", str(COMPOSE_PATH), *args]
     return subprocess.run(command, cwd=ROOT, env=environment, input=payload, capture_output=True)
 

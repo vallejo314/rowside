@@ -2,11 +2,18 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from sql.starrocks_demo import manage
+
+
+def test_admin_command_does_not_offer_container_lifecycle_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["starrocks-admin", "stop"])
+    with pytest.raises(SystemExit, match="2"):
+        manage.main()
 
 
 def test_configure_appends_starrocks_without_changing_postgres_grant(
@@ -56,3 +63,20 @@ def test_bootstrap_reapplies_reader_password(monkeypatch: pytest.MonkeyPatch) ->
     manage._bootstrap("rotated-secret")
 
     assert any("ALTER USER 'rowside_reader'@'%' IDENTIFIED BY 'rotated-secret'" in sql for sql in statements)
+
+
+def test_start_waits_for_compose_health_before_bootstrap(monkeypatch: pytest.MonkeyPatch) -> None:
+    actions: list[tuple[str, ...]] = []
+    monkeypatch.setattr(manage, "_reader_password", lambda **_kwargs: "private-secret")
+    monkeypatch.setattr(manage, "_compose", lambda *args: actions.append(args))
+    monkeypatch.setattr(manage, "_bootstrap", lambda _secret: actions.append(("bootstrap",)))
+    monkeypatch.setattr(manage, "_check", lambda: actions.append(("check",)))
+
+    manage._start()
+
+    assert actions == [
+        ("config", "--quiet"),
+        ("up", "--detach", "--wait", "--wait-timeout", "240"),
+        ("bootstrap",),
+        ("check",),
+    ]

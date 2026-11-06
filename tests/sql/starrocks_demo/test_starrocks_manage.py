@@ -1,6 +1,7 @@
 """Keep local PostgreSQL and StarRocks grants in the same private registry."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -88,3 +89,22 @@ def test_configure_rejects_invalid_reader_password_before_writing_registry(
 
     assert registry.read_text(encoding="utf-8") == original
     assert secret.read_text(encoding="utf-8") == password
+
+
+def test_reader_check_rejects_a_table_name_mistaken_for_access_denial(monkeypatch: pytest.MonkeyPatch) -> None:
+    def reader_query(_password: str, statement: str) -> subprocess.CompletedProcess[bytes]:
+        if statement.startswith("SELECT count"):
+            return subprocess.CompletedProcess([], 0, b"240\n", b"")
+        if statement.startswith("CREATE"):
+            return subprocess.CompletedProcess([], 1, b"", b"Table 'denied' already exists")
+        if statement.startswith("SELECT *"):
+            return subprocess.CompletedProcess([], 1, b"", b"Access denied")
+        return subprocess.CompletedProcess([], 0, b"StarRocks", b"")
+
+    monkeypatch.setattr(manage, "_check_network", lambda: None)
+    monkeypatch.setattr(manage, "_reader_password", lambda **_kwargs: "reader-password-for-tests")
+    monkeypatch.setattr(manage, "is_starrocks_fingerprint", lambda *_args: True)
+    monkeypatch.setattr(manage, "_reader_query", reader_query)
+
+    with pytest.raises(ValueError, match="write privileges"):
+        manage._check()

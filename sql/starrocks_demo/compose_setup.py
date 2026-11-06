@@ -26,13 +26,14 @@ def _verify_reader(password: str) -> None:
     count = _reader_query(password, "SELECT count(*) FROM rowside_demo.orders;")
     if count.returncode or count.stdout.strip() != b"240":
         raise RuntimeError("The StarRocks reader cannot see 240 orders")
+    # IF NOT EXISTS checks CREATE without replacing the existing orders table.
     for statement in (
-        "CREATE TABLE rowside_demo.denied (value INT);",
+        "CREATE TABLE IF NOT EXISTS rowside_demo.orders LIKE rowside_demo.orders;",
         "INSERT INTO rowside_demo.orders SELECT * FROM rowside_demo.orders WHERE false;",
         "SELECT * FROM rowside_demo.private_orders;",
     ):
         denied = _reader_query(password, statement)
-        if denied.returncode == 0 or b"denied" not in denied.stderr.lower():
+        if denied.returncode == 0 or b"access denied" not in denied.stderr.lower():
             raise RuntimeError("The StarRocks reader has broader access than intended")
 
 

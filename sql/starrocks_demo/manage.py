@@ -73,11 +73,11 @@ def _check() -> None:
     count = _reader_query(secret, "SELECT count(*) FROM rowside_demo.orders;")
     if count.returncode or count.stdout.decode("utf-8").strip() != "240":
         raise ValueError("The reader cannot see 240 synthetic orders")
-    denied = _reader_query(secret, "CREATE TABLE rowside_demo.denied (value INT);")
-    if denied.returncode == 0 or b"denied" not in denied.stderr.lower():
+    denied = _reader_query(secret, "CREATE TABLE IF NOT EXISTS rowside_demo.orders LIKE rowside_demo.orders;")
+    if denied.returncode == 0 or b"access denied" not in denied.stderr.lower():
         raise ValueError("The demo reader has write privileges")
     hidden = _reader_query(secret, "SELECT * FROM rowside_demo.private_orders;")
-    if hidden.returncode == 0 or b"denied" not in hidden.stderr.lower():
+    if hidden.returncode == 0 or b"access denied" not in hidden.stderr.lower():
         raise ValueError("The demo reader can read an ungranted table")
     print("StarRocks demo ready: 240 synthetic orders; reader writes denied.")
 

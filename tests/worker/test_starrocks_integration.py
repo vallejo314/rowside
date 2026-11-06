@@ -21,7 +21,7 @@ from rowside.domain.row_request import RowRequest
 from rowside.worker.errors import WorkerProcessError
 from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest
-from sql.starrocks_demo import manage
+from sql.starrocks_demo import compose_setup, manage
 from sql.starrocks_demo.bootstrap import prepare_database
 
 pytestmark = pytest.mark.skipif(
@@ -36,11 +36,49 @@ def test_starrocks_worker_reads_and_pages_synthetic_orders(tmp_path: Path, monke
     monkeypatch.setattr(manage, "READER_SECRET_PATH", tmp_path / "reader.secret")
     try:
         manage._start()
+        _check_create_probes_leave_fixture_unchanged(monkeypatch)
         _add_oversized_fixture()
         asyncio.run(_exercise_worker(tmp_path, project))
         _exercise_existing_orders_upgrade(tmp_path)
     finally:
         manage._compose("down")
+
+
+def _check_create_probes_leave_fixture_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject excess CREATE permission without retaining tables or changing orders."""
+    password = manage._reader_password(create=False)
+    queries = (
+        "SHOW TABLES FROM rowside_demo;",
+        "SHOW CREATE TABLE rowside_demo.orders;",
+        "SELECT count(*), sum(order_id) FROM rowside_demo.orders;",
+    )
+    before = [manage._admin_query(query) for query in queries]
+    for result in before:
+        result.check_returncode()
+    with monkeypatch.context() as sidecar:
+        sidecar.setattr(compose_setup, "_reader_query", manage._reader_query)
+        try:
+            manage._admin_query(
+                "GRANT CREATE TABLE ON DATABASE rowside_demo TO USER 'rowside_reader'@'%';"
+            ).check_returncode()
+            with pytest.raises(RuntimeError, match="broader access"):
+                compose_setup._verify_reader(password)
+            after = [manage._admin_query(query) for query in queries]
+            for original, current in zip(before, after, strict=True):
+                current.check_returncode()
+                assert current.stdout == original.stdout
+            with pytest.raises(ValueError, match="write privileges"):
+                manage._check()
+            repeated = [manage._admin_query(query) for query in queries]
+            for original, current in zip(before, repeated, strict=True):
+                current.check_returncode()
+                assert current.stdout == original.stdout
+        finally:
+            manage._admin_query(
+                "REVOKE CREATE TABLE ON DATABASE rowside_demo FROM USER 'rowside_reader'@'%';"
+            ).check_returncode()
+        compose_setup._verify_reader(password)
+        manage._check()
 
 
 async def _exercise_worker(tmp_path: Path, project: str) -> None:

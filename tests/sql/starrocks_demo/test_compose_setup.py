@@ -41,3 +41,25 @@ def test_invalid_password_changes_neither_database_nor_secret_file(
 
     prepare.assert_not_called()
     assert secret.read_text(encoding="utf-8") == "existing-reader-password\n"
+
+
+@pytest.mark.parametrize("probe", ["CREATE", "INSERT", "SELECT *"])
+@pytest.mark.parametrize(
+    ("returncode", "stderr"),
+    [(0, b""), (1, b"Table 'denied' already exists"), (1, b"syntax error")],
+    ids=["allowed", "table-name-is-not-a-denial", "unrelated-error"],
+)
+def test_reader_checks_require_access_denial(
+    monkeypatch: pytest.MonkeyPatch, probe: str, returncode: int, stderr: bytes
+) -> None:
+    def reader_query(_password: str, statement: str) -> subprocess.CompletedProcess[bytes]:
+        if statement.startswith("SELECT count"):
+            return subprocess.CompletedProcess([], 0, b"240\n", b"")
+        if statement.startswith(probe):
+            return subprocess.CompletedProcess([], returncode, b"", stderr)
+        return subprocess.CompletedProcess([], 1, b"", b"Access denied")
+
+    monkeypatch.setattr(compose_setup, "_reader_query", reader_query)
+
+    with pytest.raises(RuntimeError, match="broader access"):
+        compose_setup._verify_reader("reader-password-for-tests")

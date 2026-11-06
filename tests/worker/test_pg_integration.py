@@ -255,6 +255,33 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
         assert record[5] is None and record[6] is True and record[7] == "127.0.0.1"
         assert record[8] == "TIMESTAMP WITH TIME ZONE"
         assert record[9] == "DECIMAL(10,2)"
+        scalar_json = await session.request(
+            _request(
+                "run",
+                owner="json-scalar-session",
+                viewer_key="T123:json-scalar",
+                sql="""SELECT '"café"'::jsonb AS text_value, '"123"'::json AS numeric_text,
+                    '"true"'::jsonb AS boolean_text, '"null"'::json AS null_text""",
+                rows=RowRequest(start_row=0, end_row=1),
+            )
+        )
+        assert scalar_json.error is None, scalar_json
+        scalar_id = QueryRunResult.model_validate(scalar_json.result).result_id
+        scalar_page = await session.request(
+            _request(
+                "json",
+                owner="json-scalar-session",
+                viewer_key="T123:json-scalar",
+                page=SnapshotRowRequest(result_id=scalar_id, start_row=0, end_row=1),
+            )
+        )
+        assert scalar_page.error is None, scalar_page
+        assert json.loads(scalar_page.result["records"][0]) == {
+            "text_value": "café",
+            "numeric_text": "123",
+            "boolean_text": "true",
+            "null_text": "null",
+        }
         subprocess.run(
             [*compose, "exec", "--no-TTY", "db", "psql", "--username=postgres", "--dbname=rowside_demo"],
             env=environment,

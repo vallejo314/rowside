@@ -3,6 +3,7 @@
 from collections import deque
 from decimal import Decimal
 from typing import Any, cast
+from unittest.mock import Mock
 from uuid import UUID
 
 import pymysql
@@ -12,6 +13,7 @@ from pymysql.constants import FIELD_TYPE
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.starrocks_snapshot import _column_type, _guarded_query, materialize_starrocks_read
+from rowside.domain.db_query import DatabaseQueryInterrupted
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.row_request import RowRequest
 
@@ -33,6 +35,8 @@ class _Cursor:
         self.connection.statements.append(sql)
 
     def fetchone(self) -> tuple[object, ...] | None:
+        if self.streaming:
+            self.connection.fetch_count += 1
         if not self.rows:
             return None
         return self.rows.popleft()
@@ -47,6 +51,7 @@ class _Connection:
         )
         self.rows = rows
         self.statements: list[str] = []
+        self.fetch_count = 0
 
     def cursor(self, cursorclass: Any = None) -> _Cursor:
         return _Cursor(self, streaming=cursorclass is not None)
@@ -97,7 +102,8 @@ def test_starrocks_guard_marker_rejects_oversized_cells_before_publish() -> None
         store.close()
 
 
-def test_starrocks_snapshot_publishes_exact_row_limit_in_order() -> None:
+def test_starrocks_snapshot_publishes_exact_row_limit_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("rowside.data.starrocks_snapshot.monotonic", lambda: 0.0)
     connection = _Connection(tuple((index, None, None, 0) for index in range(10_000)))
     store = DatabaseSnapshotStore()
     last = RowRequest(start_row=9_998, end_row=10_000)
@@ -119,7 +125,8 @@ def test_starrocks_snapshot_publishes_exact_row_limit_in_order() -> None:
         store.close()
 
 
-def test_starrocks_snapshot_discards_rows_after_late_limit_failure(monkeypatch: Any) -> None:
+def test_starrocks_snapshot_discards_rows_after_late_limit_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("rowside.data.starrocks_snapshot.monotonic", lambda: 0.0)
     result_id = UUID(int=7)
     monkeypatch.setattr("rowside.data.starrocks_snapshot.uuid4", lambda: result_id)
     connection = _Connection(tuple((index, None, None, 0) for index in range(10_001)))
@@ -139,6 +146,47 @@ def test_starrocks_snapshot_discards_rows_after_late_limit_failure(monkeypatch: 
             with store.acquire("session", "warehouse", result_id.hex):
                 pass
     finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "times,expected_writes",
+    [
+        pytest.param((0.0, 26.0), 0, id="before-copy"),
+        pytest.param((0.0, 0.0, 26.0), 1, id="after-flush"),
+    ],
+)
+def test_starrocks_deadline_rejects_rows_before_and_after_a_flush(
+    times: tuple[float, ...], expected_writes: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticks = iter(times)
+    result_id = UUID(int=9)
+    monkeypatch.setattr("rowside.data.starrocks_snapshot.monotonic", lambda: next(ticks))
+    monkeypatch.setattr("rowside.data.starrocks_snapshot.uuid4", lambda: result_id)
+    monkeypatch.setattr("rowside.data.starrocks_snapshot._INSERT_BATCH_ROWS", 1)
+    connection = _Connection(((1, None, None, 0),))
+    store = DatabaseSnapshotStore()
+    local = store.new_connection(result_id.hex)
+    recorded = Mock(wraps=local)
+    monkeypatch.setattr(store, "new_connection", lambda _result_id: recorded)
+    try:
+        with pytest.raises(DatabaseQueryInterrupted, match="deadline"):
+            materialize_starrocks_read(
+                cast(pymysql.connections.Connection, connection),
+                "SELECT number, amount, note FROM orders",
+                database="rowside_demo",
+                owner="session",
+                viewer_key="T123:U123",
+                resource_id="warehouse",
+                store=store,
+            )
+        assert recorded.executemany.call_count == expected_writes
+        assert connection.fetch_count == 1
+        with pytest.raises(UnknownSqlSnapshotError):
+            with store.acquire("session", "warehouse", result_id.hex):
+                pass
+    finally:
+        local.close()
         store.close()
 
 

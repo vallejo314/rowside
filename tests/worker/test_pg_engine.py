@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import SecretStr
 
-from rowside.data.pg_snapshot import PgSnapshotStore
+from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.domain.db_query import DatabaseCatalog
 from rowside.worker.pg_engine import PgWorkerEngine
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse, PgWorkerStart
@@ -25,7 +25,7 @@ def test_twenty_viewers_share_three_jobs(monkeypatch: Any) -> None:
         transport="verify_full",
         pool_max=3,
     )
-    engine = PgWorkerEngine(start, PgSnapshotStore(export_directory=Path(".")))
+    engine = PgWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path(".")))
     lock = Lock()
     active = 0
     peak = 0

@@ -9,7 +9,6 @@ import pytest
 from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
-from rowside.data.pg_snapshot import PgSnapshotStore
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse, DatabaseWorkerStart
 from rowside.worker.pg_engine import PgWorkerEngine
 from rowside.worker.starrocks_engine import StarRocksWorkerEngine
@@ -165,7 +164,7 @@ def _engine(kind: str, *, pool_max: int) -> PgWorkerEngine | StarRocksWorkerEngi
         pool_max=pool_max,
     )
     if kind == "postgres":
-        return PgWorkerEngine(start, PgSnapshotStore(export_directory=Path(".")))
+        return PgWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path(".")))
     return StarRocksWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path(".")))
 
 

@@ -13,8 +13,8 @@ import psycopg
 from psycopg_pool import ConnectionPool, PoolTimeout, TooManyRequests
 from pydantic import ValidationError
 
-from rowside.data.pg_query import materialize_pg_read
-from rowside.data.pg_snapshot import PgSnapshotStore
+from rowside.data.db_snapshot import DatabaseSnapshotStore
+from rowside.data.pg_snapshot import materialize_pg_read
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.domain.db_query import (
     DatabaseAccessDenied,
@@ -46,7 +46,7 @@ class _Active:
 class PgWorkerEngine:
     """Share a small pool and admit one active job per viewer in round-robin order."""
 
-    def __init__(self, start: PgWorkerStart, store: PgSnapshotStore) -> None:
+    def __init__(self, start: PgWorkerStart, store: DatabaseSnapshotStore) -> None:
         """Open a low-idle pool for the worker's single configured source."""
         if start.kind != "postgres" or start.transport == "starrocks_demo":
             raise ValueError("PostgreSQL worker requires a PostgreSQL source")
@@ -288,7 +288,7 @@ def serve_pg_worker() -> None:
         return
     if start.kind != "postgres" or start.transport == "starrocks_demo":
         return
-    engine = PgWorkerEngine(start, PgSnapshotStore(export_directory=Path("/export")))
+    engine = PgWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path("/export")))
     sys.stdout.write("READY\n")
     sys.stdout.flush()
     try:

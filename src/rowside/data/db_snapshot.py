@@ -80,29 +80,35 @@ class DatabaseSnapshotStore:
         connection: duckdb.DuckDBPyConnection,
         size_bytes: int,
     ) -> None:
-        """Publish one complete result, evicting only idle entries."""
+        """Publish a complete result, evicting idle entries only when admission can succeed."""
         if size_bytes > MAX_DATABASE_SNAPSHOT_BYTES:
             raise SqlSnapshotTooLargeError("Result exceeds the worker snapshot budget")
         with self._lock:
             self._expire()
+            remaining = self._entries.copy()
+            evictions = []
             while (
-                sum(item.viewer_key == viewer_key for item in self._entries.values())
-                >= MAX_DATABASE_SNAPSHOTS_PER_VIEWER
+                sum(item.viewer_key == viewer_key for item in remaining.values()) >= MAX_DATABASE_SNAPSHOTS_PER_VIEWER
             ):
                 own_candidate = next(
-                    (key for key, item in self._entries.items() if item.viewer_key == viewer_key and item.active == 0),
+                    (key for key, item in remaining.items() if item.viewer_key == viewer_key and item.active == 0),
                     None,
                 )
                 if own_candidate is None:
                     raise SqlSnapshotTooLargeError("This viewer's result slots are currently in use")
-                self._discard(own_candidate)
+                remaining.pop(own_candidate)
+                evictions.append(own_candidate)
             while (
-                len(self._entries) >= MAX_DATABASE_SNAPSHOTS
-                or sum(item.size_bytes for item in self._entries.values()) + size_bytes > MAX_DATABASE_SNAPSHOT_BYTES
+                len(remaining) >= MAX_DATABASE_SNAPSHOTS
+                or sum(item.size_bytes for item in remaining.values()) + size_bytes > MAX_DATABASE_SNAPSHOT_BYTES
             ):
-                candidate = next((key for key, item in self._entries.items() if item.active == 0), None)
+                candidate = next((key for key, item in remaining.items() if item.active == 0), None)
                 if candidate is None:
                     raise SqlSnapshotTooLargeError("All result slots are currently in use")
+                remaining.pop(candidate)
+                evictions.append(candidate)
+
+            for candidate in evictions:
                 self._discard(candidate)
             self._entries[result_id] = _Entry(
                 owner=owner,

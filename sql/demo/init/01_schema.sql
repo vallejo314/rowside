@@ -20,7 +20,11 @@ CREATE TABLE demo.orders (
     status text NOT NULL,
     amount_usd numeric(12, 2) NOT NULL,
     notes text,
-    metadata jsonb NOT NULL
+    metadata jsonb NOT NULL,
+    sales_channel text NOT NULL,
+    quantity integer NOT NULL,
+    shipping_cost numeric(12, 2) NOT NULL,
+    priority boolean NOT NULL
 );
 
 CREATE TABLE demo.order_items (
@@ -42,7 +46,10 @@ SELECT n,
        CASE n % 3 WHEN 0 THEN 'Enterprise' WHEN 1 THEN 'Small Business' ELSE 'Consumer' END
 FROM generate_series(1, 30) AS n;
 
-INSERT INTO demo.orders (order_id, customer_id, ordered_at, region, status, amount_usd, notes, metadata)
+INSERT INTO demo.orders (
+    order_id, customer_id, ordered_at, region, status, amount_usd, notes, metadata,
+    sales_channel, quantity, shipping_cost, priority
+)
 SELECT 10000 + n,
        1 + ((n - 1) % 30),
        timestamptz '2026-10-19 18:00:00+00' - (n || ' hours')::interval,
@@ -52,7 +59,11 @@ SELECT 10000 + n,
        CASE WHEN n % 7 = 0 THEN repeat('Long synthetic customer note. ', 22)
             WHEN n % 19 = 0 THEN '=SUM(A1:A2)'
             ELSE NULL END,
-       jsonb_build_object('demo', true, 'priority', n % 3)
+       jsonb_build_object('demo', true, 'priority', n % 3),
+       CASE n % 3 WHEN 0 THEN 'Online' WHEN 1 THEN 'Retail' ELSE 'Partner' END,
+       1 + (n % 5),
+       round(((n * 23) % 1500)::numeric / 100, 2),
+       n % 3 = 0
 FROM generate_series(1, 400) AS n;
 
 INSERT INTO demo.order_items (item_id, order_id, product_code, quantity, unit_price_usd)

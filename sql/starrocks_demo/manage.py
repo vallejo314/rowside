@@ -18,6 +18,24 @@ COMPOSE_PATH = Path(__file__).resolve().parent / "compose.yaml"
 READER_SECRET_PATH = ROOT / ".tools" / "starrocks-demo-reader.secret"
 RESOURCES_PATH = ROOT / ".tools" / "db-resources.local.json"
 PROJECT_NAME = "rowside-starrocks-demo"
+PRIORITY_UPGRADE_TABLE = "rowside_demo.orders_priority_upgrade"
+ORDER_COLUMNS = (
+    ("region", "VARCHAR(20) DEFAULT 'North'"),
+    ("sales_channel", "VARCHAR(20) DEFAULT 'Online'"),
+    ("quantity", "INT DEFAULT '1'"),
+    ("shipping_cost", "DECIMAL(12,2) DEFAULT '0.00'"),
+    ("priority", "BOOLEAN DEFAULT 'false'"),
+)
+ORDER_INSERT_COLUMNS = (
+    "order_id",
+    "customer_name",
+    "status",
+    "amount",
+    "placed_at",
+    "big_value",
+    "payload",
+    *(name for name, _ in ORDER_COLUMNS),
+)
 
 
 def main() -> int:
@@ -60,11 +78,7 @@ def _bootstrap(secret: str) -> None:
         ("database", "CREATE DATABASE IF NOT EXISTS rowside_demo;"),
         (
             "table",
-            "CREATE TABLE IF NOT EXISTS rowside_demo.orders ("
-            "order_id BIGINT, customer_name VARCHAR(80), status VARCHAR(20), "
-            "amount DECIMAL(12,2), placed_at DATETIME, big_value LARGEINT, payload JSON) "
-            "DUPLICATE KEY(order_id) DISTRIBUTED BY HASH(order_id) BUCKETS 4 "
-            'PROPERTIES ("replication_num" = "1");',
+            _orders_table_sql("rowside_demo.orders", if_not_exists=True),
         ),
         (
             "private table",
@@ -74,7 +88,6 @@ def _bootstrap(secret: str) -> None:
         ),
         ("reader user", f"CREATE USER IF NOT EXISTS 'rowside_reader'@'%' IDENTIFIED BY {_sql_literal(secret)};"),
         ("reader password", f"ALTER USER 'rowside_reader'@'%' IDENTIFIED BY {_sql_literal(secret)};"),
-        ("reader grant", "GRANT SELECT ON TABLE rowside_demo.orders TO USER 'rowside_reader'@'%';"),
     ]
     for stage, statement in statements:
         deadline = monotonic() + 180 if stage == "table" else monotonic()
@@ -91,6 +104,9 @@ def _bootstrap(secret: str) -> None:
                     print(result.stderr.decode("utf-8", errors="replace"), file=sys.stderr)
                 raise ValueError(f"Could not initialize StarRocks {stage}")
             sleep(3)
+    _ensure_orders_columns()
+    if _admin_query("GRANT SELECT ON TABLE rowside_demo.orders TO USER 'rowside_reader'@'%';").returncode:
+        raise ValueError("Could not grant the StarRocks reader access to orders")
     count = _admin_query("SELECT count(*) FROM rowside_demo.orders;")
     if count.returncode:
         raise ValueError("Could not inspect the synthetic StarRocks table")
@@ -102,14 +118,104 @@ def _bootstrap(secret: str) -> None:
             amount = f"{index * 3}.{index % 100:02d}"
             large = str((1 << 100) + index) if index == 7 else str(index)
             payload = json.dumps({"order": index, "priority": index % 3}, separators=(",", ":"))
+            region = ("North", "South", "East", "West")[index % 4]
+            channel = ("Online", "Retail", "Partner")[index % 3]
+            priority = "true" if index % 3 == 0 else "false"
             values.append(
                 f"({index}, {_sql_literal(name)}, {_sql_literal(status)}, {amount}, "
                 f"'2026-10-{(index % 28) + 1:02d} 12:30:00', {large}, "
-                f"parse_json({_sql_literal(payload)}))"
+                f"parse_json({_sql_literal(payload)}), {_sql_literal(region)}, {_sql_literal(channel)}, "
+                f"{1 + index % 5}, {index * 23 % 1500 / 100:.2f}, {priority})"
             )
-        insert = "INSERT INTO rowside_demo.orders VALUES " + ",\n".join(values) + ";"
+        insert = (
+            "INSERT INTO rowside_demo.orders ("
+            + ", ".join(ORDER_INSERT_COLUMNS)
+            + ") VALUES "
+            + ",\n".join(values)
+            + ";"
+        )
         if _admin_query(insert).returncode:
             raise ValueError("Could not load synthetic StarRocks rows")
+
+
+def _ensure_orders_columns() -> None:
+    result = _admin_query("SHOW COLUMNS FROM rowside_demo.orders;")
+    if result.returncode:
+        raise ValueError("Could not inspect the StarRocks orders columns")
+    existing = _column_types(result.stdout)
+    missing = [(name, definition) for name, definition in ORDER_COLUMNS if name not in existing]
+    if missing:
+        additions = ", ".join(f"{name} {definition}" for name, definition in missing)
+        if _admin_query(f"ALTER TABLE rowside_demo.orders ADD COLUMN ({additions});").returncode:
+            raise ValueError("Could not widen the StarRocks orders table")
+        deadline = monotonic() + 180
+        while monotonic() < deadline:
+            result = _admin_query("SHOW COLUMNS FROM rowside_demo.orders;")
+            if result.returncode == 0:
+                existing = _column_types(result.stdout)
+                if all(name in existing for name, _ in ORDER_COLUMNS):
+                    break
+            sleep(3)
+        else:
+            raise ValueError("The StarRocks orders schema change did not finish")
+    if existing["priority"] in {"boolean", "bool"}:
+        if _admin_query(f"DROP TABLE IF EXISTS {PRIORITY_UPGRADE_TABLE};").returncode:
+            raise ValueError("Could not clean up the StarRocks priority upgrade table")
+    elif existing["priority"].startswith("varchar"):
+        _upgrade_text_priority()
+    else:
+        raise ValueError("The StarRocks priority column has an unexpected type")
+
+
+def _upgrade_text_priority() -> None:
+    invalid = _admin_query(
+        "SELECT count(*) FROM rowside_demo.orders WHERE priority IS NOT NULL "
+        "AND priority NOT IN ('High', 'Normal', 'Low');"
+    )
+    if invalid.returncode or invalid.stdout.strip() != b"0":
+        raise ValueError("The StarRocks priority column has unexpected values")
+    if _admin_query(f"DROP TABLE IF EXISTS {PRIORITY_UPGRADE_TABLE};").returncode:
+        raise ValueError("Could not prepare the StarRocks priority upgrade")
+    if _admin_query(_orders_table_sql(PRIORITY_UPGRADE_TABLE)).returncode:
+        raise ValueError("Could not create the StarRocks priority upgrade table")
+    columns = ", ".join(ORDER_INSERT_COLUMNS)
+    source = ", ".join(ORDER_INSERT_COLUMNS[:-1])
+    copied = _admin_query(
+        f"INSERT INTO {PRIORITY_UPGRADE_TABLE} ({columns}) "
+        f"SELECT {source}, CASE WHEN priority IS NULL THEN NULL WHEN priority = 'High' THEN true ELSE false END "
+        "FROM rowside_demo.orders;"
+    )
+    if copied.returncode:
+        raise ValueError("Could not copy the StarRocks orders into the boolean table")
+    old_count = _admin_query("SELECT count(*) FROM rowside_demo.orders;")
+    new_count = _admin_query(f"SELECT count(*) FROM {PRIORITY_UPGRADE_TABLE};")
+    if old_count.returncode or new_count.returncode or old_count.stdout != new_count.stdout:
+        raise ValueError("The StarRocks priority upgrade did not preserve every order")
+    if _admin_query(f"ALTER TABLE rowside_demo.orders SWAP WITH {PRIORITY_UPGRADE_TABLE.split('.')[-1]};").returncode:
+        raise ValueError("Could not swap in the boolean StarRocks orders table")
+    if _admin_query(f"DROP TABLE {PRIORITY_UPGRADE_TABLE};").returncode:
+        raise ValueError("Could not clean up the old StarRocks orders table")
+
+
+def _orders_table_sql(name: str, *, if_not_exists: bool = False) -> str:
+    condition = "IF NOT EXISTS " if if_not_exists else ""
+    columns = ", ".join(f"{column} {definition}" for column, definition in ORDER_COLUMNS)
+    return (
+        f"CREATE TABLE {condition}{name} ("
+        "order_id BIGINT, customer_name VARCHAR(80), status VARCHAR(20), "
+        f"amount DECIMAL(12,2), placed_at DATETIME, big_value LARGEINT, payload JSON, {columns}) "
+        "DUPLICATE KEY(order_id) DISTRIBUTED BY HASH(order_id) BUCKETS 4 "
+        'PROPERTIES ("replication_num" = "1");'
+    )
+
+
+def _column_types(output: bytes) -> dict[str, str]:
+    columns = {}
+    for line in output.splitlines():
+        parts = line.split(b"\t")
+        if len(parts) > 1:
+            columns[parts[0].decode()] = parts[1].decode().lower()
+    return columns
 
 
 def _check() -> None:

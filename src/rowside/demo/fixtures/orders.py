@@ -26,7 +26,7 @@ _ORDERS_SQL = """
             ELSE 'Example order ' || id
         END AS note,
         1 + ((id - 1) % 30) AS customer_id,
-        CASE WHEN id % 29 = 0 THEN 'Café North'
+        CASE WHEN 1 + ((id - 1) % 30) = 4 THEN 'Café North'
              ELSE 'Customer ' || lpad((1 + ((id - 1) % 30))::VARCHAR, 2, '0') END AS customer_name,
         CASE id % 4 WHEN 0 THEN 'North' WHEN 1 THEN 'South' WHEN 2 THEN 'East' ELSE 'West' END AS region,
         CASE id % 3 WHEN 0 THEN 'store' WHEN 1 THEN 'web' ELSE 'partner' END AS sales_channel,

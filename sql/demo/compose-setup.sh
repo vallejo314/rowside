@@ -6,6 +6,8 @@ psql --host=127.0.0.1 --username=postgres --dbname=rowside_demo --no-psqlrc --se
 ALTER ROLE rowside_reader PASSWORD :'reader_password';
 REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;
 SQL
+psql --host=127.0.0.1 --username=postgres --dbname=rowside_demo --no-psqlrc \
+  --set=ON_ERROR_STOP=1 --file=/upgrade-orders.sql
 reader() {
   PGPASSWORD="$ROWSIDE_PG_READER_PASSWORD" psql --host=127.0.0.1 --username=rowside_reader \
     --dbname="$1" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="$2"

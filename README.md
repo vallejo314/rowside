@@ -21,7 +21,11 @@ pixi run -e dev check
 pixi run -e dev demo
 ```
 
-`demo` starts the FastAPI and Vite development servers together after `setup-demo` has prepared the local files and worker images. Open the URL printed by Vite. The default query is `SELECT * FROM data`; Run or Ctrl+Enter stores the result in a worker-local DuckDB temporary table. AG Grid loads 50-row blocks, applies sorting and filtering, and loads picker values from that stored result. The View dropdown shows the same SQL result as a table or as bounded, formatted JSON pages; JSON follows the grid's current sorts and filters. The worker keeps at most two results; each expires after ten idle minutes or when LRU eviction removes it. Results above 100,000 rows need a narrower query. The example fixture has 400 orders and 12 columns and is stored under ignored `data/`. This local demo has no Slack event or embed routes. Stop it before starting `hosted-demo` on the default API port 8000.
+After `setup-demo` prepares the local files and worker images, `demo` starts FastAPI and Vite. Open the URL Vite prints. The default query is `SELECT * FROM data`. Click Run or press Ctrl+Enter to store its result in a worker-local DuckDB temporary table.
+
+AG Grid loads results in 50-row blocks and applies sorting and filtering. Picker values come from the stored result. The View dropdown displays the SQL result as a table or as formatted JSON pages with bounded row counts. JSON follows the grid's current sorts and filters. The worker keeps up to two results, expiring each after ten idle minutes or when LRU eviction removes it. Queries returning more than 100,000 rows need to be narrowed.
+
+The fixture in ignored `data/` contains 400 orders and 12 columns. The local demo has no Slack event or embed routes. Stop it before starting `hosted-demo`, which uses API port 8000 by default.
 
 `setup-demo` builds the three worker images, installs the locked frontend packages and Chromium, builds the frontend, and generates synthetic Parquet, CSV, JSON, and Excel files under ignored `data/`. It also creates the two ignored reader password files that Compose mounts. It does not start services or contact Slack. Rerun it after changing frontend or worker code or dependencies, or when you need fresh fixtures. On Windows, stop the dev server first so npm can replace its native modules. Stop the Compose stack before changing database passwords.
 
@@ -39,7 +43,7 @@ To use the synthetic Excel workbook created by `setup-demo`:
 ROWSIDE_DEMO_FILE=data/example-workbook.xlsx pixi run -e dev demo
 ```
 
-The workbook has a 12-column OrdersData Table, a separate Rates Table, a loose cell block at `B30:D35`, another visible sheet, and a hidden sheet. `ROWSIDE_DEMO_FILE` selects a local file at server startup; requests cannot change that path.
+The workbook contains a 12-column OrdersData Table, a separate Rates Table, the cell block `B30:D35`, another visible sheet, and a hidden sheet. `ROWSIDE_DEMO_FILE` selects the local file at server startup. Requests cannot change the path.
 
 ## Local Slack-file test
 

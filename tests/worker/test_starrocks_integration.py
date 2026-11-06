@@ -20,7 +20,7 @@ from rowside.domain.row_request import RowRequest
 from rowside.worker.errors import WorkerProcessError
 from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest
-from sql.starrocks_demo import manage
+from sql.starrocks_demo import compose_setup, manage
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ROWSIDE_STARROCKS_INTEGRATION") != "1", reason="Run through the StarRocks integration task"
@@ -36,6 +36,7 @@ def test_starrocks_worker_reads_and_pages_synthetic_orders(tmp_path: Path, monke
         manage._start()
         _add_oversized_fixture()
         asyncio.run(_exercise_worker(tmp_path, project))
+        _exercise_existing_orders_upgrade(tmp_path, monkeypatch)
     finally:
         manage._compose("down")
 
@@ -64,7 +65,13 @@ async def _exercise_worker(tmp_path: Path, project: str) -> None:
         metadata = await session.request(_request("metadata"))
         assert metadata.error is None, metadata.detail
         assert metadata.result["database_name"] == "rowside_demo"
-        assert any(column["table_name"] == "orders" for column in metadata.result["columns"])
+        order_columns = [
+            column["column_name"] for column in metadata.result["columns"] if column["table_name"] == "orders"
+        ]
+        assert len(order_columns) == 12
+        assert set(order_columns) >= {name for name, _ in manage.ORDER_COLUMNS}
+        priority = next(column for column in metadata.result["columns"] if column["column_name"] == "priority")
+        assert priority["data_type"] == "tinyint"
         assert not any(column["table_name"] == "private_orders" for column in metadata.result["columns"])
 
         run = await session.request(
@@ -81,6 +88,13 @@ async def _exercise_worker(tmp_path: Path, project: str) -> None:
         assert result.block.rows[0][0] == 1
         assert result.block.rows[6][1] == "Café Client"
         assert result.block.rows[6][3] == str((1 << 100) + 7)
+        all_columns = await session.request(
+            _request(
+                "run", sql="SELECT * FROM orders ORDER BY order_id LIMIT 1", rows=RowRequest(start_row=0, end_row=1)
+            )
+        )
+        assert all_columns.error is None, all_columns.detail
+        assert len(QueryRunResult.model_validate(all_columns.result).block.columns) == 12
         page = await session.request(
             _request(
                 "rows",
@@ -185,3 +199,68 @@ def _add_oversized_fixture() -> None:
     assert insert.returncode == 0
     grant = manage._admin_query("GRANT SELECT ON TABLE rowside_demo.oversized TO USER 'rowside_reader'@'%';")
     assert grant.returncode == 0
+
+
+def _exercise_existing_orders_upgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fresh = manage._admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
+    assert fresh.returncode == 0
+    assert fresh.stdout.strip() == b"80"
+    statements = (
+        "CREATE TABLE rowside_demo.orders_legacy ("
+        "order_id BIGINT, customer_name VARCHAR(80), status VARCHAR(20), "
+        "amount DECIMAL(12,2), placed_at DATETIME, big_value LARGEINT, payload JSON) "
+        "DUPLICATE KEY(order_id) DISTRIBUTED BY HASH(order_id) BUCKETS 4 "
+        'PROPERTIES ("replication_num" = "1");',
+        "INSERT INTO rowside_demo.orders_legacy "
+        "SELECT order_id, customer_name, status, amount, placed_at, big_value, payload "
+        "FROM rowside_demo.orders;",
+        "DROP TABLE rowside_demo.orders;",
+        "ALTER TABLE rowside_demo.orders_legacy RENAME orders;",
+    )
+    for statement in statements:
+        result = manage._admin_query(statement)
+        assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    manage._bootstrap("reader-password-for-upgrade-test")
+    manage._bootstrap("reader-password-for-upgrade-test")
+    columns = manage._admin_query("SHOW COLUMNS FROM rowside_demo.orders;")
+    assert columns.returncode == 0
+    assert len(columns.stdout.splitlines()) == 12
+    rows = manage._admin_query("SELECT count(*), count(region), count(sales_channel) FROM rowside_demo.orders;")
+    assert rows.returncode == 0
+    assert rows.stdout.strip() == b"240\t240\t240"
+    true_count = manage._admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
+    assert true_count.returncode == 0
+    assert true_count.stdout.strip() == b"0"
+    partial = manage._admin_query(
+        "CREATE TABLE rowside_demo.orders_partial ("
+        "order_id BIGINT, customer_name VARCHAR(80), status VARCHAR(20), "
+        "amount DECIMAL(12,2), placed_at DATETIME, big_value LARGEINT, payload JSON, "
+        "priority VARCHAR(12) DEFAULT 'Normal') "
+        "DUPLICATE KEY(order_id) DISTRIBUTED BY HASH(order_id) BUCKETS 4 "
+        'PROPERTIES ("replication_num" = "1");'
+    )
+    assert partial.returncode == 0, partial.stderr.decode("utf-8", errors="replace")
+    copied = manage._admin_query(
+        "INSERT INTO rowside_demo.orders_partial "
+        "(order_id, customer_name, status, amount, placed_at, big_value, payload, priority) "
+        "SELECT order_id, customer_name, status, amount, placed_at, big_value, payload, "
+        "CASE WHEN order_id % 3 = 0 THEN 'High' ELSE 'Normal' END FROM rowside_demo.orders;"
+    )
+    assert copied.returncode == 0, copied.stderr.decode("utf-8", errors="replace")
+    high_count = manage._admin_query("SELECT count(*) FROM rowside_demo.orders_partial WHERE priority = 'High';")
+    assert high_count.returncode == 0
+    assert high_count.stdout.strip() == b"80"
+    assert manage._admin_query("DROP TABLE rowside_demo.orders;").returncode == 0
+    assert manage._admin_query("ALTER TABLE rowside_demo.orders_partial RENAME orders;").returncode == 0
+    monkeypatch.setenv("ROWSIDE_STARROCKS_READER_PASSWORD", "reader-password-for-upgrade-test")
+    monkeypatch.setattr(compose_setup, "READER_SECRET", tmp_path / "compose-reader.secret")
+    monkeypatch.setattr(compose_setup, "_query", manage._admin_query)
+    monkeypatch.setattr(compose_setup, "_reader_query", manage._reader_query)
+    compose_setup.main()
+    compose_setup.main()
+    reseeded = manage._admin_query(
+        "SELECT count(*), count(region), count(priority), "
+        "sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;"
+    )
+    assert reseeded.returncode == 0
+    assert reseeded.stdout.strip() == b"240\t240\t240\t80"

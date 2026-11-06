@@ -34,6 +34,7 @@ services:
       ROWSIDE_PG_READER_PASSWORD: ${ROWSIDE_PG_READER_PASSWORD:-rowside-local-reader-password}
     volumes:
       - ./sql/demo/compose-setup.sh:/setup.sh:ro
+      - ./sql/demo/upgrade-orders.sql:/upgrade-orders.sql:ro
       - type: bind
         source: ./.tools/pg-demo-reader.secret
         target: /local/pg-demo-reader.secret

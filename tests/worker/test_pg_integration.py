@@ -56,6 +56,60 @@ def test_real_postgres_worker(tmp_path: Path) -> None:
         )[0]["HostConfig"]
         assert host_config["Memory"] == MAX_DEMO_DB_MEMORY_MIB * MIB
         assert host_config["MemorySwap"] == host_config["Memory"]
+        admin_sql = [
+            *compose,
+            "exec",
+            "--no-TTY",
+            "db",
+            "psql",
+            "--username=postgres",
+            "--dbname=rowside_demo",
+            "--tuples-only",
+            "--no-align",
+            "--set=ON_ERROR_STOP=1",
+        ]
+        sample_sql = b"SELECT customer_id, status, amount_usd, notes FROM demo.orders WHERE order_id = 10001;\n"
+        original = subprocess.run(admin_sql, env=environment, input=sample_sql, check=True, capture_output=True).stdout
+        fresh_columns = subprocess.run(
+            admin_sql,
+            env=environment,
+            input=(
+                b"SELECT count(*) FROM information_schema.columns "
+                b"WHERE table_schema = 'demo' AND table_name = 'orders';\n"
+            ),
+            check=True,
+            capture_output=True,
+        )
+        assert fresh_columns.stdout.strip() == b"12"
+        subprocess.run(
+            admin_sql,
+            env=environment,
+            input=(
+                b"ALTER TABLE demo.orders DROP COLUMN sales_channel, DROP COLUMN quantity, "
+                b"DROP COLUMN shipping_cost, DROP COLUMN priority;\n"
+                b"ALTER TABLE demo.orders ADD COLUMN priority text;\n"
+                b"UPDATE demo.orders SET priority = CASE (order_id - 10000) % 3 "
+                b"WHEN 0 THEN 'High' WHEN 1 THEN 'Normal' ELSE 'Low' END;\n"
+            ),
+            check=True,
+            capture_output=True,
+        )
+        migration = (_ROOT / "sql" / "demo" / "upgrade-orders.sql").read_bytes()
+        for _ in range(2):
+            subprocess.run(admin_sql, env=environment, input=migration, check=True, capture_output=True)
+        upgraded = subprocess.run(
+            admin_sql,
+            env=environment,
+            input=(
+                b"SELECT count(*), count(sales_channel), count(quantity), count(shipping_cost), count(priority), "
+                b"count(*) FILTER (WHERE priority) FROM demo.orders;\n"
+            ),
+            check=True,
+            capture_output=True,
+        )
+        assert upgraded.stdout.strip() == b"400|400|400|400|400|133"
+        preserved = subprocess.run(admin_sql, env=environment, input=sample_sql, check=True, capture_output=True)
+        assert preserved.stdout == original
         subprocess.run(
             [
                 *compose,
@@ -109,7 +163,9 @@ async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], 
         metadata = await session.request(_request("metadata"))
         assert metadata.error is None, metadata
         assert metadata.result["database_name"] == "rowside_demo"
-        assert any(item["table_name"] == "orders" for item in metadata.result["columns"])
+        order_columns = [item["column_name"] for item in metadata.result["columns"] if item["table_name"] == "orders"]
+        assert len(order_columns) == 12
+        assert set(order_columns) >= {"sales_channel", "quantity", "shipping_cost", "priority"}
         run = await session.request(
             _request(
                 "run",

@@ -81,6 +81,8 @@ def test_example_csv_has_a_header_and_the_same_orders(tmp_path: Path) -> None:
         assert relation.columns == ORDER_COLUMNS
         assert connection.sql("SELECT count(*) FROM read_csv(?)", params=[str(path)]).fetchone() == (400,)
         assert relation.filter("id = 1").project("status, amount").fetchone() == ("active", Decimal("19.75"))
+        assert relation.filter("id = 4").project("customer_id, customer_name").fetchone() == (4, "Café North")
+        assert relation.filter("id = 29").project("customer_id, customer_name").fetchone() == (29, "Customer 29")
 
 
 def test_example_json_has_the_same_orders_as_an_object_array(tmp_path: Path) -> None:

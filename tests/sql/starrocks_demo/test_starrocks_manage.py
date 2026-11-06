@@ -57,6 +57,12 @@ def test_bootstrap_reapplies_reader_password(monkeypatch: pytest.MonkeyPatch) ->
 
     def query(sql: str) -> subprocess.CompletedProcess[bytes]:
         statements.append(sql)
+        if sql.startswith("SHOW COLUMNS"):
+            columns = b"".join(
+                f"{name}\t{'BOOLEAN' if name == 'priority' else 'VARCHAR'}\n".encode()
+                for name, _ in manage.ORDER_COLUMNS
+            )
+            return subprocess.CompletedProcess(args=[], returncode=0, stdout=columns)
         return subprocess.CompletedProcess(args=[], returncode=0, stdout=b"240\n")
 
     monkeypatch.setattr(manage, "_admin_query", query)

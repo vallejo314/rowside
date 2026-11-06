@@ -267,7 +267,7 @@ def _run_compose_setup(tmp_path: Path) -> None:
     assert container_id
     secret = tmp_path / "compose-reader.secret"
     secret.touch(exist_ok=True)
-    environment = {**os.environ, "ROWSIDE_STARROCKS_READER_PASSWORD": "reader-password-for-upgrade-test"}
+    environment = {**os.environ, "ROWSIDE_STARROCKS_READER_PASSWORD": "Aa0_" * 4}
     result = subprocess.run(
         [
             "docker",
@@ -295,3 +295,6 @@ def _run_compose_setup(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     assert secret.read_text(encoding="utf-8").strip() == environment["ROWSIDE_STARROCKS_READER_PASSWORD"]
+    with pytest.MonkeyPatch.context() as reader:
+        reader.setattr(manage, "READER_SECRET_PATH", secret)
+        assert manage._reader_password(create=False) == environment["ROWSIDE_STARROCKS_READER_PASSWORD"]

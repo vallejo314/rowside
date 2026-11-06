@@ -13,6 +13,7 @@ from rowside.data.starrocks_connection import is_starrocks_fingerprint
 from rowside.domain.db_resource import STARROCKS_DEMO_NETWORK, DatabaseResourceRegistry
 
 from .bootstrap import prepare_database
+from .reader_password import validate_reader_password
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_PATH = Path(__file__).resolve().parent / "compose.yaml"
@@ -156,8 +157,7 @@ def _reader_password(*, create: bool) -> str:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(secrets.token_urlsafe(36) + "\n")
     secret = READER_SECRET_PATH.read_text(encoding="utf-8").strip()
-    if len(secret) < 32:
-        raise ValueError("The ignored StarRocks reader secret is incomplete")
+    validate_reader_password(secret)
     return secret
 
 

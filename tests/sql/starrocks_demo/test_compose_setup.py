@@ -2,6 +2,7 @@
 
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,3 +23,21 @@ def test_compose_setup_refuses_broad_reader_access(tmp_path: Path, monkeypatch: 
         compose_setup.main()
 
     assert not (tmp_path / "reader.secret").exists()
+
+
+@pytest.mark.parametrize("password", ["a" * 15, "invalid!" * 4])
+def test_invalid_password_changes_neither_database_nor_secret_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, password: str
+) -> None:
+    secret = tmp_path / "reader.secret"
+    secret.write_text("existing-reader-password\n", encoding="utf-8")
+    monkeypatch.setattr(compose_setup, "READER_SECRET", secret)
+    monkeypatch.setenv("ROWSIDE_STARROCKS_READER_PASSWORD", password)
+    prepare = Mock()
+    monkeypatch.setattr(compose_setup, "prepare_database", prepare)
+
+    with pytest.raises(ValueError, match="StarRocks reader password"):
+        compose_setup.main()
+
+    prepare.assert_not_called()
+    assert secret.read_text(encoding="utf-8") == "existing-reader-password\n"

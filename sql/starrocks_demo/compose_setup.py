@@ -1,11 +1,11 @@
 """Prepare StarRocks and check reader access from the Compose sidecar."""
 
 import os
-import re
 import subprocess
 from pathlib import Path
 
 from .bootstrap import prepare_database
+from .reader_password import validate_reader_password
 
 READER_SECRET = Path("/local/starrocks-demo-reader.secret")
 
@@ -13,8 +13,7 @@ READER_SECRET = Path("/local/starrocks-demo-reader.secret")
 def main() -> None:
     """Store the reader password after setup and access checks succeed."""
     password = os.environ["ROWSIDE_STARROCKS_READER_PASSWORD"]
-    if not re.fullmatch(r"[A-Za-z0-9_-]{16,}", password):
-        raise ValueError("The StarRocks reader password must have at least 16 letters, digits, underscores, or hyphens")
+    validate_reader_password(password)
 
     prepare_database(_query, password)
     _verify_reader(password)

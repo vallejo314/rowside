@@ -8,6 +8,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from sql.starrocks_demo.reader_password import validate_reader_password
+
 
 def prepare_local_settings(root: Path) -> None:
     """Prepare private settings and reader-file mount paths for a checkout.
@@ -166,10 +168,10 @@ def _reader_file_paths(private: Path, target: Path, values: dict[str, str]) -> t
         ("ROWSIDE_STARROCKS_READER_PASSWORD", "starrocks-demo-reader.secret"),
     ):
         reader_password = os.environ.get(key) or values.get(key) or configured.get(key) or defaults.get(key)
-        if not reader_password or len(reader_password) < 16:
+        if key == "ROWSIDE_STARROCKS_READER_PASSWORD":
+            validate_reader_password(reader_password or "")
+        elif not reader_password or len(reader_password) < 16:
             raise ValueError(f"The local {key} setting is incomplete")
-        if key == "ROWSIDE_STARROCKS_READER_PASSWORD" and not re.fullmatch(r"[A-Za-z0-9_-]{16,}", reader_password):
-            raise ValueError("The StarRocks reader password must use letters, digits, underscores, or hyphens")
         path = private / name
         if path.is_symlink():
             raise ValueError("A local reader password path must not be a symbolic link")

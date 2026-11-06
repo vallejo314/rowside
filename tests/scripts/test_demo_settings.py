@@ -68,7 +68,7 @@ def test_settings_use_the_checkout_outside_the_working_directory(
     monkeypatch.chdir(elsewhere)
     (checkout / ".env.example").write_text(
         "ROWSIDE_PG_READER_PASSWORD=rowside-local-reader-password\n"
-        "ROWSIDE_STARROCKS_READER_PASSWORD=rowside-local-starrocks-password\n",
+        "ROWSIDE_STARROCKS_READER_PASSWORD=Aa0_Aa0_Aa0_Aa0_\n",
         encoding="utf-8",
     )
 

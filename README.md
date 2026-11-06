@@ -183,3 +183,5 @@ If the first card was posted before Work Object Previews was enabled, run the ta
 `pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.
 
 Python tests live under `tests/`, grouped by the source package responsible for each behavior, including `data/excel`, `worker/container`, and `worker/supervisor`. Frontend tests stay beside their modules. Run the complete checks with `pixi run -e dev check`.
+
+Run `pixi run -e dev coverage` or `pixi run -e dev complexity` to generate optional review reports. The [code quality guide](docs/code-quality.md) lists their output files and explains coverage limits for Docker workers.

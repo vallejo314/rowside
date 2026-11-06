@@ -8,8 +8,10 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run --project unit",
     "test:browser": "msw init .browser-public --no-save && vitest run --project browser",
+    "test:coverage": "msw init .browser-public --no-save && vitest run --coverage",
     "browser:install": "playwright install chromium",
     "lint": "eslint src vite.config.ts vitest.config.ts",
+    "complexity": "eslint src --rule \"complexity: [warn, 15]\" --format json --output-file ../.tools/quality/frontend-complexity.json",
     "format": "prettier --write src index.html vite.config.ts vitest.config.ts eslint.config.mjs package.json",
     "format-check": "prettier --check src index.html vite.config.ts vitest.config.ts eslint.config.mjs package.json",
     "preview": "vite preview"
@@ -46,6 +48,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.1.2",
     "@vitest/browser-playwright": "5.0.5",
+    "@vitest/coverage-v8": "5.0.5",
     "eslint": "^10.13.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",

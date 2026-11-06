@@ -38,6 +38,7 @@ rowside = { path = ".", editable = true }
 nodejs = ">=24,<25"
 uvicorn = ">=0.35,<1"
 pytest = ">=8,<10"
+coverage = ">=7.10,<8"
 ruff = ">=0.13,<1"
 mypy = ">=1.15,<2"
 ipykernel = ">=7.4.0,<8"
@@ -70,6 +71,16 @@ format-check = { cmd = "ruff format --check src tests scripts sql", description 
 typecheck = { cmd = "mypy src tests scripts sql", description = "Typecheck Python source and tests" }
 test = { cmd = "python -m pytest --basetemp .tools/pytest-check", depends-on = ["_worker-image-build"], description = "Run Python tests after building the worker image" }
 check = { depends-on = ["lint", "format-check", "typecheck", "test", "_pg-integration-test", "_starrocks-integration-test", "_frontend-lint", "_frontend-format-check", "_frontend-build", "frontend-test", "frontend-browser-test"], description = "Run all Python and frontend checks" }
+_python-coverage-run = { cmd = "coverage run -m pytest --basetemp .tools/pytest-coverage", env = { ROWSIDE_PG_INTEGRATION = "0", ROWSIDE_STARROCKS_INTEGRATION = "0" }, depends-on = ["_worker-image-build"], description = "Measure branch coverage in the host Python test process" }
+_python-coverage-html = { cmd = "coverage html", depends-on = ["_python-coverage-run"], description = "Write the host Python HTML coverage report" }
+_python-coverage-json = { cmd = "coverage json", depends-on = ["_python-coverage-run"], description = "Write the host Python JSON coverage report" }
+_python-coverage = { cmd = "coverage report", depends-on = ["_python-coverage-html", "_python-coverage-json"], description = "Print host Python coverage after writing reports" }
+_frontend-coverage = { cmd = "npm --prefix frontend run test:coverage", description = "Measure frontend unit and Chromium coverage" }
+coverage = { depends-on = ["_python-coverage", "_frontend-coverage"], description = "Write Python and frontend coverage reports under .tools/quality" }
+_quality-report-directory = { cmd = "python -c \"from pathlib import Path; Path('.tools/quality').mkdir(parents=True, exist_ok=True)\"", description = "Create the ignored quality-report directory" }
+_python-complexity = { cmd = "ruff check src tests scripts sql --select C901 --exit-zero --output-format json --output-file .tools/quality/python-complexity.json", depends-on = ["lint", "_quality-report-directory"], description = "Report Python functions above McCabe complexity 10 after ordinary lint passes" }
+_frontend-complexity = { cmd = "npm --prefix frontend run complexity", depends-on = ["_quality-report-directory"], description = "Report frontend functions above complexity 15 as warnings" }
+complexity = { depends-on = ["_python-complexity", "_frontend-complexity"], description = "Write advisory complexity reports under .tools/quality" }
 
 [tool.pixi.environments]
 default = { features = [], solve-group = "default" }
@@ -80,6 +91,25 @@ packages = ["src/rowside"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source_dirs = ["src/rowside", "scripts", "sql"]
+relative_files = true
+data_file = ".tools/quality/python/.coverage"
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+precision = 1
+
+[tool.coverage.html]
+directory = ".tools/quality/python"
+title = "Rowside Python coverage (host process only)"
+
+[tool.coverage.json]
+output = ".tools/quality/python/coverage.json"
+pretty_print = true
 
 [tool.ruff]
 target-version = "py312"
@@ -93,6 +123,9 @@ convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*.py" = ["D"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.mypy]
 python_version = "3.12"

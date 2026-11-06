@@ -1,12 +1,19 @@
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
-import { defineConfig } from "vitest/config";
+import { coverageConfigDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
   // The browser task generates the MSW worker here. Keep it out of application assets.
   publicDir: ".browser-public",
   test: {
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: [...coverageConfigDefaults.exclude, "src/**/*.test.{ts,tsx}", "src/**/testFactories.ts"],
+      reportsDirectory: "../.tools/quality/frontend",
+      reporter: ["text", "html", "json-summary"],
+    },
     projects: [
       {
         extends: true,

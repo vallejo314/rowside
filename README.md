@@ -35,7 +35,7 @@ On an older checkout, `setup-demo` copies the existing database passwords into i
 
 `setup-demo` downloads Chromium to Playwright's user cache. Run `pixi run -e dev frontend-test` for the unit suite or `pixi run -e dev frontend-browser-test` for browser tests. The browser task generates MSW's worker in ignored `frontend/.browser-public/` and starts a temporary test server; it does not use the demo server. Browser tests live beside their components as `*.browser.test.tsx` and use the real grid and styles.
 
-`ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. To start one server separately, run `pixi run -e dev python -m scripts.web_demo api` or replace `api` with `frontend`.
+`demo` loads settings from root `.env`, with shell variables taking precedence, and passes them to both servers. `ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. To start one server separately, run `pixi run -e dev python -m scripts.web_demo api` or replace `api` with `frontend`.
 
 To use the synthetic Excel workbook created by `setup-demo`:
 

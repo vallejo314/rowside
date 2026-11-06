@@ -1,14 +1,13 @@
 """Run the local demo servers and stop their process groups together."""
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from rowside.settings import reject_legacy_settings
+from rowside.runtime_environment import load_environment
 from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,22 +26,25 @@ def main() -> int:
     parser.add_argument("server", choices=("api", "frontend", "both"))
     server = parser.parse_args().server
     try:
-        reject_legacy_settings(os.environ)
-        api_port = port_from_env("ROWSIDE_DEMO_API_PORT", DEFAULT_API_PORT)
-        frontend_port = port_from_env("ROWSIDE_DEMO_FRONTEND_PORT", DEFAULT_FRONTEND_PORT)
+        env = load_environment(ROOT)
+        api_port = port_from_env("ROWSIDE_DEMO_API_PORT", DEFAULT_API_PORT, env)
+        frontend_port = port_from_env("ROWSIDE_DEMO_FRONTEND_PORT", DEFAULT_FRONTEND_PORT, env)
     except ValueError as error:
         parser.error(str(error))
     if server == "both" and api_port == frontend_port:
         parser.error("ROWSIDE_DEMO_API_PORT and ROWSIDE_DEMO_FRONTEND_PORT must differ")
+    # Export defaults too so frontend-local .env files cannot change the selected ports.
+    env["ROWSIDE_DEMO_API_PORT"] = str(api_port)
+    env["ROWSIDE_DEMO_FRONTEND_PORT"] = str(frontend_port)
     processes: list[subprocess.Popen[bytes]] = []
     api_process: subprocess.Popen[bytes] | None = None
     try:
         if server in ("api", "both"):
-            api_process = _start_api(api_port)
+            api_process = _start_api(api_port, env)
             processes.append(api_process)
             source_state = _python_source_state()
         if server in ("frontend", "both"):
-            processes.append(_start_frontend())
+            processes.append(_start_frontend(env))
         if server == "both":
             print(f"Demo: http://127.0.0.1:{frontend_port}/ (Ctrl+C stops both servers)", flush=True)
         while True:
@@ -55,7 +57,7 @@ def main() -> int:
                 if current_state != source_state:
                     print("Python source changed; restarting the API", flush=True)
                     stop([api_process])
-                    api_process = _start_api(api_port)
+                    api_process = _start_api(api_port, env)
                     processes[0] = api_process
                     source_state = current_state
             time.sleep(0.5)
@@ -65,7 +67,7 @@ def main() -> int:
         stop(processes)
 
 
-def _start_api(port: int) -> subprocess.Popen[bytes]:
+def _start_api(port: int, env: dict[str, str]) -> subprocess.Popen[bytes]:
     """Start Uvicorn with an event loop that can spawn row workers on Windows."""
     return spawn(
         [
@@ -79,16 +81,17 @@ def _start_api(port: int) -> subprocess.Popen[bytes]:
             str(port),
         ],
         cwd=ROOT,
+        env=env,
     )
 
 
-def _start_frontend() -> subprocess.Popen[bytes]:
+def _start_frontend(env: dict[str, str]) -> subprocess.Popen[bytes]:
     """Start Vite directly so shutdown does not leave an npm wrapper behind."""
     node = shutil.which("node")
     entry = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
     if node is None or not entry.is_file():
         raise RuntimeError("Frontend dependencies are missing. Run 'pixi run -e dev setup-demo'")
-    return spawn([node, str(entry)], cwd=FRONTEND)
+    return spawn([node, str(entry)], cwd=FRONTEND, env=env)
 
 
 def _python_source_state() -> dict[Path, int]:

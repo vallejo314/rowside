@@ -42,7 +42,7 @@ def stop(processes: list[subprocess.Popen[bytes]]) -> None:
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            process.kill()
+            _kill_group(process)
             process.wait()
 
 
@@ -57,3 +57,17 @@ def port_from_env(name: str, default: int, values: Mapping[str, str] | None = No
     if not 1 <= port <= 65535:
         raise ValueError(f"{name} must be an integer from 1 to 65535")
     return port
+
+
+def _kill_group(process: subprocess.Popen[bytes]) -> None:
+    """Escalate a timed-out server to group or tree termination."""
+    if sys.platform == "win32":
+        result = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+        # The parent can exit between the timeout and taskkill finding it.
+        if result.returncode and process.poll() is None:
+            result.check_returncode()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass

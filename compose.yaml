@@ -66,6 +66,7 @@ services:
 
   starrocks-setup:
     image: starrocks/allin1-ubuntu:4.0.14
+    working_dir: /setup
     user: "${ROWSIDE_LOCAL_UID:-0}:${ROWSIDE_LOCAL_GID:-0}"
     depends_on:
       starrocks:
@@ -75,13 +76,13 @@ services:
     environment:
       ROWSIDE_STARROCKS_READER_PASSWORD: ${ROWSIDE_STARROCKS_READER_PASSWORD:-rowside-local-starrocks-password}
     volumes:
-      - ./sql/starrocks_demo/compose_setup.py:/setup.py:ro
+      - ./sql/starrocks_demo:/setup/starrocks_demo:ro
       - type: bind
         source: ./.tools/starrocks-demo-reader.secret
         target: /local/starrocks-demo-reader.secret
         bind:
           create_host_path: false
-    entrypoint: ["sh", "-ec", "rm -f /tmp/setup-complete && python3 /setup.py && touch /tmp/setup-complete && exec sleep infinity"]
+    entrypoint: ["sh", "-ec", "rm -f /tmp/setup-complete && python3 -m starrocks_demo.compose_setup && touch /tmp/setup-complete && exec sleep infinity"]
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/setup-complete"]
       interval: 2s

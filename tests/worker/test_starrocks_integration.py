@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import subprocess
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,7 +21,8 @@ from rowside.domain.row_request import RowRequest
 from rowside.worker.errors import WorkerProcessError
 from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest
-from sql.starrocks_demo import compose_setup, manage
+from sql.starrocks_demo import manage
+from sql.starrocks_demo.bootstrap import prepare_database
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ROWSIDE_STARROCKS_INTEGRATION") != "1", reason="Run through the StarRocks integration task"
@@ -36,7 +38,7 @@ def test_starrocks_worker_reads_and_pages_synthetic_orders(tmp_path: Path, monke
         manage._start()
         _add_oversized_fixture()
         asyncio.run(_exercise_worker(tmp_path, project))
-        _exercise_existing_orders_upgrade(tmp_path, monkeypatch)
+        _exercise_existing_orders_upgrade(tmp_path)
     finally:
         manage._compose("down")
 
@@ -69,7 +71,7 @@ async def _exercise_worker(tmp_path: Path, project: str) -> None:
             column["column_name"] for column in metadata.result["columns"] if column["table_name"] == "orders"
         ]
         assert len(order_columns) == 12
-        assert set(order_columns) >= {name for name, _ in manage.ORDER_COLUMNS}
+        assert set(order_columns) >= {"region", "sales_channel", "quantity", "shipping_cost", "priority"}
         priority = next(column for column in metadata.result["columns"] if column["column_name"] == "priority")
         assert priority["data_type"] == "tinyint"
         assert not any(column["table_name"] == "private_orders" for column in metadata.result["columns"])
@@ -193,15 +195,13 @@ def _add_oversized_fixture() -> None:
     )
     assert table.returncode == 0
     payload = '{"text":"' + "x" * 300_000 + '"}'
-    insert = manage._admin_query(
-        "INSERT INTO rowside_demo.oversized VALUES (1, parse_json(" + manage._sql_literal(payload) + "));"
-    )
+    insert = manage._admin_query(f"INSERT INTO rowside_demo.oversized VALUES (1, parse_json('{payload}'));")
     assert insert.returncode == 0
     grant = manage._admin_query("GRANT SELECT ON TABLE rowside_demo.oversized TO USER 'rowside_reader'@'%';")
     assert grant.returncode == 0
 
 
-def _exercise_existing_orders_upgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _exercise_existing_orders_upgrade(tmp_path: Path) -> None:
     fresh = manage._admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
     assert fresh.returncode == 0
     assert fresh.stdout.strip() == b"80"
@@ -220,8 +220,8 @@ def _exercise_existing_orders_upgrade(tmp_path: Path, monkeypatch: pytest.Monkey
     for statement in statements:
         result = manage._admin_query(statement)
         assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
-    manage._bootstrap("reader-password-for-upgrade-test")
-    manage._bootstrap("reader-password-for-upgrade-test")
+    prepare_database(manage._admin_query, "reader-password-for-upgrade-test")
+    prepare_database(manage._admin_query, "reader-password-for-upgrade-test")
     columns = manage._admin_query("SHOW COLUMNS FROM rowside_demo.orders;")
     assert columns.returncode == 0
     assert len(columns.stdout.splitlines()) == 12
@@ -252,15 +252,46 @@ def _exercise_existing_orders_upgrade(tmp_path: Path, monkeypatch: pytest.Monkey
     assert high_count.stdout.strip() == b"80"
     assert manage._admin_query("DROP TABLE rowside_demo.orders;").returncode == 0
     assert manage._admin_query("ALTER TABLE rowside_demo.orders_partial RENAME orders;").returncode == 0
-    monkeypatch.setenv("ROWSIDE_STARROCKS_READER_PASSWORD", "reader-password-for-upgrade-test")
-    monkeypatch.setattr(compose_setup, "READER_SECRET", tmp_path / "compose-reader.secret")
-    monkeypatch.setattr(compose_setup, "_query", manage._admin_query)
-    monkeypatch.setattr(compose_setup, "_reader_query", manage._reader_query)
-    compose_setup.main()
-    compose_setup.main()
+    _run_compose_setup(tmp_path)
+    _run_compose_setup(tmp_path)
     reseeded = manage._admin_query(
         "SELECT count(*), count(region), count(priority), "
         "sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;"
     )
     assert reseeded.returncode == 0
     assert reseeded.stdout.strip() == b"240\t240\t240\t80"
+
+
+def _run_compose_setup(tmp_path: Path) -> None:
+    container_id = manage._compose("ps", "-q", "starrocks").stdout.decode().strip()
+    assert container_id
+    secret = tmp_path / "compose-reader.secret"
+    secret.touch(exist_ok=True)
+    environment = {**os.environ, "ROWSIDE_STARROCKS_READER_PASSWORD": "reader-password-for-upgrade-test"}
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            f"container:{container_id}",
+            "--mount",
+            f"type=bind,source={manage.ROOT / 'sql' / 'starrocks_demo'},target=/setup/starrocks_demo,readonly",
+            "--mount",
+            f"type=bind,source={secret},target=/local/starrocks-demo-reader.secret",
+            "--env",
+            "ROWSIDE_STARROCKS_READER_PASSWORD",
+            "--workdir",
+            "/setup",
+            "--entrypoint",
+            "python3",
+            "starrocks/allin1-ubuntu:4.0.14",
+            "-m",
+            "starrocks_demo.compose_setup",
+        ],
+        env=environment,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert secret.read_text(encoding="utf-8").strip() == environment["ROWSIDE_STARROCKS_READER_PASSWORD"]

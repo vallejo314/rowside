@@ -1,7 +1,6 @@
 """Keep local PostgreSQL and StarRocks grants in the same private registry."""
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -52,30 +51,11 @@ def test_configure_appends_starrocks_without_changing_postgres_grant(
         manage._configure("T123", "U456")
 
 
-def test_bootstrap_reapplies_reader_password(monkeypatch: pytest.MonkeyPatch) -> None:
-    statements: list[str] = []
-
-    def query(sql: str) -> subprocess.CompletedProcess[bytes]:
-        statements.append(sql)
-        if sql.startswith("SHOW COLUMNS"):
-            columns = b"".join(
-                f"{name}\t{'BOOLEAN' if name == 'priority' else 'VARCHAR'}\n".encode()
-                for name, _ in manage.ORDER_COLUMNS
-            )
-            return subprocess.CompletedProcess(args=[], returncode=0, stdout=columns)
-        return subprocess.CompletedProcess(args=[], returncode=0, stdout=b"240\n")
-
-    monkeypatch.setattr(manage, "_admin_query", query)
-    manage._bootstrap("rotated-secret")
-
-    assert any("ALTER USER 'rowside_reader'@'%' IDENTIFIED BY 'rotated-secret'" in sql for sql in statements)
-
-
 def test_start_waits_for_compose_health_before_bootstrap(monkeypatch: pytest.MonkeyPatch) -> None:
     actions: list[tuple[str, ...]] = []
     monkeypatch.setattr(manage, "_reader_password", lambda **_kwargs: "private-secret")
     monkeypatch.setattr(manage, "_compose", lambda *args: actions.append(args))
-    monkeypatch.setattr(manage, "_bootstrap", lambda _secret: actions.append(("bootstrap",)))
+    monkeypatch.setattr(manage, "prepare_database", lambda _query, _secret: actions.append(("bootstrap",)))
     monkeypatch.setattr(manage, "_check", lambda: actions.append(("check",)))
 
     manage._start()

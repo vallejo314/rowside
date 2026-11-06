@@ -28,7 +28,7 @@ from rowside.worker.pg_protocol import PgWorkerRequest
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
-from sql.demo.manage import MAX_DEMO_DB_MEMORY_MIB
+from sql.demo import manage as pg_demo
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ROWSIDE_PG_INTEGRATION") != "1", reason="Explicit disposable Docker integration run only"
@@ -38,7 +38,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _COMPOSE = _ROOT / "sql" / "demo" / "compose.yaml"
 
 
-def test_real_postgres_worker(tmp_path: Path) -> None:
+def test_real_postgres_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = f"rowside-pg-test-{uuid4().hex[:10]}"
     admin_password = secrets.token_urlsafe(36)
     reader_password = secrets.token_urlsafe(36)
@@ -54,7 +54,7 @@ def test_real_postgres_worker(tmp_path: Path) -> None:
                 ["docker", "inspect", container_id.stdout.decode().strip()], check=True, capture_output=True
             ).stdout
         )[0]["HostConfig"]
-        assert host_config["Memory"] == MAX_DEMO_DB_MEMORY_MIB * MIB
+        assert host_config["Memory"] == pg_demo.MAX_DEMO_DB_MEMORY_MIB * MIB
         assert host_config["MemorySwap"] == host_config["Memory"]
         admin_sql = [
             *compose,
@@ -133,6 +133,11 @@ def test_real_postgres_worker(tmp_path: Path) -> None:
         assert network["Options"]["com.docker.network.bridge.gateway_mode_ipv4"] == "isolated"
         _probe_worker_network(network_name)
         (tmp_path / "reader.secret").write_text(reader_password, encoding="utf-8")
+        with monkeypatch.context() as demo:
+            demo.setattr(pg_demo, "COMPOSE_PATH", _COMPOSE)
+            demo.setattr(pg_demo, "PROJECT_NAME", project)
+            demo.setenv("ROWSIDE_PG_ADMIN_PASSWORD", admin_password)
+            pg_demo._verify_reader(reader_password)
         resource = DatabaseResource.model_construct(
             id="integration",
             label="Integration",

@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import _ from "lodash";
 import {
   Button,
   Drawer,
@@ -20,10 +21,8 @@ import { ResultArea } from "../ResultArea";
 import { SqlEditor } from "../sql/SqlEditor";
 import { sqlConfigForDatabaseCatalog } from "../sql/sqlCompletion";
 import { DatabaseCatalogPane, type DatabaseExplorerState } from "./DatabaseCatalogPane";
-import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
+import { useDatabaseReaderSession, type PendingView } from "./useDatabaseReaderSession";
 import classes from "./DatabaseReader.module.css";
-
-type PendingView = { name: string; first: boolean };
 
 const NARROW_QUERY = "(max-width: 64rem)";
 const theme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
@@ -95,7 +94,7 @@ function DatabaseReader({ token }: { token: string }) {
   const rememberExplorerState = useCallback(
     (state: DatabaseExplorerState) => {
       setExplorerSnapshot((current) =>
-        current?.resourceId === selectedId && JSON.stringify(current.state) === JSON.stringify(state)
+        current?.resourceId === selectedId && _.isEqual(current.state, state)
           ? current
           : { resourceId: selectedId, state },
       );

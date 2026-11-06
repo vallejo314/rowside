@@ -38,6 +38,7 @@ const EMPTY_SESSION: ResourceSession = {
   notice: null,
 };
 
+/** Store drafts and results by resource ID, applying updates to the latest session. */
 function useDatabaseReaderSessions(selectedId: string) {
   const [sessions, setSessions] = useState<Record<string, ResourceSession>>({});
   const session = sessions[selectedId] ?? EMPTY_SESSION;

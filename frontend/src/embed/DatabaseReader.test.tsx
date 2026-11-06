@@ -5,6 +5,7 @@ import { Factory } from "fishery";
 import { http, HttpResponse, type HttpHandler } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { ResultViewState } from "../api/contracts";
 import type { DatabaseCatalog, DatabaseResource } from "../api/databaseApi";
 import type {
   DatabaseLaunch,
@@ -13,7 +14,18 @@ import type {
   DatabaseStoredState,
 } from "../api/databaseStateApi";
 import { queryRunResponseFactory } from "../api/testFactories";
+import type { ColumnLayout } from "../viewer/contracts";
 import { DatabaseReader } from "./DatabaseReader";
+
+type ReaderMocks = {
+  launch?: DatabaseLaunch | ((request: Request) => DatabaseLaunch);
+  resources?: DatabaseResource[];
+  catalog?: DatabaseCatalog;
+  state?: DatabaseStoredState | (() => DatabaseStoredState);
+  run?: (request: Request) => Response | Promise<Response>;
+  rows?: (request: Request) => Response | Promise<Response>;
+  handlers?: HttpHandler[];
+};
 
 const savedViewFactory = Factory.define<DatabaseSavedView>(({ sequence }) => ({
   kind: "private",
@@ -32,23 +44,8 @@ const savedViewFactory = Factory.define<DatabaseSavedView>(({ sequence }) => ({
 const server = setupServer();
 
 const gridEvents = vi.hoisted(() => ({
-  states: new Map<
-    string,
-    (grid: { sorts: Array<{ column: string; direction: "asc" | "desc" }>; filters: Record<string, never> }) => void
-  >(),
-  columns: new Map<
-    string,
-    (
-      columns: Array<{
-        column: string;
-        data_type: string;
-        width: number;
-        flex: number | null;
-        hidden: boolean;
-        pinned: "left" | "right" | null;
-      }>,
-    ) => void
-  >(),
+  states: new Map<string, (grid: ResultViewState) => void>(),
+  columns: new Map<string, (columns: ColumnLayout[]) => void>(),
 }));
 
 vi.mock("../sql/SqlEditor", () => ({
@@ -81,27 +78,15 @@ vi.mock("../grid/QueryGrid", () => ({
     onColumnLayoutChange,
   }: {
     resultId: string;
-    initialGridState: { sorts: unknown[]; filters: object };
-    columnLayout: unknown[];
-    onResultViewStateChange: (grid: {
-      sorts: Array<{ column: string; direction: "asc" | "desc" }>;
-      filters: Record<string, never>;
-    }) => void;
-    onColumnLayoutChange: (
-      columns: Array<{
-        column: string;
-        data_type: string;
-        width: number;
-        flex: number | null;
-        hidden: boolean;
-        pinned: "left" | "right" | null;
-      }>,
-    ) => void;
+    initialGridState: ResultViewState;
+    columnLayout: ColumnLayout[];
+    onResultViewStateChange: (grid: ResultViewState) => void;
+    onColumnLayoutChange: (columns: ColumnLayout[]) => void;
   }) => {
     gridEvents.states.set(resultId, onResultViewStateChange);
     gridEvents.columns.set(resultId, onColumnLayoutChange);
     return (
-      <div data-result-id={resultId}>
+      <div data-result-id={resultId} data-column-layout={JSON.stringify(columnLayout)}>
         Grid {resultId} {JSON.stringify(initialGridState)} {columnLayout.length}
       </div>
     );
@@ -399,6 +384,7 @@ it("opens a shared Item with its saved filters on the first Run", async () => {
         sorts: [{ column: "status", direction: "asc" }],
         filters: { status: { kind: "text", operator: "equals", value: "paid" } },
       },
+      columns: [{ column: "status", data_type: "VARCHAR", width: 240, flex: null, hidden: false, pinned: "left" }],
     },
   });
   const { definition } = view;
@@ -430,6 +416,8 @@ it("opens a shared Item with its saved filters on the first Run", async () => {
   });
   const { container: node, unmount } = await _mountReader();
   expect(node.textContent).toContain("Grid saved-result");
+  const grid = node.querySelector('[data-result-id="saved-result"]');
+  expect(JSON.parse(grid?.getAttribute("data-column-layout") ?? "null")).toEqual(definition.columns);
   expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe(definition.sql);
   expect(run).toHaveBeenCalledOnce();
   unmount();
@@ -772,6 +760,58 @@ it("exports the retained result after a failed Run using that result's grid stat
   unmount();
 });
 
+it("keeps a prepared export for equivalent filters but clears it when a filter changes", async () => {
+  _mockReader({
+    run: () =>
+      response(
+        queryRunResponseFactory.build({
+          result_id: "stable-result",
+          block: { columns: [{ name: "status", data_type: "VARCHAR" }], rows: [["paid"]] },
+        }),
+      ),
+    handlers: [
+      http.post("*/api/viewer/database/query/export/csv", () =>
+        HttpResponse.json({ download_path: "/api/export/stable.csv", expires_in_seconds: 60 }),
+      ),
+    ],
+  });
+  const { container: node, unmount } = await _mountReader();
+  await chooseSource(node, "demo-analytics");
+  await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT status FROM orders");
+  await act(async () => button(node, "Run").click());
+  const observe = gridEvents.states.get("stable-result")!;
+  await act(async () =>
+    observe({
+      sorts: [],
+      filters: { status: { kind: "text", operator: "equals", value: "paid" } },
+    }),
+  );
+  await act(async () => {
+    const select = node.querySelector('[aria-label="Export Query Result"]') as HTMLSelectElement;
+    select.value = "csv";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const link = () => node.querySelector<HTMLInputElement>('[aria-label="CSV download link"]');
+  expect(link()?.value).toContain("/api/export/stable.csv");
+
+  await act(async () =>
+    observe({
+      filters: { status: { value: "paid", operator: "equals", kind: "text" } },
+      sorts: [],
+    }),
+  );
+  expect(link()?.value).toContain("/api/export/stable.csv");
+
+  await act(async () =>
+    observe({
+      sorts: [],
+      filters: { status: { kind: "text", operator: "equals", value: "pending" } },
+    }),
+  );
+  expect(link()).toBeNull();
+  unmount();
+});
+
 it("keeps a late Run response with the resource that started it", async () => {
   let finishRun: (result: Response) => void = () => {};
   const pendingRun = new Promise<Response>((resolve) => {
@@ -915,16 +955,6 @@ it("shows StarRocks and saves its own engine with backtick-quoted table SQL", as
   });
   unmount();
 });
-
-type ReaderMocks = {
-  launch?: DatabaseLaunch | ((request: Request) => DatabaseLaunch);
-  resources?: DatabaseResource[];
-  catalog?: DatabaseCatalog;
-  state?: DatabaseStoredState | (() => DatabaseStoredState);
-  run?: (request: Request) => Response | Promise<Response>;
-  rows?: (request: Request) => Response | Promise<Response>;
-  handlers?: HttpHandler[];
-};
 
 function _mockReader({
   launch = { resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null },

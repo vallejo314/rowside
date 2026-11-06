@@ -1,5 +1,5 @@
 import _ from "lodash";
-import type { QueryRunResponse, ResultSchema, ResultViewState, ViewerApi } from "../api/contracts";
+import type { QueryRunResponse, ResultViewState, ViewerApi } from "../api/contracts";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
 import type {
   ColumnLayout,
@@ -13,6 +13,7 @@ import type {
   ViewOperationOutcome,
 } from "./contracts";
 import { createViewerQueryState, viewerQueryReducer, type ViewerQueryState } from "./queryState";
+import { reconcileColumnLayout } from "./columnLayout";
 import {
   validateColumnLayout,
   validateDefinition,
@@ -535,27 +536,8 @@ class ViewerController {
   }
 }
 
-function reconcileColumnLayout(layout: ColumnLayout[], schema: ResultSchema): ColumnLayout[] {
-  const types = new Map(schema.columns.map((column) => [column.name, column.data_type]));
-  const retained = layout.filter((column) => types.get(column.column) === column.data_type);
-  const known = new Set(retained.map((column) => column.column));
-  return [
-    ...structuredClone(retained),
-    ...schema.columns
-      .filter((column) => !known.has(column.name))
-      .map((column) => ({
-        column: column.name,
-        data_type: column.data_type,
-        width: 120,
-        flex: 1,
-        hidden: false,
-        pinned: null,
-      })),
-  ];
-}
-
 function _errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Could not update the view.";
 }
 
-export { DEFAULT_SQL, type ViewerSnapshot, ViewerController, reconcileColumnLayout };
+export { DEFAULT_SQL, type ViewerSnapshot, ViewerController };

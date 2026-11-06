@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { QueryRunResponse, ResultViewState } from "../api/contracts";
+import _ from "lodash";
+import type { ResultViewState } from "../api/contracts";
 import { ApiRequestError, ExpiredResultError } from "../api/responses";
 import { createDatabaseApi, fetchDatabaseResources, type DatabaseResource } from "../api/databaseApi";
 import {
@@ -12,6 +13,7 @@ import {
 import { databaseEngine } from "../database/engines";
 import { usePreparedExport } from "../export/usePreparedExport";
 import type { ColumnLayout } from "../viewer/contracts";
+import { reconcileColumnLayout } from "../viewer/columnLayout";
 import { EMPTY_GRID, type ResourceSession, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
 
 type OpeningView = { resourceId: string; name: string };
@@ -19,6 +21,10 @@ type PendingView = { name: string; first: boolean };
 
 const PREVIOUS_RESULT_NOTICE = "The previous query result is still shown. Export downloads that result.";
 
+/**
+ * Coordinate database requests and retain each resource's session state.
+ * The reader component owns theme, drawer visibility, and focus.
+ */
 function useDatabaseReaderSession(token: string) {
   const [resources, setResources] = useState<DatabaseResource[] | null>(null);
   const [resourcesError, setResourcesError] = useState<string | null>(null);
@@ -63,7 +69,7 @@ function useDatabaseReaderSession(token: string) {
     (grid: ResultViewState) => {
       updateSession(selectedId, (current) => {
         if (!resultId || current.result?.result_id !== resultId) return current;
-        return JSON.stringify(current.grid) === JSON.stringify(grid) ? current : { ...current, grid };
+        return _.isEqual(current.grid, grid) ? current : { ...current, grid };
       });
     },
     [selectedId, resultId, updateSession],
@@ -72,7 +78,7 @@ function useDatabaseReaderSession(token: string) {
     (columns: ColumnLayout[]) => {
       updateSession(selectedId, (current) => {
         if (!resultId || current.result?.result_id !== resultId) return current;
-        return JSON.stringify(current.columns) === JSON.stringify(columns) ? current : { ...current, columns };
+        return _.isEqual(current.columns, columns) ? current : { ...current, columns };
       });
     },
     [selectedId, resultId, updateSession],
@@ -230,7 +236,7 @@ function useDatabaseReaderSession(token: string) {
             result: { ...result, sql: definition.sql },
             grid: definition.grid,
             firstBlockState: definition.grid,
-            columns: _reconcileColumns(definition.columns, result.block.columns),
+            columns: reconcileColumnLayout(definition.columns, result.block),
             resultView: definition.result_view,
             activeView: target,
             viewName: target.name,
@@ -431,23 +437,4 @@ function _operationId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function _reconcileColumns(layout: ColumnLayout[], columns: QueryRunResponse["block"]["columns"]): ColumnLayout[] {
-  const types = new Map(columns.map((column) => [column.name, column.data_type]));
-  const retained = layout.filter((column) => types.get(column.column) === column.data_type);
-  const known = new Set(retained.map((column) => column.column));
-  return [
-    ...retained,
-    ...columns
-      .filter((column) => !known.has(column.name))
-      .map((column) => ({
-        column: column.name,
-        data_type: column.data_type,
-        width: 120,
-        flex: 1,
-        hidden: false,
-        pinned: null,
-      })),
-  ];
-}
-
-export { useDatabaseReaderSession };
+export { useDatabaseReaderSession, type PendingView };

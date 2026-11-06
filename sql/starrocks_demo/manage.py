@@ -47,17 +47,21 @@ def _configure(team_id: str, user_id: str) -> None:
     _reader_password()
     if RESOURCES_PATH.is_symlink():
         raise ValueError("The local database registry path must not be a symbolic link")
-    if RESOURCES_PATH.is_file():
-        data = json.loads(RESOURCES_PATH.read_text(encoding="utf-8"))
-    else:
-        data = {"resources": []}
-    resources = data.get("resources")
-    if not isinstance(resources, list):
-        raise ValueError("The local database registry is invalid")
-    if any(isinstance(item, dict) and item.get("team_id") != team_id for item in resources):
+    try:
+        if RESOURCES_PATH.is_file():
+            data = json.loads(RESOURCES_PATH.read_text(encoding="utf-8"))
+        else:
+            data = {"resources": []}
+        registry = DatabaseResourceRegistry.model_validate(data)
+    except ValueError as error:
+        raise ValueError("The local database registry is invalid") from error
+    if any(resource.team_id != team_id for resource in registry.resources):
         raise ValueError("The existing database resources belong to another workspace")
-    if any(isinstance(item, dict) and item.get("id") == "starrocks-demo" for item in resources):
+    if any(resource.id == "starrocks-demo" for resource in registry.resources):
         raise ValueError("The StarRocks demo resource already exists; edit its grant explicitly")
+
+    # Preserve existing JSON values when appending, including grant order and omitted defaults.
+    resources = data.setdefault("resources", [])
     resources.append(
         {
             "id": "starrocks-demo",
@@ -74,7 +78,11 @@ def _configure(team_id: str, user_id: str) -> None:
             "transport": "starrocks_demo",
         }
     )
-    DatabaseResourceRegistry.model_validate(data)
+    # Revalidate the proposed registry to enforce the resource limit after appending.
+    try:
+        DatabaseResourceRegistry.model_validate(data)
+    except ValueError as error:
+        raise ValueError("The StarRocks grant is invalid or the local database registry is full") from error
     RESOURCES_PATH.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".db-resources-", dir=RESOURCES_PATH.parent)
     try:

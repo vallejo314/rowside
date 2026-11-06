@@ -89,6 +89,41 @@ def test_reader_check_rejects_access_to_other_databases(monkeypatch: pytest.Monk
         pg_demo._verify_reader("reader-private")
 
 
+@pytest.mark.parametrize("probe", ["INSERT INTO", "CREATE TABLE", "SELECT * FROM pg_authid"])
+@pytest.mark.parametrize(
+    ("returncode", "stderr"),
+    [(0, b""), (0, b"permission denied"), (1, b"syntax error")],
+    ids=["allowed", "successful-exit-with-denial-text", "unrelated-failure"],
+)
+def test_reader_check_requires_permission_denials(
+    monkeypatch: pytest.MonkeyPatch, probe: str, returncode: int, stderr: bytes
+) -> None:
+    counts = {
+        "SELECT count(*) FROM demo.customers;": b"30\n",
+        "SELECT count(*) FROM demo.orders;": b"400\n",
+        "SELECT count(*) FROM demo.order_items;": b"800\n",
+    }
+
+    def fake_reader_query(
+        _password: str, sql: str, *, database: str = "rowside_demo"
+    ) -> subprocess.CompletedProcess[bytes]:
+        if database != "rowside_demo":
+            return subprocess.CompletedProcess(["psql"], 1, b"", b"permission denied for database")
+        if probe in sql:
+            return subprocess.CompletedProcess(["psql"], returncode, b"", stderr)
+        if sql in counts:
+            return subprocess.CompletedProcess(["psql"], 0, counts[sql], b"")
+        if sql.startswith("SELECT count(*)"):
+            return subprocess.CompletedProcess(["psql"], 0, b"0\n", b"")
+        return subprocess.CompletedProcess(["psql"], 1, b"", b"permission denied")
+
+    monkeypatch.setattr(pg_demo, "_reader_query", fake_reader_query)
+    monkeypatch.setattr(pg_demo, "_verify_container_limits", lambda: None)
+
+    with pytest.raises(ValueError, match="broader privileges"):
+        pg_demo._verify_reader("reader-private")
+
+
 def test_demo_check_rejects_a_container_without_memory_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         pg_demo,

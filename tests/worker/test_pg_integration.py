@@ -138,6 +138,7 @@ def test_real_postgres_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             demo.setattr(pg_demo, "PROJECT_NAME", project)
             demo.setenv("ROWSIDE_PG_ADMIN_PASSWORD", admin_password)
             pg_demo._verify_reader(reader_password)
+            _verify_reader_rejects_broad_grants(admin_sql, environment, reader_password)
         resource = DatabaseResource.model_construct(
             id="integration",
             label="Integration",
@@ -159,6 +160,40 @@ def test_real_postgres_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         if started:
             assert project.startswith("rowside-pg-test-")
             subprocess.run([*compose, "down", "--volumes"], env=environment, check=True, capture_output=True)
+
+
+def _verify_reader_rejects_broad_grants(
+    admin_sql: list[str], environment: dict[str, str], reader_password: str
+) -> None:
+    """Reject each extra grant without leaving probe rows or tables behind."""
+    for privilege in ("INSERT ON demo.customers", "CREATE ON SCHEMA demo"):
+        try:
+            subprocess.run(
+                admin_sql,
+                env=environment,
+                input=f"GRANT {privilege} TO rowside_reader;\n".encode(),
+                check=True,
+                capture_output=True,
+            )
+            with pytest.raises(ValueError, match="broader privileges"):
+                pg_demo._verify_reader(reader_password)
+            state = subprocess.run(
+                admin_sql,
+                env=environment,
+                input=b"SELECT count(*), to_regclass('demo.denied') IS NULL FROM demo.customers;\n",
+                check=True,
+                capture_output=True,
+            )
+            assert state.stdout.strip() == b"30|t", (privilege, state.stdout)
+        finally:
+            subprocess.run(
+                admin_sql,
+                env=environment,
+                input=f"REVOKE {privilege} FROM rowside_reader;\n".encode(),
+                check=True,
+                capture_output=True,
+            )
+    pg_demo._verify_reader(reader_password)
 
 
 async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], environment: dict[str, str]) -> None:

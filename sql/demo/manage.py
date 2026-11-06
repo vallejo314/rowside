@@ -91,9 +91,10 @@ def _verify_reader(password: str) -> None:
         result = _reader_query(password, "SELECT current_database();", database=database)
         if result.returncode == 0 or b"permission denied for database" not in result.stderr.lower():
             raise ValueError("The demo reader can reach a database outside rowside_demo")
+    # Unexpected grants must not let inspection leave rows or tables behind.
     for statement in (
-        "INSERT INTO demo.customers VALUES (999, 'Denied', 'Denied');",
-        "CREATE TABLE demo.denied (value integer);",
+        "INSERT INTO demo.customers (customer_id, customer_name, segment) SELECT 0, 'probe', 'probe' WHERE false;",
+        "BEGIN; CREATE TABLE demo.denied (value integer); ROLLBACK;",
         "SELECT * FROM pg_authid;",
     ):
         result = _reader_query(password, statement)

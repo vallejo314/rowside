@@ -23,6 +23,9 @@ from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest
 from sql.starrocks_demo import compose_setup, manage
 from sql.starrocks_demo.bootstrap import prepare_database
+from tests.worker.starrocks_project import StarRocksProject
+
+_ROOT = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ROWSIDE_STARROCKS_INTEGRATION") != "1", reason="Run through the StarRocks integration task"
@@ -30,58 +33,55 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_starrocks_worker_reads_and_pages_synthetic_orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    project = f"rowside-sr-it-{uuid4().hex[:8]}"
-    monkeypatch.setattr(manage, "PROJECT_NAME", project)
-    monkeypatch.setattr(manage, "STARROCKS_DEMO_NETWORK", f"{project}_database")
-    monkeypatch.setattr(manage, "READER_SECRET_PATH", tmp_path / "reader.secret")
+    project = StarRocksProject(_ROOT, tmp_path / "reader.secret")
     try:
-        manage._start()
-        _check_create_probes_leave_fixture_unchanged(monkeypatch)
-        _add_oversized_fixture()
-        asyncio.run(_exercise_worker(tmp_path, project))
-        _exercise_existing_orders_upgrade(tmp_path)
+        project.start()
+        _check_create_probes_leave_fixture_unchanged(project, monkeypatch)
+        _add_oversized_fixture(project)
+        asyncio.run(_exercise_worker(project))
+        _exercise_existing_orders_upgrade(tmp_path, project)
     finally:
-        manage._compose("down")
+        project.compose("down")
 
 
-def _check_create_probes_leave_fixture_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+def _check_create_probes_leave_fixture_unchanged(project: StarRocksProject, monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject excess CREATE permission without retaining tables or changing orders."""
-    password = manage._reader_password(create=False)
+    password = project.reader_password
     queries = (
         "SHOW TABLES FROM rowside_demo;",
         "SHOW CREATE TABLE rowside_demo.orders;",
         "SELECT count(*), sum(order_id) FROM rowside_demo.orders;",
     )
-    before = [manage._admin_query(query) for query in queries]
+    before = [project.admin_query(query) for query in queries]
     for result in before:
         result.check_returncode()
     with monkeypatch.context() as sidecar:
-        sidecar.setattr(compose_setup, "_reader_query", manage._reader_query)
+        sidecar.setattr(compose_setup, "_reader_query", project.reader_query)
         try:
-            manage._admin_query(
+            project.admin_query(
                 "GRANT CREATE TABLE ON DATABASE rowside_demo TO USER 'rowside_reader'@'%';"
             ).check_returncode()
             with pytest.raises(RuntimeError, match="broader access"):
                 compose_setup._verify_reader(password)
-            after = [manage._admin_query(query) for query in queries]
+            after = [project.admin_query(query) for query in queries]
             for original, current in zip(before, after, strict=True):
                 current.check_returncode()
                 assert current.stdout == original.stdout
             with pytest.raises(ValueError, match="write privileges"):
-                manage._check()
-            repeated = [manage._admin_query(query) for query in queries]
+                project.check()
+            repeated = [project.admin_query(query) for query in queries]
             for original, current in zip(before, repeated, strict=True):
                 current.check_returncode()
                 assert current.stdout == original.stdout
         finally:
-            manage._admin_query(
+            project.admin_query(
                 "REVOKE CREATE TABLE ON DATABASE rowside_demo FROM USER 'rowside_reader'@'%';"
             ).check_returncode()
         compose_setup._verify_reader(password)
-        manage._check()
+        project.check()
 
 
-async def _exercise_worker(tmp_path: Path, project: str) -> None:
+async def _exercise_worker(project: StarRocksProject) -> None:
     resource = DatabaseResource(
         id="starrocks-demo",
         label="StarRocks Demo",
@@ -92,14 +92,14 @@ async def _exercise_worker(tmp_path: Path, project: str) -> None:
         port=9030,
         database="rowside_demo",
         username="rowside_reader",
-        password_file=tmp_path / "reader.secret",
+        password_file=project.reader_secret,
         docker_network="rowside-starrocks-demo_database",
         transport="starrocks_demo",
-    ).model_copy(update={"docker_network": f"{project}_database"})
-    tls_session = DatabaseContainerSession(resource.model_copy(update={"transport": "verify_full"}), root=manage.ROOT)
+    ).model_copy(update={"docker_network": project.network_name})
+    tls_session = DatabaseContainerSession(resource.model_copy(update={"transport": "verify_full"}), root=project.root)
     with pytest.raises(WorkerProcessError):
         await tls_session.start()
-    session = DatabaseContainerSession(resource, root=manage.ROOT)
+    session = DatabaseContainerSession(resource, root=project.root)
     await session.start()
     try:
         metadata = await session.request(_request("metadata"))
@@ -226,21 +226,21 @@ def _request(operation: str, **payload: object) -> PgWorkerRequest:
     )
 
 
-def _add_oversized_fixture() -> None:
-    table = manage._admin_query(
+def _add_oversized_fixture(project: StarRocksProject) -> None:
+    table = project.admin_query(
         "CREATE TABLE rowside_demo.oversized (id BIGINT, payload JSON) "
         'DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 1 PROPERTIES ("replication_num" = "1");'
     )
     assert table.returncode == 0
     payload = '{"text":"' + "x" * 300_000 + '"}'
-    insert = manage._admin_query(f"INSERT INTO rowside_demo.oversized VALUES (1, parse_json('{payload}'));")
+    insert = project.admin_query(f"INSERT INTO rowside_demo.oversized VALUES (1, parse_json('{payload}'));")
     assert insert.returncode == 0
-    grant = manage._admin_query("GRANT SELECT ON TABLE rowside_demo.oversized TO USER 'rowside_reader'@'%';")
+    grant = project.admin_query("GRANT SELECT ON TABLE rowside_demo.oversized TO USER 'rowside_reader'@'%';")
     assert grant.returncode == 0
 
 
-def _exercise_existing_orders_upgrade(tmp_path: Path) -> None:
-    fresh = manage._admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
+def _exercise_existing_orders_upgrade(tmp_path: Path, project: StarRocksProject) -> None:
+    fresh = project.admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
     assert fresh.returncode == 0
     assert fresh.stdout.strip() == b"80"
     statements = (
@@ -256,20 +256,20 @@ def _exercise_existing_orders_upgrade(tmp_path: Path) -> None:
         "ALTER TABLE rowside_demo.orders_legacy RENAME orders;",
     )
     for statement in statements:
-        result = manage._admin_query(statement)
+        result = project.admin_query(statement)
         assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
-    prepare_database(manage._admin_query, "reader-password-for-upgrade-test")
-    prepare_database(manage._admin_query, "reader-password-for-upgrade-test")
-    columns = manage._admin_query("SHOW COLUMNS FROM rowside_demo.orders;")
+    prepare_database(project.admin_query, "reader-password-for-upgrade-test")
+    prepare_database(project.admin_query, "reader-password-for-upgrade-test")
+    columns = project.admin_query("SHOW COLUMNS FROM rowside_demo.orders;")
     assert columns.returncode == 0
     assert len(columns.stdout.splitlines()) == 12
-    rows = manage._admin_query("SELECT count(*), count(region), count(sales_channel) FROM rowside_demo.orders;")
+    rows = project.admin_query("SELECT count(*), count(region), count(sales_channel) FROM rowside_demo.orders;")
     assert rows.returncode == 0
     assert rows.stdout.strip() == b"240\t240\t240"
-    true_count = manage._admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
+    true_count = project.admin_query("SELECT sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;")
     assert true_count.returncode == 0
     assert true_count.stdout.strip() == b"0"
-    partial = manage._admin_query(
+    partial = project.admin_query(
         "CREATE TABLE rowside_demo.orders_partial ("
         "order_id BIGINT, customer_name VARCHAR(80), status VARCHAR(20), "
         "amount DECIMAL(12,2), placed_at DATETIME, big_value LARGEINT, payload JSON, "
@@ -278,21 +278,21 @@ def _exercise_existing_orders_upgrade(tmp_path: Path) -> None:
         'PROPERTIES ("replication_num" = "1");'
     )
     assert partial.returncode == 0, partial.stderr.decode("utf-8", errors="replace")
-    copied = manage._admin_query(
+    copied = project.admin_query(
         "INSERT INTO rowside_demo.orders_partial "
         "(order_id, customer_name, status, amount, placed_at, big_value, payload, priority) "
         "SELECT order_id, customer_name, status, amount, placed_at, big_value, payload, "
         "CASE WHEN order_id % 3 = 0 THEN 'High' ELSE 'Normal' END FROM rowside_demo.orders;"
     )
     assert copied.returncode == 0, copied.stderr.decode("utf-8", errors="replace")
-    high_count = manage._admin_query("SELECT count(*) FROM rowside_demo.orders_partial WHERE priority = 'High';")
+    high_count = project.admin_query("SELECT count(*) FROM rowside_demo.orders_partial WHERE priority = 'High';")
     assert high_count.returncode == 0
     assert high_count.stdout.strip() == b"80"
-    assert manage._admin_query("DROP TABLE rowside_demo.orders;").returncode == 0
-    assert manage._admin_query("ALTER TABLE rowside_demo.orders_partial RENAME orders;").returncode == 0
-    _run_compose_setup(tmp_path)
-    _run_compose_setup(tmp_path)
-    reseeded = manage._admin_query(
+    assert project.admin_query("DROP TABLE rowside_demo.orders;").returncode == 0
+    assert project.admin_query("ALTER TABLE rowside_demo.orders_partial RENAME orders;").returncode == 0
+    _run_compose_setup(tmp_path, project)
+    _run_compose_setup(tmp_path, project)
+    reseeded = project.admin_query(
         "SELECT count(*), count(region), count(priority), "
         "sum(CASE WHEN priority THEN 1 ELSE 0 END) FROM rowside_demo.orders;"
     )
@@ -300,8 +300,8 @@ def _exercise_existing_orders_upgrade(tmp_path: Path) -> None:
     assert reseeded.stdout.strip() == b"240\t240\t240\t80"
 
 
-def _run_compose_setup(tmp_path: Path) -> None:
-    container_id = manage._compose("ps", "-q", "starrocks").stdout.decode().strip()
+def _run_compose_setup(tmp_path: Path, project: StarRocksProject) -> None:
+    container_id = project.compose("ps", "-q", "starrocks").stdout.decode().strip()
     assert container_id
     secret = tmp_path / "compose-reader.secret"
     secret.touch(exist_ok=True)
@@ -314,7 +314,7 @@ def _run_compose_setup(tmp_path: Path) -> None:
             "--network",
             f"container:{container_id}",
             "--mount",
-            f"type=bind,source={manage.ROOT / 'sql' / 'starrocks_demo'},target=/setup/starrocks_demo,readonly",
+            f"type=bind,source={project.root / 'sql' / 'starrocks_demo'},target=/setup/starrocks_demo,readonly",
             "--mount",
             f"type=bind,source={secret},target=/local/starrocks-demo-reader.secret",
             "--env",
@@ -335,4 +335,4 @@ def _run_compose_setup(tmp_path: Path) -> None:
     assert secret.read_text(encoding="utf-8").strip() == environment["ROWSIDE_STARROCKS_READER_PASSWORD"]
     with pytest.MonkeyPatch.context() as reader:
         reader.setattr(manage, "READER_SECRET_PATH", secret)
-        assert manage._reader_password(create=False) == environment["ROWSIDE_STARROCKS_READER_PASSWORD"]
+        assert manage._reader_password() == environment["ROWSIDE_STARROCKS_READER_PASSWORD"]

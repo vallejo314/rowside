@@ -38,6 +38,8 @@ def test_workbook_ready_selection_independence_and_export(tmp_path: Path) -> Non
             assert preview.rows[3][0].value is None
             orders = await session.workbook_import(WorkbookSelection(sheet_id="1", table_name="OrdersData"))
             rates = await session.workbook_import(WorkbookSelection(sheet_id="1", table_name="Rates"))
+            assert len(orders.columns) == 12
+            assert orders.columns[-1].name == "note"
             assert (await session.fetch_schema(dataset_id=orders.dataset_id)).columns == orders.columns
             result = await session.run_query(
                 QueryRowRequest(

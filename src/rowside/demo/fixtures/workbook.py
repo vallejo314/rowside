@@ -15,9 +15,10 @@ def write_example_workbook(path: Path = DEFAULT_XLSX_FIXTURE_PATH) -> Path:
         sheet = book.add_worksheet("Orders")
         money = book.add_format({"num_format": "$#,##0.00"})
         day = book.add_format({"num_format": "yyyy-mm-dd"})
-        sheet.merge_range("B1:G1", "Synthetic orders — choose OrdersData, Rates, or B30:D35")
-        sheet.set_column("B:G", 18)
-        sheet.set_column("J:K", 16)
+        sheet.merge_range("B1:M1", "Synthetic orders — choose OrdersData, Rates, or B30:D35")
+        sheet.set_column("B:M", 18)
+        sheet.set_column("M:M", 42)
+        sheet.set_column("P:Q", 16)
         rows = [
             [
                 f"ORD-{index:03}",
@@ -26,11 +27,17 @@ def write_example_workbook(path: Path = DEFAULT_XLSX_FIXTURE_PATH) -> Path:
                 12.5 + index,
                 None,
                 datetime(2026, 10, 1) + timedelta(days=index),
+                ("new", "processing", "shipped", "cancelled")[index % 4],
+                ("North", "South", "East", "West")[index % 4],
+                ("store", "web", "partner")[index % 3],
+                (index % 7) * 1.25,
+                index % 11 == 0,
+                "Customer requested a corrected invoice" if index % 13 == 0 else f"Synthetic order {index}",
             ]
             for index in range(1, 21)
         ]
         sheet.add_table(
-            "B4:G24",
+            "B4:M24",
             {
                 "name": "OrdersData",
                 "data": rows,
@@ -41,13 +48,19 @@ def write_example_workbook(path: Path = DEFAULT_XLSX_FIXTURE_PATH) -> Path:
                     {"header": "unit_price", "format": money},
                     {"header": "line_total", "format": money, "formula": "=[@quantity]*[@unit_price]"},
                     {"header": "ordered_at", "format": day},
+                    {"header": "status"},
+                    {"header": "region"},
+                    {"header": "sales_channel"},
+                    {"header": "shipping_cost", "format": money},
+                    {"header": "priority"},
+                    {"header": "note"},
                 ],
             },
         )
         for index in range(1, 21):
             sheet.write_formula(index + 3, 5, "=[@quantity]*[@unit_price]", money, (index % 4 + 1) * (12.5 + index))
         sheet.add_table(
-            "J4:K7",
+            "P4:Q7",
             {
                 "name": "Rates",
                 "columns": [{"header": "region"}, {"header": "tax_rate"}],

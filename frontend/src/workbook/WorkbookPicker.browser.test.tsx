@@ -105,12 +105,22 @@ it.each([
 
   await expect.element(page.getByRole("heading", { name: "Choose a Table or Cell Range" })).toHaveFocus();
   await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
+  const firstHeader = page.getByRole("columnheader", { name: "B", exact: true }).element();
+  const secondHeader = page.getByRole("columnheader", { name: "C", exact: true }).element();
+  const resizeHandle = firstHeader.querySelector<HTMLElement>(".ag-header-cell-resize");
+  if (!resizeHandle) throw new Error("Missing workbook column resize handle");
+  const initialWidth = firstHeader.getBoundingClientRect().width;
+  await userEvent.dragAndDrop(resizeHandle, secondHeader);
+  await expect
+    .poll(() => page.getByRole("columnheader", { name: "B", exact: true }).element().getBoundingClientRect().width)
+    .toBeGreaterThan(initialWidth + 20);
   await expect.element(page.getByRole("combobox", { name: "Table or Range" })).toBeVisible();
   await expect.element(page.getByRole("textbox", { name: "Cell Range" })).toBeVisible();
   await expect.element(page.getByRole("textbox", { name: "Jump to Cell" })).toBeVisible();
   await expect.element(page.getByText("Showing B4:D6")).toBeVisible();
   const picker = document.querySelector<HTMLElement>(".workbook-picker")!;
   expect(picker.scrollWidth).toBeLessThanOrEqual(picker.clientWidth + 1);
+  page.getByRole("heading", { name: "Choose a Table or Cell Range" }).element().focus();
   await userEvent.tab();
   await expect.element(page.getByRole("combobox", { name: /^Worksheet/ })).toHaveFocus();
   const confirm = page.getByRole("button", { name: "Use Selection", exact: true });
@@ -120,6 +130,9 @@ it.each([
   await page.getByRole("button", { name: "Preview Selection", exact: true }).click();
   await expect.element(page.getByRole("region", { name: "Selection column names and types" })).toBeVisible();
   await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
+  await expect
+    .poll(() => page.getByRole("columnheader", { name: "B", exact: true }).element().getBoundingClientRect().width)
+    .toBeGreaterThan(initialWidth + 20);
   const tableSelection = { sheet_id: "orders", table_name: "OrdersData", has_headers: true };
   expect(inspected).toEqual([tableSelection]);
   expect(selected).toEqual([]);

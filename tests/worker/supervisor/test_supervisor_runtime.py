@@ -37,7 +37,20 @@ def test_private_supervisor_queries_a_file_in_an_isolated_container(
         try:
             session_id = await client.open(key, reader)
             schema = await client.fetch_schema(session_id)
-            assert [column.name for column in schema.columns] == ["id", "status", "amount", "created_at", "note"]
+            assert [column.name for column in schema.columns] == [
+                "id",
+                "status",
+                "amount",
+                "created_at",
+                "note",
+                "customer_id",
+                "customer_name",
+                "region",
+                "sales_channel",
+                "quantity",
+                "shipping_cost",
+                "priority",
+            ]
             count = await client.run_query(
                 session_id,
                 QueryRowRequest(sql="SELECT count(*) AS total FROM data", start_row=0, end_row=1),

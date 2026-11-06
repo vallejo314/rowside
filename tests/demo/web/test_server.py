@@ -71,7 +71,20 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         assert csv_download.status_code == 200
         exported_rows = list(csv.reader(io.StringIO(csv_download.text, newline="")))
         assert len(exported_rows) == 401
-        assert exported_rows[0] == ["id", "status", "amount", "created_at", "note"]
+        assert exported_rows[0] == [
+            "id",
+            "status",
+            "amount",
+            "created_at",
+            "note",
+            "customer_id",
+            "customer_name",
+            "region",
+            "sales_channel",
+            "quantity",
+            "shipping_cost",
+            "priority",
+        ]
         assert exported_rows[1][0] == "400"
         assert exported_rows[-1][0] == "1"
         parquet_response = client.post(
@@ -102,7 +115,7 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
         with ZipFile(io.BytesIO(xlsx_download.content)) as workbook:
             table = ET.fromstring(workbook.read("xl/tables/table1.xml"))
-            assert table.attrib["ref"] == "A1:E401"
+            assert table.attrib["ref"] == "A1:L401"
             sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
             cells = {cell.attrib["r"]: cell for cell in sheet.findall("s:sheetData/s:row/s:c", ns)}
             assert cells["A2"].findtext("s:v", namespaces=ns) == "400"
@@ -191,6 +204,13 @@ def test_schema_reads_the_fixture(client: TestClient) -> None:
         ("amount", "DECIMAL(10,2)"),
         ("created_at", "TIMESTAMP"),
         ("note", "VARCHAR"),
+        ("customer_id", "BIGINT"),
+        ("customer_name", "VARCHAR"),
+        ("region", "VARCHAR"),
+        ("sales_channel", "VARCHAR"),
+        ("quantity", "BIGINT"),
+        ("shipping_cost", "DECIMAL(10,2)"),
+        ("priority", "BOOLEAN"),
     ]
 
 

@@ -9,6 +9,21 @@ import duckdb
 
 from rowside.demo.fixtures.orders import write_example_csv, write_example_json, write_example_parquet
 
+ORDER_COLUMNS = [
+    "id",
+    "status",
+    "amount",
+    "created_at",
+    "note",
+    "customer_id",
+    "customer_name",
+    "region",
+    "sales_channel",
+    "quantity",
+    "shipping_cost",
+    "priority",
+]
+
 
 def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path) -> None:
     path = tmp_path / "nested" / "example-orders.parquet"
@@ -18,13 +33,20 @@ def test_example_parquet_has_typed_rows_for_scrolling_and_sorting(tmp_path: Path
     connection = duckdb.connect(":memory:")
     try:
         relation = connection.read_parquet(str(path))
-        assert relation.columns == ["id", "status", "amount", "created_at", "note"]
+        assert relation.columns == ORDER_COLUMNS
         assert [str(data_type) for data_type in relation.types] == [
             "BIGINT",
             "VARCHAR",
             "DECIMAL(10,2)",
             "TIMESTAMP",
             "VARCHAR",
+            "BIGINT",
+            "VARCHAR",
+            "VARCHAR",
+            "VARCHAR",
+            "BIGINT",
+            "DECIMAL(10,2)",
+            "BOOLEAN",
         ]
         summary = connection.execute(
             """SELECT count(*), count(*) FILTER (WHERE status IS NULL),
@@ -56,7 +78,7 @@ def test_example_csv_has_a_header_and_the_same_orders(tmp_path: Path) -> None:
 
     with duckdb.connect(":memory:") as connection:
         relation = connection.read_csv(str(path), header=True, sample_size=-1)
-        assert relation.columns == ["id", "status", "amount", "created_at", "note"]
+        assert relation.columns == ORDER_COLUMNS
         assert connection.sql("SELECT count(*) FROM read_csv(?)", params=[str(path)]).fetchone() == (400,)
         assert relation.filter("id = 1").project("status, amount").fetchone() == ("active", Decimal("19.75"))
 
@@ -69,7 +91,11 @@ def test_example_json_has_the_same_orders_as_an_object_array(tmp_path: Path) -> 
     assert len(records) == 400
     assert records[0]["id"] == 1
     assert records[0]["status"] == "active"
+    assert list(records[0]) == ORDER_COLUMNS
+    assert records[0]["priority"] is False
     assert records[16]["status"] is None
 
     with duckdb.connect(":memory:") as connection:
-        assert connection.read_json(str(path), sample_size=-1).aggregate("count(*)").fetchone() == (400,)
+        relation = connection.read_json(str(path), sample_size=-1)
+        assert relation.columns == ORDER_COLUMNS
+        assert relation.aggregate("count(*)").fetchone() == (400,)

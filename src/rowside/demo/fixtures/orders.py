@@ -24,7 +24,15 @@ _ORDERS_SQL = """
             WHEN id % 13 = 0
             THEN 'Customer requested a corrected invoice after changing the shipping address.'
             ELSE 'Example order ' || id
-        END AS note
+        END AS note,
+        1 + ((id - 1) % 30) AS customer_id,
+        CASE WHEN id % 29 = 0 THEN 'Café North'
+             ELSE 'Customer ' || lpad((1 + ((id - 1) % 30))::VARCHAR, 2, '0') END AS customer_name,
+        CASE id % 4 WHEN 0 THEN 'North' WHEN 1 THEN 'South' WHEN 2 THEN 'East' ELSE 'West' END AS region,
+        CASE id % 3 WHEN 0 THEN 'store' WHEN 1 THEN 'web' ELSE 'partner' END AS sales_channel,
+        1 + (id % 5) AS quantity,
+        CAST((id % 7) * 1.25 AS DECIMAL(10, 2)) AS shipping_cost,
+        id % 11 = 0 AS priority
     FROM range(1, 401) AS orders(id)
     ORDER BY id
 """

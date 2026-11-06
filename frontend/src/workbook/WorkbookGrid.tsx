@@ -8,6 +8,13 @@ import type { CellRectangle, WorkbookPreview, WorkbookPreviewCell } from "./cont
 import { columnLetters } from "./ranges";
 
 type PreviewRow = { row: number; cells: WorkbookPreviewCell[] };
+const DEFAULT_PREVIEW_COLUMN: ColDef<PreviewRow> = {
+  sortable: false,
+  filter: false,
+  editable: false,
+  resizable: true,
+  suppressMovable: true,
+};
 
 /** Keep source coordinates fixed while selecting a rectangle within the loaded window. */
 function WorkbookGrid({
@@ -104,7 +111,7 @@ function WorkbookGrid({
         theme={viewerTheme}
         rowData={rows}
         columnDefs={columns}
-        defaultColDef={{ sortable: false, filter: false, editable: false, resizable: true, suppressMovable: true }}
+        defaultColDef={DEFAULT_PREVIEW_COLUMN}
         cellSelection={{ suppressMultiRanges: true }}
         suppressClipboardPaste
         suppressCutToClipboard

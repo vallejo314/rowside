@@ -16,6 +16,8 @@ import type { ColumnLayout } from "../viewer/contracts";
 
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 const EMPTY_LAYOUT: ColumnLayout[] = [];
+// Keep this reference stable while column resize events update the saved layout.
+const DEFAULT_COLUMN: ColDef<QueryRow> = { resizable: true, sortable: true, filter: false, cellDataType: false };
 
 const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / INITIAL_ROW_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
 const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export Query Result for the full query result.`;
@@ -228,7 +230,7 @@ function QueryGrid({
           cacheBlockSize={INITIAL_ROW_BLOCK_SIZE}
           maxBlocksInCache={GRID_CACHE_BLOCKS}
           columnDefs={columns}
-          defaultColDef={{ resizable: true, sortable: true, filter: false, cellDataType: false }}
+          defaultColDef={DEFAULT_COLUMN}
           enableFilterHandlers
           cellSelection
           suppressClipboardPaste

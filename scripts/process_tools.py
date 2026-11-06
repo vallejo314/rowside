@@ -27,11 +27,10 @@ def spawn(command: list[str], *, cwd: Path, env: Mapping[str, str] | None = None
 def stop(processes: list[subprocess.Popen[bytes]]) -> None:
     """Signal each server group, then reap the direct child processes."""
     for process in processes:
-        if process.poll() is not None:
-            continue
         try:
             if sys.platform == "win32":
-                process.send_signal(signal.CTRL_BREAK_EVENT)
+                # Popen.send_signal skips an exited leader even if its children remain.
+                os.kill(process.pid, signal.CTRL_BREAK_EVENT)
             else:
                 os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:

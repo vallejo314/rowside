@@ -9,9 +9,10 @@ from uuid import uuid4
 from aiodocker.stream import Stream
 from pydantic import SecretStr
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.db_resource import DatabaseResource
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.worker.container.lifecycle import ContainerLifecycle, complete_cleanup
+from rowside.worker.container.lifecycle import ContainerLifecycle
 from rowside.worker.container.runtime import (
     DEFAULT_PG_WORKER_IMAGE,
     DEFAULT_STARROCKS_WORKER_IMAGE,

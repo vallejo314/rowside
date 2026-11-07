@@ -10,6 +10,7 @@ from pathlib import Path
 from time import monotonic, time
 from typing import Protocol
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_request import QueryRowRequest
 from rowside.domain.query_session import (
@@ -37,7 +38,6 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.worker.container.lifecycle import complete_cleanup
 from rowside.worker.container.runner import ContainerWorkerSession
 from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
 from rowside.worker.errors import SupervisorCapacityError as SupervisorCapacityError

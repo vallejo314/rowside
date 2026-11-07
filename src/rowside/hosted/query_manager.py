@@ -3,10 +3,11 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 from typing import Protocol
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_request import QueryRowRequest
 from rowside.domain.query_session import (
@@ -34,7 +35,7 @@ from rowside.domain.workbook import (
 )
 from rowside.hosted.file_source import PreparedSlackFile, SlackFilePreparer
 from rowside.hosted.models import ViewerSourceInfo
-from rowside.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession
+from rowside.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession, WorkerProcessError
 
 DEFAULT_MAX_VIEWER_WORKERS = 4
 DEFAULT_VIEWER_WORKER_IDLE_SECONDS = 600
@@ -93,6 +94,20 @@ class HostedWorkerCapacityError(RuntimeError):
     """Report that a new viewer would exceed the API's worker cap."""
 
 
+@dataclass
+class _ScopedWorker:
+    file: PreparedSlackFile
+    session_id: str
+    last_used: float
+    active_count: int = 0
+    idle: asyncio.Event = field(default_factory=asyncio.Event)
+    close_task: asyncio.Task[None] | None = None
+
+    def __post_init__(self) -> None:
+        """Mark the worker idle until its first operation."""
+        self.idle.set()
+
+
 class HostedQueryManager:
     """Reuse one isolated worker per Slack user and file scope."""
 
@@ -117,10 +132,15 @@ class HostedQueryManager:
         self._pending: dict[ViewerScope, asyncio.Task[_ScopedWorker]] = {}
         self._lock = asyncio.Lock()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
 
     async def source_info(self, scope: ViewerScope) -> ViewerSourceInfo:
         """Return checked source metadata without exposing its private path."""
-        return (await self._get(scope)).file.metadata
+        session = await self._acquire(scope)
+        try:
+            return session.file.metadata
+        finally:
+            self._finish_operation(session)
 
     async def fetch_schema(self, scope: ViewerScope, *, dataset_id: str | None = None) -> ResultSchema:
         """Read columns from this viewer's assigned file."""
@@ -175,60 +195,82 @@ class HostedQueryManager:
         return await self._call(scope, lambda session_id: self._supervisor.fetch_query_values(session_id, request))
 
     async def close_all(self) -> None:
-        """Stop all workers and close the private supervisor connection."""
+        """Drain admissions and active requests, then release workers and the pool.
+
+        Failed cleanup remains owned for a later retry. Concurrent callers share
+        one attempt, which finishes before caller cancellation propagates.
+        """
+        self._closed = True
+        if self._close_task is None or (
+            self._close_task.done() and (self._close_task.cancelled() or self._close_task.exception() is not None)
+        ):
+            self._close_task = asyncio.create_task(self._close_all())
+        await complete_cleanup(self._close_task)
+
+    async def _close_all(self) -> None:
         async with self._lock:
-            self._closed = True
             pending = list(self._pending.values())
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         async with self._lock:
-            sessions = list(self._sessions.values())
-            self._sessions.clear()
-        for session in sessions:
-            try:
-                await self._release(session)
-            except Exception:
-                _LOGGER.exception("Could not close a viewer worker")
+            cleanups = [self._start_release(session) for session in self._sessions.values()]
+        results = await asyncio.gather(*cleanups, return_exceptions=True)
+        errors = [
+            result for result in results if isinstance(result, (Exception, asyncio.CancelledError, BaseExceptionGroup))
+        ]
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise BaseExceptionGroup("Could not close viewer workers", errors)
         await self._supervisor.aclose()
 
-    async def _get(self, scope: ViewerScope) -> "_ScopedWorker":
-        """Reuse this scope's worker or prepare and assign a private file."""
-        async with self._lock:
-            if self._closed:
-                raise RuntimeError("Viewer workers are shutting down")
-            now = self._clock()
-            existing = self._sessions.get(scope)
-            if existing is not None and now - existing.last_used < self._idle_seconds:
-                existing.last_used = now
-                return existing
-            pending = self._pending.get(scope)
-            if pending is None:
-                expired: _ScopedWorker | None = None
+    async def _acquire(self, scope: ViewerScope) -> _ScopedWorker:
+        """Reserve an active use, waiting for admission or obsolete-worker cleanup."""
+        while True:
+            async with self._lock:
+                if self._closed:
+                    raise WorkerProcessError("Viewer workers are shutting down")
+                now = self._clock()
+                existing = self._sessions.get(scope)
+                if (
+                    existing is not None
+                    and existing.close_task is None
+                    and (existing.active_count > 0 or now - existing.last_used < self._idle_seconds)
+                ):
+                    existing.active_count += 1
+                    existing.idle.clear()
+                    return existing
+                pending = self._pending.get(scope)
                 if existing is not None:
-                    expired = self._sessions.pop(scope)
+                    cleanup = self._start_release(existing)
+                elif pending is not None:
+                    cleanup = None
                 elif len(self._sessions) + len(self._pending) >= self._max_workers:
-                    expired_scope = next(
-                        (key for key, entry in self._sessions.items() if now - entry.last_used >= self._idle_seconds),
+                    expired = next(
+                        (
+                            entry
+                            for entry in self._sessions.values()
+                            if entry.active_count == 0
+                            and (entry.close_task is not None or now - entry.last_used >= self._idle_seconds)
+                        ),
                         None,
                     )
-                    if expired_scope is not None:
-                        expired = self._sessions.pop(expired_scope)
-                if len(self._sessions) + len(self._pending) >= self._max_workers:
-                    if expired is not None:
-                        self._sessions[expired.file.scope] = expired
-                    raise HostedWorkerCapacityError("Too many active viewer workers")
-                pending = asyncio.create_task(self._prepare_and_publish(scope, expired))
-                pending.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
-                self._pending[scope] = pending
-        return await asyncio.shield(pending)
+                    if expired is None:
+                        raise HostedWorkerCapacityError("Too many active viewer workers")
+                    cleanup = self._start_release(expired)
+                else:
+                    cleanup = None
+                    pending = asyncio.create_task(self._prepare_and_publish(scope))
+                    pending.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
+                    self._pending[scope] = pending
+            if cleanup is not None:
+                await asyncio.shield(cleanup)
+            elif pending is not None:
+                await asyncio.shield(pending)
 
-    async def _prepare_and_publish(self, scope: ViewerScope, expired: "_ScopedWorker | None") -> "_ScopedWorker":
+    async def _prepare_and_publish(self, scope: ViewerScope) -> _ScopedWorker:
         """Finish one admission even if its first HTTP waiter disconnects."""
-        released = False
         try:
-            if expired is not None:
-                await self._release(expired)
-                released = True
             file = await self._preparer.prepare(scope)
             try:
                 session_id = await self._supervisor.open(file.source_key, file.reader)
@@ -238,8 +280,6 @@ class HostedQueryManager:
             # A lost open response may hide a live worker; the supervisor reaps its file later.
             session = _ScopedWorker(file=file, session_id=session_id, last_used=self._clock())
         except BaseException:
-            if expired is not None and not released:
-                self._sessions[expired.file.scope] = expired
             self._pending.pop(scope, None)
             raise
         self._pending.pop(scope, None)
@@ -248,29 +288,43 @@ class HostedQueryManager:
 
     async def _call[Result](self, scope: ViewerScope, operation: Callable[[str], Awaitable[Result]]) -> Result:
         """Forget a dead supervisor session so the next request can prepare again."""
-        session = await self._get(scope)
+        session = await self._acquire(scope)
+        cleanup: asyncio.Task[None] | None = None
         try:
             return await operation(session.session_id)
         except UnknownSupervisorSession:
-            if self._sessions.get(scope) is session:
-                self._sessions.pop(scope)
-            try:
-                await self._release(session)
-            except Exception:
-                _LOGGER.exception("Could not release an expired viewer worker")
+            cleanup = self._start_release(session)
             raise
+        finally:
+            self._finish_operation(session)
+            if cleanup is not None:
+                try:
+                    await complete_cleanup(cleanup)
+                except Exception:
+                    _LOGGER.exception("Could not release an expired viewer worker")
 
-    async def _release(self, session: "_ScopedWorker") -> None:
+    def _finish_operation(self, session: _ScopedWorker) -> None:
+        session.active_count -= 1
+        session.last_used = self._clock()
+        if session.active_count == 0:
+            session.idle.set()
+
+    def _start_release(self, session: _ScopedWorker) -> asyncio.Task[None]:
+        """Keep one retryable cleanup task attached to its owned session."""
+        if session.close_task is None or (
+            session.close_task.done() and (session.close_task.cancelled() or session.close_task.exception() is not None)
+        ):
+            session.close_task = asyncio.create_task(self._release(session))
+            session.close_task.add_done_callback(
+                lambda finished: None if finished.cancelled() else finished.exception()
+            )
+        return session.close_task
+
+    async def _release(self, session: _ScopedWorker) -> None:
         """Close a worker, including its file after a supervisor restart."""
+        await session.idle.wait()
         await self._supervisor.close(session.session_id)
-        try:
-            session.file.remove()
-        except OSError:
-            _LOGGER.exception("Could not remove a released private source")
-
-
-@dataclass
-class _ScopedWorker:
-    file: PreparedSlackFile
-    session_id: str
-    last_used: float
+        session.file.remove()
+        async with self._lock:
+            if self._sessions.get(session.file.scope) is session:
+                self._sessions.pop(session.file.scope)

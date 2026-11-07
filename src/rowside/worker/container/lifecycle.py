@@ -9,6 +9,7 @@ from aiodocker.containers import DockerContainer
 from aiodocker.exceptions import DockerError
 from aiodocker.stream import Stream
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.worker.errors import WorkerProcessError
 
 _DOCKER_CONTROL_TIMEOUT_SECONDS = 5.0
@@ -180,19 +181,3 @@ async def drain_background_cleanups() -> None:
         raise errors[0]
     if errors:
         raise ExceptionGroup("Late worker cleanup failed", errors)
-
-
-async def complete_cleanup(task: asyncio.Task[None]) -> None:
-    """Wait for owned cleanup, then propagate caller cancellation or cleanup failure."""
-    interrupted: asyncio.CancelledError | None = None
-    while True:
-        try:
-            await asyncio.shield(task)
-            break
-        except asyncio.CancelledError as error:
-            if task.cancelled():
-                raise
-            if interrupted is None:
-                interrupted = error
-    if interrupted is not None:
-        raise interrupted

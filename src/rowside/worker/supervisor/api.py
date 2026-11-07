@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.excel_export import ExcelExportError, ExcelExportFailure
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
@@ -36,7 +37,7 @@ from rowside.domain.workbook import (
     WorkbookPreviewRequest,
     WorkbookSelection,
 )
-from rowside.worker.container.lifecycle import complete_cleanup, drain_background_cleanups
+from rowside.worker.container.lifecycle import drain_background_cleanups
 from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,

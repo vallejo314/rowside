@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.worker.container.lifecycle import complete_cleanup
 from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_STARROCKS_WORKER_IMAGE
 from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse

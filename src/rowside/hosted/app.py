@@ -1,5 +1,6 @@
 """Assemble one workspace's Slack ingress and scoped file queries."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -10,6 +11,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.cors import CORSMiddleware
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.auth.api import (
     create_viewer_auth_router,
     database_identity_from_authorization,
@@ -190,14 +192,7 @@ def create_hosted_app(
         try:
             yield
         finally:
-            try:
-                await manager.close_all()
-            finally:
-                try:
-                    if db_client is not None:
-                        await db_client.aclose()
-                finally:
-                    await state_store.close()
+            await complete_cleanup(asyncio.create_task(_close_hosted_resources(manager, db_client, state_store)))
 
     app = FastAPI(title="Rowside", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_resources = db_resources
@@ -260,6 +255,26 @@ def create_hosted_app(
         app.include_router(create_embed_router(sessions, frontend_dist, config.viewer_origin))
         app.mount("/assets", create_embed_assets_app(frontend_dist))
     return app
+
+
+async def _close_hosted_resources(
+    manager: HostedQueryManager, database: DatabaseWorkerClient | None, state_store: ViewerStateStore
+) -> None:
+    """Attempt each owned cleanup and report failures together."""
+    closers = [manager.close_all]
+    if database is not None:
+        closers.append(database.aclose)
+    closers.append(state_store.close)
+    errors: list[BaseException] = []
+    for close in closers:
+        try:
+            await close()
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as error:
+            errors.append(error)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise BaseExceptionGroup("Could not close hosted resources", errors)
 
 
 def _viewer_route_category(path: str) -> str | None:

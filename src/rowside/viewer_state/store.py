@@ -393,9 +393,10 @@ class ViewerStateStore:
                     target = self._read_shared(connection, scope, existing[2])
                     if target.view is None:
                         raise StateDeleted("This shared view was deleted.")
-                    return ViewPublication(
-                        view=target.view, thread=thread, message=self._read_message(connection, scope, existing[2])
-                    )
+                    message = self._read_message(connection, scope, existing[2])
+                    if message is None:
+                        raise StateConflict("The recorded reply is unavailable. Check the thread before retrying.")
+                    return ViewPublication(view=target.view, thread=thread, message=message)
                 if existing[4] in ("posting", "unknown"):
                     raise StateConflict("The previous share may already have posted. Check the thread before retrying.")
             source = connection.execute(
@@ -480,6 +481,13 @@ class ViewerStateStore:
                 raise StateConflict("Slack returned a reply in a different conversation")
             if row[2] not in ("posting", "posted", "unknown"):
                 raise StateConflict("Share request is not awaiting a reply")
+            if row[2] == "posted":
+                target = self._read_shared(connection, scope, row[0])
+                if target.view is None:
+                    raise StateDeleted("This shared view was deleted.")
+                if self._read_message(connection, scope, row[0]) != message:
+                    raise StateConflict("Share request was already confirmed with a different reply")
+                return target.view
             connection.execute("BEGIN")
             try:
                 connection.execute(

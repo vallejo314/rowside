@@ -16,7 +16,7 @@ from rowside.domain.saved_view import (
 from rowside.domain.viewer_launch import SlackThread, ViewMessage
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.viewer_state.publishing import PublicationError, ViewPublisher, ViewSharing
-from rowside.viewer_state.store import ViewerStateStore
+from rowside.viewer_state.store import StateConflict, ViewerStateStore
 
 
 def test_shared_reply_updates_finish_with_the_latest_name(tmp_path: Path) -> None:
@@ -73,7 +73,7 @@ def test_shared_reply_updates_finish_with_the_latest_name(tmp_path: Path) -> Non
             release.set()
             await asyncio.gather(first, second)
             assert visible["name"] == "Three"
-            assert len(sharing._reply_locks) == 0
+            assert len(sharing._reply_updates) == 0
         finally:
             release.set()
             await store.close()
@@ -110,6 +110,36 @@ def test_definite_post_failure_can_retry_and_reply_failure_reports_saved_definit
             assert (await store.get_shared(scope, shared.id)).view.name == "Renamed"  # type: ignore[union-attr]
             publisher.post.assert_awaited_with(publisher.post.call_args.args[0], thread, request.operation_id)
             assert publisher.post.await_count == 2
+        finally:
+            await store.close()
+
+    asyncio.run(exercise())
+
+
+def test_confirmed_share_without_a_message_reference_is_not_reposted(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        store = ViewerStateStore(tmp_path)
+        scope = ViewerScope(team_id="T1", user_id="U1", file_id="F1")
+        publisher = AsyncMock(spec=ViewPublisher)
+        publisher.post.return_value = ViewMessage(channel_id="C1", message_ts="123.789")
+        sharing = ViewSharing(store, publisher)
+        try:
+            private = await store.save_view(
+                scope,
+                SaveViewRequest(
+                    name="Orders", definition=SavedViewDefinition(source=SavedSource(file_id="F1"), sql="SELECT 1")
+                ),
+            )
+            request = ShareViewRequest(
+                private_view_id=private.id, expected_revision=1, name="Orders", operation_id="a" * 32
+            )
+            thread = SlackThread(channel_id="C1", thread_ts="123.456")
+            shared = await sharing.share(scope, request, thread)
+            assert store._connection is not None
+            store._connection.execute("UPDATE shared_views SET message = NULL WHERE id = ?", [shared.id])
+            with pytest.raises(StateConflict):
+                await sharing.share(scope, request, thread)
+            publisher.post.assert_awaited_once()
         finally:
             await store.close()
 

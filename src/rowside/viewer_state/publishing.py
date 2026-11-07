@@ -1,6 +1,7 @@
 """Publish shared definitions while making Slack calls outside the database lock."""
 
 import asyncio
+from dataclasses import dataclass, field
 from typing import Protocol
 from weakref import WeakValueDictionary
 
@@ -30,6 +31,14 @@ class ViewPublisher(Protocol):
         """Update display text on the existing reply."""
 
 
+@dataclass
+class _ReplyUpdate:
+    """Track successful reply refreshes while updates overlap."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    confirmed: tuple[int, ViewMessage] | None = None
+
+
 class ViewSharing:
     """Coordinate durable publication state with a Slack or demo publisher."""
 
@@ -37,7 +46,7 @@ class ViewSharing:
         """Use the API's metadata owner and its configured message publisher."""
         self._store = store
         self._publisher = publisher
-        self._reply_locks: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
+        self._reply_updates: WeakValueDictionary[tuple[str, str, str], _ReplyUpdate] = WeakValueDictionary()
 
     async def share(self, scope: ViewerScope, request: ShareViewRequest, thread: SlackThread) -> SavedView:
         """Publish a private revision or return its confirmed result.
@@ -81,14 +90,20 @@ class ViewSharing:
             ) from error
 
     async def update(self, scope: ViewerScope, request: UpdateSharedViewRequest) -> SavedView:
-        """Save shared changes, then refresh display text on the same reply."""
+        """Finish an accepted update and its reply refresh before caller cancellation."""
+        return await complete_cleanup(asyncio.create_task(self._update(scope, request)))
+
+    async def _update(self, scope: ViewerScope, request: UpdateSharedViewRequest) -> SavedView:
         updated = await self._store.update_shared(scope, request)
         key = (scope.team_id, scope.file_id, updated.id)
-        lock = self._reply_locks.setdefault(key, asyncio.Lock())
-        async with lock:
+        reply = self._reply_updates.setdefault(key, _ReplyUpdate())
+        async with reply.lock:
             latest = await self._store.get_shared(scope, updated.id)
             message = await self._store.shared_message(scope, updated.id)
             if message is not None and latest.view is not None:
+                identity = (latest.view.revision, message)
+                if reply.confirmed == identity:
+                    return updated
                 try:
                     await self._publisher.rename(latest.view, message)
                 except Exception:
@@ -99,4 +114,5 @@ class ViewSharing:
                             )
                         }
                     )
+                reply.confirmed = identity
         return updated

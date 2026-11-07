@@ -152,3 +152,32 @@ def test_v1_migration_preserves_definitions_and_avoids_existing_suffix_names(tmp
             await store.close()
 
     asyncio.run(exercise())
+
+
+def test_repeated_confirmation_cannot_repoint_an_existing_reply(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        scope = ViewerScope(team_id="T1", user_id="U1", file_id="F1")
+        store = ViewerStateStore(tmp_path)
+        try:
+            private = await store.save_view(
+                scope,
+                SaveViewRequest(
+                    name="Orders", definition=SavedViewDefinition(source=SavedSource(file_id="F1"), sql="SELECT 1")
+                ),
+            )
+            request = ShareViewRequest(
+                private_view_id=private.id, expected_revision=1, name="Orders", operation_id="a" * 32
+            )
+            await store.reserve_share(scope, request, SlackThread(channel_id="C1", thread_ts="123.456"))
+            original = ViewMessage(channel_id="C1", message_ts="123.789")
+            shared = await store.finish_share(scope, request.operation_id, original)
+            assert await store.finish_share(scope, request.operation_id, original) == shared
+            with pytest.raises(StateConflict):
+                await store.finish_share(
+                    scope, request.operation_id, ViewMessage(channel_id="C1", message_ts="999.123")
+                )
+            assert await store.shared_message(scope, shared.id) == original
+        finally:
+            await store.close()
+
+    asyncio.run(exercise())

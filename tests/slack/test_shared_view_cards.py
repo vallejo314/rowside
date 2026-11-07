@@ -51,7 +51,7 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
         )
         registry = DatabaseResourceRegistry(resources=(resource,))
         bot = AsyncMock()
-        bot.chat_postMessage.return_value = {"channel": "C1", "ts": "123.789"}
+        bot.chat_postMessage.return_value = {"ok": True, "channel": "C1", "ts": "123.789"}
         origin = "https://viewer.example.com"
         try:
             private = await store.save_view(
@@ -192,7 +192,7 @@ def test_shared_card_open_authorizes_the_recipient_and_retains_thread_and_delete
         recipient = creator.model_copy(update={"user_id": "U2"})
         sessions = ViewerSessions(b"s" * 32)
         bot = AsyncMock()
-        bot.chat_postMessage.return_value = {"channel": "C123", "ts": "123.789"}
+        bot.chat_postMessage.return_value = {"ok": True, "channel": "C123", "ts": "123.789"}
         publisher = SlackViewPublisher(cast(AsyncWebClient, bot), "https://viewer.example.com")
         user = AsyncMock()
         user.auth_test.return_value = {"team_id": "T1", "user_id": "U2"}

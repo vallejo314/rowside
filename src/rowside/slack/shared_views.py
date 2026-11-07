@@ -15,6 +15,7 @@ from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.db_reader_card import database_reader_card_metadata
 from rowside.slack.file_access import authorize_viewer_file
+from rowside.slack.responses import error_code, response_data
 from rowside.slack.work_object_details import (
     InvalidFileCard,
     database_reader_entity_url,
@@ -47,6 +48,57 @@ _DEFINITE_FAILURES = {
     "restricted_action_thread_locked",
     "restricted_action_non_threadable_channel",
 }
+
+
+class SlackViewPublisher:
+    """Use the app's bot to maintain its shared-view replies."""
+
+    def __init__(self, client: AsyncWebClient, viewer_origin: str) -> None:
+        """Use a client configured without automatic posting retries."""
+        self._client = client
+        self._origin = viewer_origin
+
+    async def post(self, view: SavedView, thread: SlackThread, operation_id: str) -> ViewMessage:
+        """Post one reserved view and classify whether Slack may have accepted it."""
+        try:
+            async with asyncio.timeout(15):
+                response = await self._client.chat_postMessage(
+                    channel=thread.channel_id,
+                    thread_ts=thread.thread_ts,
+                    text=f"Open shared view: {view.name}",
+                    mrkdwn=False,
+                    reply_broadcast=False,
+                    metadata=shared_card_metadata(self._origin, view),
+                )
+            data = response_data(response)
+            if data.get("ok") is not True:
+                raise RuntimeError("Slack did not confirm sharing")
+            return ViewMessage.model_validate({"channel_id": data.get("channel"), "message_ts": data.get("ts")})
+        except SlackApiError as error:
+            uncertain = error_code(error.response) not in _DEFINITE_FAILURES
+            detail = (
+                "Slack did not confirm sharing. Check the thread before retrying."
+                if uncertain
+                else "Slack could not post the view. Check that the app can reply in this thread, then retry."
+            )
+            raise PublicationError(detail, uncertain=uncertain) from None
+        except Exception:
+            raise PublicationError(
+                "Slack did not confirm sharing. Check the thread before retrying.", uncertain=True
+            ) from None
+
+    async def rename(self, view: SavedView, message: ViewMessage) -> None:
+        """Refresh the original reply while preserving its entity reference."""
+        async with asyncio.timeout(15):
+            response = await self._client.chat_update(
+                channel=message.channel_id,
+                ts=message.message_ts,
+                text=f"Open shared view: {view.name}",
+                mrkdwn=False,
+                metadata=shared_card_metadata(self._origin, view),
+            )
+        if response_data(response).get("ok") is not True:
+            raise RuntimeError("Slack did not confirm the reply update")
 
 
 def shared_view_url(viewer_origin: str, file_id: str, view_id: str) -> str:
@@ -176,49 +228,3 @@ async def present_shared_details(
         viewer_origin, ticket
     )
     await bot_client.api_call("entity.presentDetails", json={"trigger_id": opened.trigger_id, "metadata": entity})
-
-
-class SlackViewPublisher:
-    """Use the app's bot to maintain its shared-view replies."""
-
-    def __init__(self, client: AsyncWebClient, viewer_origin: str) -> None:
-        """Use a client configured without automatic posting retries."""
-        self._client = client
-        self._origin = viewer_origin
-
-    async def post(self, view: SavedView, thread: SlackThread, operation_id: str) -> ViewMessage:
-        """Post a reserved view once and classify failures before retrying."""
-        try:
-            async with asyncio.timeout(15):
-                response = await self._client.chat_postMessage(
-                    channel=thread.channel_id,
-                    thread_ts=thread.thread_ts,
-                    text=f"Open shared view: {view.name}",
-                    mrkdwn=False,
-                    reply_broadcast=False,
-                    metadata=shared_card_metadata(self._origin, view),
-                )
-            return ViewMessage(channel_id=response["channel"], message_ts=response["ts"])
-        except SlackApiError as error:
-            uncertain = error.response.get("error") not in _DEFINITE_FAILURES
-            detail = (
-                "Slack did not confirm sharing. Check the thread before retrying."
-                if uncertain
-                else "Slack could not post the view. Check that the app can reply in this thread, then retry."
-            )
-            raise PublicationError(detail, uncertain=uncertain) from error
-        except Exception as error:
-            raise PublicationError(
-                "Slack did not confirm sharing. Check the thread before retrying.", uncertain=True
-            ) from error
-
-    async def rename(self, view: SavedView, message: ViewMessage) -> None:
-        """Refresh the original reply while preserving its entity reference."""
-        async with asyncio.timeout(15):
-            await self._client.chat_update(
-                channel=message.channel_id,
-                ts=message.message_ts,
-                text=f"Open shared view: {view.name}",
-                mrkdwn=False,
-                metadata=shared_card_metadata(self._origin, view),
-            )

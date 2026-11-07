@@ -1,7 +1,7 @@
 """Check a Slack user's file access before a click or download."""
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import NoReturn
 
@@ -9,7 +9,6 @@ from aiohttp import ClientError, ClientResponse
 from pydantic import BaseModel, Field, ValidationError
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
-from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from rowside.domain.authorized_file import AuthorizedSlackFile
 from rowside.domain.file_info import MAX_PREVIEW_FILE_BYTES
@@ -17,6 +16,7 @@ from rowside.domain.source_reader import file_reader_from_filename
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.file_url import private_slack_file_target
+from rowside.slack.responses import error_code, response_data
 
 type UserTokenLookup = Callable[[str, str], Awaitable[str | None]]
 type UserClientFactory = Callable[[str], AsyncWebClient]
@@ -122,7 +122,7 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         # The SDK can fail before returning a response whose body is not an object.
         raise SlackFileLookupUnavailable("Could not check Slack file access") from None
     try:
-        identity = _SlackIdentity.model_validate(_response_data(auth_response))
+        identity = _SlackIdentity.model_validate(response_data(auth_response))
     except ValidationError:
         _LOGGER.warning("viewer_file_access denied reason=identity_metadata")
         raise SlackFileAccessDenied("Slack file access denied") from None
@@ -136,7 +136,7 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
     except (AttributeError, ClientError, TimeoutError, ValueError):
         raise SlackFileLookupUnavailable("Could not check Slack file access") from None
     try:
-        file = _SlackFile.model_validate(_response_data(file_response).get("file"))
+        file = _SlackFile.model_validate(response_data(file_response).get("file"))
     except ValidationError:
         raise UnsupportedSlackFile("Slack returned invalid file metadata") from None
     if file.id != scope.file_id or file.file_access not in (None, "visible"):
@@ -157,22 +157,14 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
     )
 
 
-def _response_data(response: object) -> Mapping[str, object]:
-    """Expose only object-shaped SDK data to metadata validation."""
-    data = response.data if isinstance(response, AsyncSlackResponse) else response
-    return data if isinstance(data, Mapping) else {}
-
-
 def _raise_slack_lookup_error(error: SlackApiError) -> NoReturn:
     """Separate user-token repair, file denials, and Slack failures."""
     response = error.response
     if isinstance(response, ClientResponse):
         status = response.status
-        raw_code = None
     else:
         status = response.status_code
-        raw_code = _response_data(response).get("error")
-    code = raw_code if isinstance(raw_code, str) else None
+    code = error_code(response)
     if code in _REAUTH_ERRORS:
         raise SlackUserReauthorizationRequired("Slack user authorization is required") from None
     if status in (401, 403) or code in _ACCESS_DENIED_ERRORS:

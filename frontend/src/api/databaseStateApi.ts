@@ -46,8 +46,10 @@ function createDatabaseStateApi(token: string, resourceId: string) {
   return {
     load: async (signal?: AbortSignal): Promise<DatabaseStoredState> =>
       readMetadataResponse(await fetch(`${prefix}/state`, { headers: authorization, signal })),
-    getShared: async (id: string): Promise<DatabaseSharedTarget> =>
-      readMetadataResponse(await fetch(`${prefix}/shared-views/${encodeURIComponent(id)}`, { headers: authorization })),
+    getShared: async (id: string, signal?: AbortSignal): Promise<DatabaseSharedTarget> =>
+      readMetadataResponse(
+        await fetch(`${prefix}/shared-views/${encodeURIComponent(id)}`, { headers: authorization, signal }),
+      ),
     save: (
       name: string,
       definition: DatabaseSavedViewDefinition,

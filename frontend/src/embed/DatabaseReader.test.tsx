@@ -812,17 +812,44 @@ it("keeps a prepared export for equivalent filters but clears it when a filter c
   unmount();
 });
 
+it.each([false, true])("clears prior-session state when the token changes (pending=%s)", async (pending) => {
+  let nextSession = false;
+  let finish!: (response: Response) => void;
+  const oldRun = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  _mockReader({
+    launch: { resource_id: "demo-analytics", launch: { thread: null, shared_view_id: null }, initial_view: null },
+    state: () => ({
+      views: nextSession ? [] : [savedViewFactory.build({ name: "Private Orders" })],
+      initial_view: null,
+    }),
+    run: () => (pending ? oldRun : response(queryRunResponseFactory.build({ result_id: "private-result" }))),
+  });
+  const ui = await _mountReader();
+  const node = ui.container;
+  await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT private_data");
+  await act(async () => button(node, "Run").click());
+  nextSession = true;
+  try {
+    await act(async () => ui.rerender(<DatabaseReader token="next-token" />));
+    expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe("");
+    expect(node.textContent).not.toContain("Private Orders");
+    expect(node.textContent).not.toContain("Grid private-result");
+    await act(async () => finish(response(queryRunResponseFactory.build({ result_id: "late-private-result" }))));
+    expect(node.textContent).not.toContain("Grid late-private-result");
+  } finally {
+    finish(response(queryRunResponseFactory.build()));
+    ui.unmount();
+  }
+});
+
 it("keeps a late Run response with the resource that started it", async () => {
   let finishRun: (result: Response) => void = () => {};
   const pendingRun = new Promise<Response>((resolve) => {
     finishRun = resolve;
   });
   _mockReader({
-    launch: (request) => ({
-      resource_id: request.headers.get("Authorization") === "Bearer next-token" ? "other-data" : null,
-      launch: { thread: null, shared_view_id: null },
-      initial_view: null,
-    }),
     resources: [
       { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
       { id: "other-data", label: "Other Data", kind: "postgres" },
@@ -836,7 +863,7 @@ it("keeps a late Run response with the resource that started it", async () => {
   await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT 1");
   await act(async () => button(node, "Run").click());
 
-  await act(async () => ui.rerender(<DatabaseReader token="next-token" />));
+  await chooseSource(node, "other-data");
   await vi.waitFor(() =>
     expect((node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement).value).toBe("other-data"),
   );
@@ -855,11 +882,6 @@ it("keeps a late shared-view open with the resource that started it", async () =
     finishShared = resolve;
   });
   _mockReader({
-    launch: (request) => ({
-      resource_id: request.headers.get("Authorization") === "Bearer next-token" ? "other-data" : null,
-      launch: { thread: null, shared_view_id: null },
-      initial_view: null,
-    }),
     resources: [
       { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
       { id: "other-data", label: "Other Data", kind: "postgres" },
@@ -884,7 +906,7 @@ it("keeps a late shared-view open with the resource that started it", async () =
   });
   await vi.waitFor(() => expect(requested).toBe(true));
 
-  await act(async () => ui.rerender(<DatabaseReader token="next-token" />));
+  await chooseSource(node, "other-data");
   await vi.waitFor(() =>
     expect((node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement).value).toBe("other-data"),
   );

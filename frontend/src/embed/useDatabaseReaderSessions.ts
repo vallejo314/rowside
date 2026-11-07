@@ -15,6 +15,7 @@ type ResourceSession = {
   resultView: "table" | "json";
   views: DatabaseSavedView[] | null;
   viewsError: string | null;
+  viewsNeedReload: boolean;
   activeView: DatabaseSavedView | null;
   viewName: string;
   notice: string | null;
@@ -33,6 +34,7 @@ const EMPTY_SESSION: ResourceSession = {
   resultView: "table",
   views: null,
   viewsError: null,
+  viewsNeedReload: true,
   activeView: null,
   viewName: "",
   notice: null,

@@ -27,8 +27,13 @@ import classes from "./DatabaseReader.module.css";
 const NARROW_QUERY = "(max-width: 64rem)";
 const theme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
 
-/** Keep each granted database resource's draft and result when switching. */
+/** Reset database state when the authorization token changes. */
 function DatabaseReader({ token }: { token: string }) {
+  return <DatabaseReaderSession key={token} token={token} />;
+}
+
+/** Retain drafts and results when switching between granted database resources. */
+function DatabaseReaderSession({ token }: { token: string }) {
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [desktopPaneOpen, setDesktopPaneOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -312,7 +317,7 @@ function DatabaseReader({ token }: { token: string }) {
               {session.viewsError && (
                 <p className="viewer__error" role="alert">
                   {session.viewsError}{" "}
-                  <Button size="xs" variant="subtle" onClick={retryViews}>
+                  <Button size="xs" variant="subtle" disabled={controlsBusy} onClick={retryViews}>
                     Retry Saved Views
                   </Button>
                 </p>

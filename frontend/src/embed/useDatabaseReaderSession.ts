@@ -39,7 +39,8 @@ function useDatabaseReaderSession(token: string) {
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchViewSettled, setLaunchViewSettled] = useState(false);
   const controlsBusy = running || viewBusy || checkingResult !== null;
-  const runRequest = useRef<AbortController | null>(null);
+  const operationRequest = useRef<AbortController | null>(null);
+  const viewsRequest = useRef<{ resourceId: string; controller: AbortController } | null>(null);
   const initialOpened = useRef(false);
   const shareAttempts = useRef(new Map<string, string>());
   const selectedResource = resources?.find((resource) => resource.id === selectedId);
@@ -120,23 +121,33 @@ function useDatabaseReaderSession(token: string) {
   }, [api, selectedId, session.catalog, session.catalogError, updateSession]);
 
   useEffect(() => {
-    if (!selectedId || session.views || session.viewsError) return;
+    if (!selectedId || !session.viewsNeedReload || session.viewsError) return;
     const controller = new AbortController();
+    viewsRequest.current = { resourceId: selectedId, controller };
     void stateApi
       .load(controller.signal)
       .then((stored) => {
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({ ...current, views: stored.views, viewsError: null }));
+          updateSession(selectedId, (current) => ({
+            ...current,
+            views: stored.views,
+            viewsError: null,
+            viewsNeedReload: false,
+          }));
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)
           updateSession(selectedId, (current) => ({
             ...current,
             viewsError: cause instanceof Error ? cause.message : "Could not load saved views.",
+            viewsNeedReload: false,
           }));
       });
-    return () => controller.abort();
-  }, [selectedId, session.views, session.viewsError, stateApi, updateSession]);
+    return () => {
+      controller.abort();
+      if (viewsRequest.current?.controller === controller) viewsRequest.current = null;
+    };
+  }, [selectedId, session.viewsNeedReload, session.viewsError, stateApi, updateSession]);
 
   useEffect(() => {
     const result = session.result;
@@ -165,14 +176,34 @@ function useDatabaseReaderSession(token: string) {
     return () => controller.abort();
   }, [api, selectedId, session.result, session.grid, checkingResult, updateSession]);
 
-  useEffect(() => () => runRequest.current?.abort(), []);
+  useEffect(
+    () => () => {
+      operationRequest.current?.abort();
+      operationRequest.current = null;
+    },
+    [],
+  );
   useEffect(() => invalidateExport(), [selectedId, session.result?.result_id, session.grid, invalidateExport]);
+
+  const beginView = useCallback(() => {
+    if (operationRequest.current) return null;
+    const controller = new AbortController();
+    operationRequest.current = controller;
+    setViewBusy(true);
+    return controller;
+  }, []);
+  const finishView = useCallback((controller: AbortController) => {
+    if (operationRequest.current !== controller) return;
+    operationRequest.current = null;
+    setOpeningView(null);
+    setViewBusy(false);
+  }, []);
 
   const runQuery = useCallback(
     async (sql: string) => {
-      if (!selectedId || running || checkingResult) return;
+      if (!selectedId || operationRequest.current || checkingResult) return;
       const controller = new AbortController();
-      runRequest.current = controller;
+      operationRequest.current = controller;
       setRunning(true);
       invalidateExport();
       try {
@@ -196,65 +227,102 @@ function useDatabaseReaderSession(token: string) {
           }));
         throw cause;
       } finally {
-        if (runRequest.current === controller) {
-          runRequest.current = null;
+        if (operationRequest.current === controller) {
+          operationRequest.current = null;
           setRunning(false);
         }
       }
     },
-    [api, selectedId, running, checkingResult, updateSession, invalidateExport],
+    [api, selectedId, checkingResult, updateSession, invalidateExport],
   );
 
-  const refreshViews = useCallback(async () => {
-    const stored = await stateApi.load();
-    updateSession(selectedId, (current) => ({ ...current, views: stored.views, viewsError: null }));
-  }, [selectedId, stateApi, updateSession]);
+  const refreshViews = useCallback(
+    async (controller: AbortController) => {
+      if (controller.signal.aborted) return;
+      if (viewsRequest.current?.resourceId === selectedId) viewsRequest.current.controller.abort();
+      try {
+        const stored = await stateApi.load(controller.signal);
+        if (!controller.signal.aborted)
+          updateSession(selectedId, (current) => ({
+            ...current,
+            views: stored.views,
+            viewsError: null,
+            viewsNeedReload: false,
+          }));
+      } catch (cause) {
+        if (!controller.signal.aborted)
+          updateSession(selectedId, (current) => ({ ...current, viewsError: _message(cause), viewsNeedReload: false }));
+      }
+    },
+    [selectedId, stateApi, updateSession],
+  );
+
+  const restoreView = useCallback(
+    async (target: DatabaseSavedView, controller: AbortController) => {
+      const view = structuredClone(target);
+      const definition = view.definition;
+      if (
+        definition.source.kind !== "database" ||
+        definition.source.resource_id !== selectedId ||
+        !selectedEngine?.acceptsSavedView(definition)
+      )
+        throw new Error("This view belongs to another database resource.");
+      const result = await api.fetchRun(definition.sql, controller.signal, definition.grid);
+      if (!controller.signal.aborted)
+        updateSession(selectedId, (current) => ({
+          ...current,
+          draft: definition.sql,
+          result: { ...result, sql: definition.sql },
+          grid: definition.grid,
+          firstBlockState: definition.grid,
+          columns: reconcileColumnLayout(definition.columns, result.block),
+          resultView: definition.result_view,
+          activeView: view,
+          viewName: view.name,
+          notice: null,
+        }));
+    },
+    [api, selectedId, selectedEngine, updateSession],
+  );
 
   const openSaved = useCallback(
     async (selected: DatabaseSavedView, fresh = false) => {
       if (viewBusy || running || checkingResult || !selectedId) return;
-      setViewBusy(true);
+      const controller = beginView();
+      if (!controller) return;
       setOpeningView({ resourceId: selectedId, name: selected.name });
       invalidateExport();
       try {
-        const target = fresh || selected.kind === "private" ? selected : (await stateApi.getShared(selected.id)).view;
+        const target =
+          fresh || selected.kind === "private"
+            ? selected
+            : (await stateApi.getShared(selected.id, controller.signal)).view;
+        if (controller.signal.aborted) return;
         if (!target) throw new Error("This shared view was deleted.");
-        const definition = target.definition;
-        if (
-          definition.source.kind !== "database" ||
-          definition.source.resource_id !== selectedId ||
-          !selectedEngine?.acceptsSavedView(definition)
-        )
-          throw new Error("This view belongs to another database resource.");
-        const controller = new AbortController();
-        runRequest.current = controller;
-        const result = await api.fetchRun(definition.sql, controller.signal, definition.grid);
-        if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
-            ...current,
-            draft: definition.sql,
-            result: { ...result, sql: definition.sql },
-            grid: definition.grid,
-            firstBlockState: definition.grid,
-            columns: reconcileColumnLayout(definition.columns, result.block),
-            resultView: definition.result_view,
-            activeView: target,
-            viewName: target.name,
-            notice: null,
-          }));
+        await restoreView(target, controller);
       } catch (cause) {
+        if (controller.signal.aborted) return;
         const message = cause instanceof Error ? cause.message : "Could not open the saved view.";
         updateSession(selectedId, (current) => ({
           ...current,
           notice: current.result ? `${message} ${PREVIOUS_RESULT_NOTICE}` : message,
         }));
       } finally {
-        runRequest.current = null;
-        setOpeningView(null);
-        setViewBusy(false);
+        finishView(controller);
       }
     },
-    [api, selectedId, selectedEngine, stateApi, updateSession, viewBusy, running, checkingResult, invalidateExport],
+    [
+      selectedId,
+      stateApi,
+      updateSession,
+      viewBusy,
+      running,
+      checkingResult,
+      invalidateExport,
+      beginView,
+      finishView,
+      restoreView,
+    ],
   );
 
   useEffect(() => {
@@ -278,7 +346,8 @@ function useDatabaseReaderSession(token: string) {
 
   const saveView = useCallback(async () => {
     if (!selectedEngine || !session.result || !session.viewName.trim() || controlsBusy) return;
-    setViewBusy(true);
+    const controller = beginView();
+    if (!controller) return;
     const definition: DatabaseSavedViewDefinition = {
       version: 3,
       source: { kind: "database", resource_id: selectedId, engine: selectedEngine.kind },
@@ -292,70 +361,107 @@ function useDatabaseReaderSession(token: string) {
         session.activeView?.kind === "shared"
           ? await stateApi.updateShared(session.viewName.trim(), definition, session.activeView)
           : await stateApi.save(session.viewName.trim(), definition, session.activeView ?? undefined);
-      updateSession(selectedId, (current) => ({
-        ...current,
-        activeView: saved,
-        viewName: saved.name,
-        notice: saved.reply_warning ?? null,
-      }));
-      await refreshViews();
+      if (controller.signal.aborted) return;
+      updateSession(selectedId, (current) => _receiveView(current, saved));
+      await refreshViews(controller);
     } catch (cause) {
+      if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      await refreshViews(controller);
     } finally {
-      setViewBusy(false);
+      finishView(controller);
     }
-  }, [selectedId, selectedEngine, session, controlsBusy, stateApi, updateSession, refreshViews]);
+  }, [selectedId, selectedEngine, session, controlsBusy, stateApi, updateSession, refreshViews, beginView, finishView]);
 
   const shareView = useCallback(async () => {
     const active = session.activeView;
     if (!active || active.kind !== "private" || !launch?.launch.thread || viewBusy) return;
     const name = session.viewName.trim();
     if (!name) return;
+    const controller = beginView();
+    if (!controller) return;
     const signature = `${active.id}:${active.revision}:${name}`;
     const operationId = shareAttempts.current.get(signature) ?? _operationId();
     shareAttempts.current.set(signature, operationId);
-    setViewBusy(true);
     try {
       const shared = await stateApi.share(name, active, operationId);
+      if (controller.signal.aborted) return;
+      if (viewsRequest.current?.resourceId === selectedId) viewsRequest.current.controller.abort();
+      updateSession(selectedId, (current) => ({ ...current, views: _mergeView(current.views, shared) }));
+      if (!_.isEqual(_comparisonDefinition(shared.definition), _comparisonDefinition(active.definition))) {
+        setOpeningView({ resourceId: selectedId, name: shared.name });
+        invalidateExport();
+        await restoreView(shared, controller);
+        if (controller.signal.aborted) return;
+      }
       shareAttempts.current.delete(signature);
-      updateSession(selectedId, (current) => ({ ...current, activeView: shared, viewName: shared.name, notice: null }));
-      await refreshViews();
+      updateSession(selectedId, (current) => _receiveView(current, shared));
+      await refreshViews(controller);
     } catch (cause) {
+      if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      await refreshViews(controller);
     } finally {
-      setViewBusy(false);
+      finishView(controller);
     }
-  }, [session.activeView, session.viewName, launch, viewBusy, stateApi, selectedId, updateSession, refreshViews]);
+  }, [
+    session.activeView,
+    session.viewName,
+    launch,
+    viewBusy,
+    stateApi,
+    selectedId,
+    updateSession,
+    refreshViews,
+    beginView,
+    finishView,
+    restoreView,
+    invalidateExport,
+  ]);
 
   const copyView = useCallback(async () => {
     const active = session.activeView;
     if (!active || active.kind !== "shared" || viewBusy) return;
-    setViewBusy(true);
+    const controller = beginView();
+    if (!controller) return;
     try {
       const copied = await stateApi.copy(active);
-      updateSession(selectedId, (current) => ({ ...current, activeView: copied, viewName: copied.name, notice: null }));
-      await refreshViews();
+      if (controller.signal.aborted) return;
+      updateSession(selectedId, (current) => _receiveView(current, copied));
+      await refreshViews(controller);
     } catch (cause) {
+      if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      await refreshViews(controller);
     } finally {
-      setViewBusy(false);
+      finishView(controller);
     }
-  }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews]);
+  }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews, beginView, finishView]);
 
   const deleteView = useCallback(async () => {
     const active = session.activeView;
     if (!active || viewBusy) return;
-    setViewBusy(true);
+    const controller = beginView();
+    if (!controller) return;
     try {
       await stateApi.delete(active);
-      updateSession(selectedId, (current) => ({ ...current, activeView: null, viewName: "", notice: null }));
-      await refreshViews();
+      if (controller.signal.aborted) return;
+      updateSession(selectedId, (current) => ({
+        ...current,
+        activeView: null,
+        viewName: "",
+        notice: null,
+        views: current.views?.filter((view) => view.kind !== active.kind || view.id !== active.id) ?? null,
+      }));
+      await refreshViews(controller);
     } catch (cause) {
+      if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      await refreshViews(controller);
     } finally {
-      setViewBusy(false);
+      finishView(controller);
     }
-  }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews]);
+  }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews, beginView, finishView]);
 
   const refreshCatalog = () =>
     updateSession(selectedId, (current) => ({ ...current, catalog: null, catalogError: null }));
@@ -368,7 +474,10 @@ function useDatabaseReaderSession(token: string) {
   const setViewName = (viewName: string) => updateSession(selectedId, (current) => ({ ...current, viewName }));
   const setResultView = (resultView: "table" | "json") =>
     updateSession(selectedId, (current) => ({ ...current, resultView }));
-  const retryViews = () => updateSession(selectedId, (current) => ({ ...current, viewsError: null }));
+  const retryViews = () => {
+    if (operationRequest.current) return;
+    updateSession(selectedId, (current) => ({ ...current, viewsNeedReload: true, viewsError: null }));
+  };
   const setDraft = (draft: string) => updateSession(selectedId, (current) => ({ ...current, draft }));
 
   const selectResource = (nextId: string) => {
@@ -410,6 +519,30 @@ function useDatabaseReaderSession(token: string) {
     shareView,
     copyView,
     deleteView,
+  };
+}
+
+function _receiveView(current: ResourceSession, view: DatabaseSavedView): ResourceSession {
+  return {
+    ...current,
+    activeView: view,
+    viewName: view.name,
+    notice: view.reply_warning ?? null,
+    views: _mergeView(current.views, view),
+  };
+}
+
+function _mergeView(views: DatabaseSavedView[] | null, view: DatabaseSavedView): DatabaseSavedView[] {
+  return [...(views ?? []).filter((item) => item.kind !== view.kind || item.id !== view.id), view].sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+}
+
+function _comparisonDefinition(definition: DatabaseSavedViewDefinition): DatabaseSavedViewDefinition {
+  return {
+    ...definition,
+    version: 3,
+    source: { ...definition.source, engine: definition.source.engine ?? "postgres" },
   };
 }
 

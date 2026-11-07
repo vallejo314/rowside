@@ -1,6 +1,7 @@
 """Check configured database resources and their Slack user grants."""
 
 import json
+import traceback
 from pathlib import Path
 
 import pytest
@@ -117,6 +118,47 @@ def test_starrocks_plaintext_is_confined_to_its_named_demo_network() -> None:
         DatabaseResource.model_validate({**fields, "host": "other"})
     with pytest.raises(ValueError, match="requires a StarRocks resource"):
         DatabaseResource.model_validate({**fields, "kind": "postgres"})
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"LEAK{", b'"LEAK"', b'{"password": "LEAK"}', b'{"resources": [{"password": "LEAK"}]}', b"\xffLEAK"],
+    ids=["invalid-json", "invalid-root", "unknown-field", "invalid-resource", "invalid-utf8"],
+)
+def test_invalid_registry_input_is_absent_from_error_tracebacks(tmp_path: Path, content: bytes) -> None:
+    config = tmp_path / "resources.json"
+    config.write_bytes(content)
+
+    with pytest.raises(ValueError) as error:
+        load_database_resources(tmp_path, config)
+
+    report = "".join(traceback.format_exception(error.value))
+    assert "LEAK" not in report
+    assert str(error.value) == "Configured database resource file is invalid"
+    assert config.read_bytes() == content
+
+
+@pytest.mark.parametrize("absolute_secret", [False, True], ids=["relative-secret", "absolute-secret"])
+def test_secret_paths_follow_checkout_when_registry_and_cwd_are_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, absolute_secret: bool
+) -> None:
+    root = tmp_path / "checkout"
+    root.mkdir()
+    config = _config(root)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    if absolute_secret:
+        data["resources"][0]["password_file"] = str(root / "reader.secret")
+    profile = root / "profiles" / "resources.json"
+    profile.parent.mkdir()
+    profile.write_text(json.dumps(data), encoding="utf-8")
+    elsewhere = tmp_path / "working-directory"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    registry = load_database_resources(root, Path("profiles/resources.json"), expected_team_id="T123")
+
+    resource = registry.require("demo-analytics", "T123", "U123")
+    assert resource.password_file == Path(data["resources"][0]["password_file"])
 
 
 def _config(root: Path) -> Path:

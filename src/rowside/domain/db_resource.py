@@ -112,6 +112,9 @@ def load_database_resources(
 ) -> DatabaseResourceRegistry:
     """Read an optional operator file and reject missing secret references.
 
+    Invalid registry contents are excluded from error messages and displayed
+    exception chains.
+
     Args:
         root: Checkout root for relative credential paths.
         registry_path: Trusted path to a JSON registry, or absent for file-only mode.
@@ -128,7 +131,11 @@ def load_database_resources(
     path = (root / registry_path).resolve()
     if not path.is_file():
         raise ValueError("Configured database resource file is unavailable")
-    registry = DatabaseResourceRegistry.model_validate_json(path.read_text(encoding="utf-8"))
+    try:
+        registry = DatabaseResourceRegistry.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError:
+        # Validation errors can include raw input; do not chain them into startup tracebacks.
+        raise ValueError("Configured database resource file is invalid") from None
     for resource in registry.resources:
         if expected_team_id is not None and resource.team_id != expected_team_id:
             raise ValueError("Database resource belongs to a different Slack team")

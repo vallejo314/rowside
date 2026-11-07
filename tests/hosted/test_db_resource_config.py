@@ -1,6 +1,7 @@
 """Check that both hosted processes load only operator-granted DB sources."""
 
 import json
+import traceback
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,28 @@ def test_supervisor_loads_the_same_registry_without_slack_credentials(
     app = supervisor_entrypoint.create_app_from_env()
 
     assert [item.id for item in app.state.db_resources.allowed("T123", "U123")] == ["demo-analytics"]
+
+
+@pytest.mark.parametrize("consumer", ["hosted", "supervisor"])
+def test_startup_tracebacks_exclude_invalid_registry_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, consumer: str
+) -> None:
+    registry_path = _write_registry(tmp_path)
+    registry_path.write_text('{"password": "LEAK"}', encoding="utf-8")
+    monkeypatch.setattr(supervisor_entrypoint, "ROOT", tmp_path)
+    monkeypatch.setenv("ROWSIDE_SUPERVISOR_API_TOKEN", "s" * 32)
+    monkeypatch.setenv("ROWSIDE_PRIVATE_FILE_ROOT", str(tmp_path / "files"))
+    monkeypatch.setenv("ROWSIDE_DB_RESOURCES_FILE", str(registry_path))
+
+    with pytest.raises(ValueError) as error:
+        if consumer == "hosted":
+            create_hosted_app(_hosted_config(tmp_path, registry_path))
+        else:
+            supervisor_entrypoint.create_app_from_env()
+
+    report = "".join(traceback.format_exception(error.value))
+    assert "LEAK" not in report
+    assert str(error.value) == "Configured database resource file is invalid"
 
 
 def _hosted_config(root: Path, registry_path: Path) -> HostedPilotConfig:

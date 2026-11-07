@@ -12,6 +12,16 @@ const definition: SavedViewDefinition = {
 };
 
 describe("runtime view validation", () => {
+  it("accepts the tagged file source returned by the saved-view API", () => {
+    expect(() => validateDefinition({ ...definition, source: { ...definition.source, kind: "file" } })).not.toThrow();
+  });
+
+  it.each(["database", "other", null])("rejects a non-file source tag: %s", (kind) => {
+    expect(() =>
+      validateDefinition({ ...definition, source: { ...definition.source, kind } } as unknown as SavedViewDefinition),
+    ).toThrow();
+  });
+
   it("accepts bounded workbook state with a null filter choice", () => {
     expect(() =>
       validateDefinition({

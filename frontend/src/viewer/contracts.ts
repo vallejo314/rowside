@@ -10,7 +10,7 @@ type ColumnLayout = {
   pinned: "left" | "right" | null;
 };
 
-type SavedSource = { file_id: string; workbook: WorkbookSelection | null };
+type SavedSource = { kind?: "file"; file_id: string; workbook: WorkbookSelection | null };
 type SavedViewDefinition = {
   version: 1;
   source: SavedSource;

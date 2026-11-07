@@ -517,8 +517,9 @@ class ViewerController {
     saved.columns = reconcileColumnLayout(saved.columns, this._state.queryResult?.firstBlock ?? { columns: [] });
     const current = this.getDefinition();
     if (current) {
-      // The API fills absent workbook alternatives with null when it stores a view.
+      // Match file-source and workbook defaults added by the API when saving.
       for (const candidate of [saved, current]) {
+        candidate.source.kind ??= "file";
         if (candidate.source.workbook) {
           candidate.source.workbook.table_name ??= null;
           candidate.source.workbook.rectangle ??= null;

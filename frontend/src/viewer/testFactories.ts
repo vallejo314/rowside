@@ -8,7 +8,7 @@ const savedViewFactory = Factory.define<SavedView>(({ sequence }) => ({
   name: "Orders",
   definition: {
     version: 1,
-    source: { file_id: "F1", workbook: null },
+    source: { kind: "file", file_id: "F1", workbook: null },
     sql: "SELECT id FROM data",
     grid: { sorts: [], filters: {} },
     columns: [],

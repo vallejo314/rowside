@@ -30,6 +30,17 @@ const definition: SavedViewDefinition = {
 };
 
 describe("shared viewer operations", () => {
+  it.each(["file", undefined] as const)("shares an unchanged file view with source kind %s", async (kind) => {
+    const { api, viewer } = setup();
+    await viewer.runQuery();
+    const record = savedViewFactory.build({ definition: { ...viewer.getDefinition()!, source: { kind } } });
+    expect((await viewer.saveView(async () => record, record.name)).status).toBe("success");
+    const publisher = vi.fn(async () => ({ ...record, kind: "shared" as const, id: "b".repeat(32) }));
+    expect((await viewer.shareView(publisher, record.name, "c".repeat(32))).status).toBe("success");
+    expect(publisher).toHaveBeenCalledOnce();
+    expect(api.fetchApply).not.toHaveBeenCalled();
+  });
+
   it("keeps record mutations exclusive and publishes the selected update target", async () => {
     const { viewer } = setup();
     await viewer.runQuery();

@@ -6,7 +6,8 @@ import type { WorkbookSelection } from "../workbook/contracts";
 function validateDefinition(value: SavedViewDefinition): void {
   _requireFields(value, ["version", "source", "sql", "grid", "columns", "result_view"]);
   _requireValue(value?.version === 1, "Unsupported saved view version.");
-  _requireFields(value.source, ["file_id", "workbook"]);
+  _requireFields(value.source, ["kind", "file_id", "workbook"]);
+  _requireValue(value.source.kind === undefined || value.source.kind === "file", "Invalid file source kind.");
   _requireText(value.source?.file_id, 256, "File ID");
   validateSql(value.sql);
   validateGridState(value.grid);

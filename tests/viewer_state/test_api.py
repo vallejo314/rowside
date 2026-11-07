@@ -39,6 +39,7 @@ def test_state_routes_derive_ownership_from_live_bearer_credentials(tmp_path: Pa
         saved = client.post("/views", headers=headers, json=payload)
         assert saved.status_code == 200
         assert saved.json()["kind"] == "private"
+        assert saved.json()["definition"]["source"] == {"kind": "file", "file_id": "F1", "workbook": None}
         assert len(client.get("/state", headers=headers).json()["views"]) == 1
         assert client.get("/state", headers={"Authorization": f"Bearer {second.token}"}).json()["views"] == []
         assert client.post("/views", headers=headers, json={**payload, "user_id": "U2"}).status_code == 422

@@ -1,5 +1,6 @@
 """Prepare one authorized Slack file for an isolated worker."""
 
+import logging
 import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,8 @@ from rowside.domain.viewer_scope import ViewerScope
 from rowside.hosted.models import ViewerSourceInfo
 from rowside.slack.file_access import UserClientFactory, UserTokenLookup, authorize_viewer_file
 from rowside.slack.file_download import download_slack_file_async
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class SlackFileDownload(Protocol):
@@ -54,6 +57,16 @@ class PreparedSlackFile:
         except FileNotFoundError:
             pass
 
+    def discard_after_failure(self) -> None:
+        """Try to remove an unowned copy without replacing the original failure.
+
+        The supervisor's orphan reaper can retry files left by a cleanup error.
+        """
+        try:
+            self.remove()
+        except OSError:
+            _LOGGER.warning("Could not remove unowned private source", exc_info=True)
+
 
 class SlackFilePreparer:
     """Recheck a viewer's Slack access before writing a private source copy."""
@@ -95,6 +108,13 @@ class SlackFilePreparer:
         directory = self._root / secrets.token_hex(16)
         directory.mkdir(mode=0o700)
         destination = directory / "source"
+        prepared = PreparedSlackFile(
+            scope=scope,
+            filename=source.file.filename,
+            size_bytes=source.file.size_bytes,
+            reader=source.file.reader,
+            path=destination,
+        )
         try:
             await self._download(
                 source.private_url,
@@ -104,13 +124,6 @@ class SlackFilePreparer:
                 reader=source.file.reader,
             )
         except BaseException:
-            destination.unlink(missing_ok=True)
-            directory.rmdir()
+            prepared.discard_after_failure()
             raise
-        return PreparedSlackFile(
-            scope=scope,
-            filename=source.file.filename,
-            size_bytes=source.file.size_bytes,
-            reader=source.file.reader,
-            path=destination,
-        )
+        return prepared

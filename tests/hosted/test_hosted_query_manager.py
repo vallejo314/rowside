@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 from typing import cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -440,6 +440,27 @@ def test_cancelled_owned_cleanup_remains_retryable(tmp_path: Path, monkeypatch: 
         assert close.await_count == 2
         pool_close.assert_awaited_once()
         assert not list(tmp_path.rglob("source"))
+
+    asyncio.run(exercise())
+
+
+def test_failed_rejected_source_cleanup_preserves_open_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def exercise() -> None:
+        preparer, supervisor = _Preparer(tmp_path), _Supervisor()
+        rejection = SupervisorOpenRejected("worker capacity reached")
+        monkeypatch.setattr(supervisor, "open", AsyncMock(side_effect=rejection))
+        remove = Mock(side_effect=PermissionError("source locked"))
+        monkeypatch.setattr(PreparedSlackFile, "remove", remove)
+        manager = HostedQueryManager(cast(SlackFilePreparer, preparer), cast(PrivateWorkerClient, supervisor))
+        try:
+            with pytest.raises(SupervisorOpenRejected) as raised:
+                await manager.source_info(_scope("F1"))
+            assert raised.value is rejection
+            remove.assert_called_once()
+        finally:
+            await manager.close_all()
 
     asyncio.run(exercise())
 

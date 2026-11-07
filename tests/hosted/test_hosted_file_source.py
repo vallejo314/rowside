@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from threading import Event
 from typing import cast
 from unittest.mock import AsyncMock
 
@@ -11,8 +12,10 @@ from slack_sdk.web.async_client import AsyncWebClient
 from rowside.domain.source_reader import CsvReader, FileReader, ParquetReader
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.hosted.file_source import MissingSlackUserToken, SlackFileDownload, SlackFilePreparer
+from rowside.slack import file_download
 from rowside.slack.file_access import SlackFileAccessDenied
 from rowside.slack.file_download import SlackFileDownloadError
+from rowside.worker.supervisor.manager import DEFAULT_ORPHAN_FILE_AGE_SECONDS, WorkerSupervisor
 from tests.factories.slack_file import SlackFileMetadataFactory
 
 
@@ -112,6 +115,110 @@ def test_csv_source_keeps_its_format_outside_the_private_path(tmp_path: Path) ->
     assert prepared.reader == CsvReader()
     assert prepared.path.name == "source"
     prepared.remove()
+
+
+@pytest.mark.parametrize("failure_type", [SlackFileDownloadError, asyncio.CancelledError])
+@pytest.mark.parametrize("cleanup_failure", ["locked-file", "missing-directory"])
+def test_preparation_cleanup_preserves_original_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_type: type[BaseException], cleanup_failure: str
+) -> None:
+    failure = failure_type("original transfer failure")
+    unlink = Path.unlink
+
+    def locked(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "source":
+            raise PermissionError("source locked")
+        unlink(path, missing_ok=missing_ok)
+
+    async def download(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
+        if cleanup_failure == "locked-file":
+            destination.write_bytes(b"partial")
+            monkeypatch.setattr(Path, "unlink", locked)
+        else:
+            destination.parent.rmdir()
+        raise failure
+
+    with pytest.raises(failure_type) as raised:
+        asyncio.run(
+            _preparer(tmp_path, _user_client(), download=download).prepare(
+                ViewerScope(team_id="T123", user_id="U123", file_id="F123")
+            )
+        )
+    assert raised.value is failure
+
+
+def test_cancelled_preparation_waits_for_the_writer_before_removing_its_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, release = Event(), Event()
+    finished = Event()
+    written: list[Path] = []
+    present_before_exit: list[bool] = []
+
+    def write(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
+        destination.write_bytes(b"partial")
+        written.append(destination)
+        entered.set()
+        assert release.wait(2)
+        present_before_exit.append(destination.exists())
+        finished.set()
+        raise SlackFileDownloadError("late transfer failure")
+
+    monkeypatch.setattr(file_download, "download_slack_file", write)
+
+    async def exercise() -> None:
+        preparer = _preparer(tmp_path, _user_client(), download=file_download.download_slack_file_async)
+        task = asyncio.create_task(preparer.prepare(ViewerScope(team_id="T123", user_id="U123", file_id="F123")))
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+            assert written[0].exists()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert finished.is_set()
+            assert present_before_exit == [True]
+            assert not written[0].parent.exists()
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(exercise())
+
+
+def test_orphan_reaper_can_remove_a_failed_preparation_after_unlock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[Path] = []
+    unlink = Path.unlink
+
+    def locked(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "source":
+            raise PermissionError("source locked")
+        unlink(path, missing_ok=missing_ok)
+
+    async def download(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
+        destination.write_bytes(b"partial")
+        written.append(destination)
+        raise SlackFileDownloadError("transfer failed")
+
+    async def exercise() -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", locked)
+            with pytest.raises(SlackFileDownloadError):
+                await _preparer(tmp_path, _user_client(), download=download).prepare(
+                    ViewerScope(team_id="T123", user_id="U123", file_id="F123")
+                )
+        source = written[0]
+        assert source.exists()
+        now = max(source.stat().st_mtime, source.parent.stat().st_mtime) + DEFAULT_ORPHAN_FILE_AGE_SECONDS + 1
+        supervisor = WorkerSupervisor(tmp_path, wall_clock=lambda: now)
+        await supervisor.reap_idle()
+        assert not source.parent.exists()
+
+    asyncio.run(exercise())
 
 
 def _preparer(tmp_path: Path, user: AsyncMock, *, download: SlackFileDownload) -> SlackFilePreparer:

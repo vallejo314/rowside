@@ -275,7 +275,7 @@ class HostedQueryManager:
             try:
                 session_id = await self._supervisor.open(file.source_key, file.reader)
             except SupervisorOpenRejected:
-                file.remove()
+                file.discard_after_failure()
                 raise
             # A lost open response may hide a live worker; the supervisor reaps its file later.
             session = _ScopedWorker(file=file, session_id=session_id, last_used=self._clock())

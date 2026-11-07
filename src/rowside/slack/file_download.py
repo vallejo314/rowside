@@ -1,6 +1,7 @@
 """Download a checked Slack file without giving the worker a token."""
 
 import asyncio
+import logging
 import os
 import tempfile
 from http.client import HTTPException, HTTPSConnection
@@ -14,6 +15,7 @@ from rowside.slack.file_url import private_slack_file_target
 
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024  # Read at most 1 MiB from Slack at a time.
 DOWNLOAD_DEADLINE_SECONDS = 120
+_LOGGER = logging.getLogger(__name__)
 
 
 class SlackFileDownloadError(RuntimeError):
@@ -78,36 +80,45 @@ def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: 
                 temp.seek(-4, os.SEEK_END)
                 if temp.read(4) != b"PAR1":
                     raise SlackFileDownloadError("Slack file is not a complete Parquet file")
+        if monotonic() >= deadline:
+            raise SlackFileDownloadError("Slack file download exceeded two minutes")
         os.replace(temporary_path, destination)
         return destination
     except (HTTPException, OSError) as error:
         raise SlackFileDownloadError("Could not download the Slack file") from error
     finally:
-        connection.close()
+        try:
+            connection.close()
+        except Exception:
+            _LOGGER.warning("Could not close Slack download connection", exc_info=True)
         if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                _LOGGER.warning("Could not remove temporary Slack download", exc_info=True)
 
 
 async def download_slack_file_async(
     url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader
 ) -> Path:
-    """Wait for the writer to finish before propagating request cancellation."""
+    """Wait for the writer, preserving caller cancellation over a late transfer failure."""
     task = asyncio.create_task(
         asyncio.to_thread(download_slack_file, url, destination, token=token, size_bytes=size_bytes, reader=reader)
     )
-    cancelled = False
-    while True:
+    interrupted: asyncio.CancelledError | None = None
+    while not task.done():
         try:
-            result = await asyncio.shield(task)
-            break
-        except asyncio.CancelledError:
-            cancelled = True
-            if task.done():
-                break
-    if cancelled:
-        try:
-            task.result()
+            await asyncio.shield(task)
+        except asyncio.CancelledError as error:
+            if task.cancelled():
+                raise
+            if interrupted is None:
+                interrupted = error
         except Exception:
-            pass
-        raise asyncio.CancelledError
-    return result
+            if interrupted is None:
+                raise
+    if interrupted is not None:
+        if not task.cancelled():
+            task.exception()
+        raise interrupted
+    return task.result()

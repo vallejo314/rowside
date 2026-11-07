@@ -9,7 +9,7 @@ from rowside.domain.db_resource import DatabaseResourceInfo, DatabaseResourceReg
 from rowside.domain.saved_view import DatabaseSavedSource
 from rowside.domain.viewer_launch import SharedViewTarget, ViewerLaunchContext
 from rowside.domain.viewer_scope import ViewerScope
-from rowside.viewer_state.store import StateNotFound, ViewerStateStore
+from rowside.viewer_state.store import StateDataError, StateNotFound, StateStoreClosed, ViewerStateStore
 
 
 class DatabaseLaunch(BaseModel):
@@ -62,6 +62,10 @@ def create_database_resource_router(
             target = await store.get_shared(scope, context.shared_view_id)
         except (LookupError, StateNotFound) as error:
             raise HTTPException(status_code=404, detail="Shared database view is unavailable") from error
+        except StateDataError as error:
+            raise HTTPException(status_code=500, detail="Shared database view is unavailable") from error
+        except StateStoreClosed as error:
+            raise HTTPException(status_code=503, detail="Shared database view is unavailable") from error
         return DatabaseLaunch(resource_id=source.resource_id, launch=context, initial_view=target)
 
     return router

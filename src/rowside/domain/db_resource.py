@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 LOCAL_DEMO_NETWORK = "rowside-pg-demo_database"
 STARROCKS_DEMO_NETWORK = "rowside-starrocks-demo_database"
+DATABASE_SCOPE_PREFIX = "db:"
 STARROCKS_SYSTEM_DATABASES = frozenset({"information_schema", "sys", "statistics", "mysql", "performance_schema"})
 type SlackUserId = Annotated[str, StringConstraints(pattern=r"^[UW][A-Z0-9]+$", max_length=32)]
 type DatabaseKind = Literal["postgres", "starrocks"]
@@ -104,7 +105,11 @@ class DatabaseResourceRegistry(BaseModel):
 
 def database_scope_key(resource_id: str, kind: DatabaseKind) -> str:
     """Preserve PostgreSQL view keys while separating other database engines."""
-    return f"db:{resource_id}" if kind == "postgres" else f"db:{kind}:{resource_id}"
+    return (
+        f"{DATABASE_SCOPE_PREFIX}{resource_id}"
+        if kind == "postgres"
+        else f"{DATABASE_SCOPE_PREFIX}{kind}:{resource_id}"
+    )
 
 
 def load_database_resources(

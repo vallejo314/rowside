@@ -23,6 +23,7 @@ from rowside.viewer_state.publishing import PublicationError, ViewSharing
 from rowside.viewer_state.store import (
     StateCapacityError,
     StateConflict,
+    StateDataError,
     StateDeleted,
     StateNotFound,
     StateStoreClosed,
@@ -168,8 +169,10 @@ async def _state_result[Result](operation: Awaitable[Result]) -> Result:
 
 
 async def _store_result[Result](operation: Awaitable[Result]) -> Result:
-    """Return 503 for store shutdown and preserve other route error mappings."""
+    """Report store failures without returning invalid persisted data."""
     try:
         return await operation
+    except StateDataError as error:
+        raise HTTPException(status_code=500, detail="Saved view data could not be loaded") from error
     except StateStoreClosed as error:
         raise HTTPException(status_code=503, detail="Viewer state is unavailable") from error

@@ -2,9 +2,9 @@
 
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
-from rowside.domain.db_resource import DatabaseKind
+from rowside.domain.db_resource import DATABASE_SCOPE_PREFIX, DatabaseKind
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
 from rowside.domain.query_session import QueryApplyRequest
 from rowside.domain.row_request import MAX_SORT_KEYS, SortKey, validate_sort_columns
@@ -24,15 +24,6 @@ type ViewName = Annotated[
 _VIEW_NAME_ADAPTER: TypeAdapter[str] = TypeAdapter(ViewName)
 
 
-def normalize_view_name(name: str) -> str:
-    """Trim and casefold a valid name for uniqueness comparisons.
-
-    Raises:
-        ValueError: If the trimmed name is empty or exceeds the name limit.
-    """
-    return _VIEW_NAME_ADAPTER.validate_python(name).casefold()
-
-
 class StateModel(BaseModel):
     """Reject fields outside the versioned viewer contract."""
 
@@ -45,6 +36,14 @@ class SavedSource(StateModel):
     kind: Literal["file"] = "file"
     file_id: str = Field(min_length=1, max_length=256)
     workbook: WorkbookSelection | None = None
+
+    @field_validator("file_id")
+    @classmethod
+    def require_file_namespace(cls, value: str) -> str:
+        """Keep file references out of the reserved database namespace."""
+        if value.startswith(DATABASE_SCOPE_PREFIX):
+            raise ValueError("File sources cannot use database scope keys")
+        return value
 
 
 class DatabaseSavedSource(StateModel):
@@ -226,3 +225,12 @@ class ViewerStoredState(StateModel):
     scope: ViewerScope
     preferences: Preferences
     views: tuple[SavedView, ...]
+
+
+def normalize_view_name(name: str) -> str:
+    """Trim and casefold a valid name for uniqueness comparisons.
+
+    Raises:
+        ValueError: If the trimmed name is empty or exceeds the name limit.
+    """
+    return _VIEW_NAME_ADAPTER.validate_python(name).casefold()

@@ -35,7 +35,7 @@ from rowside.slack.shared_views import (
     require_shared_card,
 )
 from rowside.slack.work_object_details import InvalidFileCard, require_file_card
-from rowside.viewer_state.store import StateNotFound, ViewerStateStore
+from rowside.viewer_state.store import StateDataError, StateNotFound, StateStoreClosed, ViewerStateStore
 
 type AuthUrlBuilder = Callable[[WorkObjectOpen], Awaitable[str]]
 _LOGGER = logging.getLogger(__name__)
@@ -107,7 +107,7 @@ def create_work_object_handler(
                 await _present_error(bot_client, opened.trigger_id, "restricted")
             except (InvalidFileCard, StateNotFound):
                 await _present_error(bot_client, opened.trigger_id, "not_found")
-            except ViewerCapacityError:
+            except (ViewerCapacityError, StateDataError, StateStoreClosed):
                 await _present_error(bot_client, opened.trigger_id, "internal_error")
             return
         try:
@@ -121,6 +121,10 @@ def create_work_object_handler(
         except (InvalidFileCard, StateNotFound):
             await _present_error(bot_client, opened.trigger_id, "not_found")
             _LOGGER.info("work_object_open card_mismatch_presented")
+            return
+        except (StateDataError, StateStoreClosed):
+            await _present_error(bot_client, opened.trigger_id, "internal_error")
+            _LOGGER.info("work_object_open unavailable_presented")
             return
         user_token = await user_token_for(opened.team_id, opened.user_id)
         if user_token is None:
@@ -155,7 +159,7 @@ def create_work_object_handler(
         except UnsupportedSlackFile:
             await _present_error(bot_client, opened.trigger_id, "custom", "This file cannot be previewed.")
             _LOGGER.info("work_object_open unsupported_file_presented")
-        except (SlackFileLookupUnavailable, ViewerCapacityError):
+        except (SlackFileLookupUnavailable, ViewerCapacityError, StateDataError, StateStoreClosed):
             await _present_error(bot_client, opened.trigger_id, "internal_error")
             _LOGGER.info("work_object_open unavailable_presented")
 

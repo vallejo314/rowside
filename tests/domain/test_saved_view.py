@@ -133,5 +133,11 @@ def test_shared_updates_require_an_existing_record_and_revision() -> None:
     assert request.expected_revision == 5
 
 
+@pytest.mark.parametrize("file_id", ["db:warehouse", "db:starrocks:warehouse"])
+def test_file_sources_cannot_claim_database_scope_keys(file_id: str) -> None:
+    with pytest.raises(ValidationError, match="database"):
+        SavedSource(file_id=file_id)
+
+
 def _definition() -> SavedViewDefinition:
     return SavedViewDefinition(source=SavedSource(file_id="F1"), sql="SELECT * FROM data")

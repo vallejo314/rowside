@@ -3,6 +3,17 @@ import type { ExportLink } from "./contracts";
 
 const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
 
+class ExpiredResultError extends Error {}
+
+class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Decode an API response and surface a useful expired-result message. */
 async function readQueryResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -20,17 +31,6 @@ async function readQueryResponse<T>(response: Response): Promise<T> {
     );
   }
   return response.json() as Promise<T>;
-}
-
-class ExpiredResultError extends Error {}
-
-class ApiRequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
 }
 
 /** Surface API details while keeping the response shape typed at this boundary. */
@@ -61,15 +61,6 @@ async function readExportLink(response: Response): Promise<ExportLink> {
   return readQueryResponse<ExportLink>(response);
 }
 
-function _errorDetail(payload: unknown): string | null {
-  const detail: unknown = _.get(payload, "detail");
-  if (typeof detail === "string") return detail;
-  const message: unknown = _.get(detail, "message");
-  if (typeof message === "string") return message;
-  const workbookDetail: unknown = _.get(detail, "kind") === "excel_import" ? _.get(detail, "detail") : null;
-  return typeof workbookDetail === "string" ? workbookDetail : null;
-}
-
 function isUnsupportedExportFormat(payload: unknown): boolean {
   const details: unknown = _.get(payload, "detail");
   return (
@@ -79,6 +70,15 @@ function isUnsupportedExportFormat(payload: unknown): boolean {
         _.get(issue, "type") === "literal_error" && _.isEqual(_.get(issue, "loc"), ["path", "format"]),
     )
   );
+}
+
+function _errorDetail(payload: unknown): string | null {
+  const detail: unknown = _.get(payload, "detail");
+  if (typeof detail === "string") return detail;
+  const message: unknown = _.get(detail, "message");
+  if (typeof message === "string") return message;
+  const workbookDetail: unknown = _.get(detail, "kind") === "excel_import" ? _.get(detail, "detail") : null;
+  return typeof workbookDetail === "string" ? workbookDetail : null;
 }
 
 export {

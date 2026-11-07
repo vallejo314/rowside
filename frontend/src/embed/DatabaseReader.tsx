@@ -376,6 +376,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
                           <ExportStatus
                             prepared={exportFlow.prepared}
                             copied={exportFlow.copied}
+                            copying={exportFlow.copying}
                             linkInputRef={exportFlow.linkInputRef}
                             onCopy={() => void exportFlow.copyLink()}
                           />

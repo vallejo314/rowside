@@ -6,12 +6,13 @@ import { EXPORT_FORMATS } from "../api/contracts";
 type ExportStatusProps = {
   prepared: PreparedExport;
   copied: boolean;
+  copying: boolean;
   linkInputRef: RefObject<HTMLInputElement | null>;
   onCopy: () => void;
 };
 
 /** Show the download link for a prepared export. */
-function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportStatusProps) {
+function ExportStatus({ prepared, copied, copying, linkInputRef, onCopy }: ExportStatusProps) {
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (
     <div className="viewer__export-ready" role="status">
@@ -27,7 +28,7 @@ function ExportStatus({ prepared, copied, linkInputRef, onCopy }: ExportStatusPr
         aria-label={`${format} download link`}
         onFocus={(event) => event.currentTarget.select()}
       />
-      <Button type="button" variant="light" size="xs" onClick={onCopy}>
+      <Button type="button" variant="light" size="xs" loading={copying} onClick={onCopy}>
         Copy Link
       </Button>
     </div>

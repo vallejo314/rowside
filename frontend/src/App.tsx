@@ -301,6 +301,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
       <ExportStatus
         prepared={exportFlow.prepared}
         copied={exportFlow.copied}
+        copying={exportFlow.copying}
         linkInputRef={exportFlow.linkInputRef}
         onCopy={() => void exportFlow.copyLink()}
       />

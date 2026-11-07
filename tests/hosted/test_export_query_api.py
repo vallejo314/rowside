@@ -16,6 +16,25 @@ from rowside.hosted.query_manager import HostedQueryManager
 from tests.factories.row_block import EmptyRowBlockFactory
 
 
+class _ExportManager:
+    def __init__(self) -> None:
+        self._runs = 0
+        self.exported: list[str] = []
+
+    async def run_query(self, scope: ViewerScope, request: QueryRowRequest) -> QueryRunResult:
+        self._runs += 1
+        return QueryRunResult(
+            result_id=f"{self._runs:032x}",
+            block=EmptyRowBlockFactory.build(),
+        )
+
+    async def fetch_query_export(
+        self, scope: ViewerScope, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
+        self.exported.append(request.result_id)
+        return SnapshotExportResult.from_bytes(request.result_id.encode())
+
+
 def test_cards_keep_separate_links_and_reject_a_delayed_old_export() -> None:
     sessions = ViewerSessions(b"s" * 32)
     scope = ViewerScope(team_id="T1", user_id="U1", file_id="F1")
@@ -75,6 +94,7 @@ def test_xlsx_download_has_attachment_headers_and_a_single_use_ticket() -> None:
         )
         assert downloaded.headers["content-disposition"] == 'attachment; filename="query-result.xlsx"'
         assert downloaded.headers["cache-control"] == "no-store"
+        assert downloaded.headers["referrer-policy"] == "no-referrer"
         assert downloaded.headers["x-content-type-options"] == "nosniff"
         assert client.get(link).status_code == 410
         export.assert_awaited_once_with(scope, "xlsx", SnapshotExportRequest.model_validate(request))
@@ -95,22 +115,3 @@ def _prepare(client: TestClient, headers: dict[str, str], result_id: str) -> str
     assert response.status_code == 200
     assert response.json()["expires_in_seconds"] == 120
     return cast(str, response.json()["download_path"])
-
-
-class _ExportManager:
-    def __init__(self) -> None:
-        self._runs = 0
-        self.exported: list[str] = []
-
-    async def run_query(self, scope: ViewerScope, request: QueryRowRequest) -> QueryRunResult:
-        self._runs += 1
-        return QueryRunResult(
-            result_id=f"{self._runs:032x}",
-            block=EmptyRowBlockFactory.build(),
-        )
-
-    async def fetch_query_export(
-        self, scope: ViewerScope, format: ExportFormat, request: SnapshotExportRequest
-    ) -> SnapshotExportResult:
-        self.exported.append(request.result_id)
-        return SnapshotExportResult.from_bytes(request.result_id.encode())

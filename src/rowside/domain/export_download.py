@@ -45,6 +45,16 @@ class ExportTooLargeError(ValueError):
     """Report export content that exceeds the configured file size."""
 
 
+@dataclass(frozen=True)
+class _PendingExport:
+    """Associate one prepared file with its viewer and SQL result."""
+
+    owner: str
+    result_id: str
+    format: ExportFormat
+    content: bytes = field(repr=False)
+
+
 class ExportDownloadTickets:
     """Keep prepared exports in a bounded, expiring memory cache."""
 
@@ -174,13 +184,3 @@ class ExportDownloadTickets:
     def _digest(ticket: str) -> str:
         """Store only a SHA-256 digest of each ticket."""
         return hashlib.sha256(ticket.encode("ascii")).hexdigest()
-
-
-@dataclass(frozen=True)
-class _PendingExport:
-    """Associate one prepared file with its viewer and SQL result."""
-
-    owner: str
-    result_id: str
-    format: ExportFormat
-    content: bytes = field(repr=False)

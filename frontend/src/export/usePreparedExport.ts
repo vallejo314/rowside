@@ -11,6 +11,7 @@ type PreparedExport = {
 };
 
 const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /** Track a prepared download across query changes and clipboard requests. */
 function usePreparedExport(
@@ -22,8 +23,11 @@ function usePreparedExport(
   const [error, setError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedExport | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
   const request = useRef<AbortController | null>(null);
   const preparedRef = useRef<PreparedExport | null>(null);
+  // A clipboard write must settle before another starts, even if the export changes.
+  const copyRequest = useRef<PreparedExport | null>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
   const stateKey = JSON.stringify([resultId, gridState]);
 
@@ -45,6 +49,7 @@ function usePreparedExport(
     () => () => {
       request.current?.abort();
       preparedRef.current = null;
+      copyRequest.current = null;
     },
     [],
   );
@@ -72,22 +77,15 @@ function usePreparedExport(
       setError(null);
       clearPrepared();
       try {
-        const { download_path: path, expires_in_seconds: ttl } = await api.fetchExport(
-          format,
-          resultId,
-          gridState,
-          controller.signal,
-        );
+        const link = await api.fetchExport(format, resultId, gridState, controller.signal);
         const receivedAt = Date.now();
         if (controller.signal.aborted) return;
-        if (!path.startsWith("/api/") || path.startsWith("//")) throw new Error("Invalid download link.");
-        if (!Number.isFinite(ttl) || ttl <= 0) throw new Error("Invalid download link expiry.");
         const ready = {
-          url: new URL(path, window.location.href).href,
+          url: _downloadUrl(link?.download_path),
           resultId,
           stateKey,
           format,
-          expiresAt: receivedAt + ttl * 1000,
+          expiresAt: _expiresAt(link?.expires_in_seconds, receivedAt),
         };
         preparedRef.current = ready;
         setPrepared(ready);
@@ -108,46 +106,83 @@ function usePreparedExport(
   const current = prepared && prepared.resultId === resultId && prepared.stateKey === stateKey ? prepared : null;
 
   const copyLink = useCallback(async () => {
-    if (!current || !linkInputRef.current) return;
+    if (!current || !linkInputRef.current || copyRequest.current) return;
     if (Date.now() >= current.expiresAt) {
       expire(current);
       return;
     }
     const copiedLink = current;
     const input = linkInputRef.current;
-    input.focus();
-    input.select();
-    let succeeded: boolean;
+    copyRequest.current = copiedLink;
+    setCopying(true);
+    setCopied(false);
+    setError(null);
     try {
-      succeeded = document.execCommand("copy");
-    } catch {
-      succeeded = false;
-    }
-    if (!succeeded && navigator.clipboard?.writeText) {
+      input.focus();
+      input.select();
+      let succeeded: boolean;
       try {
-        await navigator.clipboard.writeText(copiedLink.url);
-        succeeded = true;
+        succeeded = document.execCommand("copy");
       } catch {
         succeeded = false;
       }
-    }
-    // Ignore the copy result if a newer query or export replaced this link.
-    if (preparedRef.current !== copiedLink) return;
-    if (Date.now() >= copiedLink.expiresAt) {
-      expire(copiedLink);
-      return;
-    }
-    if (succeeded) {
-      setCopied(true);
-      setError(null);
-    } else {
-      input.focus();
-      input.select();
-      setError("Automatic copy was blocked. The link is selected; press Ctrl+C, then paste it into a browser tab.");
+      if (!succeeded && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(copiedLink.url);
+          succeeded = true;
+        } catch {
+          succeeded = false;
+        }
+      }
+      // Clipboard writes cannot be cancelled; ignore feedback after the link changes.
+      if (preparedRef.current !== copiedLink) return;
+      if (Date.now() >= copiedLink.expiresAt) {
+        expire(copiedLink);
+        return;
+      }
+      if (succeeded) {
+        setCopied(true);
+      } else if (
+        input.isConnected &&
+        linkInputRef.current === input &&
+        (document.activeElement === input || document.activeElement === document.body)
+      ) {
+        input.focus();
+        input.select();
+        setError("Automatic copy was blocked. Copy the selected link, then paste it into a browser tab.");
+      } else {
+        setError("Automatic copy was blocked. Select and copy the link, then paste it into a browser tab.");
+      }
+    } finally {
+      if (copyRequest.current === copiedLink) {
+        copyRequest.current = null;
+        setCopying(false);
+      }
     }
   }, [current, expire]);
 
-  return { exporting, error, prepared: current, copied, linkInputRef, prepare, invalidate, copyLink };
+  return { exporting, error, prepared: current, copied, copying, linkInputRef, prepare, invalidate, copyLink };
+}
+
+function _downloadUrl(path: unknown): string {
+  if (
+    typeof path !== "string" ||
+    !path.startsWith("/api/") ||
+    path.includes("\\") ||
+    [...path].some((character) => character.charCodeAt(0) <= 32)
+  )
+    throw new Error("Invalid download link.");
+  const base = new URL(window.location.href);
+  const url = new URL(path, base);
+  if (url.origin !== base.origin || !url.pathname.startsWith("/api/")) throw new Error("Invalid download link.");
+  return url.href;
+}
+
+function _expiresAt(ttl: unknown, receivedAt: number): number {
+  // Browser timeout delays must fit a signed 32-bit millisecond value.
+  if (typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl < 1 || ttl * 1000 > MAX_TIMER_DELAY_MS)
+    throw new Error("Invalid download link expiry.");
+  return receivedAt + ttl * 1000;
 }
 
 export { type PreparedExport, EXPIRED_EXPORT_MESSAGE, usePreparedExport };

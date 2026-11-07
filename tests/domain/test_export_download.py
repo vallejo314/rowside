@@ -1,6 +1,8 @@
 """Check one-time export links across viewer launches and query results."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -168,6 +170,41 @@ def test_cancelled_export_releases_its_slot_and_memory() -> None:
         assert downloads.consume(ticket, format="csv") == ("b" * 32, b"next")
 
     asyncio.run(exercise())
+
+
+def test_failed_export_releases_reserved_capacity_for_another_owner() -> None:
+    downloads = ExportDownloadTickets(max_pending=1, max_export_bytes=5, max_pending_bytes=5)
+    downloads.activate_result("first", "a" * 32)
+    downloads.activate_result("second", "b" * 32)
+
+    async def fail() -> bytes:
+        raise OSError("export failed")
+
+    with pytest.raises(OSError, match="export failed"):
+        asyncio.run(downloads.prepare("first", "a" * 32, "csv", fail))
+    ticket = asyncio.run(downloads.prepare("second", "b" * 32, "csv", lambda: _content(b"next")))
+    assert downloads.consume(ticket, format="csv") == ("b" * 32, b"next")
+
+
+def test_simultaneous_downloads_can_consume_a_ticket_only_once() -> None:
+    downloads = ExportDownloadTickets()
+    downloads.activate_result("owner", "a" * 32)
+    ticket = asyncio.run(downloads.prepare("owner", "a" * 32, "csv", lambda: _content(b"content")))
+    ready = Barrier(2)
+
+    def consume() -> tuple[str, bytes] | None:
+        ready.wait(timeout=5)
+        try:
+            return downloads.consume(ticket, format="csv")
+        except InvalidExportDownload:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(consume)
+        second = pool.submit(consume)
+        results = [first.result(timeout=5), second.result(timeout=5)]
+    assert results.count(("a" * 32, b"content")) == 1
+    assert results.count(None) == 1
 
 
 async def _content(value: bytes) -> bytes:

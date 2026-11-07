@@ -1,5 +1,6 @@
 """Serialize metadata access through one API-owned DuckDB connection."""
 
+import asyncio
 import json
 from functools import partial
 from pathlib import Path
@@ -10,6 +11,7 @@ import duckdb
 from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.db_resource import database_scope_key
 from rowside.domain.saved_view import (
     CopyToPrivateRequest,
@@ -54,6 +56,10 @@ class StateDeleted(StateNotFound):
     """Report a deleted shared record while retaining its source mapping."""
 
 
+class StateStoreClosed(RuntimeError):
+    """Reject metadata work after the store starts shutting down."""
+
+
 class ViewerStateStore:
     """Own one writable connection and run serialized calls off the event loop."""
 
@@ -62,6 +68,8 @@ class ViewerStateStore:
         self._directory = directory
         self._lock = Lock()
         self._connection: duckdb.DuckDBPyConnection | None = None
+        self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
 
     async def load(self, scope: ViewerScope) -> ViewerStoredState:
         """Read personal preferences and views for the current file."""
@@ -81,8 +89,17 @@ class ViewerStateStore:
         return await run_in_threadpool(partial(self._delete_view, scope, request))
 
     async def close(self) -> None:
-        """Release the database file after pending calls finish."""
-        await run_in_threadpool(self._close)
+        """Finish active database work and close permanently, rejecting queued or later calls.
+
+        Concurrent callers share one cleanup attempt. Failed cleanup can be
+        retried, but the store cannot reopen or accept new work.
+        """
+        self._closed = True
+        if self._close_task is None or (
+            self._close_task.done() and (self._close_task.cancelled() or self._close_task.exception() is not None)
+        ):
+            self._close_task = asyncio.create_task(run_in_threadpool(self._close))
+        await complete_cleanup(self._close_task)
 
     async def get_shared(self, scope: ViewerScope, view_id: str) -> SharedViewTarget:
         """Read a shared target inside the caller's authorized file scope."""
@@ -532,6 +549,8 @@ class ViewerStateStore:
             raise ValueError("Saved view exceeds the 256 KiB limit")
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
+        if self._closed:
+            raise StateStoreClosed("Viewer state store is closed")
         if self._connection is not None:
             return self._connection
         self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)

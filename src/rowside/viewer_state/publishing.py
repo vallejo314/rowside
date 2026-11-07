@@ -4,6 +4,7 @@ import asyncio
 from typing import Protocol
 from weakref import WeakValueDictionary
 
+from rowside.async_cleanup import complete_cleanup
 from rowside.domain.saved_view import SavedView, ShareViewRequest, UpdateSharedViewRequest
 from rowside.domain.viewer_launch import SlackThread, ViewMessage
 from rowside.domain.viewer_scope import ViewerScope
@@ -39,20 +40,41 @@ class ViewSharing:
         self._reply_locks: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
 
     async def share(self, scope: ViewerScope, request: ShareViewRequest, thread: SlackThread) -> SavedView:
-        """Publish a private revision or return its confirmed result."""
-        reserved = await self._store.reserve_share(scope, request, thread)
+        """Publish a private revision or return its confirmed result.
+
+        Caller cancellation waits for database bookkeeping. An unpublished
+        reservation is released if cancellation arrives before posting starts;
+        cancellation during posting leaves the outcome uncertain.
+        """
+        reservation = asyncio.create_task(self._store.reserve_share(scope, request, thread))
+        try:
+            reserved = await complete_cleanup(reservation)
+        except asyncio.CancelledError:
+            if not reservation.cancelled() and reservation.exception() is None:
+                reserved = reservation.result()
+                if reserved.message is None:
+                    await complete_cleanup(
+                        asyncio.create_task(self._store.fail_share(scope, request.operation_id, uncertain=False))
+                    )
+            raise
         if reserved.message is not None:
             return reserved.view
         try:
             message = await self._publisher.post(reserved.view, thread, request.operation_id)
         except PublicationError as error:
-            await self._store.fail_share(scope, request.operation_id, uncertain=error.uncertain)
+            await complete_cleanup(
+                asyncio.create_task(self._store.fail_share(scope, request.operation_id, uncertain=error.uncertain))
+            )
             raise
         except BaseException:
-            await asyncio.shield(self._store.fail_share(scope, request.operation_id, uncertain=True))
+            await complete_cleanup(
+                asyncio.create_task(self._store.fail_share(scope, request.operation_id, uncertain=True))
+            )
             raise
         try:
-            return await self._store.finish_share(scope, request.operation_id, message)
+            return await complete_cleanup(
+                asyncio.create_task(self._store.finish_share(scope, request.operation_id, message))
+            )
         except Exception as error:
             raise PublicationError(
                 "The reply may have posted, but its confirmation could not be saved. Check the thread.", uncertain=True

@@ -25,6 +25,7 @@ from rowside.viewer_state.store import (
     StateConflict,
     StateDeleted,
     StateNotFound,
+    StateStoreClosed,
     ViewerStateStore,
 )
 
@@ -46,7 +47,7 @@ def create_state_router(
     ) -> ViewerSessionState:
         """Read only the current user's preferences and current-file views."""
         response.headers["Cache-Control"] = "no-store"
-        records = await store.load(scope)
+        records = await _store_result(store.load(scope))
         launch = launch_context_for(request) if launch_context_for else ViewerLaunchContext()
         initial = None
         if launch.shared_view_id:
@@ -116,7 +117,7 @@ def create_state_router(
         """Save a private definition without granting anyone source access."""
         response.headers["Cache-Control"] = "no-store"
         try:
-            return await store.save_view(scope, request)
+            return await _store_result(store.save_view(scope, request))
         except StateNotFound as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except (StateConflict, StateCapacityError) as error:
@@ -131,7 +132,7 @@ def create_state_router(
         """Delete the current user's matching saved-view revision."""
         response.headers["Cache-Control"] = "no-store"
         try:
-            return DeletedView(id=await store.delete_view(scope, request))
+            return DeletedView(id=await _store_result(store.delete_view(scope, request)))
         except StateNotFound as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except StateConflict as error:
@@ -144,7 +145,7 @@ def create_state_router(
         """Apply a preference update only to the session's user and workspace."""
         response.headers["Cache-Control"] = "no-store"
         try:
-            return await store.save_preferences(scope, request)
+            return await _store_result(store.save_preferences(scope, request))
         except StateConflict as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
@@ -153,7 +154,7 @@ def create_state_router(
 
 async def _state_result[Result](operation: Awaitable[Result]) -> Result:
     try:
-        return await operation
+        return await _store_result(operation)
     except StateDeleted as error:
         raise HTTPException(status_code=410, detail=str(error)) from error
     except StateNotFound as error:
@@ -164,3 +165,11 @@ async def _state_result[Result](operation: Awaitable[Result]) -> Result:
         raise HTTPException(status_code=503 if error.uncertain else 502, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+async def _store_result[Result](operation: Awaitable[Result]) -> Result:
+    """Return 503 for store shutdown and preserve other route error mappings."""
+    try:
+        return await operation
+    except StateStoreClosed as error:
+        raise HTTPException(status_code=503, detail="Viewer state is unavailable") from error

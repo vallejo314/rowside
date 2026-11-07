@@ -20,8 +20,8 @@ def private_slack_file_target(url: str) -> str:
             and not parts.fragment
             and parts.path.startswith("/")
         )
-    except ValueError as error:
-        raise ValueError("Unexpected private Slack file URL") from error
+    except ValueError:
+        raise ValueError("Unexpected private Slack file URL") from None
     if not valid:
         raise ValueError("Unexpected private Slack file URL")
     return parts.path + (f"?{parts.query}" if parts.query else "")

@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from time import time
 from typing import cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import ClientConnectionError
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
+from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from rowside.auth.bolt_oauth import create_bolt_user_oauth
 from rowside.auth.viewer_sessions import ViewerSessions
@@ -103,8 +104,15 @@ def test_wrong_user_token_presents_restricted_error(tmp_path: Path) -> None:
 def test_expired_user_token_prompts_reauthorization(tmp_path: Path) -> None:
     bot = AsyncMock(spec=AsyncWebClient)
     user = _user_client()
-    response = Mock(status_code=200)
-    response.get.return_value = "token_expired"
+    response = AsyncSlackResponse(
+        client=user,
+        http_verb="POST",
+        api_url="https://slack.com/api/auth.test",
+        req_args={},
+        data={"ok": False, "error": "token_expired"},
+        headers={},
+        status_code=200,
+    )
     user.auth_test.side_effect = SlackApiError("User token expired", response)  # type: ignore[no-untyped-call]
 
     async def token_for(_team: str, _user: str) -> str:

@@ -4,7 +4,7 @@ import asyncio
 import hmac
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -36,6 +36,7 @@ from rowside.domain.workbook import (
     WorkbookPreviewRequest,
     WorkbookSelection,
 )
+from rowside.worker.container.lifecycle import complete_cleanup, drain_background_cleanups
 from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
@@ -61,7 +62,7 @@ def create_supervisor_app(
     Args:
         supervisor: Host-side owner of Docker workers and private source files.
         api_token: Random API-to-supervisor secret of at least 32 characters.
-        database_supervisor: Optional owner of provisioned PostgreSQL workers.
+        database_supervisor: Optional owner of provisioned database workers.
 
     Returns:
         A FastAPI app for internal, authenticated worker requests.
@@ -72,22 +73,15 @@ def create_supervisor_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         """Reap idle workers and close them when the supervisor stops."""
-        await supervisor.reap_idle()
-        reaper = asyncio.create_task(_reap_idle(supervisor))
-        db_reaper = asyncio.create_task(_reap_idle_database(database_supervisor)) if database_supervisor else None
+        reapers: list[asyncio.Task[None]] = []
         try:
+            await supervisor.reap_idle()
+            reapers.append(asyncio.create_task(_reap_idle(supervisor)))
+            if database_supervisor is not None:
+                reapers.append(asyncio.create_task(_reap_idle_database(database_supervisor)))
             yield
         finally:
-            reaper.cancel()
-            with suppress(asyncio.CancelledError):
-                await reaper
-            if db_reaper is not None:
-                db_reaper.cancel()
-                with suppress(asyncio.CancelledError):
-                    await db_reaper
-            if database_supervisor is not None:
-                await database_supervisor.close_all()
-            await supervisor.close_all()
+            await complete_cleanup(asyncio.create_task(_shutdown_workers(supervisor, database_supervisor, reapers)))
 
     app = FastAPI(
         title="Private row worker supervisor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
@@ -215,6 +209,35 @@ def create_supervisor_app(
     ):
         app.add_exception_handler(error_type, _worker_error_response)
     return app
+
+
+async def _shutdown_workers(
+    supervisor: WorkerSupervisor,
+    database_supervisor: DatabaseWorkerSupervisor | None,
+    reapers: list[asyncio.Task[None]],
+) -> None:
+    """Stop the reapers and attempt cleanup for both worker groups before reporting failures."""
+    for reaper in reapers:
+        reaper.cancel()
+    results = await asyncio.gather(*reapers, return_exceptions=True)
+    errors: list[Exception] = [result for result in results if isinstance(result, Exception)]
+    if database_supervisor is not None:
+        try:
+            await database_supervisor.close_all()
+        except Exception as error:
+            errors.append(error)
+    try:
+        await supervisor.close_all()
+    except Exception as error:
+        errors.append(error)
+    try:
+        await drain_background_cleanups()
+    except Exception as error:
+        errors.append(error)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ExceptionGroup("Could not close worker supervisors", errors)
 
 
 async def _reap_idle(supervisor: WorkerSupervisor) -> None:

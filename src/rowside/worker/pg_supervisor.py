@@ -1,6 +1,7 @@
 """Keep one isolated worker per provisioned database resource."""
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,11 +9,13 @@ from time import monotonic
 
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.worker_limits import WorkerLimits
+from rowside.worker.container.lifecycle import complete_cleanup
 from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_STARROCKS_WORKER_IMAGE
 from rowside.worker.pg_container import DatabaseContainerSession
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 
 PG_WORKER_IDLE_SECONDS = 600
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -49,9 +52,9 @@ class DatabaseWorkerSupervisor:
 
     async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
         """Start or reuse the assigned resource worker, never replaying a request."""
-        session = await self._get(resource_id)
-        response = await session.request(request)
-        self._sessions[resource_id].last_used = monotonic()
+        entry = await self._get(resource_id)
+        response = await entry.session.request(request)
+        entry.last_used = monotonic()
         return response
 
     async def cancel(self, resource_id: str, request_id: str) -> None:
@@ -63,21 +66,42 @@ class DatabaseWorkerSupervisor:
     async def reap_idle(self) -> None:
         """Remove idle or failed resource workers without interrupting active jobs."""
         async with self._lock:
-            for resource_id, entry in tuple(self._sessions.items()):
-                if entry.session.active_count == 0 and (
-                    not entry.session.is_running or monotonic() - entry.last_used >= PG_WORKER_IDLE_SECONDS
-                ):
-                    await entry.session.close()
-                    del self._sessions[resource_id]
+            expired = tuple(
+                (resource_id, entry)
+                for resource_id, entry in self._sessions.items()
+                if entry.session.active_count == 0
+                and (not entry.session.is_running or monotonic() - entry.last_used >= PG_WORKER_IDLE_SECONDS)
+            )
+            await self._close_entries(expired)
 
     async def close_all(self) -> None:
-        """Release resource workers when the supervisor itself stops."""
-        async with self._lock:
-            for entry in self._sessions.values():
-                await entry.session.close()
-            self._sessions.clear()
+        """Attempt all owned cleanups before reporting errors or caller cancellation.
 
-    async def _get(self, resource_id: str) -> DatabaseContainerSession:
+        Failed sessions remain registered for retry. Multiple failures are raised
+        together as an ExceptionGroup.
+        """
+        await complete_cleanup(asyncio.create_task(self._close_all()))
+
+    async def _close_all(self) -> None:
+        async with self._lock:
+            await self._close_entries(tuple(self._sessions.items()))
+
+    async def _close_entries(self, entries: tuple[tuple[str, _Managed], ...]) -> None:
+        """Attempt cleanup for every selected session and retain failed removals for retry."""
+        errors: list[Exception] = []
+        for resource_id, entry in entries:
+            try:
+                await entry.session.close()
+            except Exception as error:
+                errors.append(error)
+            else:
+                self._sessions.pop(resource_id, None)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup("Could not close database workers", errors)
+
+    async def _get(self, resource_id: str) -> _Managed:
         async with self._lock:
             resource = next((item for item in self._registry.resources if item.id == resource_id), None)
             if resource is None:
@@ -85,10 +109,23 @@ class DatabaseWorkerSupervisor:
             entry = self._sessions.get(resource_id)
             if entry is not None and entry.session.is_running:
                 entry.last_used = monotonic()
-                return entry.session
+                return entry
             if entry is not None:
                 await entry.session.close()
+                self._sessions.pop(resource_id)
             session = self._factory(resource)
-            await session.start()
-            self._sessions[resource_id] = _Managed(session=session, last_used=monotonic())
-            return session
+            entry = _Managed(session=session, last_used=monotonic())
+            self._sessions[resource_id] = entry
+            try:
+                await session.start()
+            except BaseException:
+                cleanup = asyncio.create_task(session.close())
+                try:
+                    await complete_cleanup(cleanup)
+                except Exception:
+                    _LOGGER.exception("Could not clean up failed database worker %s", resource_id)
+                finally:
+                    if cleanup.done() and not cleanup.cancelled() and cleanup.exception() is None:
+                        self._sessions.pop(resource_id)
+                raise
+            return entry

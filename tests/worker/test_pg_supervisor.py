@@ -1,11 +1,12 @@
-"""Keep the PostgreSQL supervisor bound to PostgreSQL resources."""
+"""Select the database worker image for each configured engine."""
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
+from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from tests.factories.db_resource import StarRocksResourceFactory
@@ -19,28 +20,18 @@ def test_supervisor_uses_starrocks_image_for_starrocks_resource(
         label="Warehouse",
         password_file=Path("reader.secret"),
     )
-    images: list[str] = []
-
-    class _Session:
-        is_running = True
-        active_count = 0
-
-        def __init__(self, _resource: DatabaseResource, *, root: Path, image: str, limits: object) -> None:
-            assert root == tmp_path
-            images.append(image)
-
-        async def start(self) -> None:
-            pass
-
-        async def request(self, request: PgWorkerRequest) -> PgWorkerResponse:
-            return PgWorkerResponse(request_id=request.request_id, error="source_unavailable")
-
-        async def close(self) -> None:
-            pass
-
-    monkeypatch.setattr("rowside.worker.pg_supervisor.DatabaseContainerSession", _Session)
-    supervisor = DatabaseWorkerSupervisor(DatabaseResourceRegistry(resources=(resource,)), root=tmp_path)
     request = PgWorkerRequest(request_id="a" * 32, owner="viewer", viewer_key="T123:U123", operation="metadata")
+    session = Mock(is_running=True, active_count=0, start=AsyncMock(), close=AsyncMock())
+    session.request = AsyncMock(
+        return_value=PgWorkerResponse(request_id=request.request_id, error="source_unavailable")
+    )
+    constructor = Mock(return_value=session)
+    monkeypatch.setattr("rowside.worker.pg_supervisor.DatabaseContainerSession", constructor)
+    supervisor = DatabaseWorkerSupervisor(DatabaseResourceRegistry(resources=(resource,)), root=tmp_path)
 
     assert asyncio.run(supervisor.execute(resource.id, request)).error == "source_unavailable"
-    assert images == ["rowside-starrocks-worker:local"]
+
+    constructor.assert_called_once()
+    assert constructor.call_args.args == (resource,)
+    assert constructor.call_args.kwargs["root"] == tmp_path
+    assert constructor.call_args.kwargs["image"] == "rowside-starrocks-worker:local"

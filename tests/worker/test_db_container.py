@@ -62,7 +62,7 @@ def test_starrocks_demo_rejects_a_host_accessible_bridge(tmp_path: Path, monkeyp
         transport="starrocks_demo",
     )
     docker = _Docker()
-    monkeypatch.setattr("rowside.worker.pg_container.aiodocker.Docker", lambda: docker)
+    monkeypatch.setattr("rowside.worker.container.lifecycle.aiodocker.Docker", lambda: docker)
     session = DatabaseContainerSession(resource, root=tmp_path)
 
     with pytest.raises(WorkerProcessError, match="isolated gateway"):

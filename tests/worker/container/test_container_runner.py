@@ -18,6 +18,7 @@ import pytest
 from aiodocker.containers import DockerContainer, DockerContainers
 from aiodocker.stream import Message, Stream
 
+import rowside.worker.container.lifecycle as lifecycle
 import rowside.worker.container.runner as container_runner
 from rowside.data.row_display import MAX_DISPLAY_COLUMNS
 from rowside.demo.fixtures.orders import write_example_parquet
@@ -38,8 +39,18 @@ from rowside.worker.errors import (
     WorkerTimeoutError,
 )
 from rowside.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
+from tests.worker.async_helpers import finish_test_task as _finish_test_task
+from tests.worker.async_helpers import wait_for_task_event as _wait_for_task_event
 
 _SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
+
+
+class _ChunkStream:
+    def __init__(self, chunks: list[Message]) -> None:
+        self._chunks = chunks
+
+    async def read_out(self) -> Message | None:
+        return self._chunks.pop(0) if self._chunks else None
 
 
 def test_attached_stream_preserves_split_and_following_lines(tmp_path: Path) -> None:
@@ -65,6 +76,28 @@ def test_attached_stream_rejects_an_oversized_line(tmp_path: Path, monkeypatch: 
     async def exercise() -> None:
         with pytest.raises(WorkerOutputTooLargeError):
             await session._read_line()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("oversized_tail", [False, True])
+def test_attached_stream_bounds_lines_separately_when_docker_combines_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, oversized_tail: bool
+) -> None:
+    source = tmp_path / "rows.parquet"
+    source.write_bytes(b"example")
+    session = ContainerWorkerSession(source, image="worker:test")
+    tail = b"TOO-LONG\n" if oversized_tail else b"YES\n"
+    session._stream = cast(Stream, _ChunkStream([Message(1, b"OK\n" + tail)]))
+    monkeypatch.setattr(session, "_max_response_bytes", 3)
+
+    async def exercise() -> None:
+        assert await session._read_line() == b"OK\n"
+        if oversized_tail:
+            with pytest.raises(WorkerOutputTooLargeError):
+                await session._read_line()
+        else:
+            assert await session._read_line() == tail
 
     asyncio.run(exercise())
 
@@ -599,14 +632,14 @@ def test_cancelled_close_still_removes_container(
         name = session.container_name
         started = asyncio.Event()
         release = asyncio.Event()
-        original_cleanup = session._cleanup
+        original_cleanup = session._lifecycle._cleanup
 
         async def delayed_cleanup() -> None:
             started.set()
             await release.wait()
             await original_cleanup()
 
-        monkeypatch.setattr(session, "_cleanup", delayed_cleanup)
+        monkeypatch.setattr(session._lifecycle, "_cleanup", delayed_cleanup)
         closing = asyncio.create_task(session.close())
         try:
             await _wait_for_task_event(closing, started)
@@ -628,7 +661,7 @@ def test_close_retries_failed_container_removal(
 
     async def exercise() -> None:
         session = await ContainerWorkerSession(source, image=container_image).start()
-        original_remove = session._remove_container
+        original_remove = session._lifecycle._remove_container
         attempts = 0
 
         async def intermittent_remove() -> bool:
@@ -638,7 +671,7 @@ def test_close_retries_failed_container_removal(
                 raise WorkerProcessError("Docker control temporarily unavailable")
             return await original_remove()
 
-        monkeypatch.setattr(session, "_remove_container", intermittent_remove)
+        monkeypatch.setattr(session._lifecycle, "_remove_container", intermittent_remove)
         with pytest.raises(WorkerProcessError, match="temporarily unavailable"):
             await session.close()
         await session.close()
@@ -714,8 +747,8 @@ def test_stalled_create_respects_startup_deadline_and_reconciles_late_container(
 
         monkeypatch.setattr(DockerContainers, "create", stalled_create)
         monkeypatch.setattr(asyncio, "timeout", track_timeout)
-        monkeypatch.setattr(container_runner, "_CREATE_SETTLE_TIMEOUT_SECONDS", 0.1)
-        original_remove = session._remove_container
+        monkeypatch.setattr(lifecycle, "_CREATE_SETTLE_TIMEOUT_SECONDS", 0.1)
+        original_remove = session._lifecycle._remove_container
         removal_attempts = 0
 
         async def intermittent_remove() -> bool:
@@ -725,7 +758,7 @@ def test_stalled_create_respects_startup_deadline_and_reconciles_late_container(
                 raise WorkerProcessError("Docker control temporarily unavailable")
             return await original_remove()
 
-        monkeypatch.setattr(session, "_remove_container", intermittent_remove)
+        monkeypatch.setattr(session._lifecycle, "_remove_container", intermittent_remove)
         starting = asyncio.create_task(session.start())
         try:
             await _wait_for_task_event(starting, spawned)
@@ -733,11 +766,11 @@ def test_stalled_create_respects_startup_deadline_and_reconciles_late_container(
                 await asyncio.wait_for(asyncio.shield(starting), 10)
         finally:
             await _finish_test_task(starting, release)
-        assert session._create_task is not None
-        await session._create_task
+        assert session._lifecycle._create_task is not None
+        await session._lifecycle._create_task
         await asyncio.sleep(0)
-        assert session._late_cleanup_task is not None
-        await session._late_cleanup_task
+        assert session._lifecycle._late_cleanup_task is not None
+        await session._lifecycle._late_cleanup_task
         assert removal_attempts >= 3
         _assert_removed(session.container_name)
 
@@ -809,26 +842,6 @@ def test_task_readiness_wait_rejects_completion_without_the_event() -> None:
     asyncio.run(exercise())
 
 
-async def _wait_for_task_event[Result](task: asyncio.Task[Result], event: asyncio.Event) -> None:
-    waiter = asyncio.create_task(event.wait())
-    try:
-        async with asyncio.timeout(40):
-            await asyncio.wait((task, waiter), return_when=asyncio.FIRST_COMPLETED)
-            if not event.is_set():
-                await task
-                raise AssertionError("Task completed before signaling readiness")
-    finally:
-        waiter.cancel()
-        await asyncio.gather(waiter, return_exceptions=True)
-
-
-async def _finish_test_task[Result](task: asyncio.Task[Result], release: asyncio.Event) -> None:
-    release.set()
-    if not task.done():
-        task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-
-
 def _assert_docker_policy(name: str) -> None:
     result = subprocess.run(["docker", "inspect", name], text=True, capture_output=True, check=True)
     details = json.loads(result.stdout)[0]
@@ -891,11 +904,3 @@ def _assert_removed(name: str) -> None:
         check=True,
     )
     assert not result.stdout.strip(), result.stdout
-
-
-class _ChunkStream:
-    def __init__(self, chunks: list[Message]) -> None:
-        self._chunks = chunks
-
-    async def read_out(self) -> Message | None:
-        return self._chunks.pop(0) if self._chunks else None

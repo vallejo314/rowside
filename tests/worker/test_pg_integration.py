@@ -8,11 +8,13 @@ import subprocess
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import duckdb
 import httpx2
 import pytest
+from aiodocker.containers import DockerContainer, DockerContainers
 from fastapi import FastAPI
 
 from rowside.auth.viewer_sessions import ViewerSessions
@@ -29,6 +31,7 @@ from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from sql.demo import manage as pg_demo
+from tests.worker.async_helpers import finish_test_task, wait_for_task_event
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ROWSIDE_PG_INTEGRATION") != "1", reason="Explicit disposable Docker integration run only"
@@ -153,6 +156,8 @@ def test_real_postgres_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             docker_network=network_name,
             transport="isolated_local",
         )
+        for phase in ("create", "handshake"):
+            asyncio.run(_exercise_cancelled_startup(resource, tmp_path, monkeypatch, phase))
         asyncio.run(_exercise(resource, tmp_path, compose, environment))
         asyncio.run(_exercise_api(resource, tmp_path))
         _compare_cursor_memory(network_name, reader_password)
@@ -194,6 +199,55 @@ def _verify_reader_rejects_broad_grants(
                 capture_output=True,
             )
     pg_demo._verify_reader(reader_password)
+
+
+async def _exercise_cancelled_startup(
+    resource: DatabaseResource, root: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    """Observe container removal when startup is cancelled before creation returns or during the handshake."""
+    session = PgContainerSession(resource, root=root)
+    entered, release = asyncio.Event(), asyncio.Event()
+    with monkeypatch.context() as startup:
+        original_create = DockerContainers.create
+        original_read = session._read_line
+
+        async def delayed_create(client: DockerContainers, *args: Any, **kwargs: Any) -> DockerContainer:
+            container = await original_create(client, *args, **kwargs)
+            entered.set()
+            await release.wait()
+            return container
+
+        async def delayed_read() -> bytes:
+            entered.set()
+            await release.wait()
+            return await original_read()
+
+        if phase == "create":
+            startup.setattr(DockerContainers, "create", delayed_create)
+        else:
+            startup.setattr(session, "_read_line", delayed_read)
+        starting = asyncio.create_task(session.start())
+        try:
+            await wait_for_task_event(starting, entered)
+            visible = subprocess.run(
+                ["docker", "ps", "-a", "--filter", f"name=^{session.container_name}$", "--format", "{{.Names}}"],
+                capture_output=True,
+                check=True,
+            )
+            assert visible.stdout.decode().strip() == session.container_name
+            starting.cancel()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await starting
+            remaining = subprocess.run(
+                ["docker", "ps", "-a", "--filter", f"name=^{session.container_name}$", "--format", "{{.Names}}"],
+                capture_output=True,
+                check=True,
+            )
+            assert not remaining.stdout.strip(), (phase, remaining.stdout)
+        finally:
+            await finish_test_task(starting, release)
+            await session.close()
 
 
 async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], environment: dict[str, str]) -> None:

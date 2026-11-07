@@ -37,11 +37,12 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.domain.worker_limits import WorkerLimits
+from rowside.worker.container.lifecycle import complete_cleanup
 from rowside.worker.container.runner import ContainerWorkerSession
 from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
 from rowside.worker.errors import SupervisorCapacityError as SupervisorCapacityError
 from rowside.worker.errors import UnknownSupervisorSession as UnknownSupervisorSession
-from rowside.worker.errors import WorkerTimeoutError
+from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 from rowside.worker.session import DEFAULT_TIMEOUT_SECONDS
 
 DEFAULT_MAX_SUPERVISED_WORKERS = 4
@@ -98,6 +99,25 @@ class SupervisorWorker(Protocol):
         """Release the worker's container and connection."""
 
 
+@dataclass
+class _ManagedWorker:
+    """Track worker cleanup separately from ownership of its staged source file."""
+
+    worker: SupervisorWorker
+    source_key: str
+    source: Path
+    reader: FileReader
+    last_used: float
+    owns_source: bool = False
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    closed: bool = False
+
+    @property
+    def is_available(self) -> bool:
+        """Report whether this entry can accept query operations."""
+        return self.owns_source and not self.closed and self.worker.is_running
+
+
 class WorkerSupervisor:
     """Assign one private source file to each reusable Docker worker."""
 
@@ -136,26 +156,44 @@ class WorkerSupervisor:
         Raises:
             ValueError: If the source key or path is invalid.
             SupervisorCapacityError: If all worker slots are in use.
+            WorkerProcessError: If startup fails or an earlier worker still needs cleanup.
         """
         source = self._source_path(source_key)
         async with self._open_lock:
             await self._close_expired()
             existing = self._source_sessions.get(source_key)
             if existing is not None:
-                if self._sessions[existing].reader != reader:
+                entry = self._sessions[existing]
+                if not entry.is_available:
+                    raise WorkerProcessError("Previous worker cleanup is still pending")
+                if entry.reader != reader:
                     raise ValueError("Private source reader changed")
                 return existing
             if len(self._sessions) >= self._max_workers:
                 raise SupervisorCapacityError("Too many active row workers")
             worker = self._worker_factory(source, reader)
-            await worker.start()
             session_id = secrets.token_urlsafe(24)
             while session_id in self._sessions:
                 session_id = secrets.token_urlsafe(24)
-            self._sessions[session_id] = _ManagedWorker(
-                worker=worker, source=source, reader=reader, last_used=self._clock()
+            entry = _ManagedWorker(
+                worker=worker, source_key=source_key, source=source, reader=reader, last_used=self._clock()
             )
+            self._sessions[session_id] = entry
             self._source_sessions[source_key] = session_id
+            try:
+                await worker.start()
+            except BaseException:
+                cleanup = asyncio.create_task(self._close_entry(entry))
+                try:
+                    await complete_cleanup(cleanup)
+                except Exception:
+                    _LOGGER.exception("Could not clean up failed file worker %s", session_id)
+                finally:
+                    if cleanup.done() and not cleanup.cancelled() and cleanup.exception() is None:
+                        self._forget_entry(session_id, entry)
+                raise
+            entry.owns_source = True
+            entry.last_used = self._clock()
             return session_id
 
     async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
@@ -211,15 +249,19 @@ class WorkerSupervisor:
 
     async def close(self, session_id: str) -> None:
         """Stop one worker and remove the private file it owned."""
-        async with self._open_lock:
-            entry = self._sessions.get(session_id)
-            if entry is not None:
-                await self._close_entry(entry)
-                self._sessions.pop(session_id, None)
-                self._source_sessions.pop(entry.source.parent.name, None)
+        await complete_cleanup(asyncio.create_task(self._close_owned(session_id)))
 
     async def close_all(self) -> None:
-        """Stop every worker when the supervisor process shuts down."""
+        """Attempt every worker cleanup before propagating caller cancellation."""
+        await complete_cleanup(asyncio.create_task(self._close_all()))
+
+    async def reap_idle(self) -> None:
+        """Stop idle workers even when no new source is opened."""
+        async with self._open_lock:
+            await self._close_expired()
+            self._reap_orphan_files()
+
+    async def _close_all(self) -> None:
         async with self._open_lock:
             for session_id, entry in list(self._sessions.items()):
                 try:
@@ -227,14 +269,14 @@ class WorkerSupervisor:
                 except Exception:
                     _LOGGER.exception("Could not close supervised worker %s", session_id)
                     continue
-                self._sessions.pop(session_id, None)
-                self._source_sessions.pop(entry.source.parent.name, None)
+                self._forget_entry(session_id, entry)
 
-    async def reap_idle(self) -> None:
-        """Stop idle workers even when no new source is opened."""
+    async def _close_owned(self, session_id: str) -> None:
         async with self._open_lock:
-            await self._close_expired()
-            self._reap_orphan_files()
+            entry = self._sessions.get(session_id)
+            if entry is not None:
+                await self._close_entry(entry)
+                self._forget_entry(session_id, entry)
 
     async def _call[Result](
         self,
@@ -249,17 +291,20 @@ class WorkerSupervisor:
                 async with entry.lock:
                     self._require_running(entry)
                     entry.last_used = self._clock()
-                    return await operation(entry.worker)
+                    try:
+                        return await operation(entry.worker)
+                    finally:
+                        entry.last_used = self._clock()
         except WorkerTimeoutError:
             raise
         except TimeoutError as error:
             raise WorkerTimeoutError("Row worker operation exceeded its deadline") from error
 
-    async def _get(self, session_id: str) -> "_ManagedWorker":
+    async def _get(self, session_id: str) -> _ManagedWorker:
         entry = self._sessions.get(session_id)
         if entry is None:
             raise UnknownSupervisorSession("Unknown or expired row worker")
-        if self._clock() - entry.last_used >= self._idle_seconds or not entry.worker.is_running:
+        if self._is_expired(entry, self._clock()):
             await self.close(session_id)
             raise UnknownSupervisorSession("Unknown or expired row worker")
         entry.last_used = self._clock()
@@ -281,11 +326,7 @@ class WorkerSupervisor:
     async def _close_expired(self) -> None:
         """Free idle slots before admitting another worker."""
         now = self._clock()
-        expired = [
-            key
-            for key, entry in self._sessions.items()
-            if now - entry.last_used >= self._idle_seconds or not entry.worker.is_running
-        ]
+        expired = [key for key, entry in self._sessions.items() if self._is_expired(entry, now)]
         for key in expired:
             entry = self._sessions[key]
             try:
@@ -293,8 +334,14 @@ class WorkerSupervisor:
             except Exception:
                 _LOGGER.exception("Could not reap supervised worker %s", key)
                 continue
-            self._sessions.pop(key, None)
-            self._source_sessions.pop(entry.source.parent.name, None)
+            self._forget_entry(key, entry)
+
+    def _is_expired(self, entry: _ManagedWorker, now: float) -> bool:
+        return not entry.is_available or (not entry.lock.locked() and now - entry.last_used >= self._idle_seconds)
+
+    def _forget_entry(self, session_id: str, entry: _ManagedWorker) -> None:
+        self._sessions.pop(session_id, None)
+        self._source_sessions.pop(entry.source_key, None)
 
     def _reap_orphan_files(self) -> None:
         """Remove old private copies with no worker in this supervisor."""
@@ -322,28 +369,18 @@ class WorkerSupervisor:
             except OSError:
                 _LOGGER.exception("Could not remove an orphaned private source")
 
-    async def _close_entry(self, entry: "_ManagedWorker") -> None:
+    async def _close_entry(self, entry: _ManagedWorker) -> None:
         async with entry.lock:
             entry.closed = True
-            try:
-                await entry.worker.close()
-            except BaseException:
-                entry.closed = False
-                raise
-            entry.source.unlink(missing_ok=True)
-            entry.source.parent.rmdir()
+            await entry.worker.close()
+            if entry.owns_source:
+                entry.source.unlink(missing_ok=True)
+                try:
+                    entry.source.parent.rmdir()
+                except FileNotFoundError:
+                    pass
 
-    def _require_running(self, entry: "_ManagedWorker") -> None:
+    def _require_running(self, entry: _ManagedWorker) -> None:
         """Reject a close that won the race for this worker."""
-        if entry.closed or not entry.worker.is_running:
+        if not entry.is_available:
             raise UnknownSupervisorSession("Unknown or expired row worker")
-
-
-@dataclass
-class _ManagedWorker:
-    worker: SupervisorWorker
-    source: Path
-    reader: FileReader
-    last_used: float
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    closed: bool = False

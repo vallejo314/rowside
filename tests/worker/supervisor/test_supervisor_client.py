@@ -1,6 +1,7 @@
 """Check typed HTTP exchange with the private worker supervisor."""
 
 import asyncio
+import traceback
 from base64 import b64encode
 from collections.abc import Awaitable, Callable
 from unittest.mock import Mock
@@ -27,6 +28,8 @@ from rowside.worker.errors import (
     SupervisorSourceRejected,
     UnknownSupervisorSession,
     WorkerOutputTooLargeError,
+    WorkerProcessError,
+    WorkerTimeoutError,
 )
 from rowside.worker.supervisor.client import SupervisorHttpClient
 from rowside.worker.supervisor.models import OpenWorkerRequest
@@ -347,3 +350,90 @@ def test_http_read_deadlines_allow_each_operation_and_transport_margin() -> None
 
     asyncio.run(exercise())
     assert seen == [35, 40, 40, 90, 90, 35, 95, 210]
+
+
+@pytest.mark.parametrize("status", [301, 307])
+def test_redirect_does_not_confirm_worker_deletion(status: int) -> None:
+    async def exercise() -> None:
+        client = SupervisorHttpClient(
+            "http://127.0.0.1:9009",
+            api_token="s" * 32,
+            transport=httpx2.MockTransport(lambda _request: httpx2.Response(status)),
+        )
+        try:
+            with pytest.raises(WorkerProcessError):
+                await client.close("a" * 32)
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("operation", ["schema", "values", "expiry"])
+def test_invalid_response_does_not_escape_in_traceback(operation: str) -> None:
+    async def exercise() -> None:
+        client = SupervisorHttpClient(
+            "http://127.0.0.1:9009",
+            api_token="s" * 32,
+            transport=httpx2.MockTransport(
+                lambda _request: httpx2.Response(
+                    410 if operation == "expiry" else 200,
+                    json={"columns": "response-sentinel", "kind": "response-sentinel", "code": "response-sentinel"},
+                )
+            ),
+        )
+        try:
+            with pytest.raises(WorkerProcessError) as raised:
+                if operation == "values":
+                    await client.fetch_query_values("a" * 32, SnapshotValuesRequest(result_id="b" * 32, column="x"))
+                else:
+                    await client.fetch_schema("a" * 32)
+            assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_total_deadline_bounds_a_transport_that_does_not_finish(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("rowside.worker.supervisor.client.DEFAULT_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr("rowside.worker.supervisor.client._TRANSPORT_MARGIN_SECONDS", 0)
+
+    async def respond(_request: httpx2.Request) -> httpx2.Response:
+        await asyncio.Event().wait()
+        raise AssertionError("Request should have timed out")
+
+    async def exercise() -> None:
+        client = SupervisorHttpClient(
+            "http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.MockTransport(respond)
+        )
+        try:
+            with pytest.raises(WorkerTimeoutError):
+                await asyncio.wait_for(client.fetch_schema("a" * 32), 0.5)
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_dataset_id_is_encoded_as_one_query_parameter() -> None:
+    async def exercise() -> None:
+        dataset_id = "invalid&other=value#fragment"
+        seen: list[list[tuple[str, str]]] = []
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            seen.append(request.url.params.multi_items())
+            assert not request.url.fragment
+            return httpx2.Response(422)
+
+        client = SupervisorHttpClient(
+            "http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.MockTransport(respond)
+        )
+        try:
+            with pytest.raises(InvalidSqlError):
+                await client.fetch_schema("a" * 32, dataset_id=dataset_id)
+            assert seen == [[("dataset_id", dataset_id)]]
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())

@@ -49,6 +49,7 @@ from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from rowside.worker.supervisor.models import OpenWorkerRequest, OpenWorkerResponse
+from rowside.worker.supervisor.transport import require_supervisor_token
 
 _LOGGER = logging.getLogger(__name__)
 _REAP_INTERVAL_SECONDS = 30
@@ -67,8 +68,7 @@ def create_supervisor_app(
     Returns:
         A FastAPI app for internal, authenticated worker requests.
     """
-    if len(api_token) < 32:
-        raise ValueError("Supervisor API token must contain at least 32 characters")
+    require_supervisor_token(api_token)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -89,7 +89,11 @@ def create_supervisor_app(
 
     def require_token(authorization: str | None = Header(default=None)) -> None:
         """Reject requests without the private API-to-supervisor token."""
-        if authorization is None or not hmac.compare_digest(authorization, f"Bearer {api_token}"):
+        if (
+            authorization is None
+            or not authorization.isascii()
+            or not hmac.compare_digest(authorization, f"Bearer {api_token}")
+        ):
             raise HTTPException(status_code=401, detail="Supervisor authorization required")
 
     router = APIRouter(prefix="/internal/workers", dependencies=[Depends(require_token)])

@@ -1,7 +1,5 @@
 """Call the host-only worker supervisor without exposing Docker to the API."""
 
-from urllib.parse import urlsplit
-
 import httpx2
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -40,12 +38,12 @@ from rowside.worker.errors import SupervisorOpenRejected as SupervisorOpenReject
 from rowside.worker.errors import SupervisorSourceRejected as SupervisorSourceRejected
 from rowside.worker.errors import (
     UnknownSupervisorSession,
-    WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
 )
 from rowside.worker.session import DEFAULT_TIMEOUT_SECONDS
 from rowside.worker.supervisor.models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
+from rowside.worker.supervisor.transport import SupervisorTransport
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
 _TRANSPORT_MARGIN_SECONDS = 30
@@ -63,18 +61,9 @@ class SupervisorHttpClient:
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         """Require a loopback supervisor URL and a separate private token."""
-        _require_loopback_url(base_url)
-        if len(api_token) < 32:
-            raise ValueError("Supervisor API token must contain at least 32 characters")
         self._limits = limits if limits is not None else WorkerLimits()
         self._max_response_bytes = self._limits.max_response_bytes + 1024
-        self._client = httpx2.AsyncClient(
-            base_url=base_url,
-            headers={"Authorization": f"Bearer {api_token}"},
-            timeout=DEFAULT_TIMEOUT_SECONDS + _TRANSPORT_MARGIN_SECONDS,
-            transport=transport,
-            trust_env=False,
-        )
+        self._transport = SupervisorTransport(base_url, api_token=api_token, transport=transport)
 
     async def open(self, source_key: str, reader: FileReader) -> str:
         """Ask the supervisor to bind one private source to a worker."""
@@ -84,8 +73,11 @@ class SupervisorHttpClient:
 
     async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         """Read columns from a supervised worker."""
-        suffix = "" if dataset_id is None else f"?dataset_id={dataset_id}"
-        body = await self._send("GET", f"/internal/workers/{session_id}/schema{suffix}")
+        body = await self._send(
+            "GET",
+            f"/internal/workers/{session_id}/schema",
+            params={"dataset_id": dataset_id} if dataset_id is not None else None,
+        )
         return self._parse(ResultSchema, body)
 
     async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
@@ -167,8 +159,8 @@ class SupervisorHttpClient:
         body = await self._send("POST", f"/internal/workers/{session_id}/query/values", payload=request)
         try:
             return _VALUE_OPTIONS.validate_json(body)
-        except ValidationError as error:
-            raise WorkerProcessError("Supervisor returned invalid string choices") from error
+        except ValidationError:
+            raise WorkerProcessError("Supervisor returned invalid string choices") from None
 
     async def close(self, session_id: str) -> None:
         """Release the worker and its private source file."""
@@ -176,62 +168,42 @@ class SupervisorHttpClient:
 
     async def aclose(self) -> None:
         """Close the internal HTTP connection pool."""
-        await self._client.aclose()
+        await self._transport.aclose()
 
     async def _send(
-        self, method: str, path: str, *, payload: BaseModel | None = None, timeout_seconds: float | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: BaseModel | None = None,
+        timeout_seconds: float | None = None,
+        params: dict[str, str] | None = None,
     ) -> bytes:
         """Allow transport margin beyond the worker budget and bound the response."""
-        try:
-            async with self._client.stream(
-                method,
-                path,
-                json=payload.model_dump(mode="json") if payload is not None else None,
-                timeout=(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds)
-                + _TRANSPORT_MARGIN_SECONDS,
-            ) as response:
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > self._max_response_bytes:
-                        raise WorkerOutputTooLargeError("Supervisor response exceeds the byte limit")
-                if path == "/internal/workers" and response.status_code == 415:
-                    raise SupervisorSourceRejected("Assigned file cannot be previewed")
-                if path == "/internal/workers" and response.status_code >= 400:
-                    raise SupervisorOpenRejected("Supervisor rejected worker startup")
-                _raise_for_status(response.status_code, bytes(body))
-                return bytes(body)
-        except httpx2.TimeoutException as error:
-            raise WorkerTimeoutError("Supervisor request timed out") from error
-        except httpx2.RequestError as error:
-            raise WorkerProcessError("Could not contact row worker supervisor") from error
+        status, body = await self._transport.send(
+            method,
+            path,
+            payload=payload,
+            params=params,
+            timeout_seconds=(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds)
+            + _TRANSPORT_MARGIN_SECONDS,
+            max_response_bytes=self._max_response_bytes,
+        )
+        if path == "/internal/workers" and status == 415:
+            raise SupervisorSourceRejected("Assigned file cannot be previewed")
+        if path == "/internal/workers" and status >= 400:
+            raise SupervisorOpenRejected("Supervisor rejected worker startup")
+        _raise_for_status(status, body)
+        if status != (204 if method == "DELETE" else 200):
+            raise WorkerProcessError("Supervisor returned an unexpected response status")
+        return body
 
     def _parse[Model: BaseModel](self, model: type[Model], body: bytes) -> Model:
         """Validate a bounded supervisor response before using it."""
         try:
             return model.model_validate_json(body)
-        except ValidationError as error:
-            raise WorkerProcessError("Supervisor returned an invalid response") from error
-
-
-def _require_loopback_url(base_url: str) -> None:
-    """Keep the unencrypted pilot supervisor connection on this host."""
-    try:
-        parts = urlsplit(base_url)
-        valid = (
-            parts.scheme == "http"
-            and parts.hostname in ("127.0.0.1", "localhost", "::1")
-            and parts.port is not None
-            and parts.path in ("", "/")
-            and not parts.query
-            and not parts.fragment
-            and parts.username is None
-            and parts.password is None
-        )
-    except ValueError as error:
-        raise ValueError("Supervisor URL must be a plain loopback HTTP origin") from error
-    if not valid:
-        raise ValueError("Supervisor URL must be a plain loopback HTTP origin")
+        except ValidationError:
+            raise WorkerProcessError("Supervisor returned an invalid response") from None
 
 
 def _raise_for_status(status: int, body: bytes) -> None:
@@ -254,8 +226,8 @@ def _raise_for_status(status: int, body: bytes) -> None:
     if status == 410:
         try:
             code = ExpiredWorkerResource.model_validate_json(body).code
-        except ValidationError as error:
-            raise WorkerProcessError("Supervisor returned an invalid expiry response") from error
+        except ValidationError:
+            raise WorkerProcessError("Supervisor returned an invalid expiry response") from None
         if code == "unknown_result":
             raise UnknownSqlSnapshotError("SQL result expired; run the query again")
         raise UnknownSupervisorSession("Worker session expired")

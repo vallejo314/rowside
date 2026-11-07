@@ -1,6 +1,7 @@
 """Call the private database supervisor through its loopback API."""
 
-from urllib.parse import urlsplit
+import asyncio
+import logging
 
 import httpx2
 from pydantic import ValidationError
@@ -8,6 +9,10 @@ from pydantic import ValidationError
 from rowside.domain.worker_limits import WorkerLimits
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
+from rowside.worker.supervisor.transport import SupervisorTransport
+
+_CANCEL_SECONDS = 5
+_LOGGER = logging.getLogger(__name__)
 
 
 class DatabaseSupervisorClient:
@@ -22,63 +27,63 @@ class DatabaseSupervisorClient:
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         """Require a plain loopback origin for the supervisor connection."""
-        if len(api_token) < 32:
-            raise ValueError("Supervisor API token must contain at least 32 characters")
-        try:
-            parsed = urlsplit(base_url)
-            port = parsed.port
-        except ValueError as error:
-            raise ValueError("Supervisor URL must be a plain loopback HTTP origin") from error
-        if (
-            parsed.scheme != "http"
-            or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
-            or port is None
-            or parsed.path not in {"", "/"}
-            or parsed.query
-            or parsed.fragment
-            or parsed.username is not None
-            or parsed.password is not None
-        ):
-            raise ValueError("Supervisor URL must be a plain loopback HTTP origin")
         self._limits = limits if limits is not None else WorkerLimits()
         self._max_response_bytes = self._limits.max_response_bytes + 2048
-        self._client = httpx2.AsyncClient(
-            base_url=base_url,
-            headers={"Authorization": f"Bearer {api_token}"},
-            timeout=45,
-            transport=transport,
-            trust_env=False,
-        )
+        self._transport = SupervisorTransport(base_url, api_token=api_token, transport=transport)
 
     async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
-        """Send one operation and validate its correlated response."""
+        """Validate a correlated response and cancel interrupted executions.
+
+        Cancellation delivery is bounded and best effort. It may race request
+        admission, and a failed delivery does not replace the caller's timeout
+        or cancellation.
+        """
         try:
-            timeout = self._limits.export_timeout_seconds + 30 if request.operation == "export" else 45
-            async with self._client.stream(
+            status, body = await self._transport.send(
                 "POST",
                 f"/internal/database/{resource_id}/execute",
-                json=request.model_dump(mode="json"),
-                timeout=timeout,
-            ) as response:
-                content = bytearray()
-                async for chunk in response.aiter_bytes():
-                    content.extend(chunk)
-                    if len(content) > self._max_response_bytes:
-                        raise WorkerProcessError("Database supervisor response exceeds its limit")
-                if response.status_code >= 400:
-                    raise WorkerProcessError("Database supervisor could not complete the request")
-                try:
-                    result = PgWorkerResponse.model_validate_json(bytes(content))
-                except ValidationError as error:
-                    raise WorkerProcessError("Database supervisor returned an invalid response") from error
-                if result.request_id != request.request_id:
-                    raise WorkerProcessError("Database supervisor returned a mismatched response")
-                return result
-        except httpx2.TimeoutException as error:
-            raise WorkerTimeoutError("Database supervisor timed out") from error
-        except httpx2.RequestError as error:
-            raise WorkerProcessError("Database supervisor is unavailable") from error
+                payload=request,
+                timeout_seconds=self._limits.export_timeout_seconds + 30 if request.operation == "export" else 45,
+                max_response_bytes=self._max_response_bytes,
+            )
+        except (asyncio.CancelledError, WorkerTimeoutError):
+            await self._cancel_interrupted(resource_id, request.request_id)
+            raise
+        if status == 504:
+            raise WorkerTimeoutError("Database supervisor timed out")
+        if status != 200:
+            raise WorkerProcessError("Database supervisor could not complete the request")
+        try:
+            result = PgWorkerResponse.model_validate_json(body)
+        except ValidationError:
+            raise WorkerProcessError("Database supervisor returned an invalid response") from None
+        if result.request_id != request.request_id:
+            raise WorkerProcessError("Database supervisor returned a mismatched response")
+        return result
 
     async def aclose(self) -> None:
         """Close the private HTTP pool when the hosted app stops."""
-        await self._client.aclose()
+        await self._transport.aclose()
+
+    async def _cancel_interrupted(self, resource_id: str, request_id: str) -> None:
+        """Finish one bounded cancel attempt despite repeated caller cancellation."""
+        task = asyncio.create_task(self._send_cancel(resource_id, request_id))
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        task.result()
+
+    async def _send_cancel(self, resource_id: str, request_id: str) -> None:
+        try:
+            status, _body = await self._transport.send(
+                "DELETE",
+                f"/internal/database/{resource_id}/executions/{request_id}",
+                timeout_seconds=_CANCEL_SECONDS,
+                max_response_bytes=self._max_response_bytes,
+            )
+            if status != 204:
+                raise WorkerProcessError("Database supervisor rejected cancellation")
+        except Exception:
+            _LOGGER.warning("Could not deliver database request cancellation", exc_info=True)

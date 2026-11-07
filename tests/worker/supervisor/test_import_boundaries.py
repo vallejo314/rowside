@@ -10,6 +10,7 @@ def test_supervisor_client_does_not_load_execution_modules() -> None:
             sys.executable,
             "-c",
             "import sys; from rowside.worker.supervisor.client import SupervisorHttpClient; "
+            "from rowside.hosted.pg_client import DatabaseSupervisorClient; "
             "forbidden = {'duckdb', 'aiodocker', 'rowside.worker.supervisor.manager', "
             "'rowside.worker.container.runner', 'rowside.data.sql_snapshot'}; "
             "assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modules)",

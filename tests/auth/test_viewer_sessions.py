@@ -1,5 +1,10 @@
 """Check one-time launch exchange and scoped bearer-session behavior."""
 
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from secrets import token_urlsafe
+from threading import Event
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -15,7 +20,22 @@ from rowside.auth.viewer_sessions import (
     ViewerCapacityError,
     ViewerSessions,
 )
+from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
 from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def wall(self) -> float:
+        return self.now
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 def test_launch_is_opaque_one_time_and_returns_its_assigned_scope() -> None:
@@ -171,18 +191,182 @@ def test_http_overload_keeps_existing_session_and_launch() -> None:
         assert client.post("/api/viewer/session", json={"ticket": pending}).status_code == 200
 
 
-class _Clock:
-    def __init__(self) -> None:
-        self.now = 1_000_000.0
+@pytest.mark.parametrize("operation", ["inspect_launch", "exchange"])
+def test_launch_expiry_is_rechecked_after_waiting_for_the_lock(monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
+    clock = _Clock()
+    clock.advance(0.75)
+    sessions = ViewerSessions(b"k" * 32, launch_ttl_seconds=10, wall_clock=clock.wall, cache_clock=clock.monotonic)
+    ticket = sessions.issue_launch(_scope("U123", "F123"))
+    clock.advance(9)
+    validated = Event()
+    validate_ticket = sessions._validated_ticket
 
-    def wall(self) -> float:
-        return self.now
+    def validate(value: str) -> tuple[str, int]:
+        result = validate_ticket(value)
+        validated.set()
+        return result
 
-    def monotonic(self) -> float:
-        return self.now
+    monkeypatch.setattr(sessions, "_validated_ticket", validate)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions._lock:
+            pending = pool.submit(getattr(sessions, operation), ticket)
+            assert validated.wait(2)
+            clock.advance(0.25)
+        with pytest.raises(InvalidLaunchTicket):
+            pending.result(timeout=2)
 
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
+
+@pytest.mark.parametrize("credential", ["launch", "session"])
+def test_wall_clock_expiry_releases_capacity_before_cache_ttl(credential: str) -> None:
+    clock = _Clock()
+    clock.advance(0.75)
+    sessions = ViewerSessions(
+        b"k" * 32,
+        launch_ttl_seconds=10,
+        session_ttl_seconds=10,
+        max_launches=1,
+        max_sessions=1,
+        wall_clock=clock.wall,
+        cache_clock=clock.monotonic,
+    )
+    old_ticket = sessions.issue_launch(_scope("U123", "F123"))
+    old_token = sessions.exchange(old_ticket).token if credential == "session" else None
+    clock.advance(9.25)
+    new_scope = _scope("U999", "F999")
+    new_ticket = sessions.issue_launch(new_scope)
+    if old_token is not None:
+        new_token = sessions.exchange(new_ticket).token
+        assert sessions.authenticate(new_token) == new_scope
+        with pytest.raises(InvalidViewerSession):
+            sessions.authenticate(old_token)
+    else:
+        assert sessions.inspect_launch(new_ticket) == new_scope
+        with pytest.raises(InvalidLaunchTicket):
+            sessions.inspect_launch(old_ticket)
+
+
+@pytest.mark.parametrize("operation", ["inspect_launch", "exchange"])
+def test_launch_cannot_return_after_observed_expiry_and_wall_clock_rollback(operation: str) -> None:
+    wall = [1_000_000.0]
+    sessions = ViewerSessions(b"k" * 32, launch_ttl_seconds=10, wall_clock=lambda: wall[0], cache_clock=lambda: 0.0)
+    ticket = sessions.issue_launch(_scope("U123", "F123"))
+    wall[0] += 11
+    with pytest.raises(InvalidLaunchTicket):
+        getattr(sessions, operation)(ticket)
+    wall[0] -= 11
+    with pytest.raises(InvalidLaunchTicket):
+        sessions.exchange(ticket)
+
+
+def test_failed_token_generation_keeps_the_pending_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    sessions = _sessions(_Clock())
+    scope = _scope("U123", "F123")
+    context = ViewerLaunchContext(thread=SlackThread(channel_id="C123", thread_ts="123.456"), shared_view_id="a" * 32)
+    ticket = sessions.issue_launch(scope, context)
+
+    def fail(_bytes: int) -> str:
+        raise OSError("entropy temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("rowside.auth.viewer_sessions.secrets.token_urlsafe", fail)
+        with pytest.raises(OSError, match="entropy"):
+            sessions.exchange(ticket)
+    assert sessions.inspect_launch(ticket) == scope
+    identity = sessions.authenticate_identity(sessions.exchange(ticket).token)
+    assert identity.scope == scope
+    assert identity.launch == context
+
+
+def test_concurrent_exchange_has_exactly_one_winner(monkeypatch: pytest.MonkeyPatch) -> None:
+    sessions = _sessions(_Clock())
+    scope = _scope("U123", "F123")
+    ticket = sessions.issue_launch(scope)
+    generating, second_validated, release = Event(), Event(), Event()
+    validate_ticket = sessions._validated_ticket
+
+    def validate(value: str) -> tuple[str, int]:
+        result = validate_ticket(value)
+        if generating.is_set():
+            second_validated.set()
+        return result
+
+    def generate(size: int) -> str:
+        if not generating.is_set():
+            generating.set()
+            assert release.wait(3)
+        return token_urlsafe(size)
+
+    monkeypatch.setattr(sessions, "_validated_ticket", validate)
+    monkeypatch.setattr("rowside.auth.viewer_sessions.secrets.token_urlsafe", generate)
+
+    def exchange() -> str | None:
+        try:
+            return sessions.exchange(ticket).token
+        except InvalidLaunchTicket:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(exchange)
+        try:
+            assert generating.wait(2)
+            second = pool.submit(exchange)
+            assert second_validated.wait(2)
+            try:
+                second.result(timeout=0.1)
+            except FutureTimeoutError:
+                pass
+        finally:
+            release.set()
+        tokens = [token for future in (first, second) if (token := future.result(timeout=2)) is not None]
+    assert len(tokens) == 1
+    assert sessions.authenticate(tokens[0]) == scope
+
+
+@pytest.mark.parametrize("credential", ["launch", "session"])
+def test_monotonic_expiry_still_bounds_lifetime_after_wall_clock_rollback(credential: str) -> None:
+    wall, monotonic = [1_000_000.0], [0.0]
+    sessions = ViewerSessions(
+        b"k" * 32,
+        launch_ttl_seconds=10,
+        session_ttl_seconds=10,
+        wall_clock=lambda: wall[0],
+        cache_clock=lambda: monotonic[0],
+    )
+    ticket = sessions.issue_launch(_scope("U123", "F123"))
+    token = sessions.exchange(ticket).token if credential == "session" else None
+    wall[0] -= 1000
+    monotonic[0] += 10
+    if token is None:
+        with pytest.raises(InvalidLaunchTicket):
+            sessions.exchange(ticket)
+    else:
+        with pytest.raises(InvalidViewerSession):
+            sessions.authenticate(token)
+
+
+def test_http_exchange_reclaims_expired_sessions_without_revocation() -> None:
+    clock = _Clock()
+    clock.advance(0.75)
+    sessions = ViewerSessions(
+        b"k" * 32,
+        session_ttl_seconds=10,
+        max_sessions=1,
+        wall_clock=clock.wall,
+        cache_clock=clock.monotonic,
+    )
+    first = sessions.exchange(sessions.issue_launch(_scope("U123", "F123")))
+    clock.advance(9.25)
+    scope = _scope("U999", "F999")
+    ticket = sessions.issue_launch(scope)
+    app = FastAPI()
+    app.include_router(create_viewer_auth_router(sessions))
+    with TestClient(app) as client:
+        exchange = client.post("/api/viewer/session", json={"ticket": ticket})
+        assert exchange.status_code == 200
+        assert exchange.headers["cache-control"] == "no-store"
+        current = client.get("/api/viewer/session", headers={"Authorization": f"Bearer {exchange.json()['token']}"})
+        assert current.json() == scope.model_dump()
+        assert client.get("/api/viewer/session", headers={"Authorization": f"Bearer {first.token}"}).status_code == 401
 
 
 def _sessions(clock: _Clock) -> ViewerSessions:

@@ -132,12 +132,14 @@ class ViewerSessions:
             ViewerCapacityError: If the pending-ticket cache is full.
         """
         with self._lock:
+            now = self._wall_clock()
+            _prune_expired(self._pending, now)
             if len(self._pending) >= self._pending.maxsize:
                 raise ViewerCapacityError("Too many pending viewer launches")
             nonce = secrets.token_urlsafe(24)
             while nonce in self._pending:
                 nonce = secrets.token_urlsafe(24)
-            expires_at = int(self._wall_clock()) + self._launch_ttl
+            expires_at = int(now) + self._launch_ttl
             signed_part = f"v1.{nonce}.{expires_at}"
             signature = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
             self._pending[nonce] = _PendingLaunch(
@@ -148,26 +150,29 @@ class ViewerSessions:
     def exchange(self, ticket: str) -> ViewerSessionCredentials:
         """Consume a valid launch ticket once and create a short-lived session.
 
+        The launch stays pending until the session and its response are ready.
+
         Raises:
             InvalidLaunchTicket: If the ticket is malformed, altered, expired, or already used.
             ViewerCapacityError: If issuing a session would evict a live credential.
         """
         nonce, expiration = self._validated_ticket(ticket)
         with self._lock:
-            pending = self._pending.get(nonce)
-            if pending is None or pending.expires_at != expiration:
-                raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            now = self._wall_clock()
+            pending = self._pending_launch(nonce, expiration, now)
+            _prune_expired(self._sessions, now)
             if len(self._sessions) >= self._sessions.maxsize:
                 raise ViewerCapacityError("Too many active viewer sessions")
-            del self._pending[nonce]
             session_token = secrets.token_urlsafe(32)
             while _token_digest(session_token) in self._sessions:
                 session_token = secrets.token_urlsafe(32)
-            expires_at = int(self._wall_clock()) + self._session_ttl
+            expires_at = int(now) + self._session_ttl
+            credentials = ViewerSessionCredentials(token=session_token, expires_at=expires_at)
             self._sessions[_token_digest(session_token)] = _ActiveSession(
                 scope=pending.scope, expires_at=expires_at, launch=pending.launch
             )
-            return ViewerSessionCredentials(token=session_token, expires_at=expires_at)
+            self._pending.pop(nonce, None)
+            return credentials
 
     def inspect_launch(self, ticket: str) -> ViewerScope | DatabaseViewerScope:
         """Validate a pending iframe URL without consuming its ticket.
@@ -177,10 +182,7 @@ class ViewerSessions:
         """
         nonce, expiration = self._validated_ticket(ticket)
         with self._lock:
-            pending = self._pending.get(nonce)
-            if pending is None or pending.expires_at != expiration:
-                raise InvalidLaunchTicket("Invalid or expired viewer launch")
-            return pending.scope
+            return self._pending_launch(nonce, expiration, self._wall_clock()).scope
 
     def authenticate(self, session_token: str) -> ViewerScope:
         """Return the assigned scope of a live bearer session.
@@ -212,8 +214,18 @@ class ViewerSessions:
         with self._lock:
             self._sessions.pop(_token_digest(session_token), None)
 
+    def _pending_launch(self, nonce: str, expiration: int, now: float) -> _PendingLaunch:
+        """Check expiry under the lock and remove expired launches."""
+        pending = self._pending.get(nonce)
+        if pending is None or pending.expires_at != expiration:
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        if now >= pending.expires_at:
+            self._pending.pop(nonce, None)
+            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+        return pending
+
     def _validated_ticket(self, ticket: str) -> tuple[str, int]:
-        """Check a ticket's shape, signature, and wall-clock expiry."""
+        """Check ticket shape and signature before looking up its stored expiry."""
         parts = ticket.split(".") if len(ticket) <= 256 else []
         if len(parts) != 4:
             raise InvalidLaunchTicket("Invalid or expired viewer launch")
@@ -229,9 +241,17 @@ class ViewerSessions:
             raise InvalidLaunchTicket("Invalid or expired viewer launch")
         signed_part = f"{version}.{nonce}.{expiration}"
         expected = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, signature) or self._wall_clock() >= int(expiration):
+        if not hmac.compare_digest(expected, signature):
             raise InvalidLaunchTicket("Invalid or expired viewer launch")
         return nonce, int(expiration)
+
+
+def _prune_expired[Credential: _PendingLaunch | _ActiveSession](cache: TTLCache[str, Credential], now: float) -> None:
+    """Drop entries expired by wall time or the cache's monotonic timer."""
+    cache.expire()
+    for key, credential in tuple(cache.items()):
+        if now >= credential.expires_at:
+            cache.pop(key, None)
 
 
 def _token_digest(token: str) -> str:

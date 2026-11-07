@@ -209,7 +209,7 @@ class Preferences(StateModel):
     """Store personal theme independently of any shared view."""
 
     theme: Literal["dark", "light"] = "dark"
-    revision: int = 0
+    revision: int = Field(default=0, ge=0)
 
 
 class PreferenceUpdate(StateModel):

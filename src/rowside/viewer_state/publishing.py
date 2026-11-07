@@ -98,21 +98,24 @@ class ViewSharing:
         key = (scope.team_id, scope.file_id, updated.id)
         reply = self._reply_updates.setdefault(key, _ReplyUpdate())
         async with reply.lock:
-            latest = await self._store.get_shared(scope, updated.id)
-            message = await self._store.shared_message(scope, updated.id)
-            if message is not None and latest.view is not None:
+            try:
+                latest = await self._store.get_shared(scope, updated.id)
+                if latest.view is None:
+                    return updated
+                message = await self._store.shared_message(scope, updated.id)
+                if message is None:
+                    raise ValueError("Shared reply is unavailable")
                 identity = (latest.view.revision, message)
                 if reply.confirmed == identity:
                     return updated
-                try:
-                    await self._publisher.rename(latest.view, message)
-                except Exception:
-                    return updated.model_copy(
-                        update={
-                            "reply_warning": (
-                                "View saved, but its Slack reply could not be updated. Update again to retry."
-                            )
-                        }
-                    )
-                reply.confirmed = identity
+                await self._publisher.rename(latest.view, message)
+            except Exception:
+                return updated.model_copy(
+                    update={
+                        "reply_warning": (
+                            "View saved, but its Slack reply could not be updated. Update again to retry."
+                        )
+                    }
+                )
+            reply.confirmed = identity
         return updated

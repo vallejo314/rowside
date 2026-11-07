@@ -8,7 +8,7 @@ from threading import Lock
 from uuid import uuid4
 
 import duckdb
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from rowside.async_cleanup import complete_cleanup
@@ -26,6 +26,7 @@ from rowside.domain.saved_view import (
     ShareViewRequest,
     UpdateSharedViewRequest,
     ViewerStoredState,
+    ViewKind,
     ViewSource,
     normalize_view_name,
 )
@@ -153,23 +154,20 @@ class ViewerStateStore:
                 "WHERE team_id = ? AND user_id = ? AND file_id = ? ORDER BY name, id",
                 [scope.team_id, scope.user_id, scope.file_id],
             ).fetchall()
-            views = tuple(
-                SavedView(id=row[0], name=row[1], definition=self._read_definition(scope, row[2]), revision=row[3])
-                for row in rows
-            )
+            views = tuple(self._read_view(scope, row[0], row[1], row[2], row[3]) for row in rows)
             shared = connection.execute(
                 "SELECT id, name, definition, revision, source FROM shared_views "
                 "WHERE team_id = ? AND file_id = ? AND state = 'published' ORDER BY name, id",
                 [scope.team_id, scope.file_id],
             ).fetchall()
             views += tuple(
-                SavedView(
-                    id=row[0],
-                    name=row[1],
-                    definition=self._read_definition(
-                        scope, row[2], source=_parse_source(row[4], expected_key=scope.file_id)
-                    ),
-                    revision=row[3],
+                self._read_view(
+                    scope,
+                    row[0],
+                    row[1],
+                    row[2],
+                    row[3],
+                    source=_parse_source(row[4], expected_key=scope.file_id),
                     kind="shared",
                 )
                 for row in shared
@@ -253,7 +251,10 @@ class ViewerStateStore:
         row = connection.execute(
             "SELECT theme, revision FROM preferences WHERE team_id = ? AND user_id = ?", [scope.team_id, scope.user_id]
         ).fetchone()
-        return Preferences() if row is None else Preferences(theme=row[0], revision=row[1])
+        try:
+            return Preferences() if row is None else Preferences(theme=row[0], revision=row[1])
+        except ValidationError:
+            raise StateDataError("Stored preferences are invalid") from None
 
     def _get_shared(self, scope: ViewerScope, view_id: str) -> SharedViewTarget:
         with self._lock:
@@ -270,19 +271,14 @@ class ViewerStateStore:
         ).fetchone()
         if row is None or (row[4] == "failed" and not for_retry):
             raise StateNotFound("Shared view not found")
+        if row[4] not in ("pending", "published", "unknown", "failed", "deleted"):
+            raise StateDataError("Stored shared view has an invalid state")
         if for_retry and row[4] != "failed":
             raise StateDataError("Stored share reservation has an invalid state")
         source = _parse_source(row[3], expected_key=scope.file_id)
         view = None
         if row[4] != "deleted":
-            definition = self._read_definition(scope, row[1], source=source)
-            view = SavedView(
-                id=view_id,
-                name=row[0],
-                revision=row[2],
-                definition=definition,
-                kind="shared",
-            )
+            view = self._read_view(scope, view_id, row[0], row[1], row[2], kind="shared", source=source)
         return SharedViewTarget(source=source, view=view)
 
     def _locate_shared_source(self, team_id: str, view_id: str) -> ViewSource:
@@ -360,16 +356,16 @@ class ViewerStateStore:
                 "= ? AND normalized_name = ?",
                 [scope.team_id, scope.user_id, scope.file_id, normalize_view_name(shared.name)],
             ).fetchone()
-            return self._write_private(
-                connection,
-                scope,
-                SaveViewRequest(
+            try:
+                copy = SaveViewRequest(
                     name=shared.name,
                     definition=shared.definition,
                     view_id=previous[0] if previous else None,
                     expected_revision=previous[1] if previous else None,
-                ),
-            )
+                )
+            except ValidationError:
+                raise StateDataError("Stored private view metadata is invalid") from None
+            return self._write_private(connection, scope, copy)
 
     def _require_shared_name(
         self, connection: duckdb.DuckDBPyConnection, scope: ViewerScope, name: str, view_id: str | None = None
@@ -407,6 +403,8 @@ class ViewerStateStore:
                     return ViewPublication(view=target.view, thread=thread, message=message)
                 if existing[4] in ("posting", "unknown"):
                     raise StateConflict("The previous share may already have posted. Check the thread before retrying.")
+                if existing[4] != "failed":
+                    raise StateDataError("Stored publication has an invalid status")
             source = connection.execute(
                 "SELECT name, definition, revision FROM saved_views WHERE team_id = ? AND user_id = "
                 "? AND file_id = ? AND id = ?",
@@ -488,7 +486,10 @@ class ViewerStateStore:
             ).fetchone()
             if row is None:
                 raise StateNotFound("Share request not found")
-            thread = SlackThread.model_validate_json(row[1])
+            try:
+                thread = SlackThread.model_validate_json(row[1])
+            except ValidationError:
+                raise StateDataError("Stored publication destination is invalid") from None
             if message.channel_id != thread.channel_id:
                 raise StateConflict("Slack returned a reply in a different conversation")
             if row[2] not in ("posting", "posted", "unknown"):
@@ -556,7 +557,28 @@ class ViewerStateStore:
             "SELECT message FROM shared_views WHERE team_id = ? AND file_id = ? AND id = ?",
             [scope.team_id, scope.file_id, view_id],
         ).fetchone()
-        return ViewMessage.model_validate_json(row[0]) if row and row[0] else None
+        try:
+            return ViewMessage.model_validate_json(row[0]) if row and row[0] is not None else None
+        except ValidationError:
+            raise StateDataError("Stored view message is invalid") from None
+
+    def _read_view(
+        self,
+        scope: ViewerScope,
+        view_id: str,
+        name: str,
+        raw_definition: str,
+        revision: int,
+        *,
+        kind: ViewKind = "private",
+        source: ViewSource | None = None,
+    ) -> SavedView:
+        """Validate a stored view without including its contents in errors."""
+        definition = self._read_definition(scope, raw_definition, source=source)
+        try:
+            return SavedView(id=view_id, name=name, definition=definition, revision=revision, kind=kind)
+        except ValidationError:
+            raise StateDataError("Stored view metadata is invalid") from None
 
     def _read_definition(
         self, scope: ViewerScope, raw: str, *, source: ViewSource | None = None

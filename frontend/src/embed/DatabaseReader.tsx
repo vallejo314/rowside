@@ -65,6 +65,9 @@ function DatabaseReaderSession({ token }: { token: string }) {
     controlsBusy,
     launch,
     launchError,
+    launchLoading,
+    initialViewFailed,
+    retryLaunch,
     pendingView,
     exportFlow,
     api,
@@ -277,7 +280,10 @@ function DatabaseReaderSession({ token }: { token: string }) {
         {resources?.length === 0 && <p>No database resources are available for this account.</p>}
         {launchError && (
           <p className="viewer__error" role="alert">
-            {launchError}
+            {launchError}{" "}
+            <Button variant="subtle" loading={launchLoading} disabled={controlsBusy} onClick={retryLaunch}>
+              Retry Launch
+            </Button>
           </p>
         )}
         {selectedResource && (
@@ -324,7 +330,18 @@ function DatabaseReaderSession({ token }: { token: string }) {
               )}
               {session.notice && (
                 <p className="viewer__error" role="alert">
-                  {session.notice}
+                  {session.notice}{" "}
+                  {initialViewFailed && !launchError && (
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      loading={launchLoading}
+                      disabled={controlsBusy}
+                      onClick={retryLaunch}
+                    >
+                      Retry Saved View
+                    </Button>
+                  )}
                 </p>
               )}
               <_SavedViewStage pending={pendingView}>

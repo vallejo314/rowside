@@ -7,8 +7,13 @@ type ViewerCredentials = { token: string; expires_at: number };
 type ViewerLaunch = { token: string; source: "file" | "database" };
 let launchExchange: { ticket: string; promise: Promise<ViewerLaunch> } | null = null;
 
-/** Exchange the Work Object ticket once, then keep the viewer token in memory. */
+/** Retire the current viewer immediately when its launch ticket changes or disappears. */
 function EmbeddedApp({ ticket }: { ticket: string | null }) {
+  return <EmbeddedLaunch key={ticket} ticket={ticket} />;
+}
+
+/** Exchange the Work Object ticket once, then keep the viewer token in memory. */
+function EmbeddedLaunch({ ticket }: { ticket: string | null }) {
   const [launch, setLaunch] = useState<ViewerLaunch | null>(null);
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => (launch?.source === "file" ? createHostedApi(launch.token) : null), [launch]);

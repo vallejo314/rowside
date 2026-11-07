@@ -3,7 +3,12 @@ import { act } from "react";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDatabaseApi, fetchDatabaseResources } from "../api/databaseApi";
-import { createDatabaseStateApi, fetchDatabaseLaunch, type DatabaseSavedView } from "../api/databaseStateApi";
+import {
+  createDatabaseStateApi,
+  fetchDatabaseLaunch,
+  type DatabaseSavedView,
+  type DatabaseLaunch,
+} from "../api/databaseStateApi";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
 
@@ -40,7 +45,7 @@ it("cancels a shared lookup on unmount before it can start a database query", as
   const lookup = _deferred<{ source: DatabaseSavedView["definition"]["source"]; view: DatabaseSavedView }>();
   metadata.getShared.mockReturnValueOnce(lookup.promise);
   const ui = await _mount();
-  let opening!: Promise<void>;
+  let opening!: Promise<boolean>;
   await act(async () => {
     opening = ui.result.current.openSaved(sharedView);
   });
@@ -257,6 +262,185 @@ it("shares an equivalent legacy PostgreSQL definition without rerunning or chang
   expect(legacy).toEqual(before);
 });
 
+it.each(["warehouse", "other"])(
+  "keeps a manual %s selection when shared launch metadata arrives late",
+  async (selected) => {
+    const { query } = _apis();
+    vi.mocked(fetchDatabaseResources).mockResolvedValue([
+      { id: "warehouse", label: "Warehouse", kind: "postgres" },
+      { id: "other", label: "Other", kind: "postgres" },
+    ]);
+    const pending = _deferred<DatabaseLaunch>();
+    vi.mocked(fetchDatabaseLaunch).mockReturnValueOnce(pending.promise);
+    const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+    await waitFor(() => expect(ui.result.current.resources).not.toBeNull());
+    await act(async () => ui.result.current.selectResource(selected));
+    await act(async () => ui.result.current.setDraft("SELECT manual_work"));
+    await act(async () => pending.resolve(_sharedLaunch()));
+    expect(ui.result.current.selectedId).toBe(selected);
+    expect(ui.result.current.session.draft).toBe("SELECT manual_work");
+    expect(ui.result.current.pendingView).toBeNull();
+    expect(query.fetchRun).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["launch-first", "resources-first"])(
+  "reports an unavailable launch resource regardless of response order: %s",
+  async (order) => {
+    const { query, metadata } = _apis();
+    const launch = _deferred<DatabaseLaunch>();
+    const resources = _deferred<Awaited<ReturnType<typeof fetchDatabaseResources>>>();
+    vi.mocked(fetchDatabaseLaunch).mockReturnValueOnce(launch.promise);
+    vi.mocked(fetchDatabaseResources).mockReturnValueOnce(resources.promise);
+    const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+    if (order === "launch-first") {
+      await act(async () => launch.resolve(_sharedLaunch()));
+      expect(metadata.load).not.toHaveBeenCalled();
+      await act(async () => resources.resolve([]));
+    } else {
+      await act(async () => resources.resolve([]));
+      await act(async () => launch.resolve(_sharedLaunch()));
+    }
+    expect(ui.result.current.selectedId).toBe("");
+    expect(ui.result.current.launchError).toContain("unavailable");
+    expect(query.fetchRun).not.toHaveBeenCalled();
+    expect(query.fetchCatalog).not.toHaveBeenCalled();
+    expect(metadata.load).not.toHaveBeenCalled();
+  },
+);
+
+it("retries launch metadata without taking over an existing manual selection", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseLaunch).mockRejectedValueOnce(new Error("Launch unavailable"));
+  const ui = await _mount();
+  await act(async () => ui.result.current.setDraft("SELECT manual_work"));
+  expect(ui.result.current.launchError).toBe("Launch unavailable");
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+  await act(async () => ui.result.current.retryLaunch());
+  await waitFor(() => expect(ui.result.current.launchError).toBeNull());
+  expect(fetchDatabaseLaunch).toHaveBeenCalledTimes(2);
+  expect(ui.result.current.session.draft).toBe("SELECT manual_work");
+  expect(query.fetchRun).not.toHaveBeenCalled();
+});
+
+it("retries an initial shared query using refreshed launch metadata", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+  query.fetchRun.mockRejectedValueOnce(new Error("Database unavailable"));
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.session.notice).toContain("Database unavailable"));
+  expect(ui.result.current.initialViewFailed).toBe(true);
+  const newer = { ...sharedView, revision: 2, definition: { ...sharedView.definition, sql: "SELECT 2" } };
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce({
+    ..._sharedLaunch(),
+    initial_view: { source: newer.definition.source, view: newer },
+  });
+  await act(async () => ui.result.current.retryLaunch());
+  await waitFor(() => expect(ui.result.current.session.activeView).toEqual(newer));
+  expect(query.fetchRun).toHaveBeenLastCalledWith("SELECT 2", expect.any(AbortSignal), newer.definition.grid);
+  expect(ui.result.current.initialViewFailed).toBe(false);
+  expect(ui.result.current.pendingView).toBeNull();
+});
+
+it("waits for the resource list before opening the initial saved view", async () => {
+  const { query, metadata } = _apis();
+  const resources = _deferred<Awaited<ReturnType<typeof fetchDatabaseResources>>>();
+  vi.mocked(fetchDatabaseResources).mockReturnValueOnce(resources.promise);
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.launch).not.toBeNull());
+  expect(query.fetchRun).not.toHaveBeenCalled();
+  expect(metadata.load).not.toHaveBeenCalled();
+  await act(async () => resources.resolve([{ id: "warehouse", label: "Warehouse", kind: "postgres" }]));
+  await waitFor(() => expect(ui.result.current.session.activeView).toEqual(sharedView));
+  expect(query.fetchRun).toHaveBeenCalledOnce();
+});
+
+it("refreshes source availability when retrying an unavailable shared launch", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseResources).mockResolvedValueOnce([]);
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValue(_sharedLaunch());
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.launchError).toContain("unavailable"));
+  await act(async () => ui.result.current.retryLaunch());
+  await waitFor(() => expect(ui.result.current.session.activeView).toEqual(sharedView));
+  expect(fetchDatabaseResources).toHaveBeenCalledTimes(2);
+  expect(query.fetchRun).toHaveBeenCalledOnce();
+});
+
+it("waits for refreshed source grants before retrying an initial query", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValue(_sharedLaunch());
+  query.fetchRun.mockRejectedValueOnce(new Error("Database unavailable"));
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.initialViewFailed).toBe(true));
+  const resources = _deferred<Awaited<ReturnType<typeof fetchDatabaseResources>>>();
+  vi.mocked(fetchDatabaseResources).mockReturnValueOnce(resources.promise);
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+  await act(async () => ui.result.current.retryLaunch());
+  expect(fetchDatabaseLaunch).toHaveBeenCalledTimes(2);
+  expect(query.fetchRun).toHaveBeenCalledOnce();
+  await act(async () => resources.resolve([]));
+  expect(ui.result.current.launchError).toContain("unavailable");
+  expect(ui.result.current.selectedId).toBe("");
+  expect(query.fetchRun).toHaveBeenCalledOnce();
+});
+
+it("keeps an initial-view retry busy while launch metadata is pending", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+  query.fetchRun.mockRejectedValueOnce(new Error("Initial query failed"));
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.initialViewFailed).toBe(true));
+  const launch = _deferred<DatabaseLaunch>();
+  vi.mocked(fetchDatabaseLaunch).mockReturnValueOnce(launch.promise);
+  await act(async () => ui.result.current.retryLaunch());
+  expect(ui.result.current.controlsBusy).toBe(true);
+  expect(ui.result.current.pendingView?.name).toBe(sharedView.name);
+  await act(async () => ui.result.current.runQuery("SELECT manual_query"));
+  expect(query.fetchRun).toHaveBeenCalledOnce();
+  await act(async () => launch.resolve(_sharedLaunch()));
+  await waitFor(() => expect(ui.result.current.session.activeView).toEqual(sharedView));
+  expect(ui.result.current.controlsBusy).toBe(false);
+});
+
+it.each(["run", "draft", "catalog", "open"])(
+  "retires automatic launch recovery after manual %s work",
+  async (action) => {
+    const { query } = _apis();
+    vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+    query.fetchRun.mockRejectedValueOnce(new Error("Initial query failed"));
+    const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+    await waitFor(() => expect(ui.result.current.initialViewFailed).toBe(true));
+    await act(async () => {
+      if (action === "run") await ui.result.current.runQuery("SELECT manual_query");
+      else if (action === "draft") ui.result.current.setDraft("SELECT manual_draft");
+      else if (action === "catalog") ui.result.current.chooseCatalogQuery("public", "orders");
+      else await ui.result.current.openSaved(privateView);
+    });
+    expect(ui.result.current.initialViewFailed).toBe(false);
+    const before = ui.result.current.session;
+    const runs = query.fetchRun.mock.calls.length;
+    vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+    await act(async () => ui.result.current.retryLaunch());
+    await waitFor(() => expect(ui.result.current.launchLoading).toBe(false));
+    expect(query.fetchRun).toHaveBeenCalledTimes(runs);
+    expect(ui.result.current.session.draft).toBe(before.draft);
+    expect(ui.result.current.session.result).toEqual(before.result);
+    expect(ui.result.current.session.activeView).toEqual(before.activeView);
+  },
+);
+
+it("keeps initial recovery available when the editor repeats its current draft", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(_sharedLaunch());
+  query.fetchRun.mockRejectedValueOnce(new Error("Initial query failed"));
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.initialViewFailed).toBe(true));
+  await act(async () => ui.result.current.setDraft(ui.result.current.session.draft));
+  expect(ui.result.current.initialViewFailed).toBe(true);
+});
+
 async function _mount() {
   const ui = renderHook(() => useDatabaseReaderSession("session-token"));
   await waitFor(() => expect(ui.result.current.resources).not.toBeNull());
@@ -299,6 +483,14 @@ function _apis() {
     launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
   });
   return { query, metadata };
+}
+
+function _sharedLaunch(): DatabaseLaunch {
+  return {
+    resource_id: "warehouse",
+    initial_view: { source: sharedView.definition.source, view: sharedView },
+    launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: sharedView.id },
+  };
 }
 
 function _deferred<T>() {

@@ -478,6 +478,59 @@ it("shows a placeholder until an initial shared view and its result are ready", 
   unmount();
 });
 
+it("retries a failed database launch from the error control", async () => {
+  const view = savedViewFactory.build({ kind: "shared" });
+  let launches = 0;
+  _mockReader({ run: () => response(queryRunResponseFactory.build({ result_id: "launch-retry-result" })) });
+  server.use(
+    http.get("*/api/viewer/database/launch", () => {
+      if (++launches === 1) return HttpResponse.json({ detail: "Launch unavailable" }, { status: 503 });
+      return HttpResponse.json({
+        resource_id: "demo-analytics",
+        initial_view: { source: view.definition.source, view },
+        launch: { thread: null, shared_view_id: view.id },
+      });
+    }),
+  );
+  const { container: node } = await _mountReader();
+  expect(node.textContent).toContain("Launch unavailable");
+  expect(button(node, "Retry Launch").disabled).toBe(false);
+  await act(async () => button(node, "Retry Launch").click());
+  await vi.waitFor(() => expect(node.textContent).toContain("Grid launch-retry-result"));
+  expect(node.textContent).not.toContain("Launch unavailable");
+  expect(launches).toBe(2);
+});
+
+it("retries the initial saved query with the latest launch definition", async () => {
+  const view = savedViewFactory.build({ kind: "shared" });
+  const newer = { ...view, revision: 2, definition: { ...view.definition, sql: "SELECT 2" } };
+  let launches = 0;
+  const sql: string[] = [];
+  _mockReader({
+    launch: () => {
+      const target = ++launches === 1 ? view : newer;
+      return {
+        resource_id: "demo-analytics",
+        initial_view: { source: target.definition.source, view: target },
+        launch: { thread: null, shared_view_id: view.id },
+      };
+    },
+    run: async (request) => {
+      sql.push(((await request.json()) as { sql: string }).sql);
+      return sql.length === 1
+        ? HttpResponse.json({ detail: "Database unavailable" }, { status: 503 })
+        : response(queryRunResponseFactory.build({ result_id: "query-retry-result" }));
+    },
+  });
+  const { container: node } = await _mountReader();
+  await vi.waitFor(() => expect(node.textContent).toContain("Database unavailable"));
+  expect(button(node, "Retry Saved View").disabled).toBe(false);
+  await act(async () => button(node, "Retry Saved View").click());
+  await vi.waitFor(() => expect(node.textContent).toContain("Grid query-retry-result"));
+  expect(sql).toEqual([view.definition.sql, "SELECT 2"]);
+  expect(node.textContent).not.toContain("Retry Saved View");
+});
+
 it("identifies the older export when a new query exceeds the row limit", async () => {
   let runs = 0;
   _mockReader({

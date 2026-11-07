@@ -29,7 +29,9 @@ function useDatabaseReaderSession(token: string) {
   const [resources, setResources] = useState<DatabaseResource[] | null>(null);
   const [resourcesError, setResourcesError] = useState<string | null>(null);
   const [resourcesAttempt, setResourcesAttempt] = useState(0);
-  const [selectedId, setSelectedId] = useState("");
+  const [resourcesLoading, setResourcesLoading] = useState(true);
+  const [sourceSelection, setSourceSelection] = useState({ id: "", chosen: false });
+  const selectedId = sourceSelection.id;
   const { sessions, session, updateSession } = useDatabaseReaderSessions(selectedId);
   const [running, setRunning] = useState(false);
   const [checkingResult, setCheckingResult] = useState<string | null>(null);
@@ -37,8 +39,13 @@ function useDatabaseReaderSession(token: string) {
   const [openingView, setOpeningView] = useState<OpeningView | null>(null);
   const [launch, setLaunch] = useState<DatabaseLaunch | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launchAttempt, setLaunchAttempt] = useState(0);
+  const [launchLoading, setLaunchLoading] = useState(true);
+  const [initialViewFailed, setInitialViewFailed] = useState(false);
   const [launchViewSettled, setLaunchViewSettled] = useState(false);
-  const controlsBusy = running || viewBusy || checkingResult !== null;
+  const launchRefreshBusy =
+    !sourceSelection.chosen && Boolean(launch?.initial_view) && (launchLoading || resourcesLoading);
+  const controlsBusy = running || viewBusy || checkingResult !== null || launchRefreshBusy;
   const operationRequest = useRef<AbortController | null>(null);
   const viewsRequest = useRef<{ resourceId: string; controller: AbortController } | null>(null);
   const initialOpened = useRef(false);
@@ -50,7 +57,22 @@ function useDatabaseReaderSession(token: string) {
   const stateApi = useMemo(() => createDatabaseStateApi(token, selectedId), [token, selectedId]);
   const exportFlow = usePreparedExport(api, session.result?.result_id, session.grid);
   const invalidateExport = exportFlow.invalidate;
-  const pendingView = _pendingView(openingView, launch, selectedId, launchViewSettled, session);
+  const pendingView = _pendingView(
+    openingView,
+    launch,
+    selectedId,
+    sourceSelection.chosen ||
+      launchViewSettled ||
+      Boolean((!launchLoading && launchError) || (!resourcesLoading && resourcesError)),
+    session,
+  );
+  const launchResourceUnavailable =
+    !sourceSelection.chosen &&
+    !resourcesLoading &&
+    !resourcesError &&
+    resources !== null &&
+    launch?.resource_id &&
+    !resources.some((resource) => resource.id === launch.resource_id);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,14 +80,32 @@ function useDatabaseReaderSession(token: string) {
       .then((next) => {
         if (controller.signal.aborted) return;
         setLaunch(next);
-        if (next.resource_id) setSelectedId(next.resource_id);
+        setLaunchError(null);
+        initialOpened.current = false;
+        setInitialViewFailed(false);
+        setLaunchViewSettled(false);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)
           setLaunchError(cause instanceof Error ? cause.message : "Could not open the saved view.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLaunchLoading(false);
       });
     return () => controller.abort();
-  }, [token]);
+  }, [token, launchAttempt]);
+
+  useEffect(() => {
+    if (
+      resourcesLoading ||
+      resourcesError ||
+      !launch?.resource_id ||
+      !resources?.some((resource) => resource.id === launch.resource_id)
+    )
+      return;
+    const id = launch.resource_id;
+    setSourceSelection((current) => (current.chosen || current.id === id ? current : { id, chosen: false }));
+  }, [launch, resources, resourcesLoading, resourcesError]);
   const observeGrid = useCallback(
     (grid: ResultViewState) => {
       updateSession(selectedId, (current) => {
@@ -92,11 +132,16 @@ function useDatabaseReaderSession(token: string) {
         if (controller.signal.aborted) return;
         setResources(items);
         setResourcesError(null);
-        setSelectedId((current) => (items.some((item) => item.id === current) ? current : ""));
+        setSourceSelection((current) =>
+          !current.id || items.some((item) => item.id === current.id) ? current : { ...current, id: "" },
+        );
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)
           setResourcesError(cause instanceof Error ? cause.message : "Could not load data sources.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setResourcesLoading(false);
       });
     return () => controller.abort();
   }, [token, resourcesAttempt]);
@@ -199,9 +244,17 @@ function useDatabaseReaderSession(token: string) {
     setViewBusy(false);
   }, []);
 
+  const claimSource = useCallback(() => {
+    setSourceSelection((current) => (current.chosen ? current : { ...current, chosen: true }));
+    initialOpened.current = true;
+    setLaunchViewSettled(true);
+    setInitialViewFailed(false);
+  }, []);
+
   const runQuery = useCallback(
     async (sql: string) => {
-      if (!selectedId || operationRequest.current || checkingResult) return;
+      if (!selectedId || operationRequest.current || checkingResult || launchRefreshBusy) return;
+      claimSource();
       const controller = new AbortController();
       operationRequest.current = controller;
       setRunning(true);
@@ -233,7 +286,7 @@ function useDatabaseReaderSession(token: string) {
         }
       }
     },
-    [api, selectedId, checkingResult, updateSession, invalidateExport],
+    [api, selectedId, checkingResult, updateSession, invalidateExport, launchRefreshBusy, claimSource],
   );
 
   const refreshViews = useCallback(
@@ -287,9 +340,10 @@ function useDatabaseReaderSession(token: string) {
 
   const openSaved = useCallback(
     async (selected: DatabaseSavedView, fresh = false) => {
-      if (viewBusy || running || checkingResult || !selectedId) return;
+      if (viewBusy || running || checkingResult || !selectedId || launchRefreshBusy) return false;
       const controller = beginView();
-      if (!controller) return;
+      if (!controller) return false;
+      if (!fresh) claimSource();
       setOpeningView({ resourceId: selectedId, name: selected.name });
       invalidateExport();
       try {
@@ -297,16 +351,18 @@ function useDatabaseReaderSession(token: string) {
           fresh || selected.kind === "private"
             ? selected
             : (await stateApi.getShared(selected.id, controller.signal)).view;
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         if (!target) throw new Error("This shared view was deleted.");
         await restoreView(target, controller);
+        return !controller.signal.aborted;
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         const message = cause instanceof Error ? cause.message : "Could not open the saved view.";
         updateSession(selectedId, (current) => ({
           ...current,
           notice: current.result ? `${message} ${PREVIOUS_RESULT_NOTICE}` : message,
         }));
+        return false;
       } finally {
         finishView(controller);
       }
@@ -322,12 +378,18 @@ function useDatabaseReaderSession(token: string) {
       beginView,
       finishView,
       restoreView,
+      launchRefreshBusy,
+      claimSource,
     ],
   );
 
   useEffect(() => {
     if (
       initialOpened.current ||
+      sourceSelection.chosen ||
+      launchLoading ||
+      resourcesLoading ||
+      resourcesError ||
       !launch?.initial_view ||
       !selectedResource ||
       launch.resource_id !== selectedId ||
@@ -337,12 +399,27 @@ function useDatabaseReaderSession(token: string) {
       return;
     initialOpened.current = true;
     if (launch.initial_view.view)
-      void openSaved(launch.initial_view.view, true).finally(() => setLaunchViewSettled(true));
+      void openSaved(launch.initial_view.view, true).then((opened) => {
+        setInitialViewFailed(!opened);
+        setLaunchViewSettled(true);
+      });
     else {
       updateSession(selectedId, (current) => ({ ...current, notice: "This shared view was deleted." }));
       setLaunchViewSettled(true);
     }
-  }, [launch, selectedId, selectedResource, openSaved, updateSession, running, viewBusy]);
+  }, [
+    launch,
+    selectedId,
+    selectedResource,
+    openSaved,
+    updateSession,
+    running,
+    viewBusy,
+    sourceSelection.chosen,
+    resourcesLoading,
+    resourcesError,
+    launchLoading,
+  ]);
 
   const saveView = useCallback(async () => {
     if (!selectedEngine || !session.result || !session.viewName.trim() || controlsBusy) return;
@@ -467,6 +544,7 @@ function useDatabaseReaderSession(token: string) {
     updateSession(selectedId, (current) => ({ ...current, catalog: null, catalogError: null }));
   const chooseCatalogQuery = (schema: string, relation: string) => {
     if (!selectedEngine || pendingView) return;
+    claimSource();
     updateSession(selectedId, (current) => ({ ...current, draft: selectedEngine.tableQuery(schema, relation) }));
   };
   const clearActiveView = () =>
@@ -478,19 +556,39 @@ function useDatabaseReaderSession(token: string) {
     if (operationRequest.current) return;
     updateSession(selectedId, (current) => ({ ...current, viewsNeedReload: true, viewsError: null }));
   };
-  const setDraft = (draft: string) => updateSession(selectedId, (current) => ({ ...current, draft }));
+  const setDraft = (draft: string) => {
+    if (pendingView || draft === session.draft) return;
+    claimSource();
+    updateSession(selectedId, (current) => ({ ...current, draft }));
+  };
 
   const selectResource = (nextId: string) => {
+    initialOpened.current = true;
+    setLaunchViewSettled(true);
+    setInitialViewFailed(false);
     invalidateExport();
     const prior = sessions[nextId]?.result;
     setCheckingResult(prior ? `${nextId}:${prior.result_id}` : null);
-    setSelectedId(nextId);
+    setSourceSelection({ id: nextId, chosen: true });
+  };
+
+  const retryLaunch = () => {
+    if (launchLoading || resourcesLoading || controlsBusy) return;
+    setLaunchError(null);
+    if (!sourceSelection.chosen && launch?.initial_view) setLaunchViewSettled(false);
+    setLaunchLoading(true);
+    setResourcesLoading(true);
+    setResourcesAttempt((attempt) => attempt + 1);
+    setLaunchAttempt((attempt) => attempt + 1);
   };
 
   return {
     resources,
     resourcesError,
-    retryResources: () => setResourcesAttempt((value) => value + 1),
+    retryResources: () => {
+      setResourcesLoading(true);
+      setResourcesAttempt((value) => value + 1);
+    },
     selectedId,
     selectedResource,
     selectedEngine,
@@ -507,7 +605,10 @@ function useDatabaseReaderSession(token: string) {
     checkingResult,
     controlsBusy,
     launch,
-    launchError,
+    launchError: launchError ?? (launchResourceUnavailable ? "This shared database source is unavailable." : null),
+    launchLoading: launchLoading || resourcesLoading,
+    initialViewFailed,
+    retryLaunch,
     pendingView,
     exportFlow,
     api,

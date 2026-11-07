@@ -174,21 +174,31 @@ def test_capacity_rejects_new_credentials_without_evicting_live_ones() -> None:
     assert sessions.authenticate(second_session.token) == _scope("U999", "F999")
 
 
-def test_http_overload_keeps_existing_session_and_launch() -> None:
+@pytest.mark.parametrize("source_kind", ["file", "database"])
+def test_http_overload_keeps_existing_session_and_launch(source_kind: str) -> None:
     clock = _Clock()
     sessions = ViewerSessions(b"k" * 32, max_sessions=1, wall_clock=clock.wall, cache_clock=clock.monotonic)
     first = sessions.exchange(sessions.issue_launch(_scope("U123", "F123")))
-    pending = sessions.issue_launch(_scope("U999", "F999"))
+    pending_scope = (
+        _scope("U999", "F999") if source_kind == "file" else DatabaseViewerScope(team_id="T123", user_id="U999")
+    )
+    pending = sessions.issue_launch(pending_scope)
     app = FastAPI()
     app.include_router(create_viewer_auth_router(sessions))
 
     with TestClient(app) as client:
         response = client.post("/api/viewer/session", json={"ticket": pending})
         assert response.status_code == 503
+        assert response.json() == {"detail": "Viewer capacity reached; retry", "code": "viewer_capacity"}
         assert response.headers["retry-after"] == "1"
+        assert response.headers["cache-control"] == "no-store"
+        assert sessions.inspect_launch(pending) == pending_scope
         assert sessions.authenticate(first.token) == _scope("U123", "F123")
         sessions.revoke(first.token)
-        assert client.post("/api/viewer/session", json={"ticket": pending}).status_code == 200
+        retried = client.post("/api/viewer/session", json={"ticket": pending})
+        assert retried.status_code == 200
+        assert sessions.authenticate_identity(retried.json()["token"]).scope == pending_scope
+        assert client.post("/api/viewer/session", json={"ticket": pending}).status_code == 401
 
 
 @pytest.mark.parametrize("operation", ["inspect_launch", "exchange"])

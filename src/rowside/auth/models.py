@@ -1,5 +1,7 @@
 """Validated API payloads for viewer-session exchange."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -18,3 +20,10 @@ class ViewerSessionCredentials(BaseModel):
 
     token: str = Field(min_length=1, repr=False)
     expires_at: int = Field(gt=0)
+
+
+class LaunchCapacityResponse(BaseModel):
+    """Identify a capacity refusal that leaves the launch ticket unused."""
+
+    detail: str = "Viewer capacity reached; retry"
+    code: Literal["viewer_capacity"] = "viewer_capacity"

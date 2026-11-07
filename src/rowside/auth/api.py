@@ -1,8 +1,9 @@
 """Expose one-time launch exchange and viewer-session lookup routes."""
 
 from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi.responses import JSONResponse
 
-from rowside.auth.models import LaunchExchangeRequest, ViewerSessionCredentials
+from rowside.auth.models import LaunchCapacityResponse, LaunchExchangeRequest, ViewerSessionCredentials
 from rowside.auth.viewer_sessions import (
     DatabaseSessionIdentity,
     InvalidLaunchTicket,
@@ -26,17 +27,23 @@ def create_viewer_auth_router(sessions: ViewerSessions, *, prefix: str = "/api/v
     """
     router = APIRouter(prefix=prefix, tags=["viewer-auth"])
 
-    @router.post("/session")
-    async def exchange_launch(request: LaunchExchangeRequest, response: Response) -> ViewerSessionCredentials:
+    @router.post(
+        "/session", response_model=ViewerSessionCredentials, responses={503: {"model": LaunchCapacityResponse}}
+    )
+    async def exchange_launch(
+        request: LaunchExchangeRequest, response: Response
+    ) -> ViewerSessionCredentials | JSONResponse:
         """Consume a one-time launch without returning its token in a URL."""
         try:
             credentials = sessions.exchange(request.ticket)
         except InvalidLaunchTicket as error:
             raise HTTPException(status_code=401, detail="Invalid or expired viewer launch") from error
-        except ViewerCapacityError as error:
-            raise HTTPException(
-                status_code=503, detail="Viewer capacity reached; retry", headers={"Retry-After": "1"}
-            ) from error
+        except ViewerCapacityError:
+            return JSONResponse(
+                status_code=503,
+                content=LaunchCapacityResponse().model_dump(),
+                headers={"Retry-After": "1", "Cache-Control": "no-store"},
+            )
         response.headers["Cache-Control"] = "no-store"
         return credentials
 

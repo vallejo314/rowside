@@ -29,7 +29,6 @@ function createQueryDatasource(
   onError: (message: string | null) => void,
   onLoading: (loading: boolean) => void,
   fetchRows: FetchQueryRows = fetchQueryRows,
-  onResultViewStateChange?: (state: ResultViewState) => void,
   firstBlockState: ResultViewState = { sorts: [], filters: {} },
 ): QueryDatasource {
   let activeQuery: ResultViewState | null = null;
@@ -79,10 +78,7 @@ function createQueryDatasource(
       // Store the new read before invoking callbacks, which may request another page or query.
       pending.set(key, { controller, fail });
       _retire(retired);
-      if (queryChanged && current()) {
-        onError(null);
-        if (current()) onResultViewStateChange?.(structuredClone(state));
-      }
+      if (queryChanged && current()) onError(null);
       if (!current()) {
         fail();
         return;

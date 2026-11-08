@@ -466,7 +466,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           <>
             <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "table"} inert={viewBusy}>
               <QueryGrid
-                key={`${queryResult.resultId}:${state.gridGeneration}`}
+                key={state.gridGeneration}
                 resultId={queryResult.resultId}
                 firstBlock={queryResult.firstBlock}
                 theme={viewerTheme}

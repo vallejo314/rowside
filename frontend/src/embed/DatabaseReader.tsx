@@ -389,7 +389,6 @@ function DatabaseReaderSession({ token }: { token: string }) {
                   <>
                     <div className={resultPaneClass} hidden={session.resultView !== "table"}>
                       <QueryGrid
-                        key={session.result.result_id}
                         resultId={session.result.result_id}
                         firstBlock={session.result.block}
                         theme={viewerTheme}

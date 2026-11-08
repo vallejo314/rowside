@@ -106,14 +106,11 @@ describe("SQL datasource", () => {
     expect(fetchRows).not.toHaveBeenCalled();
   });
 
-  it("owns filter input before notifying observers or invoking a deferred adapter", async () => {
+  it("owns filter input before invoking a deferred adapter", async () => {
     const filter: StringFilterModel = { kind: "values", values: ["active"] };
     const filters = { status: filter };
     const fetchRows = vi.fn(async () => ({ ...firstBlock, start_row: 50 }));
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows, (state) => {
-      state.sorts.push({ column: "status", direction: "desc" });
-      state.filters.status = { kind: "values", values: ["observer"] };
-    });
+    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows);
     const pending = _load(datasource, 50, 100, [], filters);
     filter.values.push("caller");
     await pending;
@@ -213,8 +210,7 @@ describe("SQL datasource", () => {
       .fn()
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ ...firstBlock, rows: [[9, "active"]], start_row: 100, end_of_result: true });
-    const observe = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows, observe);
+    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows);
     const pending = _load(datasource, 50, 100, [], { status: { kind: "text", operator: "equals", value: "active" } });
     await Promise.resolve();
     const firstSignal = fetchRows.mock.calls[0][1] as AbortSignal;
@@ -222,7 +218,6 @@ describe("SQL datasource", () => {
     expect(firstSignal.aborted).toBe(false);
     first.resolve({ ...firstBlock, start_row: 50 });
     await pending;
-    expect(observe).toHaveBeenCalledOnce();
   });
 
   it("reuses a restored first page only while its saved filters and sorts still match", async () => {
@@ -231,7 +226,7 @@ describe("SQL datasource", () => {
       filters: { status: { kind: "values" as const, values: ["active"] } },
     };
     const fetchRows = vi.fn(async () => ({ ...firstBlock, rows: [[8, "other"]], end_of_result: true }));
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows, undefined, grid);
+    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows, grid);
     const restored = await _load(datasource, 0, 50, [{ colId: "status", sort: "desc" }], grid.filters);
     expect(restored.rows).toHaveLength(50);
     expect(restored.rows[0]).toEqual({ c0: 4, c1: "active" });
@@ -320,32 +315,6 @@ describe("SQL datasource", () => {
         body: JSON.stringify({ result_id: RESULT_ID, start_row: 0, end_row: 50, sorts: [], filters }),
       }),
     );
-  });
-
-  it("shares the current grid state for another result view", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(firstBlock))),
-    );
-    const onResultViewStateChange = vi.fn();
-    const datasource = createQueryDatasource(
-      RESULT_ID,
-      firstBlock,
-      vi.fn(),
-      vi.fn(),
-      undefined,
-      onResultViewStateChange,
-    );
-    const sorts = [{ colId: "total", sort: "desc" as const }];
-    const filters: Record<string, StringFilterModel> = { status: { kind: "values", values: ["active"] } };
-
-    await _load(datasource, 0, 50, sorts, filters);
-    expect(onResultViewStateChange).toHaveBeenCalledWith({
-      sorts: [{ column: "total", direction: "desc" }],
-      filters,
-    });
-    filters.status = { kind: "values", values: ["pending"] };
-    expect(onResultViewStateChange.mock.calls[0][0].filters.status).toEqual({ kind: "values", values: ["active"] });
   });
 
   it("discards a late page from an older sort", async () => {

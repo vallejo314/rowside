@@ -2,6 +2,7 @@
  * Exercise the picker, grid, and API adapter in Chromium. MSW supplies workbook
  * responses. The test covers UI confirmation and focus, not workbook parsing.
  */
+import { StrictMode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
@@ -9,9 +10,16 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createWorkbookApi } from "../api/workbookApi";
-import type { WorkbookCatalog, WorkbookInspection, WorkbookPreview, WorkbookSelection } from "./contracts";
+import type {
+  WorkbookCatalog,
+  WorkbookInspection,
+  WorkbookPreview,
+  WorkbookPreviewRequest,
+  WorkbookSelection,
+} from "./contracts";
 import { WorkbookPicker } from "./WorkbookPicker";
 import { workbookDatasetFactory } from "./testFactories";
+import { columnLetters } from "./ranges";
 import "@mantine/core/styles.css";
 import "../styles.css";
 
@@ -19,7 +27,7 @@ const catalog: WorkbookCatalog = {
   notice: "Uses saved formula results.",
   sheets: [
     {
-      sheet_id: "orders",
+      sheet_id: "1",
       name: "Orders",
       hidden: false,
       tables: [
@@ -96,11 +104,13 @@ it.each([
     }),
   );
   await render(
-    <MantineProvider>
-      <main className="viewer viewer--dark">
-        <WorkbookPicker api={api} onSelect={onSelect} />
-      </main>
-    </MantineProvider>,
+    <StrictMode>
+      <MantineProvider>
+        <main className="viewer viewer--dark">
+          <WorkbookPicker api={api} onSelect={onSelect} />
+        </main>
+      </MantineProvider>
+    </StrictMode>,
   );
 
   await expect.element(page.getByRole("heading", { name: "Choose a Table or Cell Range" })).toHaveFocus();
@@ -133,12 +143,12 @@ it.each([
   await expect
     .poll(() => page.getByRole("columnheader", { name: "B", exact: true }).element().getBoundingClientRect().width)
     .toBeGreaterThan(initialWidth + 20);
-  const tableSelection = { sheet_id: "orders", table_name: "OrdersData", has_headers: true };
+  const tableSelection = { sheet_id: "1", table_name: "OrdersData", has_headers: true };
   expect(inspected).toEqual([tableSelection]);
   expect(selected).toEqual([]);
   await expect.element(confirm).toBeEnabled();
   const selection: WorkbookSelection = customRange
-    ? { sheet_id: "orders", rectangle: { top: 4, left: 2, bottom: 5, right: 4 }, has_headers: true }
+    ? { sheet_id: "1", rectangle: { top: 4, left: 2, bottom: 5, right: 4 }, has_headers: true }
     : tableSelection;
   if (customRange) {
     await userEvent.selectOptions(page.getByRole("combobox", { name: "Table or Range" }), "");
@@ -153,5 +163,94 @@ it.each([
   await confirm.click();
   const imported = customRange ? { ...dataset, rectangle: selection.rectangle, row_count: 1 } : dataset;
   await expect.poll(() => onSelect.mock.calls).toEqual([[imported, selection]]);
+  expect(selected).toEqual([selection]);
+});
+
+it("requires a new inspection after dragging cells in a shifted preview window", async () => {
+  await page.viewport(1280, 1000);
+  const onSelect = vi.fn();
+  const inspected: WorkbookSelection[] = [];
+  const selected: WorkbookSelection[] = [];
+  const windows: WorkbookPreviewRequest[] = [];
+  worker.use(
+    http.get("/api/browser-test/workbook", () => HttpResponse.json(catalog)),
+    http.post("/api/browser-test/workbook/preview", async ({ request }) => {
+      const window = (await request.json()) as WorkbookPreviewRequest;
+      windows.push(window);
+      return HttpResponse.json({
+        rectangle: {
+          top: window.top,
+          left: window.left,
+          bottom: window.top + window.rows - 1,
+          right: window.left + window.columns - 1,
+        },
+        rows: Array.from({ length: window.rows }, (_, row) =>
+          Array.from({ length: window.columns }, (_, column) => ({
+            value: `${columnLetters(window.left + column)}${window.top + row}`,
+            formula: false,
+            missing_cache: false,
+            error: false,
+            truncated: false,
+          })),
+        ),
+        merges: [],
+      } satisfies WorkbookPreview);
+    }),
+    http.post("/api/browser-test/workbook/inspect", async ({ request }) => {
+      const selection = (await request.json()) as WorkbookSelection;
+      inspected.push(selection);
+      return HttpResponse.json(
+        selection.rectangle ? { ...inspection, rectangle: selection.rectangle, row_count: 3 } : inspection,
+      );
+    }),
+    http.post("/api/browser-test/workbook/select", async ({ request }) => {
+      const selection = (await request.json()) as WorkbookSelection;
+      selected.push(selection);
+      return HttpResponse.json({ ...dataset, rectangle: selection.rectangle, row_count: 3 });
+    }),
+  );
+  await render(
+    <StrictMode>
+      <MantineProvider>
+        <main className="viewer viewer--dark">
+          <WorkbookPicker api={api} onSelect={onSelect} />
+        </main>
+      </MantineProvider>
+    </StrictMode>,
+  );
+  const inspect = page.getByRole("button", { name: "Preview Selection", exact: true });
+  const confirm = page.getByRole("button", { name: "Use Selection", exact: true });
+  await expect.element(page.getByRole("gridcell", { name: "B4", exact: true })).toBeVisible();
+  await inspect.click();
+  await expect.element(confirm).toBeEnabled();
+  await page.getByRole("textbox", { name: "Jump to Cell" }).fill("B14");
+  await page.getByRole("button", { name: "Go", exact: true }).click();
+  await expect.element(page.getByText("Showing B14:U63", { exact: true })).toBeVisible();
+  await userEvent.dragAndDrop(
+    page.getByRole("gridcell", { name: "B14", exact: true }),
+    page.getByRole("gridcell", { name: "D17", exact: true }),
+  );
+  await expect.element(page.getByRole("textbox", { name: "Cell Range" })).toHaveValue("B14:D17");
+  await expect.element(page.getByRole("combobox", { name: "Table or Range" })).toHaveValue("");
+  await expect.element(confirm).toBeDisabled();
+  expect(inspected).toEqual([{ sheet_id: "1", table_name: "OrdersData", has_headers: true }]);
+  expect(selected).toEqual([]);
+
+  await inspect.click();
+  await expect.element(confirm).toBeEnabled();
+  const selection: WorkbookSelection = {
+    sheet_id: "1",
+    rectangle: { top: 14, left: 2, bottom: 17, right: 4 },
+    has_headers: true,
+  };
+  expect(inspected.at(-1)).toEqual(selection);
+  expect(windows).toEqual([
+    { sheet_id: "1", top: 4, left: 2, rows: 50, columns: 20 },
+    { sheet_id: "1", top: 14, left: 2, rows: 50, columns: 20 },
+  ]);
+  await confirm.click();
+  await expect
+    .poll(() => onSelect.mock.calls)
+    .toEqual([[{ ...dataset, rectangle: selection.rectangle, row_count: 3 }, selection]]);
   expect(selected).toEqual([selection]);
 });

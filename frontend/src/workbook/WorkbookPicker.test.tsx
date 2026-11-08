@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import _ from "lodash";
@@ -47,6 +47,123 @@ afterEach(() => {
 });
 
 describe("workbook selection confirmation", () => {
+  it.each(["catalog", "preview"] as const)("reports a synchronous %s failure and permits retry", async (method) => {
+    const api = fakeApi();
+    vi.mocked(api[method]).mockImplementationOnce(() => {
+      throw new Error(`${method} unavailable`);
+    });
+    const ui = await mount(api);
+    expect(ui.getByRole("alert").textContent).toContain(`${method} unavailable`);
+    await act(async () => button(ui.container, method === "catalog" ? "Retry Workbook" : "Retry Preview").click());
+    await waitFor(() => expect(ui.queryByRole("alert")).toBeNull());
+    expect(api[method]).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips queued catalog reads retired by StrictMode cleanup", async () => {
+    const api = fakeApi();
+    const ui = await mount(api);
+    ui.unmount();
+    vi.mocked(api.catalog).mockClear();
+    const strict = render(
+      <StrictMode>
+        <MantineProvider>
+          <WorkbookPicker api={api} />
+        </MantineProvider>
+      </StrictMode>,
+    );
+    await waitFor(() => expect(strict.queryByText("Reading workbook…")).toBeNull());
+    expect(api.catalog).toHaveBeenCalledOnce();
+  });
+
+  it.each(["inspect", "select"] as const)("admits one %s before the busy render", async (method) => {
+    const api = fakeApi();
+    const selected = vi.fn();
+    const ui = await mount(api, selected);
+    if (method === "select") await act(async () => button(ui.container, "Preview Selection").click());
+    const reply = deferred<Awaited<ReturnType<WorkbookApi["select"]>>>();
+    vi.mocked(api[method]).mockReturnValue(reply.promise);
+    const target = button(ui.container, method === "inspect" ? "Preview Selection" : "Use Selection");
+    act(() => {
+      target.click();
+      target.click();
+    });
+    expect(api[method]).toHaveBeenCalledOnce();
+    await act(async () => reply.resolve(dataset));
+    expect(selected).toHaveBeenCalledTimes(method === "select" ? 1 : 0);
+  });
+
+  it("starts a fresh session after returning to a previously used API", async () => {
+    const api = fakeApi();
+    const replacement = fakeApi();
+    const oldInspection = deferred<Awaited<ReturnType<WorkbookApi["inspect"]>>>();
+    const newInspection = deferred<Awaited<ReturnType<WorkbookApi["inspect"]>>>();
+    const newCatalog = deferred<WorkbookCatalog>();
+    vi.mocked(api.inspect).mockReturnValueOnce(oldInspection.promise).mockReturnValueOnce(newInspection.promise);
+    vi.mocked(replacement.catalog).mockReturnValue(new Promise(() => {}));
+    const ui = await mount(api);
+    fireEvent.click(ui.getByLabelText("Show Hidden Worksheets"));
+    fireEvent.change(ui.getByLabelText("Jump to Cell"), { target: { value: "Z99" } });
+    fireEvent.click(button(ui.container, "Preview Selection"));
+    const signal = vi.mocked(api.inspect).mock.lastCall![1]!;
+    ui.rerender(
+      <MantineProvider>
+        <WorkbookPicker api={replacement} />
+      </MantineProvider>,
+    );
+    vi.mocked(api.catalog).mockReturnValueOnce(newCatalog.promise);
+    ui.rerender(
+      <MantineProvider>
+        <WorkbookPicker api={api} />
+      </MantineProvider>,
+    );
+    expect(signal.aborted).toBe(true);
+    expect(ui.queryByText("Reading workbook…")).not.toBeNull();
+    await act(async () => newCatalog.resolve(catalog));
+    expect((ui.getByLabelText("Show Hidden Worksheets") as HTMLInputElement).checked).toBe(false);
+    expect((ui.getByLabelText("Jump to Cell") as HTMLInputElement).value).toBe("A1");
+    expect(button(ui.container, "Preview Selection").disabled).toBe(false);
+    fireEvent.click(button(ui.container, "Preview Selection"));
+    await act(async () => oldInspection.resolve(dataset));
+    expect(button(ui.container, "Inspecting Selection…").disabled).toBe(true);
+    expect(ui.queryByRole("region", { name: "Selection column names and types" })).toBeNull();
+    await act(async () => newInspection.resolve(dataset));
+    expect(button(ui.container, "Use Selection").disabled).toBe(false);
+  });
+
+  it("keeps the current preview when Go targets its existing origin", async () => {
+    const api = fakeApi();
+    const ui = await mount(api);
+    await waitFor(() => expect(api.preview).toHaveBeenCalledOnce());
+    fireEvent.change(ui.getByLabelText("Jump to Cell"), { target: { value: "$B$4" } });
+    fireEvent.click(button(ui.container, "Go"));
+    await act(async () => {});
+    expect(api.preview).toHaveBeenCalledOnce();
+    expect(ui.container.textContent).toContain("Showing B4:U53");
+  });
+
+  it("ignores a cancelled import while another inspection is pending", async () => {
+    const api = fakeApi();
+    const selected = vi.fn();
+    const cancel = vi.fn();
+    const imported = deferred<Awaited<ReturnType<WorkbookApi["select"]>>>();
+    const inspected = deferred<Awaited<ReturnType<WorkbookApi["inspect"]>>>();
+    const ui = await mount(api, selected, cancel);
+    await act(async () => button(ui.container, "Preview Selection").click());
+    vi.mocked(api.select).mockReturnValue(imported.promise);
+    fireEvent.click(button(ui.container, "Use Selection"));
+    const signal = vi.mocked(api.select).mock.lastCall![1]!;
+    fireEvent.click(button(ui.container, "Cancel"));
+    expect(signal.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    vi.mocked(api.inspect).mockReturnValue(inspected.promise);
+    fireEvent.click(button(ui.container, "Preview Selection"));
+    await act(async () => imported.resolve(dataset));
+    expect(selected).not.toHaveBeenCalled();
+    expect(button(ui.container, "Inspecting Selection…").disabled).toBe(true);
+    await act(async () => inspected.resolve(dataset));
+    expect(button(ui.container, "Use Selection").disabled).toBe(false);
+  });
+
   it("shows native Table headers and resets selection on a hidden worksheet", async () => {
     const api = fakeApi();
     const table = { ...catalog.sheets[0].tables[0], header_rows: 0, totals_rows: 1 };
@@ -325,4 +442,12 @@ async function mount(api: WorkbookApi, onSelect = vi.fn(), onCancel?: () => void
 
 function button(container: HTMLElement, text: string): HTMLButtonElement {
   return within(container).getByRole("button", { name: text }) as HTMLButtonElement;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
 }

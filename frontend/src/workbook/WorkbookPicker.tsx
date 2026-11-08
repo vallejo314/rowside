@@ -24,16 +24,22 @@ type PickerProps = {
   onCancel?: () => void;
 };
 
+/** Start a new picker session when the workbook API identity changes. */
+function WorkbookPicker(props: PickerProps) {
+  const [session, setSession] = useState({ api: props.api, revision: 0 });
+  if (session.api !== props.api) setSession({ api: props.api, revision: session.revision + 1 });
+  return <WorkbookPickerSession key={session.revision} {...props} />;
+}
+
 /**
- * Inspect a native Table or custom range before importing it. The selection reducer
- * owns drafts and inspection validity. This component owns request cancellation,
- * preview navigation, and errors. The caller owns dataset publication after Select.
+ * Inspect a Table or range before importing it.
+ *
+ * The reducer owns drafts and inspection validity. The session owns requests
+ * and navigation; the caller publishes the imported dataset.
  */
-function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
-  const [catalogResponse, setCatalog] = useState<{ api: WorkbookApi; result: WorkbookCatalog } | null>(null);
-  const catalog = catalogResponse?.api === api ? catalogResponse.result : null;
-  const [catalogFailure, setCatalogError] = useState<{ api: WorkbookApi; message: string } | null>(null);
-  const catalogError = catalogFailure?.api === api ? catalogFailure.message : null;
+function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
+  const [catalog, setCatalog] = useState<WorkbookCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selectionState, dispatchSelection] = useReducer(
     workbookSelectionReducer,
@@ -47,13 +53,11 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   const [showHidden, setShowHidden] = useState(false);
   const [windowStart, setWindowStart] = useState({ top: 1, left: 1 });
   const [jumpText, setJumpText] = useState("A1");
-  const [preview, setPreview] = useState<{ api: WorkbookApi; key: string; result: WorkbookPreview } | null>(null);
-  const [previewError, setPreviewError] = useState<{ api: WorkbookApi; key: string; message: string } | null>(null);
+  const [preview, setPreview] = useState<{ key: string; result: WorkbookPreview } | null>(null);
+  const [previewError, setPreviewError] = useState<{ key: string; message: string } | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
-  const [pendingOperation, setBusy] = useState<{ api: WorkbookApi; kind: "inspect" | "select" } | null>(null);
-  const busy = pendingOperation?.api === api ? pendingOperation.kind : null;
-  const [operationFailure, setError] = useState<{ api: WorkbookApi; message: string } | null>(null);
-  const error = operationFailure?.api === api ? operationFailure.message : null;
+  const [busy, setBusy] = useState<"inspect" | "select" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const operation = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -63,11 +67,12 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void api
-      .catalog(controller.signal)
-      .then((next) => {
+    void Promise.resolve()
+      .then(async () => {
         if (controller.signal.aborted) return;
-        setCatalog({ api, result: next });
+        const next = await api.catalog(controller.signal);
+        if (controller.signal.aborted) return;
+        setCatalog(next);
         setCatalogError(null);
         const first = next.sheets.find((sheet) => !sheet.hidden);
         dispatchSelection({ type: "sheet", sheet: first ?? null });
@@ -75,7 +80,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
         setWindowStart(table ? { top: table.rectangle.top, left: table.rectangle.left } : { top: 1, left: 1 });
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setCatalogError({ api, message: message(failure) });
+        if (!controller.signal.aborted) setCatalogError(_message(failure));
       });
     return () => controller.abort();
   }, [api, catalogAttempt]);
@@ -84,30 +89,40 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   useEffect(() => {
     if (!sheetId) return;
     const controller = new AbortController();
-    void api
-      .preview({ sheet_id: sheetId, ...windowStart, rows: 50, columns: 20 }, controller.signal)
-      .then((result) => {
+    void Promise.resolve()
+      .then(async () => {
+        if (controller.signal.aborted) return;
+        const result = await api.preview(
+          { sheet_id: sheetId, ...windowStart, rows: 50, columns: 20 },
+          controller.signal,
+        );
         if (!controller.signal.aborted) {
-          setPreview({ api, key: windowKey, result });
+          setPreview({ key: windowKey, result });
           setPreviewError(null);
         }
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setPreviewError({ api, key: windowKey, message: message(failure) });
+        if (!controller.signal.aborted) setPreviewError({ key: windowKey, message: _message(failure) });
       });
     return () => controller.abort();
   }, [api, sheetId, windowStart, windowKey]);
-  useEffect(() => () => operation.current?.abort(), [api]);
+  useEffect(
+    () => () => {
+      operation.current?.abort();
+      operation.current = null;
+    },
+    [],
+  );
 
-  const currentPreview = preview?.api === api && preview.key === windowKey ? preview.result : null;
-  const currentPreviewError = previewError?.api === api && previewError.key === windowKey ? previewError.message : null;
+  const currentPreview = preview?.key === windowKey ? preview.result : null;
+  const currentPreviewError = previewError?.key === windowKey ? previewError.message : null;
 
   /** Route user edits through the reducer and clear errors from the previous selection. */
   function changeSelection(action: WorkbookSelectionAction) {
-    if (busy) return;
-    operation.current?.abort();
+    if (operation.current) return false;
     dispatchSelection(action);
     setError(null);
+    return true;
   }
 
   function selectRectangle(next: CellRectangle) {
@@ -115,10 +130,10 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   }
 
   async function inspectSelection() {
-    if (!selection || busy) return;
+    if (!selection || operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
-    setBusy({ api, kind: "inspect" });
+    setBusy("inspect");
     setError(null);
     dispatchSelection({ type: "inspectionStarted" });
     try {
@@ -133,7 +148,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
           );
       }
     } catch (failure) {
-      if (!controller.signal.aborted && operation.current === controller) setError({ api, message: message(failure) });
+      if (!controller.signal.aborted && operation.current === controller) setError(_message(failure));
     } finally {
       if (operation.current === controller) {
         operation.current = null;
@@ -143,16 +158,16 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   }
 
   async function confirmSelection() {
-    if (!selection || !currentInspection || busy) return;
+    if (!selection || !currentInspection || operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
-    setBusy({ api, kind: "select" });
+    setBusy("select");
     setError(null);
     try {
       const result = await api.select(selection, controller.signal);
       if (!controller.signal.aborted && operation.current === controller) onSelect?.(result, selection);
     } catch (failure) {
-      if (!controller.signal.aborted && operation.current === controller) setError({ api, message: message(failure) });
+      if (!controller.signal.aborted && operation.current === controller) setError(_message(failure));
     } finally {
       if (operation.current === controller) {
         operation.current = null;
@@ -162,13 +177,16 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   }
 
   function jumpToCell() {
+    if (operation.current) return;
     const cell = parseRange(jumpText);
     if (!cell || cell.top !== cell.bottom || cell.left !== cell.right) {
-      setError({ api, message: "Enter one cell such as B14 to move the preview." });
+      setError("Enter one cell such as B14 to move the preview.");
       return;
     }
     setError(null);
-    setWindowStart({ top: cell.top, left: cell.left });
+    setWindowStart((current) =>
+      current.top === cell.top && current.left === cell.left ? current : { top: cell.top, left: cell.left },
+    );
   }
 
   return (
@@ -212,7 +230,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 onChange={(event) => {
                   const next = catalog.sheets.find((candidate) => candidate.sheet_id === event.target.value);
                   const firstTable = next?.tables[0];
-                  changeSelection({ type: "sheet", sheet: next ?? null });
+                  if (!changeSelection({ type: "sheet", sheet: next ?? null })) return;
                   setWindowStart(
                     firstTable
                       ? { top: firstTable.rectangle.top, left: firstTable.rectangle.left }
@@ -237,7 +255,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
                 value={tableName}
                 onChange={(event) => {
                   const next = sheet?.tables.find((candidate) => candidate.name === event.target.value);
-                  changeSelection({ type: "table", name: next?.name ?? "" });
+                  if (!changeSelection({ type: "table", name: next?.name ?? "" })) return;
                   if (next) {
                     setWindowStart({ top: next.rectangle.top, left: next.rectangle.left });
                   }
@@ -445,7 +463,7 @@ function WorkbookPicker({ api, onSelect, onCancel }: PickerProps) {
   );
 }
 
-function message(error: unknown): string {
+function _message(error: unknown): string {
   return error instanceof Error ? error.message : "Could not read the workbook.";
 }
 

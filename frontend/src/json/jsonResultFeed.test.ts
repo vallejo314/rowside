@@ -21,6 +21,13 @@ function page(startRow: number, endOfResult: boolean) {
 }
 
 describe("JSON result feed", () => {
+  it("rejects an empty tail after a page already promised more rows", () => {
+    const first = appendJsonPage(EMPTY_JSON_FEED, page(0, false));
+    expect(() => appendJsonPage(first, { start_row: 25, records: [], end_of_result: true })).toThrow("rows changed");
+    expect(first.nextRow).toBe(25);
+    expect(first.endOfResult).toBe(false);
+  });
+
   it("continues physical line numbers across server pages", () => {
     const first = appendJsonPage(EMPTY_JSON_FEED, page(0, false));
     expect(nextJsonPageStart(first, 10, 20, 10)).toBe(JSON_PAGE_SIZE);

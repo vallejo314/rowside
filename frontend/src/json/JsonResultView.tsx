@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from "@mantine/core";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
-import { INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
+import { INVALID_JSON_PAGE_MESSAGE, INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
 import { type FetchJsonPage } from "../api/contracts";
 import {
   appendJsonPage,
@@ -31,8 +31,13 @@ type JsonResultViewProps = {
   fetchJson: FetchJsonPage;
 };
 
+/** Keep each result and grid state in its own JSON document. */
+function JsonResultView(props: JsonResultViewProps) {
+  return <JsonResultSession key={JSON.stringify([props.resultId, props.gridState])} {...props} />;
+}
+
 /** Read one continuous JSON result while loading more rows ahead of the viewport. */
-function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultViewProps) {
+function JsonResultSession({ resultId, gridState, visible, fetchJson }: JsonResultViewProps) {
   const [feed, setFeed] = useState(EMPTY_JSON_FEED);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,10 +57,20 @@ function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultV
       loadingRef.current = true;
       setLoading(true);
       const request = { result_id: resultId, start_row: startRow, end_row: startRow + JSON_PAGE_SIZE, ...gridState };
-      void fetchJson(request, controller.signal)
+      void Promise.resolve()
+        .then(() => (controller.signal.aborted ? undefined : fetchJson(request, controller.signal)))
         .then((page) => {
           if (controller.signal.aborted) return;
-          if (page.start_row !== startRow) throw new Error(JSON_ROWS_CHANGED_MESSAGE);
+          if (
+            !page ||
+            !Array.isArray(page.records) ||
+            typeof page.end_of_result !== "boolean" ||
+            !Number.isSafeInteger(page.start_row) ||
+            page.start_row < 0
+          )
+            throw new Error(INVALID_JSON_PAGE_MESSAGE);
+          if (page.start_row !== startRow || page.records.length > JSON_PAGE_SIZE)
+            throw new Error(JSON_ROWS_CHANGED_MESSAGE);
           validateJsonRecords(page.records);
           const next =
             startRow === feedRef.current.nextRow
@@ -68,7 +83,12 @@ function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultV
         })
         .catch((reason: unknown) => {
           if (controller.signal.aborted) return;
-          const message = reason instanceof Error ? reason.message : "Could not load JSON rows.";
+          const message =
+            reason instanceof SyntaxError
+              ? INVALID_JSON_PAGE_MESSAGE
+              : reason instanceof Error
+                ? reason.message
+                : "Could not load JSON rows.";
           errorRef.current = message;
           setError(message);
         })
@@ -118,6 +138,7 @@ function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultV
       const record = jsonRecordAt(feed, index);
       if (record) return <JsonRecordText record={record} last={feed.endOfResult && index === feed.nextRow - 1} />;
       const lineCount = feed.pageLineCounts[Math.floor(index / JSON_PAGE_SIZE)][index % JSON_PAGE_SIZE];
+      // Estimate placeholder height from each record's physical line count until its text reloads.
       return (
         <div className="viewer__json-line viewer__json-placeholder" style={{ minHeight: `${lineCount * 1.1375}rem` }}>
           <span className="viewer__json-line-number" aria-hidden="true">
@@ -158,7 +179,7 @@ function JsonResultView({ resultId, gridState, visible, fetchJson }: JsonResultV
       {error && (
         <p className="viewer__error" role="alert">
           {error}
-          {error !== EXPIRED_RESULT_MESSAGE && error !== INVALID_JSON_RECORD_MESSAGE && (
+          {![EXPIRED_RESULT_MESSAGE, INVALID_JSON_RECORD_MESSAGE, JSON_ROWS_CHANGED_MESSAGE].includes(error) && (
             <Button type="button" variant="subtle" size="xs" onClick={retry}>
               Retry
             </Button>

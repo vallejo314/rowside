@@ -482,7 +482,6 @@ function ViewerApp({ api }: { api: ViewerApi }) {
             {(jsonOpened || resultView === "json") && (
               <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "json"}>
                 <JsonResultView
-                  key={`${queryResult.resultId}:${JSON.stringify(gridState)}`}
                   resultId={queryResult.resultId}
                   gridState={gridState}
                   visible={!selectingWorkbook && resultView === "json"}

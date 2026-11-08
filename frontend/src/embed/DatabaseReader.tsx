@@ -405,7 +405,6 @@ function DatabaseReaderSession({ token }: { token: string }) {
                     {session.resultView === "json" && (
                       <div className={resultPaneClass}>
                         <JsonResultView
-                          key={`${session.result.result_id}:${JSON.stringify(session.grid)}`}
                           resultId={session.result.result_id}
                           gridState={session.grid}
                           visible

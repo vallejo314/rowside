@@ -36,6 +36,7 @@ function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
     page.start_row !== current.nextRow ||
     page.start_row % JSON_PAGE_SIZE !== 0 ||
     page.records.length > JSON_PAGE_SIZE ||
+    (current.nextRow > 0 && page.records.length === 0) ||
     (!page.end_of_result && page.records.length !== JSON_PAGE_SIZE)
   ) {
     throw new Error(JSON_ROWS_CHANGED_MESSAGE);

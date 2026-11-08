@@ -29,6 +29,25 @@ from rowside.domain.worker_limits import DEFAULT_MAX_EXPORT_MIB, MIB
 DEFAULT_EXPORT_BYTES = DEFAULT_MAX_EXPORT_MIB * MIB
 
 
+@pytest.mark.parametrize("count", [0, 50, 51, 100])
+def test_grid_page_lookahead_marks_exact_boundaries(tmp_path: Path, count: int) -> None:
+    path = write_example_parquet(tmp_path / "orders.parquet")
+    with open_restricted_source_connection(path) as connection:
+        connection.read_parquet(str(path)).create_view("data")
+        cache = SqlSnapshotCache(connection)
+        try:
+            snapshot = cache.create(f"SELECT id FROM data ORDER BY id LIMIT {count}")
+            first = fetch_snapshot_rows(RowRequest(start_row=0, end_row=50), snapshot, connection=connection)
+            assert len(first.rows) == min(count, 50)
+            assert first.end_of_result is (count <= 50)
+            if count > 50:
+                last = fetch_snapshot_rows(RowRequest(start_row=50, end_row=100), snapshot, connection=connection)
+                assert len(last.rows) == count - 50
+                assert last.end_of_result is True
+        finally:
+            cache.close()
+
+
 @pytest.mark.parametrize("count", [0, 25, 26, 50])
 def test_json_page_lookahead_marks_exact_boundaries(tmp_path: Path, count: int) -> None:
     path = write_example_parquet(tmp_path / "orders.parquet")

@@ -11,6 +11,17 @@ import {
 import { fetchQueryRows } from "../api/demoApi";
 import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
 
+const GRID_RESULT_CHANGED_MESSAGE = "The SQL result changed while loading rows. Run the query again.";
+const INVALID_ROW_PAGE_MESSAGE = "The server returned an invalid row page. Try again.";
+type PendingRead = { controller: AbortController; fail: () => void };
+type QueryDatasource = IDatasource & { resetErrors: () => void };
+
+class ResultChangedError extends Error {
+  constructor() {
+    super(GRID_RESULT_CHANGED_MESSAGE);
+  }
+}
+
 /** Feed positional SQL results into an infinite grid with stable column keys. */
 function createQueryDatasource(
   resultId: string,
@@ -20,93 +31,188 @@ function createQueryDatasource(
   fetchRows: FetchQueryRows = fetchQueryRows,
   onResultViewStateChange?: (state: ResultViewState) => void,
   firstBlockState: ResultViewState = { sorts: [], filters: {} },
-): IDatasource {
-  let activeQuery: string | null = null;
+): QueryDatasource {
+  let activeQuery: ResultViewState | null = null;
   let revision = 0;
   let destroyed = false;
-  let expired = false;
-  let activePending = 0;
-  const pending = new Set<AbortController>();
+  let terminalError: string | null = null;
+  let firstBlockUsable = true;
+  const initialState = structuredClone(firstBlockState);
+  const pending = new Map<string, PendingRead>();
+  const failures = new Map<string, string>();
 
   return {
     getRows(params: IGetRowsParams<QueryRow>) {
-      if (destroyed || expired) {
+      if (destroyed || terminalError) {
         params.failCallback();
         return;
       }
-      const sorts = params.sortModel.map(({ colId, sort }) => ({ column: colId, direction: sort }));
-      const filters = (params.filterModel ?? {}) as Record<string, StringFilterModel>;
-      const queryKey = JSON.stringify([sorts, filters]);
-      if (queryKey !== activeQuery) {
-        activeQuery = queryKey;
-        onResultViewStateChange?.({ sorts, filters: structuredClone(filters) });
+      const state: ResultViewState = {
+        sorts: params.sortModel.map(({ colId, sort }) => ({ column: colId, direction: sort })),
+        filters: structuredClone(params.filterModel ?? {}) as Record<string, StringFilterModel>,
+      };
+      const queryChanged = !_.isEqual(state, activeQuery);
+      const key = `${params.startRow}:${params.endRow}`;
+      const previous = pending.get(key);
+      const retired = queryChanged ? [...pending.values()] : previous ? [previous] : [];
+      if (queryChanged) {
+        activeQuery = state;
         revision += 1;
-        activePending = 0;
-        for (const controller of pending) controller.abort();
-        onError(null);
+        pending.clear();
+        failures.clear();
       }
       const requestRevision = revision;
       const controller = new AbortController();
-      pending.add(controller);
-      activePending += 1;
+      let settled = false;
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        params.failCallback();
+      };
+      const current = () =>
+        !destroyed &&
+        !terminalError &&
+        requestRevision === revision &&
+        pending.get(key)?.controller === controller &&
+        !controller.signal.aborted;
+
+      // Store the new read before invoking callbacks, which may request another page or query.
+      pending.set(key, { controller, fail });
+      _retire(retired);
+      if (queryChanged && current()) {
+        onError(null);
+        if (current()) onResultViewStateChange?.(structuredClone(state));
+      }
+      if (!current()) {
+        fail();
+        return;
+      }
       onLoading(true);
-      const request = { result_id: resultId, start_row: params.startRow, end_row: params.endRow, sorts, filters };
-      const unchangedFirstPage =
-        _.isEqual({ sorts, filters }, firstBlockState) &&
+      const request = { result_id: resultId, start_row: params.startRow, end_row: params.endRow, ...state };
+      const useFirstBlock =
+        firstBlockUsable &&
+        _.isEqual(state, initialState) &&
         params.startRow === 0 &&
         params.endRow === INITIAL_ROW_BLOCK_SIZE;
-      const blockPromise = unchangedFirstPage ? Promise.resolve(firstBlock) : fetchRows(request, controller.signal);
-      void blockPromise
+      void Promise.resolve()
+        .then(() => (current() ? (useFirstBlock ? firstBlock : fetchRows(request, controller.signal)) : undefined))
         .then((block) => {
-          if (destroyed || expired || requestRevision !== revision) {
-            params.failCallback();
+          if (!current()) {
+            fail();
             return;
           }
-          if (
-            block.start_row !== params.startRow ||
-            block.columns.length !== firstBlock.columns.length ||
-            block.columns.some(
-              (column, index) =>
-                column.name !== firstBlock.columns[index].name ||
-                column.data_type !== firstBlock.columns[index].data_type,
-            )
-          ) {
-            throw new Error("The SQL result changed while loading rows. Run the query again.");
+          let rows: QueryRow[];
+          try {
+            rows = _rows(block, firstBlock.columns, params.startRow, params.endRow);
+          } catch (error) {
+            if (useFirstBlock) firstBlockUsable = false;
+            throw error;
           }
-          const rows = block.rows.map((cells) => {
-            if (cells.length !== block.columns.length) throw new Error("The SQL result returned an invalid row.");
-            return Object.fromEntries(cells.map((cell, index) => [`c${index}`, cell]));
-          });
-          params.successCallback(rows, block.end_of_result ? params.startRow + rows.length : undefined);
-          onError(null);
+          failures.delete(key);
+          onError(failures.values().next().value ?? null);
+          if (!current()) {
+            fail();
+            return;
+          }
+          settled = true;
+          params.successCallback(rows, block!.end_of_result ? params.startRow + rows.length : undefined);
         })
         .catch((error: unknown) => {
-          if (error instanceof ExpiredResultError) {
-            expired = true;
-            for (const pendingController of pending) pendingController.abort();
+          // Expiry applies to the result even when an older filter request reports it.
+          if (
+            !destroyed &&
+            (error instanceof ExpiredResultError || (current() && error instanceof ResultChangedError))
+          ) {
+            terminalError = error instanceof ExpiredResultError ? EXPIRED_RESULT_MESSAGE : GRID_RESULT_CHANGED_MESSAGE;
+            const reads = [...pending.values()];
+            pending.clear();
+            _retire(reads);
+            if (!destroyed) onLoading(false);
+            if (!destroyed) onError(terminalError);
+          } else if (current()) {
+            const message =
+              error instanceof SyntaxError
+                ? INVALID_ROW_PAGE_MESSAGE
+                : error instanceof Error
+                  ? error.message
+                  : "Could not load SQL rows.";
+            failures.set(key, message);
+            onError(message);
           }
-          params.failCallback();
-          if (!destroyed) {
-            if (expired) onError(EXPIRED_RESULT_MESSAGE);
-            else if (requestRevision === revision) {
-              onError(error instanceof Error ? error.message : "Could not load SQL rows.");
-            }
-          }
+          fail();
         })
         .finally(() => {
-          pending.delete(controller);
-          if (!destroyed && requestRevision === revision) {
-            activePending -= 1;
-            if (activePending === 0) onLoading(false);
+          if (pending.get(key)?.controller === controller) {
+            pending.delete(key);
+            if (!destroyed && pending.size === 0) onLoading(false);
           }
         });
+    },
+    resetErrors() {
+      if (destroyed || terminalError) return;
+      failures.clear();
+      onError(null);
     },
     destroy() {
       destroyed = true;
       revision += 1;
-      for (const controller of pending) controller.abort();
+      const reads = [...pending.values()];
+      pending.clear();
+      _retire(reads);
     },
   };
 }
 
-export { createQueryDatasource };
+function _retire(reads: readonly PendingRead[]): void {
+  for (const read of reads) {
+    read.controller.abort();
+    read.fail();
+  }
+}
+
+function _rows(
+  block: QueryRowBlock | undefined,
+  columns: QueryRowBlock["columns"],
+  start: number,
+  end: number,
+): QueryRow[] {
+  if (
+    !block ||
+    !Array.isArray(block.columns) ||
+    !Array.isArray(block.rows) ||
+    typeof block.end_of_result !== "boolean" ||
+    !Number.isSafeInteger(block.start_row) ||
+    block.start_row < 0 ||
+    block.columns.some(
+      (column) => !column || typeof column.name !== "string" || typeof column.data_type !== "string",
+    ) ||
+    block.rows.length > end - start ||
+    (!block.end_of_result && block.rows.length !== end - start)
+  )
+    throw new Error(INVALID_ROW_PAGE_MESSAGE);
+  if (
+    block.start_row !== start ||
+    block.columns.length !== columns.length ||
+    block.columns.some(
+      (column, index) => column.name !== columns[index].name || column.data_type !== columns[index].data_type,
+    )
+  )
+    throw new ResultChangedError();
+  return block.rows.map((cells) => {
+    if (
+      !Array.isArray(cells) ||
+      cells.length !== columns.length ||
+      cells.some(
+        (cell) =>
+          cell !== null &&
+          typeof cell !== "string" &&
+          typeof cell !== "boolean" &&
+          !(typeof cell === "number" && Number.isFinite(cell)),
+      )
+    )
+      throw new Error(INVALID_ROW_PAGE_MESSAGE);
+    return Object.fromEntries(cells.map((cell, index) => [`c${index}`, cell]));
+  });
+}
+
+export { createQueryDatasource, GRID_RESULT_CHANGED_MESSAGE, INVALID_ROW_PAGE_MESSAGE };

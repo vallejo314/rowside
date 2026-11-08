@@ -3,15 +3,42 @@ import { act, forwardRef, useImperativeHandle, useLayoutEffect } from "react";
 import { cleanup, render } from "@testing-library/react";
 import type { AgGridReact, AgGridReactProps } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow } from "../api/contracts";
 import { QueryGrid } from "./QueryGrid";
 
 let gridProps: AgGridReactProps<QueryRow>;
+const gridState = vi.hoisted(() => ({
+  filters: {} as Record<string, unknown>,
+  ranges: [] as Array<{
+    startRow: { rowIndex: number };
+    endRow: { rowIndex: number };
+    columns: Array<{ getColId: () => string }>;
+  }>,
+}));
+
+beforeEach(() => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  gridState.filters = {};
+  gridState.ranges = [];
+});
+afterEach(() => vi.restoreAllMocks());
 
 vi.mock("ag-grid-react", () => ({
   AgGridReact: forwardRef<AgGridReact<QueryRow>, AgGridReactProps<QueryRow>>(function Grid(props, ref) {
-    useImperativeHandle(ref, () => ({ api: { getCellRanges: () => [] } }) as unknown as AgGridReact<QueryRow>);
+    useImperativeHandle(
+      ref,
+      () =>
+        ({
+          api: {
+            getCellRanges: () => gridState.ranges,
+            getColumnState: () => [],
+            getFilterModel: () => gridState.filters,
+            isDestroyed: () => false,
+          },
+        }) as unknown as AgGridReact<QueryRow>,
+      [],
+    );
     useLayoutEffect(() => {
       gridProps = props;
     });
@@ -20,6 +47,57 @@ vi.mock("ag-grid-react", () => ({
 }));
 
 describe("grid clipboard feedback", () => {
+  it.each(["new-copy", "selection", "filters", "result", "unmount"])(
+    "skips legacy fallback after %s retires a copy",
+    async (change) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      let reject!: (error: Error) => void;
+      const old = new Promise<void>((_resolve, fail) => {
+        reject = fail;
+      });
+      const writeText = vi.fn().mockReturnValueOnce(old).mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => true) });
+      const block = { columns: [], rows: [], start_row: 0, end_of_result: true };
+      const ui = render(<QueryGrid resultId="result-a" firstBlock={block} theme="legacy" />);
+      try {
+        act(() =>
+          gridProps.sendToClipboard!({ data: "old" } as Parameters<
+            NonNullable<AgGridReactProps<QueryRow>["sendToClipboard"]>
+          >[0]),
+        );
+        if (change === "new-copy")
+          await act(async () =>
+            gridProps.sendToClipboard!({ data: "new" } as Parameters<
+              NonNullable<AgGridReactProps<QueryRow>["sendToClipboard"]>
+            >[0]),
+          );
+        else if (change === "selection") {
+          gridState.ranges = [
+            { startRow: { rowIndex: 0 }, endRow: { rowIndex: 0 }, columns: [{ getColId: () => "c0" }] },
+          ];
+          act(() =>
+            gridProps.onRangeSelectionChanged!(
+              {} as Parameters<NonNullable<AgGridReactProps<QueryRow>["onRangeSelectionChanged"]>>[0],
+            ),
+          );
+        } else if (change === "filters") gridState.filters = { status: { kind: "values", values: ["A"] } };
+        else if (change === "result") ui.rerender(<QueryGrid resultId="result-b" firstBlock={block} theme="legacy" />);
+        else ui.unmount();
+        await act(async () => {
+          reject(new Error("old copy blocked"));
+          await old.catch(() => {});
+        });
+        expect(document.execCommand).not.toHaveBeenCalled();
+        expect(document.querySelector("textarea")).toBeNull();
+        expect(ui.container.querySelector('[role="alert"]')).toBeNull();
+      } finally {
+        cleanup();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("binds value-choice requests to their result, column and cancellation signal", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const fetchValues = vi.fn(async () => ({ kind: "values" as const, values: ["A"] }));

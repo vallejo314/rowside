@@ -7,8 +7,10 @@ function spreadsheetSafeClipboardValue(value: unknown): unknown {
   return value;
 }
 
-/** Report clipboard denial after trying both supported browser paths. */
-async function copyGridText(text: string): Promise<boolean> {
+/** Try clipboard APIs without starting a fallback if this request is no longer current. */
+async function copyGridText(text: string, isCurrent: () => boolean = () => true): Promise<boolean> {
+  if (!isCurrent()) return false;
+  const previousFocus = document.activeElement;
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -17,7 +19,8 @@ async function copyGridText(text: string): Promise<boolean> {
   } catch {
     // The legacy path can still work when the async clipboard is blocked.
   }
-  const previousFocus = document.activeElement;
+  // Async denial must not overwrite a newer copy or disturb moved focus.
+  if (!isCurrent() || !document.hasFocus() || document.activeElement !== previousFocus) return false;
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.setAttribute("aria-hidden", "true");

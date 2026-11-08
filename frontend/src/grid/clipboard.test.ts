@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
 
 beforeEach(() => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
 });
@@ -30,6 +31,70 @@ describe("spreadsheet-safe clipboard values", () => {
 });
 
 describe("grid clipboard writing", () => {
+  it("does not start legacy copying after focus leaves the document", async () => {
+    let reject!: (error: Error) => void;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: vi.fn(
+          () =>
+            new Promise<void>((_resolve, fail) => {
+              reject = fail;
+            }),
+        ),
+      },
+    });
+    vi.mocked(document.execCommand).mockReturnValue(true);
+    const pending = copyGridText("cells");
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    reject(new Error("document lost focus"));
+    expect(await pending).toBe(false);
+    expect(document.execCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not start a fallback after its copy request is retired", async () => {
+    let reject!: (reason: Error) => void;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const controller = new AbortController();
+    const pending = copyGridText("retired", () => !controller.signal.aborted);
+    controller.abort();
+    reject(new Error("blocked"));
+    expect(await pending).toBe(false);
+    expect(document.execCommand).not.toHaveBeenCalled();
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("does not disturb a different focused control after asynchronous denial", async () => {
+    let reject!: (reason: Error) => void;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: vi.fn(
+          () =>
+            new Promise<void>((_resolve, fail) => {
+              reject = fail;
+            }),
+        ),
+      },
+    });
+    const first = document.createElement("button"),
+      editor = document.createElement("input");
+    document.body.append(first, editor);
+    first.focus();
+    const pending = copyGridText("cells");
+    editor.focus();
+    reject(new Error("blocked"));
+    expect(await pending).toBe(false);
+    expect(document.execCommand).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editor);
+  });
+
   it("uses the async clipboard when it succeeds", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

@@ -86,12 +86,13 @@ function createHostedApi(token: string): ViewerApi {
       });
       return readExportLink(response);
     },
-    async fetchValues(resultId, column) {
+    async fetchValues(resultId, column, signal) {
       return readQueryResponse<ValueOptionsResult>(
         await fetch("/api/viewer/query/values", {
           method: "POST",
           headers: jsonHeaders,
           body: JSON.stringify({ result_id: resultId, column }),
+          signal,
         }),
       );
     },

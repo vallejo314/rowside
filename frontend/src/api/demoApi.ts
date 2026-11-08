@@ -28,12 +28,13 @@ async function fetchDemoSchema(signal?: AbortSignal, datasetId?: string): Promis
 }
 
 /** Load distinct choices from a string column in the current SQL result. */
-async function fetchQueryValues(resultId: string, column: string): Promise<ValueOptionsResult> {
+async function fetchQueryValues(resultId: string, column: string, signal?: AbortSignal): Promise<ValueOptionsResult> {
   return readMetadataResponse<ValueOptionsResult>(
     await fetch("/api/example/query/values", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ result_id: resultId, column }),
+      signal,
     }),
   );
 }

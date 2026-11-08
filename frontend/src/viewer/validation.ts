@@ -1,4 +1,4 @@
-import type { ResultSchema, ResultViewState } from "../api/contracts";
+import { MAX_DISTINCT_VALUES, type ResultSchema, type ResultViewState } from "../api/contracts";
 import type { ColumnLayout, SavedViewDefinition } from "./contracts";
 import type { WorkbookSelection } from "../workbook/contracts";
 
@@ -77,7 +77,7 @@ function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
       _requireValue(
         filter.kind === "values" &&
           Array.isArray(filter.values) &&
-          filter.values.length <= 25 &&
+          filter.values.length <= MAX_DISTINCT_VALUES &&
           filter.values.every((item) => item === null || typeof item === "string"),
         "Invalid value filter.",
       );

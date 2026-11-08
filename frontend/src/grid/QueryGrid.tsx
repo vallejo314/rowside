@@ -10,7 +10,7 @@ import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
 import { fetchQueryRows } from "../api/demoApi";
 import { type FetchQueryRows, type ResultViewState, type QueryRow, type QueryRowBlock } from "../api/contracts";
 import { copyIssue, MAX_COPY_ROWS, noticeAfterRangeChange, selectedRowCount, type CopyIssue } from "./rangeCopy";
-import { type ValueOptionsResult } from "../api/contracts";
+import { type FetchValueOptions } from "../api/contracts";
 import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
 import type { ColumnLayout } from "../viewer/contracts";
 
@@ -31,7 +31,7 @@ type QueryGridProps = {
   firstBlock: QueryRowBlock;
   theme: GridOptions<QueryRow>["theme"];
   fetchRows?: FetchQueryRows;
-  fetchValues?: (resultId: string, column: string) => Promise<ValueOptionsResult>;
+  fetchValues?: FetchValueOptions;
   onResultViewStateChange?: (state: ResultViewState) => void;
   initialGridState?: ResultViewState;
   firstBlockState?: ResultViewState;
@@ -70,7 +70,11 @@ function QueryGrid({
         filter: column.data_type === "VARCHAR" ? { component: StringFilter } : false,
         filterParams:
           column.data_type === "VARCHAR"
-            ? { columnLabel: column.name, loadValues: () => fetchValues(resultId, column.name) }
+            ? {
+                resultId,
+                columnLabel: column.name,
+                loadValues: (signal?: AbortSignal) => fetchValues(resultId, column.name, signal),
+              }
             : undefined,
       })),
     [firstBlock, resultId, fetchValues],

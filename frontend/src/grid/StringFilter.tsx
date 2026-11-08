@@ -1,37 +1,74 @@
 import _ from "lodash";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
-import { type StringFilterModel, type ValueOptionsResult } from "../api/contracts";
+import { MAX_DISTINCT_VALUES, type StringFilterModel, type ValueOptionsResult } from "../api/contracts";
 
 type StringFilterProps = {
+  resultId: string;
   columnLabel: string;
   model: StringFilterModel | null;
   onModelChange: (model: StringFilterModel | null) => void;
-  loadValues: () => Promise<ValueOptionsResult>;
+  loadValues: (signal?: AbortSignal) => Promise<ValueOptionsResult>;
 };
+type ChoiceRequest = { controller: AbortController; timer: ReturnType<typeof setTimeout> };
+const INVALID_CHOICES_MESSAGE = "Could not load value choices. Try again or use the text filter.";
+
+/** Keep value choices within their query result and column. */
+function StringFilter(props: StringFilterProps) {
+  return <StringFilterControls key={JSON.stringify([props.resultId, props.columnLabel])} {...props} />;
+}
 
 /** Render text conditions and an on-demand value picker for a string column. */
-function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringFilterProps) {
+function StringFilterControls({ columnLabel, model, onModelChange, loadValues }: StringFilterProps) {
   const inputId = useId();
   const pickerId = useId();
-  const [operator, setOperator] = useState<"contains" | "equals">(model?.kind === "text" ? model.operator : "contains");
+  const [operatorDraft, setOperator] = useState<"contains" | "equals">(
+    model?.kind === "text" ? model.operator : "contains",
+  );
+  const operator = model?.kind === "text" ? model.operator : operatorDraft;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [valueResult, setValueResult] = useState<ValueOptionsResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const requestRef = useRef<ChoiceRequest | null>(null);
   const options = valueResult?.kind === "values" ? valueResult.values : null;
-  const selected = model?.kind === "values" ? model.values : options;
+  const selected =
+    model?.kind === "values" ? (options?.filter((value) => model.values.includes(value)) ?? model.values) : options;
   const title = `Filter ${columnLabel.charAt(0).toLocaleUpperCase()}${columnLabel.slice(1)}`;
+
+  useEffect(
+    () => () => {
+      const request = requestRef.current;
+      requestRef.current = null;
+      if (request) {
+        clearTimeout(request.timer);
+        request.controller.abort();
+      }
+    },
+    [],
+  );
+
+  function changeModel(next: StringFilterModel | null) {
+    setOperator(operator);
+    onModelChange(next);
+  }
 
   /** Fetch value choices once and show a loading message only for slower requests. */
   async function _loadOptions() {
+    if (requestRef.current) return;
+    const controller = new AbortController();
     setLoading(true);
     setShowLoading(false);
     setMessage(null);
-    const loadingTimer = setTimeout(() => setShowLoading(true), 200);
+    const loadingTimer = setTimeout(() => {
+      if (requestRef.current?.controller === controller) setShowLoading(true);
+    }, 200);
+    requestRef.current = { controller, timer: loadingTimer };
     try {
-      const result = await loadValues();
+      const response = await loadValues(controller.signal);
+      if (controller.signal.aborted) return;
+      const result = _valueOptions(response);
       setValueResult(result);
       if (result.kind !== "values") {
         setMessage(
@@ -41,11 +78,21 @@ function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringF
         );
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load values. Try the text filter.");
+      if (!controller.signal.aborted)
+        setMessage(
+          error instanceof SyntaxError
+            ? INVALID_CHOICES_MESSAGE
+            : error instanceof Error
+              ? error.message
+              : INVALID_CHOICES_MESSAGE,
+        );
     } finally {
       clearTimeout(loadingTimer);
-      setLoading(false);
-      setShowLoading(false);
+      if (requestRef.current?.controller === controller) {
+        requestRef.current = null;
+        setLoading(false);
+        setShowLoading(false);
+      }
     }
   }
 
@@ -75,7 +122,7 @@ function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringF
           value={model?.kind === "text" ? model.value : ""}
           onChange={(event) => {
             const value = event.target.value;
-            onModelChange(value.length > 0 ? { kind: "text", operator, value } : null);
+            changeModel(value.length > 0 ? { kind: "text", operator, value } : null);
           }}
         />
       </div>
@@ -109,14 +156,14 @@ function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringF
             <p>Values in the full query result</p>
             {model?.kind === "text" && <p>Choosing a value replaces the text condition.</p>}
             <div className="string-filter__actions">
-              <Button type="button" variant="subtle" size="xs" onClick={() => onModelChange(null)}>
+              <Button type="button" variant="subtle" size="xs" onClick={() => changeModel(null)}>
                 All
               </Button>
               <Button
                 type="button"
                 variant="subtle"
                 size="xs"
-                onClick={() => onModelChange({ kind: "values", values: [] })}
+                onClick={() => changeModel({ kind: "values", values: [] })}
               >
                 None
               </Button>
@@ -133,7 +180,7 @@ function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringF
                       const values = selected?.includes(value)
                         ? _.without(selected, value)
                         : [...(selected ?? []), value];
-                      onModelChange(values.length === options.length ? null : { kind: "values", values });
+                      changeModel(values.length === options.length ? null : { kind: "values", values });
                     }}
                   />
                   <Button
@@ -141,7 +188,7 @@ function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringF
                     variant="subtle"
                     size="xs"
                     aria-label={`Show only ${valueLabel} in ${columnLabel}`}
-                    onClick={() => onModelChange({ kind: "values", values: [value] })}
+                    onClick={() => changeModel({ kind: "values", values: [value] })}
                   >
                     Only
                   </Button>
@@ -153,6 +200,21 @@ function StringFilter({ columnLabel, model, onModelChange, loadValues }: StringF
       </div>
     </div>
   );
+}
+
+function _valueOptions(value: unknown): ValueOptionsResult {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error(INVALID_CHOICES_MESSAGE);
+  const payload = value as Record<string, unknown>;
+  if (payload.kind === "too_many" || payload.kind === "too_long") return { kind: payload.kind };
+  if (payload.kind !== "values" || !Array.isArray(payload.values) || payload.values.length > MAX_DISTINCT_VALUES)
+    throw new Error(INVALID_CHOICES_MESSAGE);
+  const choices: unknown[] = payload.values;
+  const values: Array<string | null> = [];
+  for (const item of choices) {
+    if (item !== null && typeof item !== "string") throw new Error(INVALID_CHOICES_MESSAGE);
+    if (!values.includes(item)) values.push(item);
+  }
+  return { kind: "values", values };
 }
 
 export { StringFilter };

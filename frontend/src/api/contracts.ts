@@ -51,6 +51,7 @@ type JsonResultPage = {
 };
 
 type FetchJsonPage = (request: QueryRowsRequest, signal?: AbortSignal) => Promise<JsonResultPage>;
+type FetchValueOptions = (resultId: string, column: string, signal?: AbortSignal) => Promise<ValueOptionsResult>;
 
 type HostedReader =
   | { format: "parquet" }
@@ -83,7 +84,7 @@ type ViewerApi = {
     state: ResultViewState,
     signal?: AbortSignal,
   ) => Promise<ExportLink>;
-  fetchValues: (resultId: string, column: string) => Promise<ValueOptionsResult>;
+  fetchValues: FetchValueOptions;
 };
 
 const EXPORT_FORMATS = [
@@ -96,6 +97,7 @@ type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
 type ExportLink = { download_path: string; expires_in_seconds: number };
 
 const INITIAL_ROW_BLOCK_SIZE = 50;
+const MAX_DISTINCT_VALUES = 25;
 
 export {
   type CellValue,
@@ -111,6 +113,7 @@ export {
   type DemoSourceInfo,
   type JsonResultPage,
   type FetchJsonPage,
+  type FetchValueOptions,
   type HostedReader,
   type HostedSourceInfo,
   type ViewerSourceInfo,
@@ -119,4 +122,5 @@ export {
   type ExportFormat,
   type ExportLink,
   INITIAL_ROW_BLOCK_SIZE,
+  MAX_DISTINCT_VALUES,
 };

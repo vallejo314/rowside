@@ -1,0 +1,54 @@
+import { MantineProvider } from "@mantine/core";
+import { expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import type { FetchQueryRows, FetchValueOptions, QueryRowBlock, ResultViewState } from "../api/contracts";
+import { QueryGrid } from "./QueryGrid";
+import { viewerTheme } from "./gridSetup";
+import "@mantine/core/styles.css";
+import "../styles.css";
+
+it("replaces unavailable saved choices without clearing the grid filter", async () => {
+  await page.viewport(1280, 800);
+  const initial: ResultViewState = { sorts: [], filters: { status: { kind: "values", values: ["missing"] } } };
+  const block: QueryRowBlock = {
+    columns: [{ name: "status", data_type: "VARCHAR" }],
+    rows: [],
+    start_row: 0,
+    end_of_result: true,
+  };
+  const values = vi.fn<FetchValueOptions>(async () => ({ kind: "values", values: ["A", "B"] }));
+  const rows = vi.fn<FetchQueryRows>(async (request) => {
+    const filter = request.filters.status;
+    const available = ["A", "B"].filter(
+      (value) => !filter || (filter.kind === "values" && filter.values.includes(value)),
+    );
+    return { ...block, rows: available.map((value) => [value]), start_row: request.start_row };
+  });
+  const observed = vi.fn<(state: ResultViewState) => void>();
+  await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <QueryGrid
+          resultId="result-a"
+          firstBlock={block}
+          theme={viewerTheme}
+          initialGridState={initial}
+          firstBlockState={initial}
+          fetchRows={rows}
+          fetchValues={values}
+          onResultViewStateChange={observed}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  await page.getByRole("columnheader", { name: /status/ }).click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await page.getByRole("button", { name: "Choose Values" }).click();
+  const choice = page.getByRole("checkbox", { name: '"A"', exact: true });
+  await expect.element(choice).not.toBeChecked();
+  await choice.click();
+  await expect.poll(() => observed.mock.lastCall?.[0].filters.status).toEqual({ kind: "values", values: ["A"] });
+  await expect.poll(() => rows.mock.lastCall?.[0].filters.status).toEqual({ kind: "values", values: ["A"] });
+  expect(values).toHaveBeenCalledExactlyOnceWith("result-a", "status", expect.any(AbortSignal));
+});

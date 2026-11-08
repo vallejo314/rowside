@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from "@uiw/react-codemirror";
 import { act } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/contracts";
@@ -66,15 +66,12 @@ it("resets the real editor after editing and saving a view", async () => {
       savePreferences: vi.fn(),
     },
   };
-  const flush = (milliseconds = 10) =>
-    act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, milliseconds));
-    });
   try {
     const { container } = render(<App api={api} />);
     const button = (label: string) =>
       [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
-    await flush();
+    await waitFor(() => expect(container.querySelector(".cm-content")).not.toBeNull());
+    await waitFor(() => expect(api.fetchRun).toHaveBeenCalledOnce());
     const editor = EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
     const sql = "SELECT * FROM data WHERE amount > 30";
     await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: sql } }));
@@ -90,17 +87,16 @@ it("resets the real editor after editing and saving a view", async () => {
       name.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => button("Save View").click());
-    await flush();
-    expect(records[0].definition.sql).toBe(sql);
+    await waitFor(() => expect(records[0]?.definition.sql).toBe(sql));
+    await waitFor(() => expect(button("View Actions")?.disabled).toBe(false));
     await act(async () => button("View Actions").click());
     expect(button("Delete Private View").disabled).toBe(true);
     await act(async () => button("View Actions").click());
     expect(editor.state.doc.toString()).toBe(sql);
     expect(button("Reset").disabled).toBe(false);
     await act(async () => button("Reset").click());
-    // CodeMirror defers controlled updates for 200 ms after typing.
-    await flush(250);
-    expect(editor.state.doc.toString()).toBe("SELECT * FROM data");
+    // Wait for CodeMirror to apply the controlled draft after typing.
+    await waitFor(() => expect(editor.state.doc.toString()).toBe("SELECT * FROM data"), { timeout: 3000 });
     expect(api.fetchRun).toHaveBeenCalledTimes(2);
     await act(async () => button("Run").click());
     expect(api.fetchRun).toHaveBeenLastCalledWith("SELECT * FROM data", expect.any(AbortSignal), undefined);

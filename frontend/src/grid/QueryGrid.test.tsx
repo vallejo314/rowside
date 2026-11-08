@@ -2,6 +2,7 @@
 import { act, forwardRef, useImperativeHandle, useLayoutEffect } from "react";
 import { cleanup, render } from "@testing-library/react";
 import type { AgGridReact, AgGridReactProps } from "ag-grid-react";
+import type { ColDef } from "ag-grid-community";
 import { describe, expect, it, vi } from "vitest";
 import type { QueryRow } from "../api/contracts";
 import { QueryGrid } from "./QueryGrid";
@@ -19,6 +20,37 @@ vi.mock("ag-grid-react", () => ({
 }));
 
 describe("grid clipboard feedback", () => {
+  it("binds value-choice requests to their result, column and cancellation signal", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchValues = vi.fn(async () => ({ kind: "values" as const, values: ["A"] }));
+    render(
+      <QueryGrid
+        resultId="result-a"
+        firstBlock={{
+          columns: [{ name: "status", data_type: "VARCHAR" }],
+          rows: [["A"]],
+          start_row: 0,
+          end_of_result: true,
+        }}
+        theme="legacy"
+        fetchValues={fetchValues}
+      />,
+    );
+    try {
+      const params = (gridProps.columnDefs![0] as ColDef<QueryRow>).filterParams;
+      expect(params.resultId).toBe("result-a");
+      expect(params.columnLabel).toBe("status");
+      const controller = new AbortController();
+      await act(async () => {
+        await params.loadValues(controller.signal);
+      });
+      expect(fetchValues).toHaveBeenCalledExactlyOnceWith("result-a", "status", controller.signal);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows browser denial from the supplied clipboard writer", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });

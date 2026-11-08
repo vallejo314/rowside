@@ -57,8 +57,8 @@ function createDatabaseApi(token: string, resourceId: string) {
       post("rows", request, signal),
     fetchJson: (request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> =>
       post("json", request, signal),
-    fetchValues: (resultId: string, column: string): Promise<ValueOptionsResult> =>
-      post("values", { result_id: resultId, column }),
+    fetchValues: (resultId: string, column: string, signal?: AbortSignal): Promise<ValueOptionsResult> =>
+      post("values", { result_id: resultId, column }, signal),
     fetchExport: (
       format: ExportFormat,
       resultId: string,

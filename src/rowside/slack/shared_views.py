@@ -10,7 +10,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from rowside.auth.viewer_sessions import ViewerSessions
 from rowside.domain.db_resource import DatabaseResourceRegistry, database_scope_key
 from rowside.domain.saved_view import DatabaseSavedSource, SavedSource, SavedView
-from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext, ViewMessage
+from rowside.domain.viewer_launch import SlackThread, ViewMessage
 from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.db_reader_card import database_reader_card_metadata
@@ -172,14 +172,9 @@ async def present_database_shared_details(
         file_id=database_scope_key(resource.id, resource.kind),
     )
     target = await store.get_shared(scope, opened.entity_id)
-    thread = (
-        SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)
-        if opened.channel_id and opened.message_ts
-        else None
-    )
     ticket = sessions.issue_launch(
         DatabaseViewerScope(team_id=opened.team_id, user_id=opened.user_id),
-        ViewerLaunchContext(thread=thread, shared_view_id=opened.entity_id),
+        opened.launch_context(shared_view_id=opened.entity_id),
     )
     metadata = (
         shared_card_metadata(viewer_origin, target.view)
@@ -212,12 +207,7 @@ async def present_shared_details(
     scope = ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=source.file_id)
     checked = await authorize_viewer_file(scope, user_client)
     target = await store.get_shared(scope, opened.entity_id)
-    thread = (
-        SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)
-        if opened.channel_id and opened.message_ts
-        else None
-    )
-    ticket = sessions.issue_launch(scope, ViewerLaunchContext(thread=thread, shared_view_id=opened.entity_id))
+    ticket = sessions.issue_launch(scope, opened.launch_context(shared_view_id=opened.entity_id))
     metadata = file_card_metadata(
         viewer_origin, source.file_id, target.view.name if target.view else checked.file.filename
     )

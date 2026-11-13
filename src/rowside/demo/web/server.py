@@ -2,8 +2,8 @@
 
 import os
 import re
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -17,11 +17,8 @@ from rowside.demo.web.source import DemoSourceInfo, DemoSourceKind, selected_dem
 from rowside.domain.excel_export import ExcelExportError
 from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from rowside.domain.export_download import (
-    ExportDownloadCapacityError,
     ExportDownloadTickets,
     ExportLink,
-    ExportSuperseded,
-    ExportTooLargeError,
     InvalidExportDownload,
 )
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
@@ -52,7 +49,7 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.domain.worker_limits import MIB, WorkerLimits, worker_limits_from_env
-from rowside.export_response import export_download_response
+from rowside.export_response import export_download_response, export_preparation_errors
 from rowside.viewer_state.api import create_state_router
 from rowside.viewer_state.publishing import ViewSharing
 from rowside.viewer_state.store import ViewerStateStore
@@ -212,18 +209,12 @@ def create_app(
         """
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
-        try:
+        with _worker_errors(size_detail="Schema is too large to preview", timeout_detail="Schema request timed out"):
             return (
                 await session_manager.fetch_schema()
                 if dataset_id is None
                 else await session_manager.fetch_schema(dataset_id=dataset_id)
             )
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="Schema is too large to preview") from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="Schema request timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.post("/api/example/query/run")
     async def run_example_sql(request: QueryRowRequest) -> QueryRunResult:
@@ -232,17 +223,14 @@ def create_app(
             raise HTTPException(status_code=503, detail=missing_source_message)
         attempt = publication.begin_query("demo", request.dataset_id)
         try:
-            result = await session_manager.run_query(request)
+            with _worker_errors(
+                size_detail="Query block is too large to preview", timeout_detail="SQL query timed out"
+            ):
+                result = await session_manager.run_query(request)
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except SqlSnapshotTooLargeError as error:
             raise HTTPException(status_code=413, detail=str(error)) from error
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="Query block is too large to preview") from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="SQL query timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
         publication.publish_query("demo", attempt)
         downloads.activate_result("demo", result.result_id)
         return result
@@ -256,17 +244,14 @@ def create_app(
             raise HTTPException(status_code=503, detail=missing_source_message)
         attempt = publication.begin_view("demo")
         try:
-            result = await session_manager.apply_query(definition.query_request())
+            with _worker_errors(
+                size_detail="Query block is too large to preview", timeout_detail="SQL query timed out"
+            ):
+                result = await session_manager.apply_query(definition.query_request())
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except SqlSnapshotTooLargeError as error:
             raise HTTPException(status_code=413, detail=str(error)) from error
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="Query block is too large to preview") from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="SQL query timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
         publication.publish_view("demo", attempt, result.dataset.dataset_id if result.dataset else None)
         downloads.activate_result("demo", result.result_id)
         return result
@@ -277,17 +262,14 @@ def create_app(
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
         try:
-            return await session_manager.fetch_query_rows(request)
+            with _worker_errors(
+                size_detail="Query block is too large to preview", timeout_detail="SQL query timed out"
+            ):
+                return await session_manager.fetch_query_rows(request)
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="Query block is too large to preview") from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="SQL query timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.post("/api/example/query/json")
     async def get_example_query_json(request: SnapshotRowRequest) -> SnapshotJsonPage:
@@ -295,17 +277,12 @@ def create_app(
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
         try:
-            return await session_manager.fetch_query_json(request)
+            with _worker_errors(size_detail="JSON page is too large to preview", timeout_detail="JSON page timed out"):
+                return await session_manager.fetch_query_json(request)
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="JSON page is too large to preview") from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="JSON page timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     @viewer_app.post("/api/example/query/export/{format}")
     async def export_example_query(
@@ -320,33 +297,26 @@ def create_app(
             return result.content
 
         try:
-            ticket = await downloads.prepare("demo", request.result_id, format, produce)
-            return ExportLink(
-                download_path=http_request.url_for("download_example_export", format=format, ticket=ticket).path,
-                expires_in_seconds=downloads.ttl_seconds,
-            )
+            with (
+                _worker_errors(
+                    size_detail=f"{format.upper()} export exceeds the {limits.max_export_mib} MiB limit",
+                    timeout_detail=f"{format.title()} export timed out",
+                ),
+                export_preparation_errors(
+                    size_detail=f"Export exceeds the {limits.max_export_mib} MiB limit",
+                ),
+            ):
+                ticket = await downloads.prepare("demo", request.result_id, format, produce)
+                return ExportLink(
+                    download_path=http_request.url_for("download_example_export", format=format, ticket=ticket).path,
+                    expires_in_seconds=downloads.ttl_seconds,
+                )
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(
-                status_code=413, detail=f"{format.upper()} export exceeds the {limits.max_export_mib} MiB limit"
-            ) from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail=f"{format.title()} export timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
         except ExcelExportError as error:
             raise HTTPException(status_code=error.status_code, detail=str(error)) from error
-        except ExportDownloadCapacityError as error:
-            raise HTTPException(status_code=503, detail="Too many pending downloads; retry") from error
-        except ExportTooLargeError as error:
-            raise HTTPException(
-                status_code=413, detail=f"Export exceeds the {limits.max_export_mib} MiB limit"
-            ) from error
-        except ExportSuperseded as error:
-            raise HTTPException(status_code=409, detail="Query or export was replaced; retry") from error
 
     @viewer_app.get("/api/example/query/download/{format}/{ticket}", name="download_example_export")
     async def download_example_export(format: ExportFormat, ticket: str) -> Response:
@@ -363,19 +333,29 @@ def create_app(
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
         try:
-            return await session_manager.fetch_query_values(request)
+            with _worker_errors(
+                size_detail="Query choices are too large to preview", timeout_detail="Query choices request timed out"
+            ):
+                return await session_manager.fetch_query_values(request)
         except UnknownSqlSnapshotError as error:
             raise HTTPException(status_code=410, detail=str(error)) from error
         except InvalidSqlError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        except WorkerOutputTooLargeError as error:
-            raise HTTPException(status_code=413, detail="Query choices are too large to preview") from error
-        except WorkerTimeoutError as error:
-            raise HTTPException(status_code=504, detail="Query choices request timed out") from error
-        except WorkerProcessError as error:
-            raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
     return viewer_app
+
+
+@contextmanager
+def _worker_errors(*, size_detail: str, timeout_detail: str) -> Iterator[None]:
+    """Map worker size and timeout failures to route messages, and process failures to an unavailable response."""
+    try:
+        yield
+    except WorkerOutputTooLargeError as error:
+        raise HTTPException(status_code=413, detail=size_detail) from error
+    except WorkerTimeoutError as error:
+        raise HTTPException(status_code=504, detail=timeout_detail) from error
+    except WorkerProcessError as error:
+        raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
 
 _source_path, _source_kind = selected_demo_source()

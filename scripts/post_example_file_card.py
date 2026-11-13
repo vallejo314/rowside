@@ -20,7 +20,8 @@ from rowside.demo.fixtures.workbook import write_example_workbook
 from rowside.demo.posting_records import read_record, write_record
 from rowside.domain.file_format import FileFormat
 from rowside.runtime_environment import load_environment, runtime_path
-from rowside.slack.work_object_details import file_card_metadata, file_entity_url
+from rowside.slack.embed_policy import validate_viewer_origin
+from rowside.slack.work_object_details import file_card_metadata
 
 ROOT = Path(__file__).resolve().parent.parent
 CARD_RECORD = ROOT / ".tools" / "rowside" / "example-file-card.json"
@@ -51,8 +52,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Ready to post {path.name} ({path.stat().st_size} bytes) in {channel_id}, then reply with its card")
         return
 
-    origin = _value("ROWSIDE_PUBLIC_ORIGIN", environment)
-    file_entity_url(origin, "F0")  # Check the origin before uploading a new Slack file.
+    origin = validate_viewer_origin(_value("ROWSIDE_PUBLIC_ORIGIN", environment))
     bot_token = _value("SLACK_BOT_TOKEN", environment)
     if not bot_token.startswith("xoxb-"):
         raise ValueError("SLACK_BOT_TOKEN must be a bot token")

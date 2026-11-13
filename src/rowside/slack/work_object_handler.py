@@ -9,7 +9,6 @@ from slack_sdk.web.async_client import AsyncWebClient
 from rowside.auth.viewer_sessions import ViewerCapacityError, ViewerSessions
 from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.domain.saved_view import SavedSource
-from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
 from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.db_reader_card import (
@@ -72,14 +71,9 @@ def create_work_object_handler(
                 _LOGGER.info("database_reader_open access_denied")
                 return
             try:
-                thread = (
-                    SlackThread(channel_id=opened.channel_id, thread_ts=opened.thread_ts or opened.message_ts)
-                    if opened.channel_id and opened.message_ts
-                    else None
-                )
                 ticket = sessions.issue_launch(
                     DatabaseViewerScope(team_id=opened.team_id, user_id=opened.user_id),
-                    ViewerLaunchContext(thread=thread),
+                    opened.launch_context(),
                 )
             except ViewerCapacityError:
                 await _present_error(bot_client, opened.trigger_id, "internal_error")

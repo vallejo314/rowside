@@ -13,7 +13,7 @@ from slack_sdk.errors import SlackApiError
 
 from rowside.domain.worker_limits import worker_limits_from_env
 from rowside.runtime_environment import load_environment, runtime_path
-from rowside.slack.work_object_details import file_entity_url
+from rowside.slack.embed_policy import validate_viewer_origin
 from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,9 +99,7 @@ def _environment(env_file: Path | None = None, *, require_credentials: bool = Tr
         if require_credentials and not env.get(name):
             raise ValueError(f"{name} is required for the hosted Slack demo")
     if env.get("ROWSIDE_PUBLIC_ORIGIN"):
-        origin = env["ROWSIDE_PUBLIC_ORIGIN"].rstrip("/")
-        file_entity_url(origin, "F0")
-        env["ROWSIDE_PUBLIC_ORIGIN"] = origin
+        env["ROWSIDE_PUBLIC_ORIGIN"] = validate_viewer_origin(env["ROWSIDE_PUBLIC_ORIGIN"].rstrip("/"))
     api_port = port_from_env("ROWSIDE_API_PORT", DEFAULT_API_PORT, env)
     supervisor_port = port_from_env("ROWSIDE_SUPERVISOR_PORT", DEFAULT_SUPERVISOR_PORT, env)
     if api_port == supervisor_port:

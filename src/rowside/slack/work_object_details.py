@@ -1,14 +1,13 @@
 """Build Work Object file metadata and per-click embed URLs."""
 
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from rowside.domain.authorized_file import AuthorizedSlackFile
 from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.embed_metadata import embed_attributes
+from rowside.slack.embed_policy import validate_viewer_origin
 from rowside.slack.file_access import APP_FILE_REF_TYPE
-
-_PRODUCT_NAME = "Rowside"
-_EMBED_MIME_TYPE = "application/vnd.slack-embed"
 
 
 class InvalidFileCard(ValueError):
@@ -19,19 +18,19 @@ def file_entity_url(viewer_origin: str, file_id: str) -> str:
     """Identify a Slack file card without putting credentials in its public URL."""
     if not file_id:
         raise ValueError("File ID is required")
-    return f"{_validated_origin(viewer_origin)}/files/{quote(file_id, safe='')}"
+    return f"{validate_viewer_origin(viewer_origin)}/files/{quote(file_id, safe='')}"
 
 
 def database_reader_entity_url(viewer_origin: str) -> str:
     """Identify a Rowside database reader independently of any Slack file."""
-    return f"{_validated_origin(viewer_origin)}/reader"
+    return f"{validate_viewer_origin(viewer_origin)}/reader"
 
 
 def embed_preview_url(viewer_origin: str, ticket: str) -> str:
     """Place one short-lived launch ticket in the per-click iframe URL."""
     if not ticket or len(ticket) > 256:
         raise ValueError("Viewer launch ticket is invalid")
-    return f"{_validated_origin(viewer_origin)}/embed/viewer?ticket={quote(ticket, safe='')}"
+    return f"{validate_viewer_origin(viewer_origin)}/embed/viewer?ticket={quote(ticket, safe='')}"
 
 
 def require_file_card(opened: WorkObjectOpen, viewer_origin: str) -> str:
@@ -60,11 +59,7 @@ def file_card_metadata(viewer_origin: str, file_id: str, filename: str) -> dict[
                 "external_ref": {"id": file_id, "type": APP_FILE_REF_TYPE},
                 "entity_type": "slack#/entities/file",
                 "entity_payload": {
-                    "attributes": {
-                        "title": {"text": filename},
-                        "product_name": _PRODUCT_NAME,
-                        "full_size_preview": {"is_supported": True, "mime_type": _EMBED_MIME_TYPE},
-                    },
+                    "attributes": embed_attributes(filename),
                     "fields": {},
                 },
             }
@@ -89,39 +84,7 @@ def file_details_metadata(
         "url": expected_url,
         "external_ref": {"id": scope.file_id, "type": APP_FILE_REF_TYPE},
         "entity_payload": {
-            "attributes": {
-                "title": {"text": file.filename},
-                "product_name": _PRODUCT_NAME,
-                "full_size_preview": {
-                    "is_supported": True,
-                    "mime_type": _EMBED_MIME_TYPE,
-                    "preview_url": embed_preview_url(viewer_origin, ticket),
-                },
-            },
+            "attributes": embed_attributes(file.filename, preview_url=embed_preview_url(viewer_origin, ticket)),
             "fields": {},
         },
     }
-
-
-def _validated_origin(viewer_origin: str) -> str:
-    """Check the origin's URL form; public reachability is checked at deployment."""
-    try:
-        parts = urlsplit(viewer_origin)
-        host = parts.hostname
-        valid = (
-            parts.scheme == "https"
-            and host is not None
-            and parts.path in ("", "/")
-            and not parts.query
-            and not parts.fragment
-            and parts.username is None
-            and parts.password is None
-            and parts.port in (None, 443)
-            and host not in ("slack.com", "slack-gov.com", "slack-mcps.com")
-            and not host.endswith((".slack.com", ".slack-gov.com", ".slack-mcps.com"))
-        )
-    except ValueError as error:
-        raise ValueError("Viewer origin must be an HTTPS origin outside Slack's domains") from error
-    if not valid:
-        raise ValueError("Viewer origin must be an HTTPS origin outside Slack's domains")
-    return viewer_origin.rstrip("/")

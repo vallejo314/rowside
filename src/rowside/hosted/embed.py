@@ -9,8 +9,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp
 
 from rowside.auth.viewer_sessions import InvalidLaunchTicket, ViewerSessions
-
-SLACK_FRAME_ANCESTORS = "https://*.slack.com https://*.slack-gov.com https://*.slack-mcps.com"
+from rowside.slack.embed_policy import SLACK_FRAME_ANCESTORS
 
 
 def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_origin: str) -> APIRouter:

@@ -11,11 +11,8 @@ from rowside.auth.viewer_sessions import ViewerSessionIdentity, ViewerSessions
 from rowside.domain.excel_export import ExcelExportError
 from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from rowside.domain.export_download import (
-    ExportDownloadCapacityError,
     ExportDownloadTickets,
     ExportLink,
-    ExportSuperseded,
-    ExportTooLargeError,
     InvalidExportDownload,
 )
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
@@ -45,7 +42,7 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.domain.worker_limits import MIB, WorkerLimits
-from rowside.export_response import export_download_response
+from rowside.export_response import export_download_response, export_preparation_errors
 from rowside.hosted.file_source import MissingSlackUserToken
 from rowside.hosted.models import ViewerSourceInfo
 from rowside.hosted.query_manager import HostedQueryManager, HostedWorkerCapacityError
@@ -205,16 +202,10 @@ def create_hosted_query_router(
             )
             return result.content
 
-        try:
+        with export_preparation_errors(
+            size_detail=f"Export exceeds the {limits.max_export_mib} MiB limit",
+        ):
             ticket = await downloads.prepare(owner, request.result_id, format, produce)
-        except ExportDownloadCapacityError as error:
-            raise HTTPException(status_code=503, detail="Too many pending downloads; retry") from error
-        except ExportTooLargeError as error:
-            raise HTTPException(
-                status_code=413, detail=f"Export exceeds the {limits.max_export_mib} MiB limit"
-            ) from error
-        except ExportSuperseded as error:
-            raise HTTPException(status_code=409, detail="Query or export was replaced; retry") from error
         _LOGGER.info("%s_export_ready result_id=%s", format, request.result_id)
         return ExportLink(
             download_path=http_request.url_for("download_export", format=format, ticket=ticket).path,

@@ -3,6 +3,7 @@
 from typing import Any
 
 from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.embed_metadata import embed_attributes
 from rowside.slack.work_object_details import database_reader_entity_url, embed_preview_url
 
 DB_READER_ENTITY_ID = "reader"
@@ -46,12 +47,7 @@ def _entity(viewer_origin: str) -> dict[str, Any]:
         "external_ref": {"id": DB_READER_ENTITY_ID, "type": DB_READER_REF_TYPE},
         "entity_type": _ITEM_TYPE,
         "entity_payload": {
-            "attributes": {
-                "title": {"text": "Database Reader"},
-                "display_type": "Data Reader",
-                "product_name": "Rowside",
-                "full_size_preview": {"is_supported": True, "mime_type": "application/vnd.slack-embed"},
-            },
+            "attributes": embed_attributes("Database Reader", display_type="Data Reader"),
             "custom_fields": [{"key": "source", "label": "Source", "type": "string", "value": "Configured databases"}],
         },
     }

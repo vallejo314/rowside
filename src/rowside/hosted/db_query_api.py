@@ -18,11 +18,8 @@ from rowside.domain.db_query import (
 from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.domain.export import ExportFormat
 from rowside.domain.export_download import (
-    ExportDownloadCapacityError,
     ExportDownloadTickets,
     ExportLink,
-    ExportSuperseded,
-    ExportTooLargeError,
     InvalidExportDownload,
 )
 from rowside.domain.query_session import QueryRunResult, SnapshotExportResult, SnapshotJsonPage
@@ -30,12 +27,19 @@ from rowside.domain.row_block import RowBlock
 from rowside.domain.row_request import RowRequest
 from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.worker_limits import MIB, WorkerLimits
-from rowside.export_response import export_download_response
+from rowside.export_response import export_download_response, export_preparation_errors
 from rowside.worker.db_protocol import DatabaseOperation, DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
 _Model = TypeVar("_Model", bound=BaseModel)
+
+
+class _ValueResult(BaseModel):
+    """Validate a picker response before mapping its tagged variant."""
+
+    kind: str
+    values: tuple[str | None, ...] | None = None
 
 
 class DatabaseWorkerClient(Protocol):
@@ -183,16 +187,14 @@ def create_database_query_router(
             )
             return result.content
 
-        try:
+        with export_preparation_errors(
+            capacity_detail="Too many pending downloads",
+            size_detail="Export exceeds the size limit",
+            superseded_detail="Result or export was replaced",
+        ):
             ticket = await downloads.prepare(
                 _download_owner(viewer.session_id, request.resource_id), request.result_id, format, produce
             )
-        except ExportDownloadCapacityError as error:
-            raise HTTPException(status_code=503, detail="Too many pending downloads") from error
-        except ExportTooLargeError as error:
-            raise HTTPException(status_code=413, detail="Export exceeds the size limit") from error
-        except ExportSuperseded as error:
-            raise HTTPException(status_code=409, detail="Result or export was replaced") from error
         return ExportLink(
             download_path=http_request.url_for("download_database_export", format=format, ticket=ticket).path,
             expires_in_seconds=downloads.ttl_seconds,
@@ -208,13 +210,6 @@ def create_database_query_router(
         return export_download_response(format, content)
 
     return router
-
-
-class _ValueResult(BaseModel):
-    """Validate a picker response before mapping its tagged variant."""
-
-    kind: str
-    values: tuple[str | None, ...] | None = None
 
 
 def _download_owner(session_id: str, resource_id: str) -> str:

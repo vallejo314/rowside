@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
+
 
 class WorkObjectOpen(BaseModel):
     """Carry a Work Object actor and entity without granting file access."""
@@ -17,3 +19,12 @@ class WorkObjectOpen(BaseModel):
     message_ts: str | None = Field(default=None, min_length=1)
     thread_ts: str | None = Field(default=None, pattern=r"^[0-9]+\.[0-9]+$", max_length=32)
     trigger_id: str = Field(min_length=1)
+
+    def launch_context(self, *, shared_view_id: str | None = None) -> ViewerLaunchContext:
+        """Build viewer context from the click's optional thread coordinates."""
+        thread = (
+            SlackThread(channel_id=self.channel_id, thread_ts=self.thread_ts or self.message_ts)
+            if self.channel_id and self.message_ts
+            else None
+        )
+        return ViewerLaunchContext(thread=thread, shared_view_id=shared_view_id)

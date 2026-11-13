@@ -39,10 +39,18 @@ def test_embed_requires_a_live_ticket_and_sets_slack_frame_policy(tmp_path: Path
     assert page.text == "<html>viewer</html>"
     assert page.headers["cache-control"] == "no-store"
     assert page.headers["referrer-policy"] == "no-referrer"
-    assert (
-        "frame-ancestors https://*.slack.com https://*.slack-gov.com https://*.slack-mcps.com"
-        in page.headers["content-security-policy"]
+    ancestors = next(
+        directive.strip().split()
+        for directive in page.headers["content-security-policy"].split(";")
+        if directive.strip().startswith("frame-ancestors ")
     )
+    assert ancestors == [
+        "frame-ancestors",
+        "https://*.slack.com",
+        "https://*.slack-gov.com",
+        "https://*.slack-mcps.com",
+        "https://slack-mcps-host.com",
+    ]
     assert asset.status_code == 200
     assert asset.headers["access-control-allow-origin"] == "null"
     assert "access-control-allow-origin" not in other_origin.headers

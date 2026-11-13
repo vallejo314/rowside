@@ -63,6 +63,8 @@ def test_details_reject_another_user_or_entity_url() -> None:
     [
         "http://viewer.example.com",
         "https://slack.com",
+        "https://workspace.slack-mcps.com",
+        "https://slack-mcps-host.com",
         "https://viewer.example.com/other",
         "https://user@viewer.example.com",
     ],

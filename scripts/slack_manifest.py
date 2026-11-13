@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from rowside.runtime_environment import load_environment
-from rowside.slack.work_object_details import file_entity_url
+from rowside.slack.embed_policy import validate_viewer_origin
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,8 +33,7 @@ def main() -> None:
 
 def manifest_for_origin(origin: str, *, bootstrap: bool = False) -> dict[str, Any]:
     """Build an app manifest with deployment URLs and optional event delivery."""
-    file_entity_url(origin, "F0")
-    origin = origin.rstrip("/")
+    origin = validate_viewer_origin(origin)
     manifest: dict[str, Any] = json.loads((ROOT / "slack/manifest.json").read_text(encoding="utf-8"))
     manifest["oauth_config"]["redirect_urls"] = [f"{origin}/slack/oauth_redirect"]
     if bootstrap:

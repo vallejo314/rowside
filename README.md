@@ -104,6 +104,14 @@ curl -i https://your-hostname.ts.net/embed/viewer
 
 The hosted app returns 405 for a GET to `/slack/events`, which accepts POST requests, and 422 for `/embed/viewer` without a ticket. The local `demo` returns 404 for both. If the public hostname responds with the same 404s as the local demo, changing DNS will not fix the route.
 
+The ticketed `/embed/viewer` page sends this CSP directive:
+
+```text
+frame-ancestors https://*.slack.com https://*.slack-gov.com https://*.slack-mcps.com https://slack-mcps-host.com
+```
+
+Slack requires the three wildcard origins for all clients and the additional exact host for mobile. The app's embed-domain allow list is separate and contains your Rowside origin. Restart or redeploy the hosted service after changing its framing policy. See Slack's [embed configuration requirements](https://docs.slack.dev/messaging/work-objects-embeds/#required-configurations).
+
 Once the public origin reaches Rowside, render the full manifest:
 
 ```bash

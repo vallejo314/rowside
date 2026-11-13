@@ -1,5 +1,5 @@
 import { Factory } from "fishery";
-import type { SavedView } from "./contracts";
+import type { SavedView } from "./types";
 
 const savedViewFactory = Factory.define<SavedView>(({ sequence }) => ({
   kind: "private",

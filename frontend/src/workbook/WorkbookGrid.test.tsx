@@ -4,7 +4,7 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 import type { CellRangeParams, GridApi } from "ag-grid-community";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbookGrid } from "./WorkbookGrid";
-import type { WorkbookPreview } from "./contracts";
+import type { WorkbookPreview } from "./types";
 
 type MockRange = {
   startRow: { rowIndex: number };

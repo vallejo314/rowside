@@ -2,7 +2,7 @@ import { Button, MantineProvider } from "@mantine/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import type { ViewerApi } from "../api/contracts";
+import type { ViewerApi } from "../api/types";
 import { ExportStatus } from "./ExportStatus";
 import { usePreparedExport } from "./usePreparedExport";
 import "@mantine/core/styles.css";

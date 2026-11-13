@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ColumnLayout } from "./contracts";
+import type { ColumnLayout } from "./types";
 import { reconcileColumnLayout } from "./columnLayout";
 
 const saved: ColumnLayout[] = [

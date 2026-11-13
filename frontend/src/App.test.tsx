@@ -3,11 +3,11 @@ import { act, StrictMode } from "react";
 import { cleanup, render, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { ViewerApi } from "./api/contracts";
+import type { ViewerApi } from "./api/types";
 import { queryRunResponseFactory } from "./api/testFactories";
-import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/contracts";
+import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/types";
 import { workbookDatasetFactory } from "./workbook/testFactories";
-import type { SavedView, StoredViewerState } from "./viewer/contracts";
+import type { SavedView, StoredViewerState } from "./viewer/types";
 import { savedViewFactory } from "./viewer/testFactories";
 const captured = vi.hoisted(() => ({ viewer: null as import("./viewer/ViewerController").ViewerController | null }));
 vi.mock("./viewer/ViewerController", async (importOriginal) => {

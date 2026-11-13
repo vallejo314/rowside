@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { act, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StringFilterModel, ValueOptionsResult } from "../api/contracts";
+import type { StringFilterModel, ValueOptionsResult } from "../api/types";
 import { StringFilter } from "./StringFilter";
 
 beforeEach(() => {

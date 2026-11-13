@@ -3,7 +3,7 @@ import { act, useLayoutEffect } from "react";
 import { cleanup, render, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoApi } from "../api/demoApi";
-import type { ExportLink, ResultViewState, ViewerApi } from "../api/contracts";
+import type { ExportLink, ResultViewState, ViewerApi } from "../api/types";
 import { EXPIRED_EXPORT_MESSAGE, usePreparedExport } from "./usePreparedExport";
 
 let container: HTMLElement;

@@ -1,4 +1,4 @@
-import type { CellValue, ResultSchema } from "../api/contracts";
+import type { CellValue, ResultSchema } from "../api/types";
 
 type CellRectangle = { top: number; left: number; bottom: number; right: number };
 type WorkbookTable = {

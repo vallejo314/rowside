@@ -1,5 +1,5 @@
-import type { ResultSchema } from "../api/contracts";
-import type { ColumnLayout } from "./contracts";
+import type { ResultSchema } from "../api/types";
+import type { ColumnLayout } from "./types";
 
 /**
  * Keep saved order and settings for columns whose names and types still match.

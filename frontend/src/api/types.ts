@@ -1,5 +1,5 @@
-import type { WorkbookApi, WorkbookDataset } from "../workbook/contracts";
-import type { SavedViewDefinition, ViewerStateApi } from "../viewer/contracts";
+import type { WorkbookApi, WorkbookDataset } from "../workbook/types";
+import type { SavedViewDefinition, ViewerStateApi } from "../viewer/types";
 
 type CellValue = string | number | boolean | null;
 

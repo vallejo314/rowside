@@ -3,7 +3,7 @@ import { act } from "react";
 import { MantineProvider } from "@mantine/core";
 import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DatabaseCatalog } from "../api/databaseApi";
+import type { DatabaseCatalog } from "../database/types";
 import { databaseEngine } from "../database/engines";
 import { DatabaseCatalogPane } from "./DatabaseCatalogPane";
 

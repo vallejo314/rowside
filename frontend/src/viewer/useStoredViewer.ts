@@ -10,7 +10,7 @@ import type {
   UpdateSharedViewRequest,
   ViewerStateApi,
   ViewKind,
-} from "./contracts";
+} from "./types";
 
 /** Cache private and shared records within the current authentication session. */
 function useStoredViewer(api: ViewerStateApi | undefined) {

@@ -4,7 +4,7 @@ import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
 import { Button } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchDemoSchema } from "../api/demoApi";
-import { type ResultSchema } from "../api/contracts";
+import { type ResultSchema } from "../api/types";
 import { sqlConfigForSchema, sqlWithSchemaCompletion } from "./sqlCompletion";
 
 const EDITOR_EXTENSIONS = [

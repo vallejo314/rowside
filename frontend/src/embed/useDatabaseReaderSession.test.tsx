@@ -3,12 +3,8 @@ import { act } from "react";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDatabaseApi, fetchDatabaseResources } from "../api/databaseApi";
-import {
-  createDatabaseStateApi,
-  fetchDatabaseLaunch,
-  type DatabaseSavedView,
-  type DatabaseLaunch,
-} from "../api/databaseStateApi";
+import { createDatabaseStateApi, fetchDatabaseLaunch } from "../api/databaseStateApi";
+import type { DatabaseSavedView, DatabaseLaunch } from "../database/types";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
 
@@ -59,6 +55,18 @@ it("cancels a shared lookup on unmount before it can start a database query", as
   expect(signal?.aborted).toBe(true);
 });
 
+it.each([privateView, sharedView])("deletes the $kind view using its current revision", async (view) => {
+  const { metadata } = _apis();
+  const ui = await _mount();
+  await act(async () => ui.result.current.openSaved(view, true));
+  await act(async () => ui.result.current.deleteView());
+  const expected = view.kind === "shared" ? metadata.deleteShared : metadata.deleteView;
+  const other = view.kind === "shared" ? metadata.deleteView : metadata.deleteShared;
+  expect(expected).toHaveBeenCalledExactlyOnceWith({ view_id: view.id, expected_revision: view.revision });
+  expect(other).not.toHaveBeenCalled();
+  expect(ui.result.current.session.activeView).toBeNull();
+});
+
 it.each(["save", "update", "share", "copy", "delete"] as const)(
   "does not reload metadata after an unmounted %s completes",
   async (operation) => {
@@ -68,10 +76,13 @@ it.each(["save", "update", "share", "copy", "delete"] as const)(
       ui.result.current.openSaved(operation === "copy" || operation === "update" ? sharedView : privateView, true),
     );
     const response = _deferred<DatabaseSavedView>();
-    const deletion = _deferred<void>();
-    if (operation === "delete") metadata.delete.mockReturnValueOnce(deletion.promise);
+    const deletion = _deferred<{ id: string }>();
+    if (operation === "delete") metadata.deleteView.mockReturnValueOnce(deletion.promise);
     else if (operation === "update") metadata.updateShared.mockReturnValueOnce(response.promise);
-    else metadata[operation].mockReturnValueOnce(response.promise);
+    else
+      metadata[
+        operation === "save" ? "saveView" : operation === "share" ? "shareView" : "copyToPrivate"
+      ].mockReturnValueOnce(response.promise);
     let pending!: Promise<void>;
     await act(async () => {
       pending =
@@ -85,7 +96,7 @@ it.each(["save", "update", "share", "copy", "delete"] as const)(
     });
     ui.unmount();
     await act(async () => {
-      if (operation === "delete") deletion.resolve();
+      if (operation === "delete") deletion.resolve({ id: privateView.id });
       else response.resolve(operation === "share" ? sharedView : privateView);
       await pending;
     });
@@ -102,10 +113,10 @@ it.each(["save", "update", "share", "copy", "delete"] as const)(
     await act(async () => ui.result.current.openSaved(initial, true));
     const saved = { ...initial, name: "Changed", revision: 2, reply_warning: "Reply could not be refreshed." };
     const copied = { ...privateView, id: "c".repeat(32) };
-    metadata.save.mockResolvedValueOnce(saved);
+    metadata.saveView.mockResolvedValueOnce(saved);
     metadata.updateShared.mockResolvedValueOnce(saved);
-    metadata.share.mockResolvedValueOnce(sharedView);
-    metadata.copy.mockResolvedValueOnce(copied);
+    metadata.shareView.mockResolvedValueOnce(sharedView);
+    metadata.copyToPrivate.mockResolvedValueOnce(copied);
     metadata.load.mockRejectedValueOnce(new Error("List unavailable"));
     await act(async () => {
       if (operation === "save" || operation === "update") await ui.result.current.saveView();
@@ -134,14 +145,14 @@ it("reloads private revisions after a failed write so the latest view can be reo
   const ui = await _mount();
   await act(async () => ui.result.current.openSaved(privateView, true));
   const newer = { ...privateView, revision: 2 };
-  metadata.save.mockRejectedValueOnce(new Error("Saved view changed; reload before saving again"));
+  metadata.saveView.mockRejectedValueOnce(new Error("Saved view changed; reload before saving again"));
   metadata.load.mockResolvedValueOnce({ views: [newer], initial_view: null });
   await act(async () => ui.result.current.saveView());
   expect(ui.result.current.session.views).toEqual([newer]);
   expect(ui.result.current.session.notice).toContain("Saved view changed");
   await act(async () => ui.result.current.openSaved(ui.result.current.session.views![0]));
   await act(async () => ui.result.current.saveView());
-  expect(metadata.save.mock.lastCall?.[2]?.revision).toBe(2);
+  expect(metadata.saveView.mock.lastCall?.[0].expected_revision).toBe(2);
 });
 
 it.each([false, true])("restores a newer confirmed share before selecting it (retry=%s)", async (retry) => {
@@ -153,7 +164,7 @@ it.each([false, true])("restores a newer confirmed share before selecting it (re
     revision: 3,
     definition: { ...sharedView.definition, sql: "SELECT id FROM orders LIMIT 1", result_view: "json" },
   };
-  metadata.share.mockResolvedValue(newer);
+  metadata.shareView.mockResolvedValue(newer);
   if (retry) {
     query.fetchRun.mockRejectedValueOnce(new Error("Query unavailable"));
     await act(async () => ui.result.current.shareView());
@@ -165,7 +176,8 @@ it.each([false, true])("restores a newer confirmed share before selecting it (re
   expect(ui.result.current.session.result?.sql).toBe(newer.definition.sql);
   expect(ui.result.current.session.draft).toBe(newer.definition.sql);
   expect(ui.result.current.session.resultView).toBe("json");
-  if (retry) expect(metadata.share.mock.calls[0][2]).toBe(metadata.share.mock.calls[1][2]);
+  if (retry)
+    expect(metadata.shareView.mock.calls[0][0].operation_id).toBe(metadata.shareView.mock.calls[1][0].operation_id);
 });
 
 it("retains a confirmed shared revision when both restoration and list refresh fail", async () => {
@@ -177,7 +189,7 @@ it("retains a confirmed shared revision when both restoration and list refresh f
     revision: 4,
     definition: { ...sharedView.definition, sql: "SELECT id FROM orders LIMIT 2" },
   };
-  metadata.share.mockResolvedValueOnce(confirmed);
+  metadata.shareView.mockResolvedValueOnce(confirmed);
   query.fetchRun.mockRejectedValueOnce(new Error("Query unavailable"));
   metadata.load.mockRejectedValueOnce(new Error("List unavailable"));
   await act(async () => ui.result.current.shareView());
@@ -193,7 +205,7 @@ it("keeps confirmed records visible while retrying a failed list refresh", async
   const ui = await _mount();
   await act(async () => ui.result.current.openSaved(privateView, true));
   const saved = { ...privateView, revision: 2 };
-  metadata.save.mockResolvedValueOnce(saved);
+  metadata.saveView.mockResolvedValueOnce(saved);
   metadata.load.mockRejectedValueOnce(new Error("List unavailable"));
   await act(async () => ui.result.current.saveView());
   const reload = _deferred<{ views: DatabaseSavedView[]; initial_view: null }>();
@@ -209,14 +221,14 @@ it("admits only one foreground operation before React renders its busy state", a
   const ui = await _mount();
   await act(async () => ui.result.current.openSaved(privateView, true));
   const write = _deferred<DatabaseSavedView>();
-  metadata.save.mockReturnValueOnce(write.promise);
+  metadata.saveView.mockReturnValueOnce(write.promise);
   let first!: Promise<void>;
   await act(async () => {
     first = ui.result.current.saveView();
     await ui.result.current.saveView();
     await ui.result.current.runQuery("SELECT 9");
   });
-  expect(metadata.save).toHaveBeenCalledOnce();
+  expect(metadata.saveView).toHaveBeenCalledOnce();
   expect(query.fetchRun).toHaveBeenCalledOnce();
   expect(ui.result.current.controlsBusy).toBe(true);
   await act(async () => {
@@ -231,7 +243,7 @@ it("keeps a late initial list response from replacing a confirmed write", async 
   const initial = _deferred<{ views: DatabaseSavedView[]; initial_view: null }>();
   const saved = { ...privateView, revision: 2 };
   metadata.load.mockReturnValueOnce(initial.promise).mockResolvedValueOnce({ views: [saved], initial_view: null });
-  metadata.save.mockResolvedValueOnce(saved);
+  metadata.saveView.mockResolvedValueOnce(saved);
   const ui = renderHook(() => useDatabaseReaderSession("session-token"));
   await waitFor(() => expect(ui.result.current.resources).not.toBeNull());
   await act(async () => ui.result.current.selectResource("warehouse"));
@@ -468,11 +480,16 @@ function _apis() {
       source: sharedView.definition.source,
       view: sharedView,
     })),
-    save: vi.fn<ReturnType<typeof createDatabaseStateApi>["save"]>().mockResolvedValue(privateView),
+    saveView: vi.fn<ReturnType<typeof createDatabaseStateApi>["saveView"]>().mockResolvedValue(privateView),
     updateShared: vi.fn<ReturnType<typeof createDatabaseStateApi>["updateShared"]>().mockResolvedValue(sharedView),
-    share: vi.fn<ReturnType<typeof createDatabaseStateApi>["share"]>().mockResolvedValue(sharedView),
-    copy: vi.fn<ReturnType<typeof createDatabaseStateApi>["copy"]>().mockResolvedValue(privateView),
-    delete: vi.fn<ReturnType<typeof createDatabaseStateApi>["delete"]>().mockResolvedValue(undefined),
+    shareView: vi.fn<ReturnType<typeof createDatabaseStateApi>["shareView"]>().mockResolvedValue(sharedView),
+    copyToPrivate: vi.fn<ReturnType<typeof createDatabaseStateApi>["copyToPrivate"]>().mockResolvedValue(privateView),
+    deleteView: vi
+      .fn<ReturnType<typeof createDatabaseStateApi>["deleteView"]>()
+      .mockResolvedValue({ id: privateView.id }),
+    deleteShared: vi
+      .fn<ReturnType<typeof createDatabaseStateApi>["deleteShared"]>()
+      .mockResolvedValue({ id: sharedView.id }),
   };
   vi.mocked(createDatabaseApi).mockReturnValue(query);
   vi.mocked(createDatabaseStateApi).mockReturnValue(metadata);

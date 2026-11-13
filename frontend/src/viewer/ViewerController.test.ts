@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { QueryRunResponse, ViewerApi } from "../api/contracts";
+import type { QueryRunResponse, ViewerApi } from "../api/types";
 import { queryRunResponseFactory } from "../api/testFactories";
-import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
+import type { WorkbookDataset, WorkbookSelection } from "../workbook/types";
 import { workbookDatasetFactory } from "../workbook/testFactories";
-import type { SavedView, SavedViewDefinition } from "./contracts";
+import type { SavedView, SavedViewDefinition } from "./types";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
 import { savedViewFactory } from "./testFactories";
 

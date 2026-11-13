@@ -1,4 +1,4 @@
-import { type JsonResultPage } from "../api/contracts";
+import { type JsonResultPage } from "../api/types";
 
 const JSON_PAGE_SIZE = 25;
 const MAX_CACHED_JSON_PAGES = 8;

@@ -5,16 +5,17 @@ import { Factory } from "fishery";
 import { http, HttpResponse, type HttpHandler } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { ResultViewState } from "../api/contracts";
-import type { DatabaseCatalog, DatabaseResource } from "../api/databaseApi";
+import type { ResultViewState } from "../api/types";
 import type {
+  DatabaseCatalog,
+  DatabaseResource,
   DatabaseLaunch,
   DatabaseSavedView,
   DatabaseSavedViewDefinition,
   DatabaseStoredState,
-} from "../api/databaseStateApi";
+} from "../database/types";
 import { queryRunResponseFactory } from "../api/testFactories";
-import type { ColumnLayout } from "../viewer/contracts";
+import type { ColumnLayout } from "../viewer/types";
 import { DatabaseReader } from "./DatabaseReader";
 
 type ReaderMocks = {

@@ -2,7 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import type { FetchJsonPage, ResultViewState } from "../api/contracts";
+import type { FetchJsonPage, ResultViewState } from "../api/types";
 import { JsonResultView } from "./JsonResultView";
 import "@mantine/core/styles.css";
 import "../styles.css";

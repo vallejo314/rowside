@@ -9,10 +9,10 @@ import { App } from "../App";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 import { createHostedApi } from "../api/hostedApi";
-import type { ViewerApi } from "../api/contracts";
+import type { ViewerApi } from "../api/types";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { savedViewFactory } from "./testFactories";
-import type { SavedView, SavedViewDefinition, SaveViewRequest, ShareViewRequest } from "./contracts";
+import type { SavedView, SavedViewDefinition, SaveViewRequest, ShareViewRequest } from "./types";
 import "@mantine/core/styles.css";
 import "../styles.css";
 

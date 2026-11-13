@@ -16,7 +16,7 @@ import type {
   WorkbookPreview,
   WorkbookPreviewRequest,
   WorkbookSelection,
-} from "./contracts";
+} from "./types";
 import { WorkbookPicker } from "./WorkbookPicker";
 import { workbookDatasetFactory } from "./testFactories";
 import { columnLetters } from "./ranges";

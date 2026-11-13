@@ -7,7 +7,7 @@ import {
   type QueryRow,
   type QueryRowBlock,
   type FetchQueryRows,
-} from "../api/contracts";
+} from "../api/types";
 import { fetchQueryRows } from "../api/demoApi";
 import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
 

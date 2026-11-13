@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Button, Menu, NativeSelect, TextInput } from "@mantine/core";
 import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
-import type { SavedView, ViewOperationOutcome } from "./contracts";
+import type { SavedView, ViewOperationOutcome } from "./types";
 import { ShareViewMenu } from "./ShareViewMenu";
 import classes from "./SavedViews.module.css";
 

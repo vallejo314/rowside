@@ -4,7 +4,7 @@ import { cleanup, render } from "@testing-library/react";
 import type { AgGridReact, AgGridReactProps } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueryRow } from "../api/contracts";
+import type { QueryRow } from "../api/types";
 import { QueryGrid } from "./QueryGrid";
 
 let gridProps: AgGridReactProps<QueryRow>;

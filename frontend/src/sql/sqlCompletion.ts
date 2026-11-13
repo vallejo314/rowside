@@ -1,7 +1,7 @@
 import { schemaCompletionSource, sql, StandardSQL, type SQLConfig } from "@codemirror/lang-sql";
 import type { Completion, CompletionSource } from "@codemirror/autocomplete";
-import { type ResultSchema } from "../api/contracts";
-import type { DatabaseCatalog } from "../api/databaseApi";
+import { type ResultSchema } from "../api/types";
+import type { DatabaseCatalog } from "../database/types";
 import type { DatabaseEngine } from "../database/engines";
 
 const RAW_IDENTIFIER = Symbol("sqlIdentifier");

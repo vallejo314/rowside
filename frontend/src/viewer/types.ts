@@ -1,5 +1,5 @@
-import type { ResultViewState } from "../api/contracts";
-import type { WorkbookSelection } from "../workbook/contracts";
+import type { ResultViewState } from "../api/types";
+import type { WorkbookSelection } from "../workbook/types";
 
 type ColumnLayout = {
   column: string;
@@ -21,9 +21,9 @@ type SavedViewDefinition = {
 };
 type ViewKind = "private" | "shared";
 type ViewReference = { kind: ViewKind; id: string; revision: number };
-type SavedView = ViewReference & {
+type SavedView<Definition = SavedViewDefinition> = ViewReference & {
   name: string;
-  definition: SavedViewDefinition;
+  definition: Definition;
   reply_warning?: string | null;
 };
 type SharedViewTarget = { source: SavedSource; view: SavedView | null };
@@ -39,9 +39,9 @@ type StoredViewerState = {
   launch?: ViewerLaunchContext;
   initial_view?: SharedViewTarget | null;
 };
-type SaveViewRequest = {
+type SaveViewRequest<Definition = SavedViewDefinition> = {
   name: string;
-  definition: SavedViewDefinition;
+  definition: Definition;
   view_id?: string;
   expected_revision?: number;
 };
@@ -53,11 +53,11 @@ type ShareViewRequest = {
   operation_id: string;
 };
 type CopyToPrivateRequest = { shared_view_id: string; expected_revision: number };
-type UpdateSharedViewRequest = {
+type UpdateSharedViewRequest<Definition = SavedViewDefinition> = {
   view_id: string;
   expected_revision: number;
   name: string;
-  definition: SavedViewDefinition;
+  definition: Definition;
 };
 type DeletedView = { id: string };
 type ViewerStateApi = {

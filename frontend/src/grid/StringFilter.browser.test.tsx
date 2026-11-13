@@ -2,7 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import type { FetchQueryRows, FetchValueOptions, QueryRowBlock, ResultViewState } from "../api/contracts";
+import type { FetchQueryRows, FetchValueOptions, QueryRowBlock, ResultViewState } from "../api/types";
 import { QueryGrid } from "./QueryGrid";
 import { viewerTheme } from "./gridSetup";
 import "@mantine/core/styles.css";

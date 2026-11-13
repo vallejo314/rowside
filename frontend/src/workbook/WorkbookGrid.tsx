@@ -4,7 +4,7 @@ import { AgGridReact } from "ag-grid-react";
 import type { ColDef, GridApi, ICellRendererParams } from "ag-grid-community";
 import { viewerTheme } from "../grid/gridSetup";
 import { spreadsheetSafeClipboardValue } from "../grid/clipboard";
-import type { CellRectangle, WorkbookPreview, WorkbookPreviewCell } from "./contracts";
+import type { CellRectangle, WorkbookPreview, WorkbookPreviewCell } from "./types";
 import { columnLetters } from "./ranges";
 
 type PreviewRow = { row: number; cells: WorkbookPreviewCell[] };

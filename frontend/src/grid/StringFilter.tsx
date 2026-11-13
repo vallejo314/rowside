@@ -1,7 +1,7 @@
 import _ from "lodash";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
-import { MAX_DISTINCT_VALUES, type StringFilterModel, type ValueOptionsResult } from "../api/contracts";
+import { MAX_DISTINCT_VALUES, type StringFilterModel, type ValueOptionsResult } from "../api/types";
 
 type StringFilterProps = {
   resultId: string;

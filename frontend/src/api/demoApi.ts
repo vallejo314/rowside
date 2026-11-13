@@ -11,7 +11,7 @@ import {
   type ResultViewState,
   type ExportLink,
   type ViewerApi,
-} from "./contracts";
+} from "./types";
 import { readMetadataResponse, readQueryResponse, readExportLink } from "./responses";
 import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";

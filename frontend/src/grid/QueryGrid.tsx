@@ -14,10 +14,10 @@ import {
   type ResultViewState,
   type QueryRow,
   type QueryRowBlock,
-} from "../api/contracts";
+} from "../api/types";
 import { copyIssue, MAX_COPY_ROWS, noticeAfterRangeChange, selectedRowCount, type CopyIssue } from "./rangeCopy";
 import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
-import type { ColumnLayout } from "../viewer/contracts";
+import type { ColumnLayout } from "../viewer/types";
 
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 const EMPTY_LAYOUT: ColumnLayout[] = [];

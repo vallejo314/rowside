@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import type { DatabaseResource } from "../../api/databaseApi";
-import type { DatabaseSavedViewDefinition } from "../../api/databaseStateApi";
+import type { DatabaseResource, DatabaseSavedViewDefinition } from "../types";
 import { databaseEngine } from ".";
 
 it("keeps each engine's table quoting and saved-view compatibility in its handler", () => {

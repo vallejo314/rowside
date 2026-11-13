@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ResultViewState } from "../api/contracts";
-import { type ExportFormat, type ViewerApi } from "../api/contracts";
+import { type ResultViewState } from "../api/types";
+import { type ExportFormat, type ViewerApi } from "../api/types";
 
 type PreparedExport = {
   url: string;

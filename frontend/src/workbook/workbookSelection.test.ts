@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { WorkbookInspection } from "./contracts";
+import type { WorkbookInspection } from "./types";
 import { createWorkbookSelectionState, resolveWorkbookSelection, workbookSelectionReducer } from "./workbookSelection";
 
 it("rejects inspection results for a previous header interpretation", () => {

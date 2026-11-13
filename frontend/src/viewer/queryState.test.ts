@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { QueryRunResponse } from "../api/contracts";
+import type { QueryRunResponse } from "../api/types";
 import { createViewerQueryState, viewerQueryReducer } from "./queryState";
 
 const defaultSql = "SELECT * FROM data";

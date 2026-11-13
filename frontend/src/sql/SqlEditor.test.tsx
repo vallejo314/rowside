@@ -7,7 +7,7 @@ import { CompletionContext } from "@codemirror/autocomplete";
 import { type SQLConfig, type schemaCompletionSource } from "@codemirror/lang-sql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SqlEditor } from "./SqlEditor";
-import type { ResultSchema } from "../api/contracts";
+import type { ResultSchema } from "../api/types";
 
 let editorProps: ReactCodeMirrorProps;
 

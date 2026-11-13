@@ -1,9 +1,9 @@
 import { type GridApi, type IGetRowsParams } from "ag-grid-community";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type StringFilterModel } from "../api/contracts";
+import { type StringFilterModel } from "../api/types";
 import { createQueryDatasource } from "./queryDatasource";
 import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
-import { type QueryRow, type QueryRowBlock, type QueryRowsRequest } from "../api/contracts";
+import { type QueryRow, type QueryRowBlock, type QueryRowsRequest } from "../api/types";
 
 const RESULT_ID = "a".repeat(32);
 

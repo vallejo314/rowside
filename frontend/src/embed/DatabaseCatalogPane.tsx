@@ -11,7 +11,7 @@ import {
   type RenderTreeNodePayload,
   type TreeNodeData,
 } from "@mantine/core";
-import type { DatabaseCatalog, DatabaseColumn } from "../api/databaseApi";
+import type { DatabaseCatalog, DatabaseColumn } from "../database/types";
 import type { DatabaseEngine } from "../database/engines";
 import classes from "./DatabaseCatalogPane.module.css";
 

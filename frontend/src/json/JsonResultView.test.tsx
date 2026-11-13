@@ -3,7 +3,7 @@ import { act, type ComponentProps, type ComponentType, type ReactNode } from "re
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { FetchJsonPage, JsonResultPage, ResultViewState } from "../api/contracts";
+import type { FetchJsonPage, JsonResultPage, ResultViewState } from "../api/types";
 import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
 import { JsonResultView } from "./JsonResultView";
 import type { JsonDisplayContext } from "./JsonRecordText";

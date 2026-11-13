@@ -1,6 +1,5 @@
 import type { SQLConfig } from "@codemirror/lang-sql";
-import type { DatabaseCatalog, DatabaseResource } from "../../api/databaseApi";
-import type { DatabaseSavedViewDefinition } from "../../api/databaseStateApi";
+import type { DatabaseCatalog, DatabaseResource, DatabaseSavedViewDefinition } from "../types";
 
 type DatabaseEngine = {
   kind: DatabaseResource["kind"];

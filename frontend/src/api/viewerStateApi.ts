@@ -5,7 +5,7 @@ import type {
   SharedViewTarget,
   StoredViewerState,
   ViewerStateApi,
-} from "../viewer/contracts";
+} from "../viewer/types";
 import { readMetadataResponse } from "./responses";
 import { postJson } from "./jsonRequest";
 

@@ -5,8 +5,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { AgGridReact, AgGridReactProps } from "ag-grid-react";
 import type { ColumnState, GridApi, IGetRowsParams } from "ag-grid-community";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FetchQueryRows, QueryRow, QueryRowBlock, ResultViewState } from "../api/contracts";
-import type { ColumnLayout } from "../viewer/contracts";
+import type { FetchQueryRows, QueryRow, QueryRowBlock, ResultViewState } from "../api/types";
+import type { ColumnLayout } from "../viewer/types";
 import { QueryGrid } from "./QueryGrid";
 
 const block: QueryRowBlock = {

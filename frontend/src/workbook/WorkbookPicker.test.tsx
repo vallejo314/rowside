@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/re
 import _ from "lodash";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbookPicker } from "./WorkbookPicker";
-import type { WorkbookApi, WorkbookCatalog } from "./contracts";
+import type { WorkbookApi, WorkbookCatalog } from "./types";
 import { workbookDatasetFactory } from "./testFactories";
 
 vi.mock("./WorkbookGrid", () => ({
@@ -53,7 +53,7 @@ describe("workbook selection confirmation", () => {
       throw new Error(`${method} unavailable`);
     });
     const ui = await mount(api);
-    expect(ui.getByRole("alert").textContent).toContain(`${method} unavailable`);
+    expect((await ui.findByRole("alert")).textContent).toContain(`${method} unavailable`);
     await act(async () => button(ui.container, method === "catalog" ? "Retry Workbook" : "Retry Preview").click());
     await waitFor(() => expect(ui.queryByRole("alert")).toBeNull());
     expect(api[method]).toHaveBeenCalledTimes(2);

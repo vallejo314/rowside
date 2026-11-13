@@ -1,7 +1,7 @@
 import { type RefObject } from "react";
 import { Button, TextInput } from "@mantine/core";
 import { PreparedExport } from "./usePreparedExport";
-import { EXPORT_FORMATS } from "../api/contracts";
+import { EXPORT_FORMATS } from "../api/types";
 
 type ExportStatusProps = {
   prepared: PreparedExport;

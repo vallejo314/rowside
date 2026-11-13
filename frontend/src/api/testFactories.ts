@@ -1,5 +1,5 @@
 import { Factory } from "fishery";
-import type { QueryRunResponse } from "./contracts";
+import type { QueryRunResponse } from "./types";
 
 const queryRunResponseFactory = Factory.define<QueryRunResponse>(({ sequence }) => ({
   result_id: `result-${sequence}`,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SavedViewDefinition } from "./contracts";
+import type { SavedViewDefinition } from "./types";
 import { validateDefinition } from "./validation";
 
 const definition: SavedViewDefinition = {

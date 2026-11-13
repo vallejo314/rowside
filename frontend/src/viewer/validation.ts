@@ -1,6 +1,6 @@
-import { MAX_DISTINCT_VALUES, type ResultSchema, type ResultViewState } from "../api/contracts";
-import type { ColumnLayout, SavedViewDefinition } from "./contracts";
-import type { WorkbookSelection } from "../workbook/contracts";
+import { MAX_DISTINCT_VALUES, type ResultSchema, type ResultViewState } from "../api/types";
+import type { ColumnLayout, SavedViewDefinition } from "./types";
+import type { WorkbookSelection } from "../workbook/types";
 
 /** Validate commands before they change local state or send a request. */
 function validateDefinition(value: SavedViewDefinition): void {

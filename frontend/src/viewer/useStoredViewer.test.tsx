@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Preferences, StoredViewerState, ViewerStateApi } from "./contracts";
+import type { Preferences, StoredViewerState, ViewerStateApi } from "./types";
 import { savedViewFactory } from "./testFactories";
 import { useStoredViewer } from "./useStoredViewer";
 

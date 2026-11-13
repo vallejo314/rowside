@@ -1,4 +1,4 @@
-import type { DatabaseResource } from "../../api/databaseApi";
+import type { DatabaseResource } from "../types";
 import { postgresEngine } from "./postgres";
 import { starrocksEngine } from "./starrocks";
 import type { DatabaseEngine } from "./types";

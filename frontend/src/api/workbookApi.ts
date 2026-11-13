@@ -4,7 +4,7 @@ import type {
   WorkbookDataset,
   WorkbookInspection,
   WorkbookPreview,
-} from "../workbook/contracts";
+} from "../workbook/types";
 import { readMetadataResponse } from "./responses";
 import { postJson } from "./jsonRequest";
 

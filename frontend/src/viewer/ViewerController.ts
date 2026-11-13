@@ -1,6 +1,6 @@
 import _ from "lodash";
-import type { QueryRunResponse, ResultViewState, ViewerApi } from "../api/contracts";
-import type { WorkbookDataset, WorkbookSelection } from "../workbook/contracts";
+import type { QueryRunResponse, ResultViewState, ViewerApi } from "../api/types";
+import type { WorkbookDataset, WorkbookSelection } from "../workbook/types";
 import type {
   ColumnLayout,
   CopyToPrivateRequest,
@@ -11,7 +11,7 @@ import type {
   SharedViewTarget,
   ShareViewRequest,
   ViewOperationOutcome,
-} from "./contracts";
+} from "./types";
 import { createViewerQueryState, viewerQueryReducer, type ViewerQueryState } from "./queryState";
 import { reconcileColumnLayout } from "./columnLayout";
 import {

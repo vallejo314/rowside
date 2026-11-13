@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "lodash";
-import type { ResultViewState } from "../api/contracts";
+import type { ResultViewState } from "../api/types";
 import { ApiRequestError, ExpiredResultError } from "../api/responses";
-import { createDatabaseApi, fetchDatabaseResources, type DatabaseResource } from "../api/databaseApi";
-import {
-  createDatabaseStateApi,
-  fetchDatabaseLaunch,
-  type DatabaseLaunch,
-  type DatabaseSavedView,
-  type DatabaseSavedViewDefinition,
-} from "../api/databaseStateApi";
+import { createDatabaseApi, fetchDatabaseResources } from "../api/databaseApi";
+import type { DatabaseResource } from "../database/types";
+import { createDatabaseStateApi, fetchDatabaseLaunch } from "../api/databaseStateApi";
+import type { DatabaseLaunch, DatabaseSavedView, DatabaseSavedViewDefinition } from "../database/types";
 import { databaseEngine } from "../database/engines";
 import { usePreparedExport } from "../export/usePreparedExport";
-import type { ColumnLayout } from "../viewer/contracts";
+import type { ColumnLayout } from "../viewer/types";
 import { reconcileColumnLayout } from "../viewer/columnLayout";
 import { EMPTY_GRID, type ResourceSession, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
 
@@ -433,11 +429,17 @@ function useDatabaseReaderSession(token: string) {
       columns: session.columns,
       result_view: session.resultView,
     };
+    const name = session.viewName.trim();
+    const active = session.activeView;
     try {
       const saved =
-        session.activeView?.kind === "shared"
-          ? await stateApi.updateShared(session.viewName.trim(), definition, session.activeView)
-          : await stateApi.save(session.viewName.trim(), definition, session.activeView ?? undefined);
+        active?.kind === "shared"
+          ? await stateApi.updateShared({ name, definition, view_id: active.id, expected_revision: active.revision })
+          : await stateApi.saveView({
+              name,
+              definition,
+              ...(active ? { view_id: active.id, expected_revision: active.revision } : {}),
+            });
       if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => _receiveView(current, saved));
       await refreshViews(controller);
@@ -461,7 +463,12 @@ function useDatabaseReaderSession(token: string) {
     const operationId = shareAttempts.current.get(signature) ?? _operationId();
     shareAttempts.current.set(signature, operationId);
     try {
-      const shared = await stateApi.share(name, active, operationId);
+      const shared = await stateApi.shareView({
+        name,
+        private_view_id: active.id,
+        expected_revision: active.revision,
+        operation_id: operationId,
+      });
       if (controller.signal.aborted) return;
       if (viewsRequest.current?.resourceId === selectedId) viewsRequest.current.controller.abort();
       updateSession(selectedId, (current) => ({ ...current, views: _mergeView(current.views, shared) }));
@@ -502,7 +509,7 @@ function useDatabaseReaderSession(token: string) {
     const controller = beginView();
     if (!controller) return;
     try {
-      const copied = await stateApi.copy(active);
+      const copied = await stateApi.copyToPrivate({ shared_view_id: active.id, expected_revision: active.revision });
       if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => _receiveView(current, copied));
       await refreshViews(controller);
@@ -521,7 +528,9 @@ function useDatabaseReaderSession(token: string) {
     const controller = beginView();
     if (!controller) return;
     try {
-      await stateApi.delete(active);
+      const request = { view_id: active.id, expected_revision: active.revision };
+      if (active.kind === "shared") await stateApi.deleteShared(request);
+      else await stateApi.deleteView(request);
       if (controller.signal.aborted) return;
       updateSession(selectedId, (current) => ({
         ...current,

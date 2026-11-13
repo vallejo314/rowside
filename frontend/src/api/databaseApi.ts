@@ -8,21 +8,13 @@ import {
   type QueryRunResponse,
   type ResultViewState,
   type ValueOptionsResult,
-} from "./contracts";
+} from "./types";
 import { readMetadataResponse, readQueryResponse } from "./responses";
 import { postJson } from "./jsonRequest";
+import type { DatabaseResource, DatabaseCatalog, DatabaseQueryApi } from "../database/types";
 
-type DatabaseResource = { id: string; label: string; kind: "postgres" | "starrocks" };
-type DatabaseColumn = {
-  schema_name: string;
-  table_name: string;
-  column_name: string;
-  data_type: string;
-  relation_kind: "table" | "view";
-};
-type DatabaseCatalog = { database_name?: string; columns: DatabaseColumn[] };
-
-function createDatabaseApi(token: string, resourceId: string) {
+/** Create a query client for one database resource using the given bearer token. */
+function createDatabaseApi(token: string, resourceId: string): DatabaseQueryApi {
   const authorization = { Authorization: `Bearer ${token}` };
   const post = async <T>(path: string, body: object, signal?: AbortSignal): Promise<T> =>
     readQueryResponse<T>(
@@ -76,4 +68,4 @@ async function fetchDatabaseResources(token: string, signal?: AbortSignal): Prom
   );
 }
 
-export { type DatabaseResource, type DatabaseColumn, type DatabaseCatalog, createDatabaseApi, fetchDatabaseResources };
+export { createDatabaseApi, fetchDatabaseResources };

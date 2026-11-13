@@ -7,7 +7,7 @@ import {
   type JsonResultPage,
   type ValueOptionsResult,
   type ViewerApi,
-} from "./contracts";
+} from "./types";
 import { readQueryResponse, readExportLink } from "./responses";
 import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";

@@ -1,8 +1,7 @@
 import { useCallback, useState } from "react";
-import type { QueryRunResponse, ResultViewState } from "../api/contracts";
-import type { DatabaseCatalog } from "../api/databaseApi";
-import type { DatabaseSavedView } from "../api/databaseStateApi";
-import type { ColumnLayout } from "../viewer/contracts";
+import type { QueryRunResponse, ResultViewState } from "../api/types";
+import type { DatabaseCatalog, DatabaseSavedView } from "../database/types";
+import type { ColumnLayout } from "../viewer/types";
 
 type ResourceSession = {
   draft: string;

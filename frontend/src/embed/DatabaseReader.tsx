@@ -12,7 +12,7 @@ import {
   createTheme,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { EXPORT_FORMATS, type ExportFormat } from "../api/contracts";
+import { EXPORT_FORMATS, type ExportFormat } from "../api/types";
 import { ExportStatus } from "../export/ExportStatus";
 import { QueryGrid } from "../grid/QueryGrid";
 import { viewerTheme } from "../grid/gridSetup";

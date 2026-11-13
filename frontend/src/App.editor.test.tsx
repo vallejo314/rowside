@@ -4,8 +4,8 @@ import { act } from "react";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { ViewerApi } from "./api/contracts";
-import type { SavedView } from "./viewer/contracts";
+import type { ViewerApi } from "./api/types";
+import type { SavedView } from "./viewer/types";
 
 vi.mock("./grid/gridSetup", () => ({ viewerTheme: {} }));
 vi.mock("./grid/QueryGrid", () => ({ QueryGrid: () => <div>Query result</div> }));

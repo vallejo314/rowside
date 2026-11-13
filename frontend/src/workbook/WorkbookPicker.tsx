@@ -7,7 +7,7 @@ import type {
   WorkbookDataset,
   WorkbookPreview,
   WorkbookSelection,
-} from "./contracts";
+} from "./types";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, parseRange, rangeAddress } from "./ranges";
 import { WorkbookGrid } from "./WorkbookGrid";
 import {

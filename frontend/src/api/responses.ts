@@ -1,5 +1,5 @@
 import _ from "lodash";
-import type { ExportLink } from "./contracts";
+import type { ExportLink } from "./types";
 
 const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
 

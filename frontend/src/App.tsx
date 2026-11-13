@@ -11,14 +11,14 @@ import { ResultArea } from "./ResultArea";
 import { formatFileSize } from "./formatFileSize";
 import { usePreparedExport } from "./export/usePreparedExport";
 import { demoApi } from "./api/demoApi";
-import { EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/contracts";
+import { EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/types";
 import { WorkbookPicker } from "./workbook/WorkbookPicker";
-import type { WorkbookDataset } from "./workbook/contracts";
+import type { WorkbookDataset } from "./workbook/types";
 import { rangeAddress } from "./workbook/ranges";
 import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
-import type { ColumnLayout } from "./viewer/contracts";
+import type { ColumnLayout } from "./viewer/types";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";

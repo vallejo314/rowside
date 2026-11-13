@@ -1,5 +1,5 @@
 import { Factory } from "fishery";
-import type { WorkbookDataset } from "./contracts";
+import type { WorkbookDataset } from "./types";
 
 const workbookDatasetFactory = Factory.define<WorkbookDataset>(({ sequence }) => ({
   dataset_id: sequence.toString(16).padStart(32, "0"),

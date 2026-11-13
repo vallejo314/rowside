@@ -1,4 +1,4 @@
-import type { QueryRowBlock, QueryRunResponse } from "../api/contracts";
+import type { QueryRowBlock, QueryRunResponse } from "../api/types";
 
 type ExecutedQueryResult = {
   sql: string;

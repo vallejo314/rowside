@@ -3,7 +3,7 @@ import { Button } from "@mantine/core";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
 import { INVALID_JSON_PAGE_MESSAGE, INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
-import { type FetchJsonPage } from "../api/contracts";
+import { type FetchJsonPage } from "../api/types";
 import {
   appendJsonPage,
   EMPTY_JSON_FEED,
@@ -16,7 +16,7 @@ import {
   type JsonFeedRecord,
 } from "./jsonResultFeed";
 import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
-import { type ResultViewState } from "../api/contracts";
+import { type ResultViewState } from "../api/types";
 
 const PREFETCH_ROWS = 10;
 const JSON_COMPONENTS: Components<JsonFeedRecord, JsonDisplayContext> = {

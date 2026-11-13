@@ -1,4 +1,4 @@
-import type { CellRectangle } from "./contracts";
+import type { CellRectangle } from "./types";
 
 const MAX_SHEET_ROWS = 1_048_576;
 const MAX_SHEET_COLUMNS = 16_384;

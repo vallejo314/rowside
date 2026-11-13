@@ -23,11 +23,11 @@ from rowside.domain.query_session import QueryRunResult, SnapshotExportRequest, 
 from rowside.domain.row_request import RowRequest
 from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.domain.worker_limits import MIB, WorkerLimits
-from rowside.hosted.pg_client import DatabaseSupervisorClient
-from rowside.hosted.pg_query_api import create_database_query_router
+from rowside.hosted.db_client import DatabaseSupervisorClient
+from rowside.hosted.db_query_api import create_database_query_router
+from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest
-from rowside.worker.pg_container import PgContainerSession
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from sql.demo import manage as pg_demo
@@ -205,7 +205,7 @@ async def _exercise_cancelled_startup(
     resource: DatabaseResource, root: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
     """Observe container removal when startup is cancelled before creation returns or during the handshake."""
-    session = PgContainerSession(resource, root=root)
+    session = DatabaseContainerSession(resource, root=root)
     entered, release = asyncio.Event(), asyncio.Event()
     with monkeypatch.context() as startup:
         original_create = DockerContainers.create
@@ -251,7 +251,7 @@ async def _exercise_cancelled_startup(
 
 
 async def _exercise(resource: DatabaseResource, root: Path, compose: list[str], environment: dict[str, str]) -> None:
-    session = PgContainerSession(resource, root=root, limits=WorkerLimits(max_export_mib=1))
+    session = DatabaseContainerSession(resource, root=root, limits=WorkerLimits(max_export_mib=1))
     await session.start()
     try:
         metadata = await session.request(_request("metadata"))

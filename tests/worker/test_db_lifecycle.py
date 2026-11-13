@@ -11,10 +11,10 @@ import pytest
 from aiodocker.exceptions import DockerError
 from aiodocker.stream import Message, Stream
 
-import rowside.worker.pg_container as pg_container
+import rowside.worker.db_container as db_container
+from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
-from rowside.worker.pg_container import DatabaseContainerSession
 from tests.factories.db_resource import DatabaseResourceFactory
 
 
@@ -184,7 +184,7 @@ def test_request_deadline_includes_writing_to_stdin(tmp_path: Path, monkeypatch:
     async def exercise() -> None:
         harness = _harness(tmp_path, monkeypatch)
         await harness.session.start()
-        monkeypatch.setattr(pg_container, "_REQUEST_SECONDS", 0.01)
+        monkeypatch.setattr(db_container, "_REQUEST_SECONDS", 0.01)
         release = asyncio.Event()
 
         async def write(payload: bytes) -> None:
@@ -211,7 +211,7 @@ def test_failed_cancel_send_does_not_replace_the_request_outcome(
         harness = _harness(tmp_path, monkeypatch)
         await harness.session.start()
         sent = asyncio.Event()
-        monkeypatch.setattr(pg_container, "_REQUEST_SECONDS", 0.02)
+        monkeypatch.setattr(db_container, "_REQUEST_SECONDS", 0.02)
 
         async def write(payload: bytes) -> None:
             if "cancel_request_id" in json.loads(payload):
@@ -242,7 +242,7 @@ def test_cancellation_delivery_has_a_deadline(tmp_path: Path, monkeypatch: pytes
     async def exercise() -> None:
         harness = _harness(tmp_path, monkeypatch)
         await harness.session.start()
-        monkeypatch.setattr(pg_container, "_CANCEL_SECONDS", 0.01, raising=False)
+        monkeypatch.setattr(db_container, "_CANCEL_SECONDS", 0.01, raising=False)
         release = asyncio.Event()
 
         async def write(_payload: bytes) -> None:
@@ -406,7 +406,7 @@ def test_queued_write_is_not_sent_after_the_session_becomes_unusable(
         await harness.session.start()
         entered, release = asyncio.Event(), asyncio.Event()
         writes: list[str] = []
-        monkeypatch.setattr(pg_container, "_CANCEL_SECONDS", 0.01)
+        monkeypatch.setattr(db_container, "_CANCEL_SECONDS", 0.01)
 
         async def write(payload: bytes) -> None:
             request_id = json.loads(payload)["request_id"]

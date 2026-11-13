@@ -8,7 +8,7 @@ import pytest
 
 from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from tests.factories.db_resource import StarRocksResourceFactory
 
 
@@ -26,7 +26,7 @@ def test_supervisor_uses_starrocks_image_for_starrocks_resource(
         return_value=DatabaseWorkerResponse(request_id=request.request_id, error="source_unavailable")
     )
     constructor = Mock(return_value=session)
-    monkeypatch.setattr("rowside.worker.pg_supervisor.DatabaseContainerSession", constructor)
+    monkeypatch.setattr("rowside.worker.db_supervisor.DatabaseContainerSession", constructor)
     supervisor = DatabaseWorkerSupervisor(DatabaseResourceRegistry(resources=(resource,)), root=tmp_path)
 
     assert asyncio.run(supervisor.execute(resource.id, request)).error == "source_unavailable"

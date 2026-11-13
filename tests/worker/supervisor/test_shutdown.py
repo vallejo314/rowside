@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from rowside.worker.container.lifecycle import ContainerLifecycle
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.errors import WorkerProcessError
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
 

@@ -39,6 +39,7 @@ from rowside.domain.workbook import (
 )
 from rowside.worker.container.lifecycle import drain_background_cleanups
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
@@ -47,7 +48,6 @@ from rowside.worker.errors import (
     WorkerProcessError,
     WorkerTimeoutError,
 )
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from rowside.worker.supervisor.models import OpenWorkerRequest, OpenWorkerResponse
 from rowside.worker.supervisor.transport import require_supervisor_token

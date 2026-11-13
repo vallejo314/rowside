@@ -8,10 +8,10 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.hosted.db_client import DatabaseSupervisorClient
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.errors import WorkerTimeoutError
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
 

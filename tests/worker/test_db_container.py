@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.errors import WorkerProcessError
-from rowside.worker.pg_container import DatabaseContainerSession
 from tests.factories.db_resource import StarRocksResourceFactory
 
 

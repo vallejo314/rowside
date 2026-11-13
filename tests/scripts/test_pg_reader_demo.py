@@ -17,7 +17,7 @@ def test_invalid_registry_is_redacted_before_a_worker_can_start(
     monkeypatch.setattr(pg_reader_demo, "ROOT", tmp_path)
     monkeypatch.setattr(pg_reader_demo, "REGISTRY", Path("resources.json"))
     session = Mock()
-    monkeypatch.setattr(pg_reader_demo, "PgContainerSession", session)
+    monkeypatch.setattr(pg_reader_demo, "DatabaseContainerSession", session)
 
     with pytest.raises(ValueError) as error:
         pg_reader_demo.main()

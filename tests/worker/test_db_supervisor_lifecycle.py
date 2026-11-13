@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-import rowside.worker.pg_supervisor as pg_supervisor
+import rowside.worker.db_supervisor as db_supervisor
 from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.errors import WorkerProcessError
-from rowside.worker.pg_container import DatabaseContainerSession
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from tests.factories.db_resource import DatabaseResourceFactory
 
 
@@ -75,13 +75,13 @@ def test_batch_cleanup_attempts_every_session_and_retains_only_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     async def exercise() -> None:
-        monkeypatch.setattr(pg_supervisor, "monotonic", lambda: 1000)
+        monkeypatch.setattr(db_supervisor, "monotonic", lambda: 1000)
         first, second = _session(), _session()
         first.close.side_effect = [WorkerProcessError("cleanup failed"), None]
         supervisor = _supervisor(tmp_path, {"first": first, "second": second})
         await supervisor.execute("first", _request())
         await supervisor.execute("second", _request())
-        monkeypatch.setattr(pg_supervisor, "monotonic", lambda: 1000 + pg_supervisor.PG_WORKER_IDLE_SECONDS + 1)
+        monkeypatch.setattr(db_supervisor, "monotonic", lambda: 1000 + db_supervisor.DATABASE_WORKER_IDLE_SECONDS + 1)
         cleanup = supervisor.close_all if operation == "close_all" else supervisor.reap_idle
 
         with pytest.raises(WorkerProcessError, match="cleanup failed"):
@@ -114,12 +114,12 @@ def test_completed_request_survives_concurrent_supervisor_shutdown(tmp_path: Pat
 
 def test_idle_reaping_preserves_active_sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def exercise() -> None:
-        monkeypatch.setattr(pg_supervisor, "monotonic", lambda: 1000)
+        monkeypatch.setattr(db_supervisor, "monotonic", lambda: 1000)
         session = _session()
         supervisor = _supervisor(tmp_path, {"first": session})
         await supervisor.execute("first", _request())
         session.active_count = 1
-        monkeypatch.setattr(pg_supervisor, "monotonic", lambda: 1000 + pg_supervisor.PG_WORKER_IDLE_SECONDS + 1)
+        monkeypatch.setattr(db_supervisor, "monotonic", lambda: 1000 + db_supervisor.DATABASE_WORKER_IDLE_SECONDS + 1)
         await supervisor.reap_idle()
         session.close.assert_not_awaited()
         session.active_count = 0

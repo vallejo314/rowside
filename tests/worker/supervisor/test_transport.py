@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 import httpx2
 import pytest
 
-from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.hosted.db_client import DatabaseSupervisorClient
 from rowside.worker.errors import WorkerOutputTooLargeError, WorkerTimeoutError
 from rowside.worker.supervisor.client import SupervisorHttpClient
 from rowside.worker.supervisor.transport import SupervisorTransport

@@ -182,6 +182,8 @@ If the first card was posted before Work Object Previews was enabled, run the ta
 
 Database worker messages use the `DatabaseWorker*` models in `worker/db_protocol.py` for both PostgreSQL and StarRocks. `worker/pg_protocol.py` retains the old import aliases for compatibility. Demo card commands share local record I/O through `rowside.demo.posting_records`; each command still owns its posting flow.
 
+Shared database orchestration lives in `worker/db_container.py`, `worker/db_supervisor.py`, `hosted/db_client.py`, and `hosted/db_query_api.py`. The former `pg_*` modules remain as compatibility shims for their public imports. PostgreSQL and StarRocks keep separate engine modules.
+
 `pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.
 
 Python tests live under `tests/`, grouped by the source package responsible for each behavior, including `data/excel`, `worker/container`, and `worker/supervisor`. Frontend tests stay beside their modules. Run the complete checks with `pixi run -e dev check`.

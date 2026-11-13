@@ -9,7 +9,7 @@ import pytest
 
 from rowside.domain.query_session import SnapshotExportRequest
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.hosted.db_client import DatabaseSupervisorClient
 from rowside.worker.db_protocol import DatabaseWorkerRequest
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 
@@ -103,7 +103,7 @@ def test_interrupted_request_sends_targeted_cancel(timeout: bool) -> None:
 
 @pytest.mark.parametrize("failure", ["status", "connection", "stall"])
 def test_cancel_delivery_failure_preserves_request_timeout(failure: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("rowside.hosted.pg_client._CANCEL_SECONDS", 0.02)
+    monkeypatch.setattr("rowside.hosted.db_client._CANCEL_SECONDS", 0.02)
 
     async def exercise() -> None:
         cancelled: list[str] = []

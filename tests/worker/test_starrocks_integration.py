@@ -18,9 +18,9 @@ from rowside.domain.query_session import (
 )
 from rowside.domain.row_block import RowBlock
 from rowside.domain.row_request import RowRequest
+from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest
 from rowside.worker.errors import WorkerProcessError
-from rowside.worker.pg_container import DatabaseContainerSession
 from sql.starrocks_demo import compose_setup, manage
 from sql.starrocks_demo.bootstrap import prepare_database
 from tests.worker.starrocks_project import StarRocksProject

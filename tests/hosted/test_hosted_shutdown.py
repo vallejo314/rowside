@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import rowside.hosted.app as app_module
-from rowside.hosted.pg_query_api import DatabaseWorkerClient
+from rowside.hosted.db_query_api import DatabaseWorkerClient
 from rowside.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from rowside.viewer_state.store import ViewerStateStore
 from tests.factories.hosted_config import HostedPilotConfigFactory

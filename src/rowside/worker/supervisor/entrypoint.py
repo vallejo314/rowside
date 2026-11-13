@@ -9,7 +9,7 @@ from rowside.domain.db_resource import load_database_resources
 from rowside.domain.worker_limits import worker_limits_from_env
 from rowside.logging_config import configure_console_logging
 from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_WORKER_IMAGE
-from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
 

@@ -12,7 +12,7 @@ from rowside.domain.query_session import QueryRunResult, SnapshotExportResult
 from rowside.domain.row_block import RowBlock
 from rowside.domain.schema import Column
 from rowside.domain.viewer_scope import DatabaseViewerScope
-from rowside.hosted.pg_query_api import create_database_query_router
+from rowside.hosted.db_query_api import create_database_query_router
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from tests.factories.db_resource import DatabaseResourceFactory, StarRocksResourceFactory
 

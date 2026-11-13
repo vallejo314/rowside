@@ -26,11 +26,11 @@ from rowside.domain.export import EXPORT_FILE_SPECS
 from rowside.domain.viewer_launch import ViewerLaunchContext
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.hosted.config import HostedPilotConfig
+from rowside.hosted.db_client import DatabaseSupervisorClient
+from rowside.hosted.db_query_api import DatabaseWorkerClient, create_database_query_router
 from rowside.hosted.db_resource_api import create_database_resource_router
 from rowside.hosted.embed import create_embed_assets_app, create_embed_router
 from rowside.hosted.file_source import SlackFileDownload, SlackFilePreparer
-from rowside.hosted.pg_client import DatabaseSupervisorClient
-from rowside.hosted.pg_query_api import DatabaseWorkerClient, create_database_query_router
 from rowside.hosted.query_api import create_hosted_query_router
 from rowside.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from rowside.hosted.request_limits import ViewerRequestLimitsMiddleware

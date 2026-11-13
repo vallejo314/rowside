@@ -12,9 +12,9 @@ from aiodocker.exceptions import DockerError
 from aiodocker.stream import Message, Stream
 
 import rowside.worker.pg_container as pg_container
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 from rowside.worker.pg_container import DatabaseContainerSession
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from tests.factories.db_resource import DatabaseResourceFactory
 
 
@@ -291,7 +291,7 @@ def test_duplicate_pending_ids_do_not_replace_the_first_waiter(tmp_path: Path, m
             await asyncio.wait_for(sent.wait(), 1)
             with pytest.raises(WorkerProcessError, match="already active"):
                 await asyncio.wait_for(harness.session.request(_request()), 0.3)
-            response = PgWorkerResponse(request_id="a" * 32, result={"source": "first"})
+            response = DatabaseWorkerResponse(request_id="a" * 32, result={"source": "first"})
             harness.messages.put_nowait(Message(1, response.model_dump_json().encode() + b"\n"))
             assert await asyncio.wait_for(first, 1) == response
         finally:
@@ -443,8 +443,8 @@ def test_queued_write_is_not_sent_after_the_session_becomes_unusable(
     asyncio.run(exercise())
 
 
-def _request(request_id: str = "a" * 32) -> PgWorkerRequest:
-    return PgWorkerRequest(request_id=request_id, owner="viewer", viewer_key="T123:U123", operation="metadata")
+def _request(request_id: str = "a" * 32) -> DatabaseWorkerRequest:
+    return DatabaseWorkerRequest(request_id=request_id, owner="viewer", viewer_key="T123:U123", operation="metadata")
 
 
 def _harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Harness:

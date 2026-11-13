@@ -10,8 +10,8 @@ import pytest
 from rowside.domain.query_session import SnapshotExportRequest
 from rowside.domain.worker_limits import WorkerLimits
 from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.worker.db_protocol import DatabaseWorkerRequest
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
-from rowside.worker.pg_protocol import PgWorkerRequest
 
 
 def test_client_uses_export_deadline_and_rejects_invalid_responses() -> None:
@@ -188,8 +188,8 @@ def test_client_rejects_a_response_for_another_request() -> None:
     asyncio.run(exercise())
 
 
-def _metadata_request() -> PgWorkerRequest:
-    return PgWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata")
+def _metadata_request() -> DatabaseWorkerRequest:
+    return DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata")
 
 
 async def _check_client() -> None:
@@ -209,11 +209,11 @@ async def _check_client() -> None:
     try:
         await client.execute(
             "demo-analytics",
-            PgWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
+            DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
         )
         await client.execute(
             "demo-analytics",
-            PgWorkerRequest(
+            DatabaseWorkerRequest(
                 request_id="b" * 32,
                 owner="owner",
                 viewer_key="viewer",
@@ -236,7 +236,7 @@ async def _check_client() -> None:
         with pytest.raises(WorkerProcessError, match="invalid response"):
             await client.execute(
                 "demo-analytics",
-                PgWorkerRequest(request_id="d" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
+                DatabaseWorkerRequest(request_id="d" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
             )
     finally:
         await client.aclose()

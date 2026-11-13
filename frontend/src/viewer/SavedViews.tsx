@@ -6,12 +6,18 @@ import type { SavedView, ViewOperationOutcome } from "./contracts";
 import { ShareViewMenu } from "./ShareViewMenu";
 import classes from "./SavedViews.module.css";
 
+type SavedViewRenderContext = {
+  controls: ReactNode;
+  feedback: ReactNode;
+  viewName: string | null;
+};
+
 type SavedViewsProps = {
   viewer: ViewerController;
   stored: ReturnType<typeof useStoredViewer>;
   disabled: boolean;
   canSave: boolean;
-  children: (controls: ReactNode, feedback: ReactNode, viewName: string | null) => ReactNode;
+  children: (context: SavedViewRenderContext) => ReactNode;
 };
 
 /**
@@ -288,11 +294,11 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
       )}
     </p>
   );
-  return children(
+  return children({
     controls,
     feedback,
-    selected ? `${selected.name} · ${selected.kind === "shared" ? "Shared" : "Private"}` : null,
-  );
+    viewName: selected ? `${selected.name} · ${selected.kind === "shared" ? "Shared" : "Private"}` : null,
+  });
 }
 
 function _message(error: unknown): string {
@@ -303,4 +309,4 @@ function _operationId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export { SavedViews };
+export { SavedViews, type SavedViewRenderContext };

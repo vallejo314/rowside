@@ -2,6 +2,7 @@ import type { ColumnLayout } from "../viewer/contracts";
 import type { ResultViewState } from "./contracts";
 import type { DatabaseResource } from "./databaseApi";
 import { readMetadataResponse } from "./responses";
+import { postJson } from "./jsonRequest";
 
 type DatabaseSavedViewDefinition = (
   | {
@@ -40,9 +41,8 @@ type DatabaseStoredState = { views: DatabaseSavedView[]; initial_view: DatabaseS
 function createDatabaseStateApi(token: string, resourceId: string) {
   const prefix = `/api/viewer/database/${encodeURIComponent(resourceId)}`;
   const authorization = { Authorization: `Bearer ${token}` };
-  const headers = { ...authorization, "Content-Type": "application/json" };
   const post = async <T>(path: string, body: object): Promise<T> =>
-    readMetadataResponse<T>(await fetch(`${prefix}/${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
+    readMetadataResponse<T>(await postJson(`${prefix}/${path}`, body, { headers: authorization }));
   return {
     load: async (signal?: AbortSignal): Promise<DatabaseStoredState> =>
       readMetadataResponse(await fetch(`${prefix}/state`, { headers: authorization, signal })),

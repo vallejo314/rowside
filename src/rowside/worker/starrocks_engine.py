@@ -31,9 +31,14 @@ from rowside.domain.query_errors import (
     UnknownSqlSnapshotError,
 )
 from rowside.domain.query_session import QueryRunResult
+from rowside.worker.db_protocol import (
+    DatabaseWorkerCancel,
+    DatabaseWorkerRequest,
+    DatabaseWorkerResponse,
+    DatabaseWorkerStart,
+)
 from rowside.worker.db_scheduler import FairRequestQueue
 from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
-from rowside.worker.pg_protocol import PgWorkerCancel, PgWorkerRequest, PgWorkerResponse, PgWorkerStart
 
 
 @dataclass
@@ -46,7 +51,7 @@ class _Active:
 class StarRocksWorkerEngine:
     """Schedule reads fairly against one configured StarRocks database."""
 
-    def __init__(self, start: PgWorkerStart, store: DatabaseSnapshotStore) -> None:
+    def __init__(self, start: DatabaseWorkerStart, store: DatabaseSnapshotStore) -> None:
         """Keep source credentials inside the resource worker."""
         if start.kind != "starrocks" or start.transport not in {"starrocks_demo", "verify_full"}:
             raise ValueError("StarRocks worker requires a StarRocks source")
@@ -62,18 +67,18 @@ class StarRocksWorkerEngine:
         self._active: dict[str, _Active] = {}
         self._closing = False
 
-    def submit(self, request: PgWorkerRequest) -> None:
+    def submit(self, request: DatabaseWorkerRequest) -> None:
         """Limit pending requests per viewer and schedule them fairly."""
         with self._lock:
             if self._closing:
-                self._write(PgWorkerResponse(request_id=request.request_id, error="source_unavailable"))
+                self._write(DatabaseWorkerResponse(request_id=request.request_id, error="source_unavailable"))
                 return
             rejection = self._queue.admit(request, self._active)
             if rejection == "full":
-                self._write(PgWorkerResponse(request_id=request.request_id, error="capacity"))
+                self._write(DatabaseWorkerResponse(request_id=request.request_id, error="capacity"))
                 return
             if rejection == "duplicate":
-                self._write(PgWorkerResponse(request_id=request.request_id, error="capacity"))
+                self._write(DatabaseWorkerResponse(request_id=request.request_id, error="capacity"))
                 return
             self._dispatch()
 
@@ -81,7 +86,7 @@ class StarRocksWorkerEngine:
         """Cancel a queued job or close the active job's connection."""
         with self._lock:
             if self._queue.cancel(request_id):
-                self._write(PgWorkerResponse(request_id=request_id, error="cancelled"))
+                self._write(DatabaseWorkerResponse(request_id=request_id, error="cancelled"))
                 return
             active = self._active.get(request_id)
             if active is not None:
@@ -97,7 +102,7 @@ class StarRocksWorkerEngine:
         with self._lock:
             self._closing = True
             for request in self._queue.drain():
-                self._write(PgWorkerResponse(request_id=request.request_id, error="cancelled"))
+                self._write(DatabaseWorkerResponse(request_id=request.request_id, error="cancelled"))
             for active in self._active.values():
                 active.cancelled = True
                 if active.connection is not None:
@@ -114,14 +119,16 @@ class StarRocksWorkerEngine:
             if request is None:
                 return
             self._active[request.request_id] = _Active(viewer_key=request.viewer_key)
-            future: Future[PgWorkerResponse] = self._executor.submit(self._execute, request)
+            future: Future[DatabaseWorkerResponse] = self._executor.submit(self._execute, request)
             future.add_done_callback(partial(self._complete, request))
 
-    def _complete(self, request: PgWorkerRequest, future: Future[PgWorkerResponse]) -> None:
+    def _complete(self, request: DatabaseWorkerRequest, future: Future[DatabaseWorkerResponse]) -> None:
         try:
             response = future.result()
         except Exception:
-            response = PgWorkerResponse(request_id=request.request_id, error="internal", detail="Reader worker failed")
+            response = DatabaseWorkerResponse(
+                request_id=request.request_id, error="internal", detail="Reader worker failed"
+            )
         with self._lock:
             active = self._active.pop(request.request_id)
             if active.cancelled:
@@ -129,41 +136,45 @@ class StarRocksWorkerEngine:
                     result_id = response.result.get("result_id")
                     if isinstance(result_id, str):
                         self._store.remove(request.owner, self._start.resource_id, result_id)
-                response = PgWorkerResponse(request_id=request.request_id, error="cancelled")
+                response = DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
             self._dispatch()
         self._write(response)
 
-    def _execute(self, request: PgWorkerRequest) -> PgWorkerResponse:
+    def _execute(self, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         try:
             with self._lock:
                 if self._active[request.request_id].cancelled:
-                    return PgWorkerResponse(request_id=request.request_id, error="cancelled")
+                    return DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
             result = self._operation(request)
-            return PgWorkerResponse(request_id=request.request_id, result=result.model_dump(mode="json"))
+            return DatabaseWorkerResponse(request_id=request.request_id, result=result.model_dump(mode="json"))
         except InvalidSqlError:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="invalid_sql", detail="Query is invalid or disallowed"
             )
         except (SqlSnapshotTooLargeError, RowBlockTooLargeError, ExcelExportError) as error:
-            return PgWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
+            return DatabaseWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except UnknownSqlSnapshotError:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="expired_result", detail="Result expired; run the query again"
             )
         except DatabaseAccessDenied:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
             )
         except DatabaseQueryInterrupted:
-            return PgWorkerResponse(request_id=request.request_id, error="timeout", detail="Query deadline exceeded")
+            return DatabaseWorkerResponse(
+                request_id=request.request_id, error="timeout", detail="Query deadline exceeded"
+            )
         except (DatabaseSourceUnavailable, pymysql.OperationalError):
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="StarRocks is unavailable"
             )
         except pymysql.Error:
-            return PgWorkerResponse(request_id=request.request_id, error="invalid_sql", detail="StarRocks read failed")
+            return DatabaseWorkerResponse(
+                request_id=request.request_id, error="invalid_sql", detail="StarRocks read failed"
+            )
 
-    def _operation(self, request: PgWorkerRequest) -> Any:
+    def _operation(self, request: DatabaseWorkerRequest) -> Any:
         if request.operation in {"run", "metadata"}:
             transport = self._start.transport
             if transport == "isolated_local":
@@ -242,10 +253,10 @@ class StarRocksWorkerEngine:
             ),
         )
 
-    def _write(self, response: PgWorkerResponse) -> None:
+    def _write(self, response: DatabaseWorkerResponse) -> None:
         payload = response.model_dump_json()
         if len(payload.encode("utf-8")) > self._max_response_bytes:
-            payload = PgWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()
+            payload = DatabaseWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()
         with self._output_lock:
             sys.stdout.write(payload + "\n")
             sys.stdout.flush()
@@ -257,7 +268,7 @@ def serve_starrocks_worker() -> None:
     if not first:
         return
     try:
-        start = PgWorkerStart.model_validate_json(first)
+        start = DatabaseWorkerStart.model_validate_json(first)
     except ValidationError:
         return
     if start.kind != "starrocks" or start.transport not in {"starrocks_demo", "verify_full"}:
@@ -285,9 +296,9 @@ def serve_starrocks_worker() -> None:
             try:
                 message = json.loads(line)
                 if "cancel_request_id" in message:
-                    engine.cancel(PgWorkerCancel.model_validate(message).cancel_request_id)
+                    engine.cancel(DatabaseWorkerCancel.model_validate(message).cancel_request_id)
                 else:
-                    engine.submit(PgWorkerRequest.model_validate(message))
+                    engine.submit(DatabaseWorkerRequest.model_validate(message))
             except (ValueError, ValidationError):
                 continue
     finally:

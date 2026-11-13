@@ -15,6 +15,7 @@ import {
 import { readMetadataResponse, readQueryResponse, readExportLink } from "./responses";
 import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";
+import { postJson } from "./jsonRequest";
 
 /** Identify the fixed source file selected by the demo API. */
 async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
@@ -30,12 +31,7 @@ async function fetchDemoSchema(signal?: AbortSignal, datasetId?: string): Promis
 /** Load distinct choices from a string column in the current SQL result. */
 async function fetchQueryValues(resultId: string, column: string, signal?: AbortSignal): Promise<ValueOptionsResult> {
   return readMetadataResponse<ValueOptionsResult>(
-    await fetch("/api/example/query/values", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ result_id: resultId, column }),
-      signal,
-    }),
+    await postJson("/api/example/query/values", { result_id: resultId, column }, { signal }),
   );
 }
 
@@ -46,43 +42,30 @@ async function fetchQueryRun(
   datasetId?: string,
   state?: ResultViewState,
 ): Promise<QueryRunResponse> {
-  const response = await fetch("/api/example/query/run", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  const response = await postJson(
+    "/api/example/query/run",
+    {
       sql,
       start_row: 0,
       end_row: INITIAL_ROW_BLOCK_SIZE,
       sorts: state?.sorts ?? [],
       filters: state?.filters ?? {},
       ...(datasetId ? { dataset_id: datasetId } : {}),
-    }),
-    signal,
-  });
+    },
+    { signal },
+  );
   return readQueryResponse<QueryRunResponse>(response);
 }
 
 /** Request one SQL result page from the local demo worker. */
 async function fetchQueryRows(request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> {
-  const response = await fetch("/api/example/query/rows", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    signal,
-  });
+  const response = await postJson("/api/example/query/rows", request, { signal });
   return readQueryResponse<QueryRowBlock>(response);
 }
 
 /** Fetch one formatted page from the local demo's stored SQL result. */
 async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> {
-  return readQueryResponse<JsonResultPage>(
-    await fetch("/api/example/query/json", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
-      signal,
-    }),
-  );
+  return readQueryResponse<JsonResultPage>(await postJson("/api/example/query/json", request, { signal }));
 }
 
 /** Prepare a one-time demo download with the grid's current order and filters. */
@@ -92,12 +75,7 @@ async function fetchDemoExport(
   state: ResultViewState,
   signal?: AbortSignal,
 ): Promise<ExportLink> {
-  const response = await fetch(`/api/example/query/export/${format}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ result_id: resultId, ...state }),
-    signal,
-  });
+  const response = await postJson(`/api/example/query/export/${format}`, { result_id: resultId, ...state }, { signal });
   return readExportLink(response);
 }
 
@@ -117,14 +95,7 @@ const demoApi: ViewerApi = {
   fetchExport: fetchDemoExport,
   fetchValues: fetchQueryValues,
   async fetchApply(definition, signal) {
-    return readQueryResponse(
-      await fetch("/api/example/query/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(definition),
-        signal,
-      }),
-    );
+    return readQueryResponse(await postJson("/api/example/query/apply", definition, { signal }));
   },
 };
 

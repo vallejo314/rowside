@@ -1,7 +1,6 @@
 """Post one synthetic database-reader Item card when explicitly invoked."""
 
 import argparse
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -9,6 +8,7 @@ from typing import Any
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from rowside.demo.posting_records import read_record, write_record
 from rowside.runtime_environment import load_environment, runtime_path
 from rowside.slack.db_reader_card import database_reader_card_metadata
 from rowside.slack.work_object_details import database_reader_entity_url
@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> None:
         "url": url,
         "previous_message_timestamps": previous_posts,
     }
-    _write_record(db_record, pending)
+    write_record(db_record, pending)
     try:
         posted = WebClient(token=token).chat_postMessage(
             channel=channel_id,
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> None:
     timestamp = posted.get("ts")
     if not isinstance(timestamp, str):
         raise RuntimeError("Slack did not confirm the card timestamp; inspect the channel before retrying")
-    _write_record(db_record, {**pending, "state": "posted", "message_ts": timestamp})
+    write_record(db_record, {**pending, "state": "posted", "message_ts": timestamp})
     print(f"Posted the synthetic database reader card in {channel_id}.")
 
 
@@ -72,7 +72,7 @@ def _channel_id(argument: str | None, db_record: Path, file_record: Path) -> str
     candidate = argument
     if candidate is None:
         for path in (db_record, file_record):
-            value = _read_record(path).get("channel_id")
+            value = read_record(path).get("channel_id")
             if isinstance(value, str):
                 candidate = value
                 break
@@ -83,7 +83,7 @@ def _channel_id(argument: str | None, db_record: Path, file_record: Path) -> str
 
 def _previous_posts(path: Path, channel_id: str) -> list[str]:
     """Retain confirmed card timestamps without blocking another post."""
-    record = _read_record(path)
+    record = read_record(path)
     if record.get("channel_id") != channel_id:
         return []
     history = record.get("previous_message_timestamps")
@@ -92,21 +92,6 @@ def _previous_posts(path: Path, channel_id: str) -> list[str]:
     if record.get("state") == "posted" and isinstance(message_ts, str):
         previous.append(message_ts)
     return previous
-
-
-def _read_record(path: Path) -> dict[str, Any]:
-    """Use an ignored posting record only when it is valid JSON."""
-    try:
-        record: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return record if isinstance(record, dict) else {}
-
-
-def _write_record(path: Path, record: dict[str, Any]) -> None:
-    """Keep posting state private and outside tracked files."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

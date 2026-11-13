@@ -1,4 +1,4 @@
-"""Serve resource-scoped PostgreSQL results to signed database viewers."""
+"""Serve resource-scoped database results to authenticated viewers."""
 
 from typing import Annotated, Protocol, TypeVar
 from uuid import uuid4
@@ -31,8 +31,8 @@ from rowside.domain.row_request import RowRequest
 from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.export_response import export_download_response
+from rowside.worker.db_protocol import DatabaseOperation, DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
-from rowside.worker.pg_protocol import PgOperation, PgWorkerRequest, PgWorkerResponse
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
 _Model = TypeVar("_Model", bound=BaseModel)
@@ -41,7 +41,7 @@ _Model = TypeVar("_Model", bound=BaseModel)
 class DatabaseWorkerClient(Protocol):
     """Expose only the provisioned resource operation to the hosted API."""
 
-    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         """Return a correlated private worker response."""
 
     async def aclose(self) -> None:
@@ -75,12 +75,12 @@ def create_database_query_router(
     async def execute(
         resource_id: str,
         viewer: DatabaseSessionIdentity,
-        operation: PgOperation,
+        operation: DatabaseOperation,
         model: type[_Model],
         **payload: object,
     ) -> _Model:
         authorized(resource_id, viewer)
-        request = PgWorkerRequest.model_validate(
+        request = DatabaseWorkerRequest.model_validate(
             {
                 "request_id": uuid4().hex,
                 "owner": viewer.session_id,

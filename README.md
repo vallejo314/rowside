@@ -180,6 +180,8 @@ If the first card was posted before Work Object Previews was enabled, run the ta
 
 `src/rowside/data` contains DuckDB query and display logic; `data/excel` owns workbook admission, metadata, and typed imports behind the reader interface. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures` and `demo/web` provide synthetic files and the local HTTP app. The React viewer groups API, grid, JSON, SQL editor, export, workbook selection, and embed code under `frontend/src`.
 
+Database worker messages use the `DatabaseWorker*` models in `worker/db_protocol.py` for both PostgreSQL and StarRocks. `worker/pg_protocol.py` retains the old import aliases for compatibility. Demo card commands share local record I/O through `rowside.demo.posting_records`; each command still owns its posting flow.
+
 `pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.
 
 Python tests live under `tests/`, grouped by the source package responsible for each behavior, including `data/excel`, `worker/container`, and `worker/supervisor`. Frontend tests stay beside their modules. Run the complete checks with `pixi run -e dev check`.

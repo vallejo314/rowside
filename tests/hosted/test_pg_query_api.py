@@ -13,7 +13,7 @@ from rowside.domain.row_block import RowBlock
 from rowside.domain.schema import Column
 from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.hosted.pg_query_api import create_database_query_router
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from tests.factories.db_resource import DatabaseResourceFactory, StarRocksResourceFactory
 
 _RESULT_ID = "a" * 32
@@ -22,9 +22,9 @@ _RESULT_ID = "a" * 32
 class _Client:
     def __init__(self) -> None:
         self.owner: str | None = None
-        self.requests: list[PgWorkerRequest] = []
+        self.requests: list[DatabaseWorkerRequest] = []
 
-    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         assert resource_id == "demo-analytics"
         self.requests.append(request)
         if request.operation == "run":
@@ -35,13 +35,13 @@ class _Client:
                 start_row=0,
                 end_of_result=True,
             )
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id,
                 result=QueryRunResult(result_id=_RESULT_ID, block=block).model_dump(mode="json"),
             )
         if request.owner != self.owner:
-            return PgWorkerResponse(request_id=request.request_id, error="expired_result")
-        return PgWorkerResponse(
+            return DatabaseWorkerResponse(request_id=request.request_id, error="expired_result")
+        return DatabaseWorkerResponse(
             request_id=request.request_id,
             result=RowBlock(
                 columns=(Column(name="value", data_type="INTEGER"),),
@@ -56,17 +56,17 @@ class _Client:
 
 
 class _MalformedClient:
-    async def execute(self, _resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
-        return PgWorkerResponse(request_id=request.request_id, result={"columns": "not columns"})
+    async def execute(self, _resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
+        return DatabaseWorkerResponse(request_id=request.request_id, result={"columns": "not columns"})
 
     async def aclose(self) -> None:
         pass
 
 
 class _CatalogClient:
-    async def execute(self, _resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, _resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         assert request.operation == "metadata"
-        return PgWorkerResponse(
+        return DatabaseWorkerResponse(
             request_id=request.request_id,
             result=DatabaseCatalog(database_name="rowside_demo", columns=()).model_dump(mode="json"),
         )
@@ -79,9 +79,9 @@ class _StarRocksClient:
     def __init__(self) -> None:
         self.requests: list[str] = []
 
-    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         self.requests.append(resource_id)
-        return PgWorkerResponse(
+        return DatabaseWorkerResponse(
             request_id=request.request_id,
             result=DatabaseCatalog(database_name="rowside_demo", columns=()).model_dump(mode="json"),
         )
@@ -91,7 +91,7 @@ class _StarRocksClient:
 
 
 class _TwoResourceClient:
-    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         result_id = "a" * 32 if resource_id == "demo-analytics" else "b" * 32
         if request.operation == "run":
             block = RowBlock(
@@ -107,7 +107,7 @@ class _TwoResourceClient:
             result = SnapshotExportResult.from_bytes(f"source\n{resource_id}\n".encode()).model_dump(mode="json")
         else:
             raise AssertionError(f"Unexpected operation: {request.operation}")
-        return PgWorkerResponse(request_id=request.request_id, result=result)
+        return DatabaseWorkerResponse(request_id=request.request_id, result=result)
 
     async def aclose(self) -> None:
         pass

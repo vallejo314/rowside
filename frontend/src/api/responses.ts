@@ -33,7 +33,7 @@ async function readQueryResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** Surface API details while keeping the response shape typed at this boundary. */
+/** Decode metadata JSON and surface server-provided error messages. */
 async function readMetadataResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);

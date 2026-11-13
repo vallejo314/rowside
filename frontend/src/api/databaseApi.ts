@@ -10,6 +10,7 @@ import {
   type ValueOptionsResult,
 } from "./contracts";
 import { readMetadataResponse, readQueryResponse } from "./responses";
+import { postJson } from "./jsonRequest";
 
 type DatabaseResource = { id: string; label: string; kind: "postgres" | "starrocks" };
 type DatabaseColumn = {
@@ -23,15 +24,13 @@ type DatabaseCatalog = { database_name?: string; columns: DatabaseColumn[] };
 
 function createDatabaseApi(token: string, resourceId: string) {
   const authorization = { Authorization: `Bearer ${token}` };
-  const jsonHeaders = { ...authorization, "Content-Type": "application/json" };
   const post = async <T>(path: string, body: object, signal?: AbortSignal): Promise<T> =>
     readQueryResponse<T>(
-      await fetch(`/api/viewer/database/query/${path}`, {
-        method: "POST",
-        headers: jsonHeaders,
-        body: JSON.stringify({ resource_id: resourceId, ...body }),
-        signal,
-      }),
+      await postJson(
+        `/api/viewer/database/query/${path}`,
+        { resource_id: resourceId, ...body },
+        { headers: authorization, signal },
+      ),
     );
   return {
     fetchCatalog: async (signal?: AbortSignal): Promise<DatabaseCatalog> =>

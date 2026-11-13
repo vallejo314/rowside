@@ -31,9 +31,14 @@ from rowside.domain.query_errors import (
     UnknownSqlSnapshotError,
 )
 from rowside.domain.query_session import QueryRunResult
+from rowside.worker.db_protocol import (
+    DatabaseWorkerCancel,
+    DatabaseWorkerRequest,
+    DatabaseWorkerResponse,
+    DatabaseWorkerStart,
+)
 from rowside.worker.db_scheduler import FairRequestQueue
 from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
-from rowside.worker.pg_protocol import PgWorkerCancel, PgWorkerRequest, PgWorkerResponse, PgWorkerStart
 
 
 @dataclass
@@ -46,7 +51,7 @@ class _Active:
 class PgWorkerEngine:
     """Share a small pool and admit one active job per viewer in round-robin order."""
 
-    def __init__(self, start: PgWorkerStart, store: DatabaseSnapshotStore) -> None:
+    def __init__(self, start: DatabaseWorkerStart, store: DatabaseSnapshotStore) -> None:
         """Open a low-idle pool for the worker's single configured source."""
         if start.kind != "postgres" or start.transport == "starrocks_demo":
             raise ValueError("PostgreSQL worker requires a PostgreSQL source")
@@ -82,21 +87,23 @@ class PgWorkerEngine:
         self._active: dict[str, _Active] = {}
         self._closing = False
 
-    def submit(self, request: PgWorkerRequest) -> None:
+    def submit(self, request: DatabaseWorkerRequest) -> None:
         """Queue a bounded request and dispatch fairly across viewers."""
         with self._lock:
             if self._closing:
-                self._write(PgWorkerResponse(request_id=request.request_id, error="source_unavailable"))
+                self._write(DatabaseWorkerResponse(request_id=request.request_id, error="source_unavailable"))
                 return
             rejection = self._queue.admit(request, self._active)
             if rejection == "full":
                 self._write(
-                    PgWorkerResponse(request_id=request.request_id, error="capacity", detail="Reader queue is full")
+                    DatabaseWorkerResponse(
+                        request_id=request.request_id, error="capacity", detail="Reader queue is full"
+                    )
                 )
                 return
             if rejection == "duplicate":
                 self._write(
-                    PgWorkerResponse(request_id=request.request_id, error="capacity", detail="Duplicate request")
+                    DatabaseWorkerResponse(request_id=request.request_id, error="capacity", detail="Duplicate request")
                 )
                 return
             self._dispatch()
@@ -105,7 +112,7 @@ class PgWorkerEngine:
         """Cancel only the named job while its connection lease is still owned."""
         with self._lock:
             if self._queue.cancel(request_id):
-                self._write(PgWorkerResponse(request_id=request_id, error="cancelled"))
+                self._write(DatabaseWorkerResponse(request_id=request_id, error="cancelled"))
                 return
             active = self._active.get(request_id)
             if active is not None:
@@ -121,7 +128,7 @@ class PgWorkerEngine:
         with self._lock:
             self._closing = True
             for request in self._queue.drain():
-                self._write(PgWorkerResponse(request_id=request.request_id, error="cancelled"))
+                self._write(DatabaseWorkerResponse(request_id=request.request_id, error="cancelled"))
             for active in self._active.values():
                 active.cancelled = True
                 if active.connection is not None:
@@ -139,14 +146,16 @@ class PgWorkerEngine:
             if request is None:
                 return
             self._active[request.request_id] = _Active(viewer_key=request.viewer_key)
-            future: Future[PgWorkerResponse] = self._executor.submit(self._execute, request)
+            future: Future[DatabaseWorkerResponse] = self._executor.submit(self._execute, request)
             future.add_done_callback(partial(self._complete, request))
 
-    def _complete(self, request: PgWorkerRequest, future: Future[PgWorkerResponse]) -> None:
+    def _complete(self, request: DatabaseWorkerRequest, future: Future[DatabaseWorkerResponse]) -> None:
         try:
             response = future.result()
         except Exception:
-            response = PgWorkerResponse(request_id=request.request_id, error="internal", detail="Reader worker failed")
+            response = DatabaseWorkerResponse(
+                request_id=request.request_id, error="internal", detail="Reader worker failed"
+            )
         with self._lock:
             active = self._active.pop(request.request_id)
             if active.cancelled:
@@ -154,51 +163,55 @@ class PgWorkerEngine:
                     result_id = response.result.get("result_id")
                     if isinstance(result_id, str):
                         self._store.remove(request.owner, self._resource_id, result_id)
-                response = PgWorkerResponse(request_id=request.request_id, error="cancelled")
+                response = DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
             self._dispatch()
         self._write(response)
 
-    def _execute(self, request: PgWorkerRequest) -> PgWorkerResponse:
+    def _execute(self, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         try:
             with self._lock:
                 if self._active[request.request_id].cancelled:
-                    return PgWorkerResponse(request_id=request.request_id, error="cancelled")
+                    return DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
             result = self._operation(request)
-            return PgWorkerResponse(request_id=request.request_id, result=result.model_dump(mode="json"))
+            return DatabaseWorkerResponse(request_id=request.request_id, result=result.model_dump(mode="json"))
         except InvalidSqlError:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="invalid_sql", detail="Query is invalid or disallowed"
             )
         except (SqlSnapshotTooLargeError, RowBlockTooLargeError) as error:
-            return PgWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
+            return DatabaseWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except UnknownSqlSnapshotError:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="expired_result", detail="Result expired; run the query again"
             )
         except DatabaseAccessDenied:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
             )
         except DatabaseQueryInterrupted:
-            return PgWorkerResponse(request_id=request.request_id, error="timeout", detail="Query deadline exceeded")
+            return DatabaseWorkerResponse(
+                request_id=request.request_id, error="timeout", detail="Query deadline exceeded"
+            )
         except psycopg.errors.QueryCanceled:
-            return PgWorkerResponse(request_id=request.request_id, error="timeout", detail="Query deadline exceeded")
+            return DatabaseWorkerResponse(
+                request_id=request.request_id, error="timeout", detail="Query deadline exceeded"
+            )
         except psycopg.errors.InsufficientPrivilege:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
             )
         except ExcelExportError as error:
-            return PgWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
+            return DatabaseWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except (DatabaseSourceUnavailable, PoolTimeout, TooManyRequests, psycopg.OperationalError):
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="Database is unavailable"
             )
         except psycopg.Error:
-            return PgWorkerResponse(
+            return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="Database read failed"
             )
 
-    def _operation(self, request: PgWorkerRequest) -> Any:
+    def _operation(self, request: DatabaseWorkerRequest) -> Any:
         if request.operation == "run":
             assert request.sql is not None and request.rows is not None
             with self._pool.connection() as connection:
@@ -268,10 +281,10 @@ class PgWorkerEngine:
             ),
         )
 
-    def _write(self, response: PgWorkerResponse) -> None:
+    def _write(self, response: DatabaseWorkerResponse) -> None:
         payload = response.model_dump_json()
         if len(payload.encode("utf-8")) > self._max_response_bytes:
-            payload = PgWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()
+            payload = DatabaseWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()
         with self._output_lock:
             sys.stdout.write(payload + "\n")
             sys.stdout.flush()
@@ -283,7 +296,7 @@ def serve_pg_worker() -> None:
     if not first:
         return
     try:
-        start = PgWorkerStart.model_validate_json(first)
+        start = DatabaseWorkerStart.model_validate_json(first)
     except ValidationError:
         return
     if start.kind != "postgres" or start.transport == "starrocks_demo":
@@ -296,9 +309,9 @@ def serve_pg_worker() -> None:
             try:
                 message = json.loads(line)
                 if "cancel_request_id" in message:
-                    engine.cancel(PgWorkerCancel.model_validate(message).cancel_request_id)
+                    engine.cancel(DatabaseWorkerCancel.model_validate(message).cancel_request_id)
                 else:
-                    engine.submit(PgWorkerRequest.model_validate(message))
+                    engine.submit(DatabaseWorkerRequest.model_validate(message))
             except (ValueError, ValidationError):
                 continue
     finally:

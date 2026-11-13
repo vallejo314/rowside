@@ -10,12 +10,12 @@ from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.domain.db_query import DatabaseCatalog
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse, DatabaseWorkerStart
 from rowside.worker.pg_engine import PgWorkerEngine
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse, PgWorkerStart
 
 
 def test_twenty_viewers_share_three_jobs(monkeypatch: Any) -> None:
-    start = PgWorkerStart(
+    start = DatabaseWorkerStart(
         resource_id="integration",
         host="127.0.0.1",
         port=1,
@@ -29,9 +29,9 @@ def test_twenty_viewers_share_three_jobs(monkeypatch: Any) -> None:
     lock = Lock()
     active = 0
     peak = 0
-    replies: list[PgWorkerResponse] = []
+    replies: list[DatabaseWorkerResponse] = []
 
-    def operation(_request: PgWorkerRequest) -> DatabaseCatalog:
+    def operation(_request: DatabaseWorkerRequest) -> DatabaseCatalog:
         nonlocal active, peak
         with lock:
             active += 1
@@ -45,7 +45,7 @@ def test_twenty_viewers_share_three_jobs(monkeypatch: Any) -> None:
     monkeypatch.setattr(engine, "_write", replies.append)
     for n in range(20):
         engine.submit(
-            PgWorkerRequest(
+            DatabaseWorkerRequest(
                 request_id=f"{n:032x}", owner=f"session-{n}", viewer_key=f"viewer-{n}", operation="metadata"
             )
         )

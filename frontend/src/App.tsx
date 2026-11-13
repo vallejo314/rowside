@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Button, Drawer, MantineProvider, NativeSelect, createTheme } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -17,7 +17,7 @@ import type { WorkbookDataset } from "./workbook/contracts";
 import { rangeAddress } from "./workbook/ranges";
 import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
-import { SavedViews } from "./viewer/SavedViews";
+import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
 import type { ColumnLayout } from "./viewer/contracts";
 
 type ThemeMode = "light" | "dark";
@@ -274,7 +274,13 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     </div>
   );
 
-  function renderViewer(controls: ReactNode = null, feedback: ReactNode = null, viewName: string | null = null) {
+  function renderViewer(
+    { controls, feedback, viewName }: SavedViewRenderContext = {
+      controls: null,
+      feedback: null,
+      viewName: null,
+    },
+  ) {
     const controlsVisible = compact && controlsOpen;
     const viewFeedback = (
       <>

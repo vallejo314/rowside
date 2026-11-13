@@ -38,6 +38,7 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.worker.container.lifecycle import drain_background_cleanups
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
@@ -46,7 +47,6 @@ from rowside.worker.errors import (
     WorkerProcessError,
     WorkerTimeoutError,
 )
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from rowside.worker.supervisor.models import OpenWorkerRequest, OpenWorkerResponse
@@ -186,7 +186,7 @@ def create_supervisor_app(
         database_router = APIRouter(prefix="/internal/database", dependencies=[Depends(require_token)])
 
         @database_router.post("/{resource_id}/execute")
-        async def database_execute(resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        async def database_execute(resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
             """Route a correlated command to a provisioned resource only."""
             try:
                 return await database_supervisor.execute(resource_id, request)

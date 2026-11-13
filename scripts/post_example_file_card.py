@@ -1,7 +1,6 @@
 """Upload a synthetic file and reply to its Slack post with a Work Object card."""
 
 import argparse
-import json
 import re
 from pathlib import Path
 from time import sleep
@@ -18,6 +17,7 @@ from rowside.demo.fixtures.paths import (
     DEFAULT_XLSX_FIXTURE_PATH,
 )
 from rowside.demo.fixtures.workbook import write_example_workbook
+from rowside.demo.posting_records import read_record, write_record
 from rowside.domain.file_format import FileFormat
 from rowside.runtime_environment import load_environment, runtime_path
 from rowside.slack.work_object_details import file_card_metadata, file_entity_url
@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> None:
         raise ValueError("SLACK_BOT_TOKEN must be a bot token")
     client = WebClient(token=bot_token)
     previous_posts = _previous_posts(channel_id)
-    _write_record(
+    write_record(
         CARD_RECORD,
         {
             "state": "uploading",
@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> None:
     file_id, file_info = _upload_fixture(client, channel_id, path)
     upload_record = _upload_record_path(file_format)
     prior_file_ids = _previous_file_ids(upload_record, channel_id)
-    _write_record(upload_record, {"file_id": file_id, "channel_id": channel_id, "previous_file_ids": prior_file_ids})
+    write_record(upload_record, {"file_id": file_id, "channel_id": channel_id, "previous_file_ids": prior_file_ids})
     pending = {
         "state": "uploaded",
         "file_id": file_id,
@@ -78,9 +78,9 @@ def main(argv: list[str] | None = None) -> None:
         "file_format": file_format.value,
         "previous_message_timestamps": previous_posts,
     }
-    _write_record(CARD_RECORD, pending)
+    write_record(CARD_RECORD, pending)
     thread_ts, message_ts = _post_card(client, channel_id, file_id, file_info, path.name, origin, pending)
-    _write_record(CARD_RECORD, {**pending, "state": "posted", "thread_ts": thread_ts, "message_ts": message_ts})
+    write_record(CARD_RECORD, {**pending, "state": "posted", "thread_ts": thread_ts, "message_ts": message_ts})
     print(f"Posted {path.name} and its card in {channel_id}; file ID: {file_id}")
 
 
@@ -89,7 +89,7 @@ def _channel_id(argument: str | None) -> str:
     candidate = argument
     if candidate is None:
         for path in (CARD_RECORD, *(_upload_record_path(item) for item in FileFormat)):
-            record = _read_record(path)
+            record = read_record(path)
             value = record.get("channel_id")
             if isinstance(value, str):
                 candidate = value
@@ -135,7 +135,7 @@ def _post_card(
     if thread_ts is None:
         raise RuntimeError("File uploaded, but Slack returned no post timestamp; inspect the channel")
     metadata = file_card_metadata(origin, file_id, filename)
-    _write_record(CARD_RECORD, {**pending, "state": "card_pending", "thread_ts": thread_ts})
+    write_record(CARD_RECORD, {**pending, "state": "card_pending", "thread_ts": thread_ts})
     try:
         posted = client.chat_postMessage(
             channel=channel_id,
@@ -192,7 +192,7 @@ def _upload_record_path(file_format: FileFormat) -> Path:
 
 def _previous_file_ids(path: Path, channel_id: str) -> list[str]:
     """Retain confirmed uploads when posting another fixture."""
-    record = _read_record(path)
+    record = read_record(path)
     if record.get("channel_id") != channel_id:
         return []
     history = record.get("previous_file_ids")
@@ -205,7 +205,7 @@ def _previous_file_ids(path: Path, channel_id: str) -> list[str]:
 
 def _previous_posts(channel_id: str) -> list[str]:
     """Retain confirmed card timestamps without blocking a new upload."""
-    record = _read_record(CARD_RECORD)
+    record = read_record(CARD_RECORD)
     if record.get("channel_id") != channel_id:
         return []
     history = record.get("previous_message_timestamps")
@@ -242,21 +242,6 @@ def _file_share_ts(file: dict[str, Any], channel_id: str) -> str | None:
                 if isinstance(timestamp, str):
                     return timestamp
     return None
-
-
-def _read_record(path: Path) -> dict[str, Any]:
-    """Ignore absent or malformed local debug records."""
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return record if isinstance(record, dict) else {}
-
-
-def _write_record(path: Path, record: dict[str, Any]) -> None:
-    """Save the latest known Slack stage for safe manual inspection."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

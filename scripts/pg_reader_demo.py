@@ -7,8 +7,8 @@ from uuid import uuid4
 from rowside.domain.db_resource import load_database_resources
 from rowside.domain.query_session import QueryRunResult
 from rowside.domain.row_request import RowRequest
+from rowside.worker.db_protocol import DatabaseWorkerRequest
 from rowside.worker.pg_container import PgContainerSession
-from rowside.worker.pg_protocol import PgWorkerRequest
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = Path(".tools/db-resources.local.json")
@@ -28,7 +28,7 @@ async def _run() -> None:
     await session.start()
     try:
         response = await session.request(
-            PgWorkerRequest(
+            DatabaseWorkerRequest(
                 request_id=uuid4().hex,
                 owner="local-demo",
                 viewer_key="local-demo",

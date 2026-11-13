@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rowside.hosted.pg_client import DatabaseSupervisorClient
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerTimeoutError
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
@@ -58,17 +58,17 @@ def test_database_timeout_response_does_not_expose_internal_detail(tmp_path: Pat
 def test_client_cancellation_routes_only_to_its_execution(tmp_path: Path) -> None:
     async def exercise() -> None:
         first_entered, second_entered, release_second = asyncio.Event(), asyncio.Event(), asyncio.Event()
-        first = PgWorkerRequest(request_id="a" * 32, owner="first", viewer_key="first", operation="metadata")
-        second = PgWorkerRequest(request_id="b" * 32, owner="second", viewer_key="second", operation="metadata")
+        first = DatabaseWorkerRequest(request_id="a" * 32, owner="first", viewer_key="first", operation="metadata")
+        second = DatabaseWorkerRequest(request_id="b" * 32, owner="second", viewer_key="second", operation="metadata")
 
-        async def execute(resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+        async def execute(resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
             assert resource_id == "demo-analytics"
             if request.request_id == first.request_id:
                 first_entered.set()
                 await asyncio.Event().wait()
             second_entered.set()
             await release_second.wait()
-            return PgWorkerResponse(request_id=request.request_id, result={"ok": True})
+            return DatabaseWorkerResponse(request_id=request.request_id, result={"ok": True})
 
         database = Mock(spec=DatabaseWorkerSupervisor)
         database.execute = AsyncMock(side_effect=execute)

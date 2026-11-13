@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse, PgWorkerStart
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse, DatabaseWorkerStart
 from rowside.worker.starrocks_engine import StarRocksWorkerEngine
 
 
@@ -50,10 +50,10 @@ def test_starrocks_metadata_uses_configured_database_and_closes_connection(monke
         return connection
 
     engine = StarRocksWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path(".")))
-    replies: list[PgWorkerResponse] = []
+    replies: list[DatabaseWorkerResponse] = []
     monkeypatch.setattr("rowside.worker.starrocks_engine.connect_starrocks", connect)
     monkeypatch.setattr(engine, "_write", replies.append)
-    request = PgWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="T123:U123", operation="metadata")
+    request = DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="T123:U123", operation="metadata")
     try:
         engine.submit(request)
         deadline = monotonic() + 2
@@ -72,8 +72,8 @@ def test_starrocks_metadata_uses_configured_database_and_closes_connection(monke
         engine.close()
 
 
-def _start() -> PgWorkerStart:
-    return PgWorkerStart(
+def _start() -> DatabaseWorkerStart:
+    return DatabaseWorkerStart(
         resource_id="warehouse",
         kind="starrocks",
         host="starrocks",

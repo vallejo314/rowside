@@ -11,11 +11,11 @@ from rowside.data.snapshot_query import (
     fetch_snapshot_values,
     fetch_snapshot_xlsx,
 )
-from rowside.worker.pg_protocol import PgWorkerRequest
+from rowside.worker.db_protocol import DatabaseWorkerRequest
 
 
 def execute_database_snapshot_operation(
-    request: PgWorkerRequest,
+    request: DatabaseWorkerRequest,
     *,
     store: DatabaseSnapshotStore,
     resource_id: str,
@@ -52,7 +52,7 @@ def execute_database_snapshot_operation(
         )
 
 
-def _result_id(request: PgWorkerRequest) -> str:
+def _result_id(request: DatabaseWorkerRequest) -> str:
     if request.page is not None:
         return request.page.result_id
     if request.values is not None:

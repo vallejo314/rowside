@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from rowside.domain.db_resource import DatabaseResourceRegistry
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from tests.factories.db_resource import StarRocksResourceFactory
 
@@ -20,10 +20,10 @@ def test_supervisor_uses_starrocks_image_for_starrocks_resource(
         label="Warehouse",
         password_file=Path("reader.secret"),
     )
-    request = PgWorkerRequest(request_id="a" * 32, owner="viewer", viewer_key="T123:U123", operation="metadata")
+    request = DatabaseWorkerRequest(request_id="a" * 32, owner="viewer", viewer_key="T123:U123", operation="metadata")
     session = Mock(is_running=True, active_count=0, start=AsyncMock(), close=AsyncMock())
     session.request = AsyncMock(
-        return_value=PgWorkerResponse(request_id=request.request_id, error="source_unavailable")
+        return_value=DatabaseWorkerResponse(request_id=request.request_id, error="source_unavailable")
     )
     constructor = Mock(return_value=session)
     monkeypatch.setattr("rowside.worker.pg_supervisor.DatabaseContainerSession", constructor)

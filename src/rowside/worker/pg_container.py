@@ -18,8 +18,13 @@ from rowside.worker.container.runtime import (
     DEFAULT_STARROCKS_WORKER_IMAGE,
     docker_database_worker_config,
 )
+from rowside.worker.db_protocol import (
+    DatabaseWorkerCancel,
+    DatabaseWorkerRequest,
+    DatabaseWorkerResponse,
+    DatabaseWorkerStart,
+)
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
-from rowside.worker.pg_protocol import PgWorkerCancel, PgWorkerRequest, PgWorkerResponse, PgWorkerStart
 
 _STARTUP_SECONDS = 25
 _REQUEST_SECONDS = 35
@@ -55,7 +60,7 @@ class DatabaseContainerSession:
         self._reader: asyncio.Task[None] | None = None
         self._close_task: asyncio.Task[None] | None = None
         self._write_lock = asyncio.Lock()
-        self._pending: dict[str, asyncio.Future[PgWorkerResponse]] = {}
+        self._pending: dict[str, asyncio.Future[DatabaseWorkerResponse]] = {}
         self._buffer = bytearray()
         self._running = False
         self._started = False
@@ -88,7 +93,7 @@ class DatabaseContainerSession:
             raise WorkerProcessError("Database reader secret is unavailable") from error
         if not password:
             raise WorkerProcessError("Database reader secret is empty")
-        start = PgWorkerStart(
+        start = DatabaseWorkerStart(
             resource_id=self._resource.id,
             kind=self._resource.kind,
             host=self._resource.host,
@@ -130,14 +135,14 @@ class DatabaseContainerSession:
                 raise
             raise WorkerProcessError("Could not start database worker") from error
 
-    async def request(self, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def request(self, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         """Wait for this request's response without serializing other callers."""
         if not self._running:
             raise WorkerProcessError("Database worker is unavailable")
         if request.request_id in self._pending:
             raise WorkerProcessError("Database worker request ID is already active")
         loop = asyncio.get_running_loop()
-        future: asyncio.Future[PgWorkerResponse] = loop.create_future()
+        future: asyncio.Future[DatabaseWorkerResponse] = loop.create_future()
         self._pending[request.request_id] = future
         try:
             timeout = self._limits.export_timeout_seconds + 5 if request.operation == "export" else _REQUEST_SECONDS
@@ -162,7 +167,7 @@ class DatabaseContainerSession:
         if self._running:
             try:
                 async with asyncio.timeout(_CANCEL_SECONDS):
-                    await self._write(PgWorkerCancel(cancel_request_id=request_id).model_dump_json())
+                    await self._write(DatabaseWorkerCancel(cancel_request_id=request_id).model_dump_json())
             except TimeoutError as error:
                 self._running = False
                 self._fail_pending()
@@ -206,7 +211,7 @@ class DatabaseContainerSession:
                 line = await self._read_line()
                 if not line:
                     break
-                response = PgWorkerResponse.model_validate_json(line)
+                response = DatabaseWorkerResponse.model_validate_json(line)
                 future = self._pending.get(response.request_id)
                 if future is not None and not future.done():
                     future.set_result(response)

@@ -7,8 +7,8 @@ import httpx2
 from pydantic import ValidationError
 
 from rowside.domain.worker_limits import WorkerLimits
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.supervisor.transport import SupervisorTransport
 
 _CANCEL_SECONDS = 5
@@ -31,7 +31,7 @@ class DatabaseSupervisorClient:
         self._max_response_bytes = self._limits.max_response_bytes + 2048
         self._transport = SupervisorTransport(base_url, api_token=api_token, transport=transport)
 
-    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         """Validate a correlated response and cancel interrupted executions.
 
         Cancellation delivery is bounded and best effort. It may race request
@@ -54,7 +54,7 @@ class DatabaseSupervisorClient:
         if status != 200:
             raise WorkerProcessError("Database supervisor could not complete the request")
         try:
-            result = PgWorkerResponse.model_validate_json(body)
+            result = DatabaseWorkerResponse.model_validate_json(body)
         except ValidationError:
             raise WorkerProcessError("Database supervisor returned an invalid response") from None
         if result.request_id != request.request_id:

@@ -25,8 +25,8 @@ from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.hosted.pg_client import DatabaseSupervisorClient
 from rowside.hosted.pg_query_api import create_database_query_router
+from rowside.worker.db_protocol import DatabaseWorkerRequest
 from rowside.worker.pg_container import PgContainerSession
-from rowside.worker.pg_protocol import PgWorkerRequest
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
@@ -608,8 +608,8 @@ async def _exercise_api(resource: DatabaseResource, root: Path) -> None:
         await file_supervisor.close_all()
 
 
-def _request(operation: str, **payload: object) -> PgWorkerRequest:
-    return PgWorkerRequest.model_validate(
+def _request(operation: str, **payload: object) -> DatabaseWorkerRequest:
+    return DatabaseWorkerRequest.model_validate(
         {"request_id": uuid4().hex, "owner": "session-a", "viewer_key": "T123:U123", "operation": operation, **payload}
     )
 

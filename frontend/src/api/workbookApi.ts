@@ -6,18 +6,12 @@ import type {
   WorkbookPreview,
 } from "../workbook/contracts";
 import { readMetadataResponse } from "./responses";
+import { postJson } from "./jsonRequest";
 
 /** Share the workbook transport between the hosted viewer and the fixed-file demo. */
 function createWorkbookApi(prefix: string, headers: Record<string, string> = {}): WorkbookApi {
   const post = async <T>(path: string, request: unknown, signal?: AbortSignal): Promise<T> =>
-    readMetadataResponse<T>(
-      await fetch(`${prefix}/workbook/${path}`, {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-        signal,
-      }),
-    );
+    readMetadataResponse<T>(await postJson(`${prefix}/workbook/${path}`, request, { headers, signal }));
   return {
     catalog: async (signal) =>
       readMetadataResponse<WorkbookCatalog>(await fetch(`${prefix}/workbook`, { headers, signal })),

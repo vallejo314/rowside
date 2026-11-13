@@ -11,8 +11,8 @@ from rowside.async_cleanup import complete_cleanup
 from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.worker_limits import WorkerLimits
 from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_STARROCKS_WORKER_IMAGE
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.pg_container import DatabaseContainerSession
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 
 PG_WORKER_IDLE_SECONDS = 600
 _LOGGER = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ class DatabaseWorkerSupervisor:
         self._sessions: dict[str, _Managed] = {}
         self._lock = asyncio.Lock()
 
-    async def execute(self, resource_id: str, request: PgWorkerRequest) -> PgWorkerResponse:
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         """Start or reuse the assigned resource worker, never replaying a request."""
         entry = await self._get(resource_id)
         response = await entry.session.request(request)

@@ -9,9 +9,9 @@ import pytest
 
 import rowside.worker.pg_supervisor as pg_supervisor
 from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError
 from rowside.worker.pg_container import DatabaseContainerSession
-from rowside.worker.pg_protocol import PgWorkerRequest, PgWorkerResponse
 from rowside.worker.pg_supervisor import DatabaseWorkerSupervisor
 from tests.factories.db_resource import DatabaseResourceFactory
 
@@ -99,9 +99,9 @@ def test_completed_request_survives_concurrent_supervisor_shutdown(tmp_path: Pat
     async def exercise() -> None:
         session = _session()
         supervisor = _supervisor(tmp_path, {"first": session})
-        response = PgWorkerResponse(request_id="a" * 32, result={"ready": True})
+        response = DatabaseWorkerResponse(request_id="a" * 32, result={"ready": True})
 
-        async def request(_request: PgWorkerRequest) -> PgWorkerResponse:
+        async def request(_request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
             await supervisor.close_all()
             return response
 
@@ -194,7 +194,7 @@ def _session() -> Mock:
 
     session.start = AsyncMock(side_effect=start)
     session.close = AsyncMock(side_effect=close)
-    session.request = AsyncMock(return_value=PgWorkerResponse(request_id="a" * 32, result={}))
+    session.request = AsyncMock(return_value=DatabaseWorkerResponse(request_id="a" * 32, result={}))
     return session
 
 
@@ -207,5 +207,5 @@ def _supervisor(root: Path, sessions: dict[str, Mock]) -> DatabaseWorkerSupervis
     )
 
 
-def _request() -> PgWorkerRequest:
-    return PgWorkerRequest(request_id="a" * 32, owner="viewer", viewer_key="T123:U123", operation="metadata")
+def _request() -> DatabaseWorkerRequest:
+    return DatabaseWorkerRequest(request_id="a" * 32, owner="viewer", viewer_key="T123:U123", operation="metadata")

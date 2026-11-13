@@ -9,9 +9,8 @@ const engines: Record<DatabaseResource["kind"], DatabaseEngine> = {
 };
 
 function databaseEngine(kind: DatabaseResource["kind"]): DatabaseEngine {
-  const engine = engines[kind];
-  if (!engine) throw new Error("Unsupported database engine");
-  return engine;
+  if (!Object.hasOwn(engines, kind)) throw new Error("Unsupported database engine");
+  return engines[kind];
 }
 
 export type { DatabaseEngine } from "./types";

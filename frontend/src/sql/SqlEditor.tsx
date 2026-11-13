@@ -1,17 +1,18 @@
 import { insertNewlineKeepIndent } from "@codemirror/commands";
-import { sql, type SQLConfig } from "@codemirror/lang-sql";
+import { type SQLConfig } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
 import { Button } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchDemoSchema } from "../api/demoApi";
 import { type ResultSchema } from "../api/contracts";
-import { sqlConfigForSchema } from "./sqlCompletion";
+import { sqlConfigForSchema, sqlWithSchemaCompletion } from "./sqlCompletion";
 
 const EDITOR_EXTENSIONS = [
-  Prec.high(keymap.of([{ key: "Enter", run: insertNewlineKeepIndent, shift: insertNewlineKeepIndent }])),
+  Prec.high(keymap.of([{ key: "Enter", run: _insertNewline, shift: _insertNewline }])),
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ "aria-label": "SQL query" }),
 ];
+const EMPTY_SQL_CONFIG: SQLConfig = {};
 
 type SqlEditorProps = {
   mode: "light" | "dark";
@@ -25,6 +26,8 @@ type SqlEditorProps = {
   viewName?: string | null;
   sqlConfig?: SQLConfig;
 };
+type SchemaRequest = { fetch: NonNullable<SqlEditorProps["fetchSchema"]>; external: boolean };
+type SchemaResponse = { request: SchemaRequest; config: SQLConfig | null };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
 function SqlEditor({
@@ -41,9 +44,18 @@ function SqlEditor({
 }: SqlEditorProps) {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [schema, setSchema] = useState<ResultSchema | null>(null);
-  const [schemaError, setSchemaError] = useState(false);
-  const [schemaAttempt, setSchemaAttempt] = useState(0);
+  const [schemaRequest, setSchemaRequest] = useState<SchemaRequest>({
+    fetch: fetchSchema,
+    external: Boolean(sqlConfig),
+  });
+  const [schemaResponse, setSchemaResponse] = useState<SchemaResponse | null>(null);
+  // A fresh request identity prevents reusing suggestions after switching away and back.
+  if (schemaRequest.fetch !== fetchSchema || schemaRequest.external !== Boolean(sqlConfig)) {
+    setSchemaRequest({ fetch: fetchSchema, external: Boolean(sqlConfig) });
+  }
+  const currentSchema = schemaResponse?.request === schemaRequest ? schemaResponse : null;
+  const schemaError = !sqlConfig && currentSchema?.config === null;
+  const completionConfig = sqlConfig ?? currentSchema?.config ?? EMPTY_SQL_CONFIG;
   const runningRef = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const changeSqlDraft = useCallback((value: string) => onSqlDraftChange(value), [onSqlDraftChange]);
@@ -73,7 +85,7 @@ function SqlEditor({
 
   const extensions = useMemo(
     () => [
-      sql(sqlConfig ?? (schema ? sqlConfigForSchema(schema) : {})),
+      sqlWithSchemaCompletion(completionConfig),
       Prec.high(
         // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes run on Ctrl+Enter, after render.
         keymap.of([
@@ -88,23 +100,24 @@ function SqlEditor({
       ),
       ...EDITOR_EXTENSIONS,
     ],
-    [schema, sqlConfig, runQuery],
+    [completionConfig, runQuery],
   );
 
   useEffect(() => {
+    if (schemaRequest.external) return;
     const controller = new AbortController();
-    if (sqlConfig) return () => controller.abort();
-    void fetchSchema(controller.signal)
-      .then((nextSchema) => {
+    void Promise.resolve()
+      .then(async () => {
         if (controller.signal.aborted) return;
-        setSchema(nextSchema);
-        setSchemaError(false);
+        const nextSchema = await schemaRequest.fetch(controller.signal);
+        if (controller.signal.aborted) return;
+        setSchemaResponse({ request: schemaRequest, config: sqlConfigForSchema(nextSchema) });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setSchemaError(true);
+        if (!controller.signal.aborted) setSchemaResponse({ request: schemaRequest, config: null });
       });
     return () => controller.abort();
-  }, [fetchSchema, schemaAttempt, sqlConfig]);
+  }, [schemaRequest]);
 
   return (
     <section className="viewer__query" aria-labelledby="query-heading">
@@ -143,6 +156,7 @@ function SqlEditor({
         extensions={extensions}
         theme={mode}
         editable={!disabled}
+        readOnly={disabled}
       />
       <p role={runError ? "alert" : undefined}>
         {runError ?? "Run a SELECT with Ctrl+Enter. Click column headers to sort the result."}
@@ -155,8 +169,7 @@ function SqlEditor({
               size="xs"
               variant="subtle"
               onClick={() => {
-                setSchemaError(false);
-                setSchemaAttempt((attempt) => attempt + 1);
+                setSchemaRequest((request) => ({ ...request }));
               }}
             >
               Retry Suggestions
@@ -166,6 +179,10 @@ function SqlEditor({
       </p>
     </section>
   );
+}
+
+function _insertNewline(view: EditorView): boolean {
+  return view.state.readOnly || insertNewlineKeepIndent(view);
 }
 
 export { SqlEditor };

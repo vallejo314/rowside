@@ -28,6 +28,6 @@ it("keeps each engine's table quoting and saved-view compatibility in its handle
   expect(starrocks.acceptsSavedView(starrocksView)).toBe(true);
 });
 
-it("rejects an unregistered engine returned by the resource API", () => {
-  expect(() => databaseEngine("mysql" as DatabaseResource["kind"])).toThrow("Unsupported database engine");
+it.each(["mysql", "__proto__", "constructor", "toString"])("rejects the unregistered engine %s", (kind) => {
+  expect(() => databaseEngine(kind as DatabaseResource["kind"])).toThrow("Unsupported database engine");
 });

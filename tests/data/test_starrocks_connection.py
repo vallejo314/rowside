@@ -83,10 +83,17 @@ def test_connection_rejects_other_servers_without_disclosing_fingerprint(
     assert connection.cursor_value.statements == ["SELECT @@version_comment"]
 
 
-def test_legacy_starrocks_version_comment_requires_matching_current_version() -> None:
-    assert is_starrocks_fingerprint("StarRocks version 2.1.2", "2.1.2 0782ad7")
-    assert not is_starrocks_fingerprint("StarRocks version 2.1.2", "2.1.23 0782ad7")
-    assert not is_starrocks_fingerprint("4.0.14-7c18dd9", "4.0.14-other")
+@pytest.mark.parametrize(
+    ("comment", "current", "expected"),
+    [
+        ("StarRocks version 2.1.2", "2.1.2 0782ad7", True),
+        ("StarRocks version 2.1.2", "2.1.23 0782ad7", False),
+        ("4.0.14-7c18dd9", "4.0.14-other", False),
+    ],
+    ids=["matching-legacy-version", "different-release", "different-build"],
+)
+def test_starrocks_fingerprint_requires_matching_current_version(comment: str, current: str, expected: bool) -> None:
+    assert is_starrocks_fingerprint(comment, current) is expected
 
 
 def _options(transport: str) -> dict[str, Any]:

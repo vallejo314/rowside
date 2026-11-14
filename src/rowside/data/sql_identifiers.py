@@ -1,4 +1,4 @@
-"""Quote checked column and table identifiers for DuckDB queries."""
+"""Quote individual identifiers for DuckDB and StarRocks queries."""
 
 
 def column_sql(name: str, *, alias: str | None = "data") -> str:
@@ -11,3 +11,8 @@ def quoted_identifier(name: str) -> str:
     """Escape one DuckDB identifier without changing its spelling."""
     escaped = name.replace('"', '""')
     return f'"{escaped}"'
+
+
+def starrocks_identifier(name: str) -> str:
+    """Escape one StarRocks identifier without changing its spelling."""
+    return "`" + name.replace("`", "``") + "`"

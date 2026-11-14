@@ -253,14 +253,24 @@ def test_starrocks_guard_marker_rejects_oversized_rows_before_publish() -> None:
         store.close()
 
 
-def test_guard_preserves_output_column_ordering_or_rejects_it() -> None:
+def test_guard_preserves_output_column_ordering() -> None:
     guarded = _guarded_query("SELECT number FROM orders ORDER BY number DESC", ("number",), "marker")
     assert "ORDER BY guarded.`number` DESC" in guarded
+
+
+def test_guard_rejects_ordering_by_a_non_output_column() -> None:
     with pytest.raises(InvalidSqlError, match="output columns"):
         _guarded_query("SELECT number FROM orders ORDER BY amount", ("number",), "marker")
 
 
-def test_decimal_wire_display_width_maps_to_declared_precision() -> None:
-    assert _column_type(("amount", FIELD_TYPE.NEWDECIMAL, None, None, 16, 2, True)) == "DECIMAL(12,2)"
-    assert _column_type(("whole", FIELD_TYPE.NEWDECIMAL, None, None, 13, 0, True)) == "DECIMAL(10,0)"
-    assert _column_type(("wide", FIELD_TYPE.NEWDECIMAL, None, None, 42, 2, True)) == "DECIMAL(38,2)"
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        (("amount", FIELD_TYPE.NEWDECIMAL, None, None, 16, 2, True), "DECIMAL(12,2)"),
+        (("whole", FIELD_TYPE.NEWDECIMAL, None, None, 13, 0, True), "DECIMAL(10,0)"),
+        (("wide", FIELD_TYPE.NEWDECIMAL, None, None, 42, 2, True), "DECIMAL(38,2)"),
+    ],
+    ids=["fractional", "whole", "maximum-precision"],
+)
+def test_decimal_wire_display_width_maps_to_declared_precision(description: tuple[object, ...], expected: str) -> None:
+    assert _column_type(description) == expected

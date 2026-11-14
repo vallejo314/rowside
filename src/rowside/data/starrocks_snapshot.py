@@ -1,10 +1,8 @@
 """Copy a bounded StarRocks result into an owner-scoped DuckDB snapshot."""
 
 import json
-from datetime import date, datetime, time
-from decimal import Decimal
+from collections.abc import Sequence
 from time import monotonic
-from typing import Any
 from uuid import uuid4
 
 import duckdb
@@ -28,7 +26,7 @@ from rowside.data.database_read_policy import (
 )
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import fetch_snapshot_rows
-from rowside.data.sql_identifiers import quoted_identifier
+from rowside.data.sql_identifiers import quoted_identifier, starrocks_identifier
 from rowside.data.sql_snapshot import SqlSnapshot
 from rowside.data.starrocks_query import validate_starrocks_read
 from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted, DatabaseSourceUnavailable
@@ -37,6 +35,8 @@ from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
 
 _INSERT_BATCH_ROWS = 512
+_CELL_LIMIT_FLAG = 1
+_ROW_LIMIT_FLAG = 2
 
 
 def materialize_starrocks_read(
@@ -50,7 +50,15 @@ def materialize_starrocks_read(
     store: DatabaseSnapshotStore,
     first_page: RowRequest | None = None,
 ) -> str:
-    """Read rows within the limits, then publish the completed result."""
+    """Read guarded rows and publish a completed snapshot.
+
+    The caller owns the source connection. Successful publication transfers the
+    local connection to the store; otherwise it is closed here. An optional
+    first page is validated before publication.
+
+    Returns:
+        The published result ID, scoped to its owner and database resource.
+    """
     normalized = validate_starrocks_read(sql, database)
     result_id = uuid4().hex
     deadline = monotonic() + TOTAL_SECONDS
@@ -80,41 +88,7 @@ def materialize_starrocks_read(
         )
         placeholders = ", ".join("?" for _ in range(len(columns) + 1))
         insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
-        batch: list[tuple[object, ...]] = []
-        size = 0
-        count = 0
-        with connection.cursor(SSCursor) as cursor:
-            cursor.execute(guarded)
-            while row := cursor.fetchone():
-                if monotonic() >= deadline:
-                    raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
-                if row[-1] == 1:
-                    raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
-                if row[-1] == 2:
-                    raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
-                if count >= MAX_ROWS:
-                    raise SqlSnapshotTooLargeError(row_limit_message(MAX_ROWS))
-                values = tuple(_snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True))
-                cell_sizes = tuple(_cell_bytes(value) for value in values)
-                row_bytes = sum(cell_sizes)
-                if any(cell_size > MAX_CELL_BYTES for cell_size in cell_sizes):
-                    raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
-                if row_bytes > MAX_ROW_BYTES:
-                    raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
-                size += row_bytes
-                if size > MAX_RESULT_BYTES:
-                    raise SqlSnapshotTooLargeError(RESULT_LIMIT_MESSAGE)
-                count += 1
-                batch.append((count, *values))
-                if len(batch) >= _INSERT_BATCH_ROWS:
-                    local.executemany(insert, batch)
-                    batch.clear()
-                    if monotonic() >= deadline:
-                        raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
-        if batch:
-            local.executemany(insert, batch)
-        if monotonic() >= deadline:
-            raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+        size = _copy_rows(connection, guarded, local=local, columns=columns, insert=insert, deadline=deadline)
         if first_page is not None:
             candidate = SqlSnapshot(
                 result_id=result_id, columns=columns, table_name=table_name, order_column=order_column
@@ -149,20 +123,73 @@ def materialize_starrocks_read(
             local.close()
 
 
+def _copy_rows(
+    connection: pymysql.connections.Connection,
+    guarded_sql: str,
+    *,
+    local: duckdb.DuckDBPyConnection,
+    columns: tuple[Column, ...],
+    insert: str,
+    deadline: float,
+) -> int:
+    """Copy guarded rows and return the byte count used by the result-size limits.
+
+    The caller owns both connections. This helper closes its source cursor
+    before writing the final partial batch. The returned count follows the
+    result-size accounting policy; it does not measure DuckDB memory or disk use.
+    """
+    batch: list[tuple[object, ...]] = []
+    size = 0
+    count = 0
+    with connection.cursor(SSCursor) as cursor:
+        cursor.execute(guarded_sql)
+        while row := cursor.fetchone():
+            if monotonic() >= deadline:
+                raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+            if row[-1] == _CELL_LIMIT_FLAG:
+                raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
+            if row[-1] == _ROW_LIMIT_FLAG:
+                raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
+            if count >= MAX_ROWS:
+                raise SqlSnapshotTooLargeError(row_limit_message(MAX_ROWS))
+            values = tuple(_snapshot_value(value, column) for value, column in zip(row[:-1], columns, strict=True))
+            cell_sizes = tuple(_cell_bytes(value) for value in values)
+            row_bytes = sum(cell_sizes)
+            if any(cell_size > MAX_CELL_BYTES for cell_size in cell_sizes):
+                raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
+            if row_bytes > MAX_ROW_BYTES:
+                raise SqlSnapshotTooLargeError(ROW_LIMIT_MESSAGE)
+            size += row_bytes
+            if size > MAX_RESULT_BYTES:
+                raise SqlSnapshotTooLargeError(RESULT_LIMIT_MESSAGE)
+            count += 1
+            batch.append((count, *values))
+            if len(batch) >= _INSERT_BATCH_ROWS:
+                local.executemany(insert, batch)
+                batch.clear()
+                if monotonic() >= deadline:
+                    raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+    if batch:
+        local.executemany(insert, batch)
+    if monotonic() >= deadline:
+        raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+    return size
+
+
 def _guarded_query(sql: str, names: tuple[str, ...], marker: str) -> str:
     order = _outer_order(sql, names)
-    sizes = [f"COALESCE(LENGTH(CAST(q.{_sr_identifier(name)} AS STRING)), 0)" for name in names]
+    sizes = [f"COALESCE(LENGTH(CAST(q.{starrocks_identifier(name)} AS STRING)), 0)" for name in names]
     cell_ok = " AND ".join(f"{size} <= {MAX_CELL_BYTES}" for size in sizes)
     row_ok = f"({' + '.join(sizes)}) <= {MAX_ROW_BYTES}"
-    flag = f"CASE WHEN NOT ({cell_ok}) THEN 1 WHEN NOT ({row_ok}) THEN 2 ELSE 0 END"
+    flag = f"CASE WHEN NOT ({cell_ok}) THEN {_CELL_LIMIT_FLAG} WHEN NOT ({row_ok}) THEN {_ROW_LIMIT_FLAG} ELSE 0 END"
     projected = ", ".join(
-        f"CASE WHEN guarded.{_sr_identifier(marker)} = 0 THEN guarded.{_sr_identifier(name)} "
-        f"ELSE NULL END AS {_sr_identifier(name)}"
+        f"CASE WHEN guarded.{starrocks_identifier(marker)} = 0 THEN guarded.{starrocks_identifier(name)} "
+        f"ELSE NULL END AS {starrocks_identifier(name)}"
         for name in names
     )
     return (
-        f"SELECT {projected}, guarded.{_sr_identifier(marker)} FROM "
-        f"(SELECT q.*, {flag} AS {_sr_identifier(marker)} FROM ({sql}) AS q) AS guarded "
+        f"SELECT {projected}, guarded.{starrocks_identifier(marker)} FROM "
+        f"(SELECT q.*, {flag} AS {starrocks_identifier(marker)} FROM ({sql}) AS q) AS guarded "
         f"{order} "
         f"LIMIT {MAX_ROWS + 1}"
     )
@@ -180,9 +207,9 @@ def _outer_order(sql: str, names: tuple[str, ...]) -> str:
             raise InvalidSqlError("ORDER BY must use output columns")
         expression = ordered.this
         if isinstance(expression, exp.Column) and expression.name.casefold() in outputs:
-            key = f"guarded.{_sr_identifier(outputs[expression.name.casefold()])}"
+            key = f"guarded.{starrocks_identifier(outputs[expression.name.casefold()])}"
         elif isinstance(expression, exp.Literal) and expression.is_int and 1 <= int(expression.this) <= len(names):
-            key = f"guarded.{_sr_identifier(names[int(expression.this) - 1])}"
+            key = f"guarded.{starrocks_identifier(names[int(expression.this) - 1])}"
         else:
             raise InvalidSqlError("ORDER BY must use output columns")
         direction = "DESC" if ordered.args.get("desc") else "ASC"
@@ -192,11 +219,7 @@ def _outer_order(sql: str, names: tuple[str, ...]) -> str:
     return "ORDER BY " + ", ".join(terms)
 
 
-def _sr_identifier(name: str) -> str:
-    return "`" + name.replace("`", "``") + "`"
-
-
-def _column_type(item: Any) -> str:
+def _column_type(item: Sequence[object]) -> str:
     type_code = item[1]
     if type_code in {FIELD_TYPE.TINY, FIELD_TYPE.SHORT, FIELD_TYPE.LONG, FIELD_TYPE.INT24, FIELD_TYPE.YEAR}:
         return "BIGINT"
@@ -241,6 +264,4 @@ def _cell_bytes(value: object) -> int:
         return 1
     if isinstance(value, bytes):
         return len(value)
-    if isinstance(value, (Decimal, datetime, date, time)):
-        return len(str(value).encode("utf-8"))
     return len(str(value).encode("utf-8"))

@@ -6,6 +6,7 @@ from typing import Literal
 import pymysql
 from pymysql.connections import Connection
 
+from rowside.data.sql_identifiers import starrocks_identifier
 from rowside.domain.db_query import DatabaseSourceUnavailable
 
 STARROCKS_TIMEOUT_SECONDS = 15
@@ -61,7 +62,7 @@ def connect_starrocks(
             if version_row is None or not is_starrocks_fingerprint(comment, version_row[0]):
                 raise DatabaseSourceUnavailable("Configured source is not StarRocks")
             cursor.execute("SET CATALOG default_catalog")
-            cursor.execute(f"USE {_database_identifier(database)}")
+            cursor.execute(f"USE {starrocks_identifier(database)}")
             cursor.execute("SELECT catalog(), database()")
             scope = cursor.fetchone()
             if scope is None or scope != ("default_catalog", database):
@@ -88,7 +89,3 @@ def is_starrocks_fingerprint(comment: object, current: object) -> bool:
         return False
     release = comment.removeprefix(prefix)
     return bool(_RELEASE_VERSION.fullmatch(release) and (current == release or current.startswith(release + " ")))
-
-
-def _database_identifier(database: str) -> str:
-    return "`" + database.replace("`", "``") + "`"

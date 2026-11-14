@@ -1,6 +1,7 @@
 import { MAX_DISTINCT_VALUES, type ResultSchema, type ResultViewState } from "../api/types";
 import type { ColumnLayout, SavedViewDefinition } from "./types";
 import type { WorkbookSelection } from "../workbook/types";
+import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS } from "../workbook/ranges";
 
 /** Validate commands before they change local state or send a request. */
 function validateDefinition(value: SavedViewDefinition): void {
@@ -29,8 +30,8 @@ function validateWorkbookSelection(selection: WorkbookSelection): void {
     _requireFields(selection.rectangle, ["top", "left", "bottom", "right"]);
     const { top, left, bottom, right } = selection.rectangle;
     _requireValue(
-      [top, bottom].every((n) => Number.isInteger(n) && n >= 1 && n <= 1_048_576) &&
-        [left, right].every((n) => Number.isInteger(n) && n >= 1 && n <= 16_384) &&
+      [top, bottom].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_SHEET_ROWS) &&
+        [left, right].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_SHEET_COLUMNS) &&
         top <= bottom &&
         left <= right,
       "Invalid worksheet range.",

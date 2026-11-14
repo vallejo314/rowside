@@ -1,15 +1,10 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
-import type {
-  CellRectangle,
-  WorkbookApi,
-  WorkbookCatalog,
-  WorkbookDataset,
-  WorkbookPreview,
-  WorkbookSelection,
-} from "./types";
+import type { CellRectangle, WorkbookApi, WorkbookCatalog, WorkbookDataset, WorkbookSelection } from "./types";
+import { WORKBOOK_PREVIEW_COLUMNS, WORKBOOK_PREVIEW_ROWS } from "./types";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, parseRange, rangeAddress } from "./ranges";
 import { WorkbookGrid } from "./WorkbookGrid";
+import { useWorkbookPreview } from "./useWorkbookPreview";
 import {
   createWorkbookSelectionState,
   resolveWorkbookSelection,
@@ -34,8 +29,9 @@ function WorkbookPicker(props: PickerProps) {
 /**
  * Inspect a Table or range before importing it.
  *
- * The reducer owns drafts and inspection validity. The session owns requests
- * and navigation; the caller publishes the imported dataset.
+ * The reducer owns drafts and inspection validity. The session owns navigation,
+ * inspection and import. useWorkbookPreview handles preview requests; the
+ * caller publishes the imported dataset.
  */
 function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
   const [catalog, setCatalog] = useState<WorkbookCatalog | null>(null);
@@ -53,9 +49,6 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
   const [showHidden, setShowHidden] = useState(false);
   const [windowStart, setWindowStart] = useState({ top: 1, left: 1 });
   const [jumpText, setJumpText] = useState("A1");
-  const [preview, setPreview] = useState<{ key: string; result: WorkbookPreview } | null>(null);
-  const [previewError, setPreviewError] = useState<{ key: string; message: string } | null>(null);
-  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [busy, setBusy] = useState<"inspect" | "select" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const operation = useRef<AbortController | null>(null);
@@ -85,27 +78,11 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
     return () => controller.abort();
   }, [api, catalogAttempt]);
 
-  const windowKey = JSON.stringify([sheetId, windowStart, previewAttempt]);
-  useEffect(() => {
-    if (!sheetId) return;
-    const controller = new AbortController();
-    void Promise.resolve()
-      .then(async () => {
-        if (controller.signal.aborted) return;
-        const result = await api.preview(
-          { sheet_id: sheetId, ...windowStart, rows: 50, columns: 20 },
-          controller.signal,
-        );
-        if (!controller.signal.aborted) {
-          setPreview({ key: windowKey, result });
-          setPreviewError(null);
-        }
-      })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setPreviewError({ key: windowKey, message: _message(failure) });
-      });
-    return () => controller.abort();
-  }, [api, sheetId, windowStart, windowKey]);
+  const {
+    preview: currentPreview,
+    error: currentPreviewError,
+    retry: retryPreview,
+  } = useWorkbookPreview({ api, sheetId, windowStart });
   useEffect(
     () => () => {
       operation.current?.abort();
@@ -113,9 +90,6 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
     },
     [],
   );
-
-  const currentPreview = preview?.key === windowKey ? preview.result : null;
-  const currentPreviewError = previewError?.key === windowKey ? previewError.message : null;
 
   /** Route user edits through the reducer and clear errors from the previous selection. */
   function changeSelection(action: WorkbookSelectionAction) {
@@ -329,16 +303,21 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
                 variant="subtle"
                 size="xs"
                 disabled={Boolean(busy) || windowStart.top === 1}
-                onClick={() => setWindowStart((current) => ({ ...current, top: Math.max(1, current.top - 50) }))}
+                onClick={() =>
+                  setWindowStart((current) => ({ ...current, top: Math.max(1, current.top - WORKBOOK_PREVIEW_ROWS) }))
+                }
               >
                 Previous Rows
               </Button>
               <Button
                 variant="subtle"
                 size="xs"
-                disabled={Boolean(busy) || windowStart.top + 50 > MAX_SHEET_ROWS}
+                disabled={Boolean(busy) || windowStart.top + WORKBOOK_PREVIEW_ROWS > MAX_SHEET_ROWS}
                 onClick={() =>
-                  setWindowStart((current) => ({ ...current, top: Math.min(MAX_SHEET_ROWS, current.top + 50) }))
+                  setWindowStart((current) => ({
+                    ...current,
+                    top: Math.min(MAX_SHEET_ROWS, current.top + WORKBOOK_PREVIEW_ROWS),
+                  }))
                 }
               >
                 Next Rows
@@ -347,16 +326,24 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
                 variant="subtle"
                 size="xs"
                 disabled={Boolean(busy) || windowStart.left === 1}
-                onClick={() => setWindowStart((current) => ({ ...current, left: Math.max(1, current.left - 20) }))}
+                onClick={() =>
+                  setWindowStart((current) => ({
+                    ...current,
+                    left: Math.max(1, current.left - WORKBOOK_PREVIEW_COLUMNS),
+                  }))
+                }
               >
                 Previous Columns
               </Button>
               <Button
                 variant="subtle"
                 size="xs"
-                disabled={Boolean(busy) || windowStart.left + 20 > MAX_SHEET_COLUMNS}
+                disabled={Boolean(busy) || windowStart.left + WORKBOOK_PREVIEW_COLUMNS > MAX_SHEET_COLUMNS}
                 onClick={() =>
-                  setWindowStart((current) => ({ ...current, left: Math.min(MAX_SHEET_COLUMNS, current.left + 20) }))
+                  setWindowStart((current) => ({
+                    ...current,
+                    left: Math.min(MAX_SHEET_COLUMNS, current.left + WORKBOOK_PREVIEW_COLUMNS),
+                  }))
                 }
               >
                 Next Columns
@@ -367,12 +354,7 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
           {currentPreviewError && (
             <p className="viewer__error" role="alert">
               {currentPreviewError}{" "}
-              <Button
-                variant="subtle"
-                size="xs"
-                disabled={Boolean(busy)}
-                onClick={() => setPreviewAttempt((value) => value + 1)}
-              >
+              <Button variant="subtle" size="xs" disabled={Boolean(busy)} onClick={retryPreview}>
                 Retry Preview
               </Button>
             </p>

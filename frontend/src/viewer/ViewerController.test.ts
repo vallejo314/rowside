@@ -88,23 +88,22 @@ describe("shared viewer operations", () => {
     const { viewer } = setup();
     viewer.selectDataset(dataset, chosen);
     await viewer.runQuery();
-    const save = vi.fn(async (_active: SavedView | null, name: string, definition: SavedViewDefinition) => ({
-      kind: "private" as const,
-      id: "a".repeat(32),
-      revision: 1,
-      name,
-      definition: {
-        ...definition,
-        source: {
-          ...definition.source,
-          workbook: {
-            ...definition.source.workbook!,
-            table_name: definition.source.workbook!.table_name ?? null,
-            rectangle: definition.source.workbook!.rectangle ?? null,
+    const save = vi.fn(async (_active: SavedView | null, name: string, definition: SavedViewDefinition) => {
+      const workbook = definition.source.workbook!;
+      return {
+        kind: "private" as const,
+        id: "a".repeat(32),
+        revision: 1,
+        name,
+        definition: {
+          ...definition,
+          source: {
+            ...definition.source,
+            workbook: workbook.rectangle ? { ...workbook, table_name: null } : { ...workbook, rectangle: null },
           },
         },
-      },
-    }));
+      };
+    });
     expect((await viewer.saveView(save, "Orders")).status).toBe("success");
     const publisher = vi.fn(async () => ({
       ...viewer.getSnapshot().activeView!,

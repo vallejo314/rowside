@@ -1,9 +1,12 @@
 /**
- * Track workbook selection drafts and inspection validity. WorkbookPicker owns
- * preview navigation and requests. The viewer owns dataset publication.
+ * Track workbook selection drafts and inspection validity. WorkbookPicker
+ * owns preview navigation; useWorkbookPreview loads previews. The viewer owns
+ * dataset publication.
  */
-import type { CellRectangle, WorkbookInspection, WorkbookSelection, WorkbookSheet } from "./types";
+import type { CellRectangle, WorkbookInspection, WorkbookSelection, WorkbookSheet, WorkbookTable } from "./types";
 import { parseRange, rangeAddress } from "./ranges";
+
+const INITIAL_CUSTOM_RANGE = "A1:D20";
 
 type WorkbookSelectionState = {
   sheet: WorkbookSheet | null;
@@ -22,9 +25,16 @@ type WorkbookSelectionAction =
   | { type: "inspectionStarted" }
   | { type: "inspectionReceived"; selectionKey: string; result: WorkbookInspection };
 
+type WorkbookSelectionResolution = {
+  table: WorkbookTable | undefined;
+  rectangle: CellRectangle | null;
+  selection: WorkbookSelection | null;
+  selectionKey: string;
+};
+
 /** Create an unselected draft before choosing the catalog's first visible worksheet. */
 function createWorkbookSelectionState(): WorkbookSelectionState {
-  return { sheet: null, tableName: "", rangeText: "A1:D20", hasHeaders: true, inspection: null };
+  return { sheet: null, tableName: "", rangeText: INITIAL_CUSTOM_RANGE, hasHeaders: true, inspection: null };
 }
 
 /**
@@ -44,7 +54,7 @@ function workbookSelectionReducer(
         ...next,
         sheet: action.sheet,
         tableName: table?.name ?? "",
-        rangeText: table ? rangeAddress(table.rectangle) : "A1:D20",
+        rangeText: table ? rangeAddress(table.rectangle) : INITIAL_CUSTOM_RANGE,
       };
     }
     case "table": {
@@ -76,16 +86,17 @@ function workbookSelectionReducer(
  * name with has_headers: true. The backend uses the Table's header and totals
  * metadata to interpret the selection.
  */
-function resolveWorkbookSelection(state: WorkbookSelectionState) {
+function resolveWorkbookSelection(state: WorkbookSelectionState): WorkbookSelectionResolution {
   const table = state.sheet?.tables.find((candidate) => candidate.name === state.tableName);
   const rectangle = table?.rectangle ?? parseRange(state.rangeText);
-  const selection: WorkbookSelection | null = !state.sheet
-    ? null
-    : table
-      ? { sheet_id: state.sheet.sheet_id, table_name: table.name, has_headers: true }
-      : rectangle
-        ? { sheet_id: state.sheet.sheet_id, rectangle, has_headers: state.hasHeaders }
-        : null;
+  let selection: WorkbookSelection | null = null;
+  if (state.sheet) {
+    if (table) {
+      selection = { sheet_id: state.sheet.sheet_id, table_name: table.name, has_headers: true };
+    } else if (rectangle) {
+      selection = { sheet_id: state.sheet.sheet_id, rectangle, has_headers: state.hasHeaders };
+    }
+  }
   return { table, rectangle, selection, selectionKey: JSON.stringify(selection) };
 }
 

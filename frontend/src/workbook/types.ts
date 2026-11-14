@@ -1,5 +1,8 @@
 import type { CellValue, ResultSchema } from "../api/types";
 
+const WORKBOOK_PREVIEW_ROWS = 50;
+const WORKBOOK_PREVIEW_COLUMNS = 20;
+
 type CellRectangle = { top: number; left: number; bottom: number; right: number };
 type WorkbookTable = {
   name: string;
@@ -21,10 +24,8 @@ type WorkbookPreviewCell = {
 type WorkbookPreview = { rectangle: CellRectangle; rows: WorkbookPreviewCell[][]; merges: CellRectangle[] };
 type WorkbookSelection = {
   sheet_id: string;
-  table_name?: string | null;
-  rectangle?: CellRectangle | null;
   has_headers: boolean;
-};
+} & ({ table_name: string; rectangle?: null } | { table_name?: null; rectangle: CellRectangle });
 type WorkbookInspection = ResultSchema & {
   sheet_name: string;
   rectangle: CellRectangle;
@@ -40,6 +41,8 @@ type WorkbookApi = {
 };
 
 export {
+  WORKBOOK_PREVIEW_ROWS,
+  WORKBOOK_PREVIEW_COLUMNS,
   type CellRectangle,
   type WorkbookTable,
   type WorkbookSheet,

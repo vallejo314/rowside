@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 LOCAL_DEMO_NETWORK = "rowside-pg-demo_database"
 STARROCKS_DEMO_NETWORK = "rowside-starrocks-demo_database"
 DATABASE_SCOPE_PREFIX = "db:"
+RESOURCE_ID_PATTERN = r"^[a-z][a-z0-9-]{1,63}$"
 STARROCKS_SYSTEM_DATABASES = frozenset({"information_schema", "sys", "statistics", "mysql", "performance_schema"})
 type SlackUserId = Annotated[str, StringConstraints(pattern=r"^[UW][A-Z0-9]+$", max_length=32)]
 type DatabaseKind = Literal["postgres", "starrocks"]
@@ -28,7 +29,7 @@ class DatabaseResource(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
+    id: str = Field(pattern=RESOURCE_ID_PATTERN)
     label: str = Field(min_length=1, max_length=80)
     kind: DatabaseKind = "postgres"
     team_id: str = Field(pattern=r"^T[A-Z0-9]+$", max_length=32)
@@ -96,7 +97,7 @@ class DatabaseResourceRegistry(BaseModel):
 
     @model_validator(mode="after")
     def validate_unique_ids(self) -> Self:
-        """Reject duplicate names before either process can select a source."""
+        """Reject duplicate resource IDs in the configured registry."""
         identifiers = [resource.id for resource in self.resources]
         if len(identifiers) != len(set(identifiers)):
             raise ValueError("Each database resource ID must be unique")

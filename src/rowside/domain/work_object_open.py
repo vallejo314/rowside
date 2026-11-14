@@ -2,7 +2,12 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
+from rowside.domain.viewer_launch import (
+    MAX_SLACK_TIMESTAMP_CHARACTERS,
+    SLACK_TIMESTAMP_PATTERN,
+    SlackThread,
+    ViewerLaunchContext,
+)
 
 
 class WorkObjectOpen(BaseModel):
@@ -17,7 +22,9 @@ class WorkObjectOpen(BaseModel):
     entity_url: str = Field(min_length=1)
     channel_id: str | None = Field(default=None, min_length=1)
     message_ts: str | None = Field(default=None, min_length=1)
-    thread_ts: str | None = Field(default=None, pattern=r"^[0-9]+\.[0-9]+$", max_length=32)
+    thread_ts: str | None = Field(
+        default=None, pattern=SLACK_TIMESTAMP_PATTERN, max_length=MAX_SLACK_TIMESTAMP_CHARACTERS
+    )
     trigger_id: str = Field(min_length=1)
 
     def launch_context(self, *, shared_view_id: str | None = None) -> ViewerLaunchContext:

@@ -13,12 +13,14 @@ MAX_DATASET_CELLS = 500_000
 MAX_DATASET_BYTES = 16 * 1024 * 1024
 MAX_DATASET_COLUMNS = 200
 MAX_DATASETS = 8
+MAX_SHEET_ID_CHARACTERS = 20
 MAX_REGISTRY_CELLS = 1_000_000
 MAX_REGISTRY_BYTES = 32 * 1024 * 1024
 WORKBOOK_IMPORT_TIMEOUT = 60.0
 WORKBOOK_PREVIEW_TIMEOUT = 10.0
 FORMULA_CACHE_NOTICE = "Uses saved formula results. Recalculate and save the workbook before uploading."
 DATASET_ID_PATTERN = r"^[0-9a-f]{32}$"
+SHEET_ID_PATTERN = r"^[0-9]+$"
 
 
 class WorkbookModel(BaseModel):
@@ -77,7 +79,7 @@ class WorkbookTable(WorkbookModel):
 class WorkbookSheet(WorkbookModel):
     """Describe one worksheet without treating used dimensions as a table."""
 
-    sheet_id: str = Field(pattern=r"^[0-9]+$", max_length=20)
+    sheet_id: str = Field(pattern=SHEET_ID_PATTERN, max_length=MAX_SHEET_ID_CHARACTERS)
     name: str = Field(min_length=1, max_length=255)
     hidden: bool
     tables: tuple[WorkbookTable, ...]
@@ -93,7 +95,7 @@ class WorkbookCatalog(WorkbookModel):
 class WorkbookPreviewRequest(WorkbookModel):
     """Request a bounded source window independently of the selected range."""
 
-    sheet_id: str = Field(pattern=r"^[0-9]+$", max_length=20)
+    sheet_id: str = Field(pattern=SHEET_ID_PATTERN, max_length=MAX_SHEET_ID_CHARACTERS)
     top: int = Field(default=1, ge=1, le=MAX_EXCEL_ROWS)
     left: int = Field(default=1, ge=1, le=MAX_EXCEL_COLUMNS)
     rows: int = Field(default=50, ge=1, le=50)
@@ -121,7 +123,7 @@ class WorkbookPreview(WorkbookModel):
 class WorkbookSelection(WorkbookModel):
     """Choose either a native Table or one explicit cell rectangle."""
 
-    sheet_id: str = Field(pattern=r"^[0-9]+$", max_length=20)
+    sheet_id: str = Field(pattern=SHEET_ID_PATTERN, max_length=MAX_SHEET_ID_CHARACTERS)
     table_name: str | None = Field(default=None, min_length=1, max_length=255)
     rectangle: CellRectangle | None = None
     has_headers: bool = True

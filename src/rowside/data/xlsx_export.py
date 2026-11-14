@@ -31,6 +31,80 @@ from rowside.domain.excel_export import (
 from rowside.domain.schema import Column
 
 
+class _BoundedFile:
+    def __init__(self, output: BinaryIO, max_bytes: int) -> None:
+        self._output = output
+        self._max_bytes = max_bytes
+        self._aborted = False
+
+    def abort(self) -> None:
+        # ZipFile may finish in __del__ after XlsxWriter raises. Discard that output.
+        self._aborted = True
+
+    def write(self, data: bytes) -> int:
+        if self._aborted:
+            return len(data)
+        if self.tell() + len(data) > self._max_bytes:
+            raise ExcelExportError(ExcelExportReason.RESOURCES)
+        return self._output.write(data)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        if self._aborted:
+            return 0
+        return self._output.seek(offset, whence)
+
+    def tell(self) -> int:
+        if self._aborted:
+            return 0
+        return self._output.tell()
+
+    def flush(self) -> None:
+        if not self._aborted:
+            self._output.flush()
+
+
+class _XmlFile(StringIO):
+    """Provide XlsxWriter's StringIO interface without buffering XML in memory."""
+
+    def __init__(self, output: TextIO) -> None:
+        super().__init__()
+        self._output = output
+
+    def write(self, text: str) -> int:
+        return self._output.write(text)
+
+    def flush(self) -> None:
+        self._output.flush()
+
+    def close(self) -> None:
+        try:
+            self._output.close()
+        finally:
+            super().close()
+
+
+class _Packager(Packager):  # type: ignore[misc]
+    def __init__(self) -> None:
+        super().__init__()
+        self._xml_files = ExitStack()
+
+    def _create_package(self) -> list[tuple[str, str, bool]]:
+        with self._xml_files:
+            return cast(list[tuple[str, str, bool]], super()._create_package())
+
+    def _filename(self, xml_filename: str) -> StringIO:
+        filename = cast(str, super()._filename(xml_filename))
+        output = self._xml_files.enter_context(open(filename, "w", encoding="utf-8"))
+        # XlsxWriter accepts caller-owned XML streams only as StringIO instances.
+        # Its ZIP source list retains the disk path registered by the base method.
+        return self._xml_files.enter_context(_XmlFile(output))
+
+
+class _Workbook(Workbook):  # type: ignore[misc]
+    def _get_packager(self) -> _Packager:
+        return _Packager()
+
+
 def write_xlsx(
     columns: tuple[Column, ...],
     rows: Iterable[tuple[object, ...]],
@@ -134,80 +208,6 @@ def write_xlsx(
     finally:
         with suppress(OSError):
             output_path.unlink(missing_ok=True)
-
-
-class _BoundedFile:
-    def __init__(self, output: BinaryIO, max_bytes: int) -> None:
-        self._output = output
-        self._max_bytes = max_bytes
-        self._aborted = False
-
-    def abort(self) -> None:
-        # ZipFile may finish in __del__ after XlsxWriter raises. Discard that output.
-        self._aborted = True
-
-    def write(self, data: bytes) -> int:
-        if self._aborted:
-            return len(data)
-        if self.tell() + len(data) > self._max_bytes:
-            raise ExcelExportError(ExcelExportReason.RESOURCES)
-        return self._output.write(data)
-
-    def seek(self, offset: int, whence: int = 0) -> int:
-        if self._aborted:
-            return 0
-        return self._output.seek(offset, whence)
-
-    def tell(self) -> int:
-        if self._aborted:
-            return 0
-        return self._output.tell()
-
-    def flush(self) -> None:
-        if not self._aborted:
-            self._output.flush()
-
-
-class _XmlFile(StringIO):
-    """Provide XlsxWriter's StringIO interface without buffering XML in memory."""
-
-    def __init__(self, output: TextIO) -> None:
-        super().__init__()
-        self._output = output
-
-    def write(self, text: str) -> int:
-        return self._output.write(text)
-
-    def flush(self) -> None:
-        self._output.flush()
-
-    def close(self) -> None:
-        try:
-            self._output.close()
-        finally:
-            super().close()
-
-
-class _Packager(Packager):  # type: ignore[misc]
-    def __init__(self) -> None:
-        super().__init__()
-        self._xml_files = ExitStack()
-
-    def _create_package(self) -> list[tuple[str, str, bool]]:
-        with self._xml_files:
-            return cast(list[tuple[str, str, bool]], super()._create_package())
-
-    def _filename(self, xml_filename: str) -> StringIO:
-        filename = cast(str, super()._filename(xml_filename))
-        output = self._xml_files.enter_context(open(filename, "w", encoding="utf-8"))
-        # XlsxWriter accepts caller-owned XML streams only as StringIO instances.
-        # Its ZIP source list retains the disk path registered by the base method.
-        return self._xml_files.enter_context(_XmlFile(output))
-
-
-class _Workbook(Workbook):  # type: ignore[misc]
-    def _get_packager(self) -> _Packager:
-        return _Packager()
 
 
 def _validate_columns(columns: tuple[Column, ...]) -> int:

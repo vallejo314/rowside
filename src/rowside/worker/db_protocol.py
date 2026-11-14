@@ -5,7 +5,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from rowside.domain.db_query import DatabaseCatalog
-from rowside.domain.db_resource import DatabaseKind
+from rowside.domain.db_resource import RESOURCE_ID_PATTERN, DatabaseKind
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
 from rowside.domain.query_session import (
@@ -31,7 +31,7 @@ class DatabaseWorkerStart(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    resource_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
+    resource_id: str = Field(pattern=RESOURCE_ID_PATTERN)
     kind: DatabaseKind = "postgres"
     host: str
     port: int = Field(ge=1, le=65535)

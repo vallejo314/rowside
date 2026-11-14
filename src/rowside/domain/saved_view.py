@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
-from rowside.domain.db_resource import DATABASE_SCOPE_PREFIX, DatabaseKind
+from rowside.domain.db_resource import DATABASE_SCOPE_PREFIX, RESOURCE_ID_PATTERN, DatabaseKind
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
 from rowside.domain.query_session import QueryApplyRequest
 from rowside.domain.row_request import MAX_SORT_KEYS, SortKey, validate_sort_columns
@@ -50,7 +50,7 @@ class DatabaseSavedSource(StateModel):
     """Identify a configured resource without retaining connection details."""
 
     kind: Literal["database"] = "database"
-    resource_id: str = Field(pattern=r"^[a-z][a-z0-9-]{1,63}$")
+    resource_id: str = Field(pattern=RESOURCE_ID_PATTERN)
     engine: DatabaseKind = "postgres"
 
 
@@ -115,8 +115,8 @@ class SavedViewDefinition(StateModel):
         return value
 
     @model_validator(mode="after")
-    def validate_columns(self) -> Self:
-        """Require an unambiguous layout and nonblank SQL."""
+    def validate_definition(self) -> Self:
+        """Check source/version compatibility, unique layout columns, and nonblank SQL."""
         if (self.version == 1) != isinstance(self.source, SavedSource):
             raise ValueError("The view version does not match its source kind")
         if isinstance(self.source, DatabaseSavedSource):

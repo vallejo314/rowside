@@ -4,11 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from rowside.domain.db_resource import RESOURCE_ID_PATTERN as RESOURCE_ID_PATTERN
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
 from rowside.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
 from rowside.domain.row_request import RowRequest
-
-RESOURCE_ID_PATTERN = r"^[a-z][a-z0-9-]{1,63}$"
 
 
 class DatabaseRunRequest(RowRequest):

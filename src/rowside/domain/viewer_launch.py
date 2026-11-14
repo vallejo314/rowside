@@ -4,13 +4,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from rowside.domain.saved_view import SavedView, ViewerStoredState, ViewId, ViewSource
 
+SLACK_TIMESTAMP_PATTERN = r"^[0-9]+\.[0-9]+$"
+MAX_SLACK_TIMESTAMP_CHARACTERS = 32
+
 
 class SlackThread(BaseModel):
     """Identify the verified root thread used for a share."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     channel_id: str = Field(min_length=1, max_length=256)
-    thread_ts: str = Field(pattern=r"^[0-9]+\.[0-9]+$", max_length=32)
+    thread_ts: str = Field(pattern=SLACK_TIMESTAMP_PATTERN, max_length=MAX_SLACK_TIMESTAMP_CHARACTERS)
 
 
 class ViewMessage(BaseModel):
@@ -18,7 +21,7 @@ class ViewMessage(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     channel_id: str = Field(min_length=1, max_length=256)
-    message_ts: str = Field(pattern=r"^[0-9]+\.[0-9]+$", max_length=32)
+    message_ts: str = Field(pattern=SLACK_TIMESTAMP_PATTERN, max_length=MAX_SLACK_TIMESTAMP_CHARACTERS)
 
 
 class ViewerLaunchContext(BaseModel):

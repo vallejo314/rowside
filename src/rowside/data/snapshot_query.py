@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import cast
+from typing import assert_never, cast
 
 import duckdb
 
@@ -15,6 +15,7 @@ from rowside.data.sql_identifiers import column_sql, quoted_identifier
 from rowside.data.sql_snapshot import SqlSnapshot
 from rowside.data.sql_types import is_numeric_type
 from rowside.data.xlsx_export import write_xlsx
+from rowside.domain.export import ExportFormat
 from rowside.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
 from rowside.domain.query_session import (
     SnapshotExportRequest,
@@ -99,6 +100,37 @@ def fetch_snapshot_json_rows(
     if len(page.model_dump_json().encode("utf-8")) > MAX_BLOCK_RESPONSE_BYTES:
         raise RowBlockTooLargeError("JSON page exceeds the response limit")
     return page
+
+
+def fetch_snapshot_export(
+    format: ExportFormat,
+    request: SnapshotExportRequest,
+    snapshot: SqlSnapshot,
+    *,
+    connection: duckdb.DuckDBPyConnection,
+    max_bytes: int,
+    output_path: Path | None = None,
+) -> SnapshotExportResult:
+    """Export using the caller's byte budget and scratch path when needed.
+
+    CSV needs no path. Parquet writes to output_path; XLSX replaces its suffix with .xlsx.
+
+    Raises:
+        ValueError: If Parquet or XLSX has no output path.
+    """
+    if format == "csv":
+        return fetch_snapshot_csv(request, snapshot, connection=connection, max_bytes=max_bytes)
+    if output_path is None:
+        raise ValueError("Export path is required for file-backed formats")
+    if format == "parquet":
+        return fetch_snapshot_parquet(
+            request, snapshot, connection=connection, output_path=output_path, max_bytes=max_bytes
+        )
+    if format == "xlsx":
+        return fetch_snapshot_xlsx(
+            request, snapshot, connection=connection, output_path=output_path.with_suffix(".xlsx"), max_bytes=max_bytes
+        )
+    assert_never(format)
 
 
 def fetch_snapshot_csv(

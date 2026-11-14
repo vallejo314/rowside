@@ -2,12 +2,10 @@
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import (
-    fetch_snapshot_csv,
+    fetch_snapshot_export,
     fetch_snapshot_json_rows,
-    fetch_snapshot_parquet,
     fetch_snapshot_rows,
     fetch_snapshot_values,
-    fetch_snapshot_xlsx,
 )
 from rowside.worker.db_protocol import DatabaseSnapshotResult, DatabaseWorkerRequest
 
@@ -31,21 +29,12 @@ def execute_database_snapshot_operation(
             assert request.values is not None
             return fetch_snapshot_values(request.values.column, snapshot, connection=local)
         assert request.operation == "export" and request.export is not None and request.format is not None
-        if request.format == "csv":
-            return fetch_snapshot_csv(request.export, snapshot, connection=local, max_bytes=max_export_bytes)
-        if request.format == "parquet":
-            return fetch_snapshot_parquet(
-                request.export,
-                snapshot,
-                connection=local,
-                output_path=store.export_path(snapshot.result_id),
-                max_bytes=max_export_bytes,
-            )
-        return fetch_snapshot_xlsx(
+        return fetch_snapshot_export(
+            request.format,
             request.export,
             snapshot,
             connection=local,
-            output_path=store.export_path(snapshot.result_id).with_suffix(".xlsx"),
+            output_path=None if request.format == "csv" else store.export_path(snapshot.result_id),
             max_bytes=max_export_bytes,
         )
 

@@ -9,7 +9,7 @@ from zipfile import ZipFile
 import duckdb
 import pytest
 
-import rowside.worker.container.serve as worker_serve
+import rowside.worker.container.commands as worker_commands
 from rowside.data.excel.reader import open_excel_reader
 from rowside.data.sql_snapshot import SqlSnapshotCache
 from rowside.demo.fixtures.workbook import write_example_workbook
@@ -56,13 +56,15 @@ def test_invalid_run_page_preserves_existing_results(query: QueryRowRequest, tmp
         second = cache.create("SELECT 'second' AS id")
 
         with pytest.raises(InvalidSqlError):
-            worker_serve._answer_command(
+            worker_commands.answer_command(
                 WorkerQueryRunRequest(request=query),
-                cache,
-                (),
-                connection=connection,
-                export_path=tmp_path / "result.parquet",
-                limits=WorkerLimits(),
+                worker_commands.FileCommandContext(
+                    snapshots=cache,
+                    columns=(),
+                    connection=connection,
+                    export_path=tmp_path / "result.parquet",
+                    limits=WorkerLimits(),
+                ),
             )
 
         assert _page_value(connection, cache, first.result_id, tmp_path) == "first"
@@ -76,7 +78,7 @@ def test_run_encoding_failure_drops_candidate_before_eviction(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if failure == "output_limit":
-        monkeypatch.setattr(worker_serve, "MAX_RESPONSE_BYTES", 1)
+        monkeypatch.setattr(worker_commands, "MAX_RESPONSE_BYTES", 1)
         expected_error: type[Exception] = RowBlockTooLargeError
     else:
         monkeypatch.setattr(QueryRunResult, "model_dump_json", Mock(side_effect=ValueError("cannot encode")))
@@ -88,13 +90,15 @@ def test_run_encoding_failure_drops_candidate_before_eviction(
         second = cache.create("SELECT 'second' AS id")
 
         with pytest.raises(expected_error):
-            worker_serve._answer_command(
+            worker_commands.answer_command(
                 WorkerQueryRunRequest(request=QueryRowRequest(sql="SELECT 3 AS id", start_row=0, end_row=1)),
-                cache,
-                (),
-                connection=connection,
-                export_path=tmp_path / "result.parquet",
-                limits=WorkerLimits(),
+                worker_commands.FileCommandContext(
+                    snapshots=cache,
+                    columns=(),
+                    connection=connection,
+                    export_path=tmp_path / "result.parquet",
+                    limits=WorkerLimits(),
+                ),
             )
 
         assert cache.get(first.result_id) == first
@@ -107,18 +111,20 @@ def test_run_encoding_failure_drops_candidate_before_eviction(
 
 @pytest.mark.parametrize("format", ["csv", "xlsx"])
 def test_export_uses_its_own_wire_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format: ExportFormat) -> None:
-    monkeypatch.setattr(worker_serve, "MAX_RESPONSE_BYTES", 1)
+    monkeypatch.setattr(worker_commands, "MAX_RESPONSE_BYTES", 1)
     with duckdb.connect(":memory:") as connection:
         cache = SqlSnapshotCache(connection)
         snapshot = cache.create("SELECT 1 AS id")
 
-        response = worker_serve._answer_command(
+        response = worker_commands.answer_command(
             WorkerSnapshotExportRequest(format=format, request=SnapshotExportRequest(result_id=snapshot.result_id)),
-            cache,
-            (),
-            connection=connection,
-            export_path=tmp_path / "result.parquet",
-            limits=WorkerLimits(),
+            worker_commands.FileCommandContext(
+                snapshots=cache,
+                columns=(),
+                connection=connection,
+                export_path=tmp_path / "result.parquet",
+                limits=WorkerLimits(),
+            ),
         )
 
         assert len(response) > 1
@@ -135,13 +141,15 @@ def test_successful_run_returns_a_live_result(tmp_path: Path) -> None:
     with duckdb.connect(":memory:") as connection:
         cache = SqlSnapshotCache(connection)
 
-        response = worker_serve._answer_command(
+        response = worker_commands.answer_command(
             WorkerQueryRunRequest(request=QueryRowRequest(sql="SELECT 'new' AS id", start_row=0, end_row=1)),
-            cache,
-            (),
-            connection=connection,
-            export_path=tmp_path / "result.parquet",
-            limits=WorkerLimits(),
+            worker_commands.FileCommandContext(
+                snapshots=cache,
+                columns=(),
+                connection=connection,
+                export_path=tmp_path / "result.parquet",
+                limits=WorkerLimits(),
+            ),
         )
 
         result = QueryRunResult.model_validate_json(response)
@@ -172,18 +180,20 @@ def test_failed_apply_reclaims_only_new_datasets(
         )
         expected: type[Exception] = InvalidSqlError
         if failure == "encoding":
-            monkeypatch.setattr(worker_serve, "MAX_RESPONSE_BYTES", 1)
+            monkeypatch.setattr(worker_commands, "MAX_RESPONSE_BYTES", 1)
             expected = RowBlockTooLargeError
         try:
             with pytest.raises(expected):
-                worker_serve._answer_command(
+                worker_commands.answer_command(
                     WorkerQueryApplyRequest(request=request),
-                    cache,
-                    (),
-                    connection=connection,
-                    export_path=tmp_path / "result.parquet",
-                    limits=WorkerLimits(),
-                    workbook=workbook,
+                    worker_commands.FileCommandContext(
+                        snapshots=cache,
+                        columns=(),
+                        connection=connection,
+                        export_path=tmp_path / "result.parquet",
+                        limits=WorkerLimits(),
+                        workbook=workbook,
+                    ),
                 )
             assert workbook.materialize(WorkbookSelection(sheet_id="1", table_name="OrdersData")) == old
             assert workbook.bind(old.dataset_id) == old
@@ -196,13 +206,15 @@ def test_failed_apply_reclaims_only_new_datasets(
 
 
 def _page_value(connection: duckdb.DuckDBPyConnection, cache: SqlSnapshotCache, result_id: str, tmp_path: Path) -> str:
-    response = worker_serve._answer_command(
+    response = worker_commands.answer_command(
         WorkerSnapshotRowsRequest(request=SnapshotRowRequest(result_id=result_id, start_row=0, end_row=1)),
-        cache,
-        (),
-        connection=connection,
-        export_path=tmp_path / "result.parquet",
-        limits=WorkerLimits(),
+        worker_commands.FileCommandContext(
+            snapshots=cache,
+            columns=(),
+            connection=connection,
+            export_path=tmp_path / "result.parquet",
+            limits=WorkerLimits(),
+        ),
     )
     value = json.loads(response)["rows"][0][0]
     assert isinstance(value, str)

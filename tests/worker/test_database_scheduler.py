@@ -1,21 +1,22 @@
 """Check scheduling parity for PostgreSQL and StarRocks workers."""
 
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Lock
 from time import monotonic, sleep
-from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
+from rowside.domain.db_resource import DatabaseKind
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse, DatabaseWorkerStart
 from rowside.worker.pg_engine import PgWorkerEngine
 from rowside.worker.starrocks_engine import StarRocksWorkerEngine
 
 
 @pytest.mark.parametrize("kind", ["postgres", "starrocks"])
-def test_one_active_job_per_viewer_and_queued_cancellation(kind: str, monkeypatch: Any) -> None:
+def test_one_active_job_per_viewer_and_queued_cancellation(kind: DatabaseKind, monkeypatch: pytest.MonkeyPatch) -> None:
     engine = _engine(kind, pool_max=2)
     started_a = Event()
     started_b = Event()
@@ -64,7 +65,7 @@ def test_one_active_job_per_viewer_and_queued_cancellation(kind: str, monkeypatc
 
 
 @pytest.mark.parametrize("kind", ["postgres", "starrocks"])
-def test_active_cancellation_discards_a_late_result(kind: str, monkeypatch: Any) -> None:
+def test_active_cancellation_discards_a_late_result(kind: DatabaseKind, monkeypatch: pytest.MonkeyPatch) -> None:
     engine = _engine(kind, pool_max=1)
     started = Event()
     release = Event()
@@ -95,7 +96,7 @@ def test_active_cancellation_discards_a_late_result(kind: str, monkeypatch: Any)
 
 
 @pytest.mark.parametrize("kind", ["postgres", "starrocks"])
-def test_global_pending_cap(kind: str, monkeypatch: Any) -> None:
+def test_global_pending_cap(kind: DatabaseKind, monkeypatch: pytest.MonkeyPatch) -> None:
     engine = _engine(kind, pool_max=1)
     started = Event()
     release = Event()
@@ -121,7 +122,9 @@ def test_global_pending_cap(kind: str, monkeypatch: Any) -> None:
 
 
 @pytest.mark.parametrize("kind", ["postgres", "starrocks"])
-def test_dispatch_serves_waiting_viewers_before_returning_to_first(kind: str, monkeypatch: Any) -> None:
+def test_dispatch_serves_waiting_viewers_before_returning_to_first(
+    kind: DatabaseKind, monkeypatch: pytest.MonkeyPatch
+) -> None:
     engine = _engine(kind, pool_max=1)
     started = Event()
     release = Event()
@@ -151,10 +154,10 @@ def test_dispatch_serves_waiting_viewers_before_returning_to_first(kind: str, mo
         engine.close()
 
 
-def _engine(kind: str, *, pool_max: int) -> PgWorkerEngine | StarRocksWorkerEngine:
+def _engine(kind: DatabaseKind, *, pool_max: int) -> PgWorkerEngine | StarRocksWorkerEngine:
     start = DatabaseWorkerStart(
         resource_id="integration",
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         host="127.0.0.1",
         port=1,
         database="unused",
@@ -176,7 +179,7 @@ def _id(number: int) -> str:
     return f"{number:032x}"
 
 
-def _wait_until(predicate: Any) -> bool:
+def _wait_until(predicate: Callable[[], bool]) -> bool:
     deadline = monotonic() + 3
     while monotonic() < deadline:
         if predicate():

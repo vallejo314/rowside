@@ -27,19 +27,21 @@ from rowside.domain.worker_limits import WorkerLimits
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
 
 
-class WorkerSource(BaseModel):
-    """Bind a worker session to one caller-trusted file."""
+class _WorkerModel(BaseModel):
+    """Reject extra fields and freeze file-worker protocol records."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class WorkerSource(_WorkerModel):
+    """Bind a worker session to one caller-trusted file."""
 
     path: Path
     reader: FileReader
 
 
-class WorkerStart(BaseModel):
+class WorkerStart(_WorkerModel):
     """Assign one data source and scratch directory to the child."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     source: WorkerSource
     scratch_directory: Path
@@ -47,104 +49,85 @@ class WorkerStart(BaseModel):
     limits: WorkerLimits
 
 
-class WorkerSchemaRequest(BaseModel):
+class WorkerSchemaRequest(_WorkerModel):
     """Ask the assigned worker for its source schema."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["schema"] = "schema"
     dataset_id: str | None = Field(default=None, pattern=DATASET_ID_PATTERN)
 
 
-class WorkerWorkbookCatalogRequest(BaseModel):
+class WorkerWorkbookCatalogRequest(_WorkerModel):
     """Discover worksheets and native Tables before choosing data."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["workbook_catalog"] = "workbook_catalog"
 
 
-class WorkerWorkbookPreviewRequest(BaseModel):
+class WorkerWorkbookPreviewRequest(_WorkerModel):
     """Read a bounded coordinate window from the assigned workbook."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["workbook_preview"] = "workbook_preview"
     request: WorkbookPreviewRequest
 
 
-class WorkerWorkbookInspectRequest(BaseModel):
+class WorkerWorkbookInspectRequest(_WorkerModel):
     """Inspect types before consuming a dataset slot or committing a selection."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["workbook_inspect"] = "workbook_inspect"
     request: WorkbookSelection
 
 
-class WorkerWorkbookImportRequest(BaseModel):
+class WorkerWorkbookImportRequest(_WorkerModel):
     """Create an immutable dataset without changing another card's selection."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["workbook_import"] = "workbook_import"
     request: WorkbookSelection
 
 
-class WorkerQueryRunRequest(BaseModel):
+class WorkerQueryRunRequest(_WorkerModel):
     """Materialize one SQL SELECT and return its first row block."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["query_run"] = "query_run"
     request: QueryRowRequest
 
 
-class WorkerQueryApplyRequest(BaseModel):
+class WorkerQueryApplyRequest(_WorkerModel):
     """Import a selection and publish its query result together."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["query_apply"] = "query_apply"
     request: QueryApplyRequest
 
 
-class WorkerSnapshotRowsRequest(BaseModel):
+class WorkerSnapshotRowsRequest(_WorkerModel):
     """Ask the worker for a block from a stored SQL result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["snapshot_rows"] = "snapshot_rows"
     request: SnapshotRowRequest
 
 
-class WorkerSnapshotJsonRequest(BaseModel):
+class WorkerSnapshotJsonRequest(_WorkerModel):
     """Ask the worker for formatted rows from a stored SQL result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["snapshot_json"] = "snapshot_json"
     request: SnapshotRowRequest
 
 
-class WorkerSnapshotExportRequest(BaseModel):
+class WorkerSnapshotExportRequest(_WorkerModel):
     """Ask the worker for a complete export in the selected format."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["snapshot_export"] = "snapshot_export"
     format: ExportFormat
     request: SnapshotExportRequest
 
 
-class WorkerSnapshotValuesRequest(BaseModel):
+class WorkerSnapshotValuesRequest(_WorkerModel):
     """Ask the worker for choices in one stored SQL result column."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["snapshot_values"] = "snapshot_values"
     request: SnapshotValuesRequest
 
 
-class WorkerValuesResponse(BaseModel):
+class WorkerValuesResponse(_WorkerModel):
     """Carry complete choices or a text-filter fallback signal."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     result: ValueOptionsResult
 
@@ -165,10 +148,8 @@ type WorkerRequest = Annotated[
 ]
 
 
-class WorkerErrorResponse(BaseModel):
+class WorkerErrorResponse(_WorkerModel):
     """Report a recoverable worker request failure."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["error"] = "error"
     code: Literal[

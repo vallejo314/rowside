@@ -4,7 +4,7 @@ import asyncio
 import math
 from abc import ABC, abstractmethod
 from types import TracebackType
-from typing import Self, assert_never
+from typing import NoReturn, Self, assert_never
 
 from pydantic import BaseModel, ValidationError
 
@@ -231,32 +231,7 @@ class WorkerSession(ABC):
                 except ValidationError:
                     await self._stop()
                     raise WorkerProcessError("Row worker returned an invalid block") from error
-                if worker_error.code == "invalid_sql":
-                    raise InvalidSqlError(worker_error.detail or "Could not run SQL") from error
-                if worker_error.code == "invalid_workbook":
-                    failure = worker_error.workbook_failure
-                    if failure is None:
-                        raise WorkerProcessError("Row worker returned an invalid workbook failure") from error
-                    raise WorkbookError(failure.reason, failure.detail) from error
-                if worker_error.code == "invalid_export":
-                    try:
-                        reason = ExcelExportReason(worker_error.detail or "")
-                    except ValueError as invalid_reason:
-                        raise WorkerProcessError("Row worker returned an invalid export failure") from invalid_reason
-                    raise ExcelExportError(reason) from error
-                if worker_error.code == "invalid_source":
-                    raise InvalidSourceError("Assigned file cannot be previewed") from error
-                if worker_error.code == "result_too_large":
-                    raise SqlSnapshotTooLargeError(
-                        worker_error.detail or "SQL result is too large to preview"
-                    ) from error
-                if worker_error.code == "unknown_result":
-                    raise UnknownSqlSnapshotError(
-                        worker_error.detail or "SQL result expired; run the query again"
-                    ) from error
-                if worker_error.code == "response_too_large":
-                    raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from error
-                assert_never(worker_error.code)
+                _raise_worker_error(worker_error, cause=error)
         finally:
             self._lock.release()
 
@@ -271,6 +246,32 @@ class WorkerSession(ABC):
     @abstractmethod
     async def _stop(self) -> None:
         """Stop the worker and remove resources owned by this session."""
+
+
+def _raise_worker_error(worker_error: WorkerErrorResponse, *, cause: ValidationError) -> NoReturn:
+    """Raise the domain or protocol error for a validated failure response."""
+    if worker_error.code == "invalid_sql":
+        raise InvalidSqlError(worker_error.detail or "Could not run SQL") from cause
+    if worker_error.code == "invalid_workbook":
+        failure = worker_error.workbook_failure
+        if failure is None:
+            raise WorkerProcessError("Row worker returned an invalid workbook failure") from cause
+        raise WorkbookError(failure.reason, failure.detail) from cause
+    if worker_error.code == "invalid_export":
+        try:
+            reason = ExcelExportReason(worker_error.detail or "")
+        except ValueError as invalid_reason:
+            raise WorkerProcessError("Row worker returned an invalid export failure") from invalid_reason
+        raise ExcelExportError(reason) from cause
+    if worker_error.code == "invalid_source":
+        raise InvalidSourceError("Assigned file cannot be previewed") from cause
+    if worker_error.code == "result_too_large":
+        raise SqlSnapshotTooLargeError(worker_error.detail or "SQL result is too large to preview") from cause
+    if worker_error.code == "unknown_result":
+        raise UnknownSqlSnapshotError(worker_error.detail or "SQL result expired; run the query again") from cause
+    if worker_error.code == "response_too_large":
+        raise WorkerOutputTooLargeError("Worker response exceeds the byte limit") from cause
+    assert_never(worker_error.code)
 
 
 def _validate_timeout(timeout_seconds: float) -> float:

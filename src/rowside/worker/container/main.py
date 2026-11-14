@@ -21,7 +21,7 @@ def main() -> None:
 
     Raises:
         ValueError: If the parent assigns different in-container paths.
-        FileNotFoundError: If either expected mount is missing.
+        FileNotFoundError: If an expected mount is missing.
     """
     start = WorkerStart.model_validate_json(sys.stdin.buffer.readline())
     if (
@@ -29,9 +29,9 @@ def main() -> None:
         or start.scratch_directory != CONTAINER_SCRATCH
         or start.export_directory != CONTAINER_EXPORT
     ):
-        raise ValueError("Container worker paths must match its source and scratch mounts")
+        raise ValueError("Container worker paths must match its source, scratch, and export mounts")
     if not CONTAINER_SOURCE.is_file() or not CONTAINER_SCRATCH.is_dir() or not CONTAINER_EXPORT.is_dir():
-        raise FileNotFoundError("Container worker source or scratch mount is missing")
+        raise FileNotFoundError("Container worker source, scratch, or export mount is missing")
     serve(start)
 
 

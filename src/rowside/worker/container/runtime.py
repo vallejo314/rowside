@@ -13,6 +13,8 @@ DEFAULT_WORKER_IMAGE = "rowside-worker:local"
 DEFAULT_PG_WORKER_IMAGE = "rowside-pg-worker:local"
 DEFAULT_STARROCKS_WORKER_IMAGE = "rowside-starrocks-worker:local"
 WORKER_UID = 65532
+_WORKER_NANO_CPUS = 2_000_000_000  # Two CPUs.
+_WORKER_PIDS_LIMIT = 64
 
 
 def docker_worker_config(source: Path, *, image: str, limits: WorkerLimits | None = None) -> dict[str, Any]:
@@ -33,38 +35,11 @@ def docker_worker_config(source: Path, *, image: str, limits: WorkerLimits | Non
     path = source.resolve(strict=True)
     if not path.is_file():
         raise ValueError("Container source must be a file")
-    if not image or image.startswith("-"):
-        raise ValueError("Container image reference is invalid")
-    limits = limits if limits is not None else WorkerLimits()
-    mount_options = f"rw,nosuid,noexec,uid={WORKER_UID},gid={WORKER_UID}"
-
-    return {
-        "Image": image,
-        "AttachStdin": True,
-        "AttachStdout": True,
-        "AttachStderr": False,
-        "OpenStdin": True,
-        "Tty": False,
-        "User": f"{WORKER_UID}:{WORKER_UID}",
-        "Env": [f"HOME={CONTAINER_SCRATCH_PATH}", f"TMPDIR={CONTAINER_SCRATCH_PATH}"],
-        "HostConfig": {
-            "AutoRemove": True,
-            "NetworkMode": "none",
-            "Memory": limits.memory_mib * MIB,
-            "MemorySwap": limits.memory_mib * MIB,
-            "NanoCpus": 2_000_000_000,  # Two CPUs.
-            "PidsLimit": 64,
-            "ReadonlyRootfs": True,
-            "CapDrop": ["ALL"],
-            "SecurityOpt": ["no-new-privileges"],
-            "LogConfig": {"Type": "none"},
-            "Tmpfs": {
-                CONTAINER_SCRATCH_PATH: f"{mount_options},size={limits.scratch_mib}m",
-                CONTAINER_EXPORT_PATH: f"{mount_options},size={limits.max_export_mib}m",
-            },
-            "Mounts": [{"Type": "bind", "Source": str(path), "Target": CONTAINER_SOURCE_PATH, "ReadOnly": True}],
-        },
-    }
+    config = _base_worker_config(image=image, limits=limits)
+    config["HostConfig"]["Mounts"] = [
+        {"Type": "bind", "Source": str(path), "Target": CONTAINER_SOURCE_PATH, "ReadOnly": True}
+    ]
+    return config
 
 
 def docker_pg_worker_config(
@@ -80,6 +55,13 @@ def docker_database_worker_config(
     resource: DatabaseResource, *, image: str, limits: WorkerLimits | None = None
 ) -> dict[str, Any]:
     """Constrain one database worker to its provisioned network."""
+    config = _base_worker_config(image=image, limits=limits)
+    config["HostConfig"]["NetworkMode"] = resource.docker_network
+    return config
+
+
+def _base_worker_config(*, image: str, limits: WorkerLimits | None) -> dict[str, Any]:
+    """Build common isolation and resource settings with networking disabled."""
     if not image or image.startswith("-"):
         raise ValueError("Container image reference is invalid")
     limits = limits if limits is not None else WorkerLimits()
@@ -95,11 +77,11 @@ def docker_database_worker_config(
         "Env": [f"HOME={CONTAINER_SCRATCH_PATH}", f"TMPDIR={CONTAINER_SCRATCH_PATH}"],
         "HostConfig": {
             "AutoRemove": True,
-            "NetworkMode": resource.docker_network,
+            "NetworkMode": "none",
             "Memory": limits.memory_mib * MIB,
             "MemorySwap": limits.memory_mib * MIB,
-            "NanoCpus": 2_000_000_000,
-            "PidsLimit": 64,
+            "NanoCpus": _WORKER_NANO_CPUS,
+            "PidsLimit": _WORKER_PIDS_LIMIT,
             "ReadonlyRootfs": True,
             "CapDrop": ["ALL"],
             "SecurityOpt": ["no-new-privileges"],

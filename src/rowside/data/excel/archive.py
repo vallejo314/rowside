@@ -1,26 +1,28 @@
 """Validate an XLSX package and discover its worksheet and Table metadata."""
 
 import posixpath
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, Literal
 from xml.etree.ElementTree import Element
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as ZlibError
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import iterparse
-from pydantic import ValidationError
 
+from rowside.data.excel.coordinates import column_letters as column_letters
+from rowside.data.excel.coordinates import parse_rectangle as parse_rectangle
+from rowside.data.excel.coordinates import range_address as range_address
 from rowside.data.excel.text import (
     decode_spreadsheet_text,
     escaped_text_value,
     read_escaped_shared_strings,
 )
 from rowside.domain.workbook import (
+    MAX_EXCEL_COLUMNS,
     CellRectangle,
     WorkbookCatalog,
     WorkbookError,
@@ -32,11 +34,13 @@ _NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 _XLSX_CONTENT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
-_RANGE = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6}))?")
 _MAX_PART_BYTES = 128 * 1024 * 1024
 _MAX_EXPANDED_BYTES = 256 * 1024 * 1024
 _MAX_METADATA_ITEMS = 10_000
 _MAX_SHARED_STRING_ITEMS = 500_000
+_MAX_SHARED_STRING_BYTES = 32 * 1024 * 1024
+_MAX_STYLE_BYTES = 4 * 1024 * 1024
+_MAX_STYLE_ITEMS = 10_000
 
 
 @dataclass
@@ -211,38 +215,6 @@ class WorkbookArchive:
         return catalog
 
 
-def parse_rectangle(reference: str) -> CellRectangle:
-    """Parse an A1 address or rectangle without accepting sheet names."""
-    match = _RANGE.fullmatch(reference)
-    if match is None:
-        raise WorkbookError("invalid_selection", "Enter a rectangle such as B4:G212")
-    left, top, right, bottom = match.groups()
-    try:
-        return CellRectangle(
-            top=int(top), left=_column_number(left), bottom=int(bottom or top), right=_column_number(right or left)
-        )
-    except ValidationError as error:
-        raise WorkbookError(
-            "invalid_selection", "Range is outside the worksheet or its endpoints are reversed"
-        ) from error
-
-
-def range_address(rectangle: CellRectangle) -> str:
-    """Format a canonical rectangle for messages and dataset labels."""
-    first = f"{column_letters(rectangle.left)}{rectangle.top}"
-    last = f"{column_letters(rectangle.right)}{rectangle.bottom}"
-    return first if first == last else f"{first}:{last}"
-
-
-def column_letters(column: int) -> str:
-    """Format a one-based column number as Excel letters."""
-    result = ""
-    while column:
-        column, remainder = divmod(column - 1, 26)
-        result = chr(65 + remainder) + result
-    return result
-
-
 @contextmanager
 def workbook_errors() -> Iterator[None]:
     """Replace parser failures with a bounded public message."""
@@ -266,13 +238,6 @@ def workbook_errors() -> Iterator[None]:
         raise WorkbookError("invalid_workbook", "Workbook is malformed or cannot be read") from error
 
 
-def _column_number(letters: str) -> int:
-    result = 0
-    for letter in letters.upper():
-        result = result * 26 + ord(letter) - 64
-    return result
-
-
 def _validate_members(archive: ZipFile) -> None:
     members = archive.infolist()
     if len(members) > 4096 or sum(member.file_size for member in members) > _MAX_EXPANDED_BYTES:
@@ -290,9 +255,9 @@ def _validate_members(archive: ZipFile) -> None:
             raise WorkbookError("invalid_workbook", "Workbook uses an unsupported ZIP compression method")
         part_limit = _MAX_PART_BYTES
         if name.endswith("sharedStrings.xml"):
-            part_limit = 32 * 1024 * 1024
+            part_limit = _MAX_SHARED_STRING_BYTES
         elif name.endswith("styles.xml"):
-            part_limit = 4 * 1024 * 1024
+            part_limit = _MAX_STYLE_BYTES
         if member.file_size > part_limit:
             raise WorkbookError("limit", "Workbook contains an XML part exceeding the import limit")
         actual = 0
@@ -306,9 +271,9 @@ def _validate_members(archive: ZipFile) -> None:
             _validate_role_part(archive, name, "styles" if name.endswith("styles.xml") else "shared_strings")
 
 
-def _validate_role_part(archive: ZipFile, path: str, role: str) -> None:
-    part_limit = 4 * 1024 * 1024 if role == "styles" else 32 * 1024 * 1024
-    item_limit = 10_000 if role == "styles" else _MAX_SHARED_STRING_ITEMS
+def _validate_role_part(archive: ZipFile, path: str, role: Literal["styles", "shared_strings"]) -> None:
+    part_limit = _MAX_STYLE_BYTES if role == "styles" else _MAX_SHARED_STRING_BYTES
+    item_limit = _MAX_STYLE_ITEMS if role == "styles" else _MAX_SHARED_STRING_ITEMS
     tag = f"{{{_NS}}}{'xf' if role == 'styles' else 'si'}"
     if archive.getinfo(path).file_size > part_limit:
         raise WorkbookError("limit", "Workbook styles or shared strings exceed the part-size limit")
@@ -374,7 +339,7 @@ def _read_table(archive: ZipFile, path: str) -> WorkbookTable:
     for node in _nodes(archive, path):
         if node.tag == f"{{{_NS}}}tableColumn":
             name = node.get("name", "")
-            if len(name) > 512 or len(columns) >= 16_384:
+            if len(name) > 512 or len(columns) >= MAX_EXCEL_COLUMNS:
                 raise WorkbookError("limit", "Workbook Table column metadata exceeds the limit")
             columns.append(name)
         elif node.tag == f"{{{_NS}}}table":

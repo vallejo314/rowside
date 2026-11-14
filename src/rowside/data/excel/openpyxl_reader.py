@@ -15,7 +15,8 @@ from openpyxl.cell.read_only import EmptyCell, ReadOnlyCell
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
-from rowside.data.excel.archive import CellMetadata, WorkbookArchive, range_address, workbook_errors
+from rowside.data.excel.archive import CellMetadata, WorkbookArchive, workbook_errors
+from rowside.data.excel.coordinates import range_address
 from rowside.data.excel.values import (
     ExcelSqlType,
     ExcelValue,
@@ -51,9 +52,14 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 
+_MAX_INSPECTION_BYTES = 768 * 1024
+_INSERT_BATCH_ROWS = 512
+
 
 @dataclass(frozen=True)
 class _DatasetEntry:
+    """Track an admitted SQL table and its contribution to registry limits."""
+
     result: WorkbookDataset
     table_name: str
     cells: int
@@ -61,7 +67,29 @@ class _DatasetEntry:
 
 
 @dataclass(frozen=True)
+class _SelectedRegion:
+    """Describe the selected rectangle and its header and totals interpretation."""
+
+    rectangle: CellRectangle
+    header_rows: int
+    totals_rows: int
+    declared_headers: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
+class _ColumnScan:
+    """Keep inferred types and content accounting from the complete selection."""
+
+    headers: tuple[str, ...]
+    kinds: tuple[ExcelSqlType, ...]
+    content_bytes: int
+    notices: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _SelectionProfile:
+    """Keep inspection results with the inputs needed to materialize the selection."""
+
     inspection: WorkbookInspection
     worksheet: ReadOnlyWorksheet
     header_rows: int
@@ -164,7 +192,12 @@ class OpenpyxlExcelReader:
                 self._create_table(table_name, profile)
         except duckdb.Error as error:
             raise WorkbookError("limit", "Workbook selection could not be imported within worker limits") from error
-        self._datasets[dataset_id] = _DatasetEntry(result, table_name, rectangle.cells, profile.content_bytes)
+        self._datasets[dataset_id] = _DatasetEntry(
+            result=result,
+            table_name=table_name,
+            cells=rectangle.cells,
+            content_bytes=profile.content_bytes,
+        )
         self._selections[key] = dataset_id
         return result
 
@@ -207,8 +240,10 @@ class OpenpyxlExcelReader:
                 self._archive.close()
 
     def _profile(self, selection: WorkbookSelection) -> _SelectionProfile:
+        """Validate a selection and collect the inputs for materialization."""
         sheet = self._archive.sheet(selection.sheet_id)
-        rectangle, header_rows, totals_rows, declared_headers = self._selection(selection)
+        region = self._selection(selection)
+        rectangle = region.rectangle
         if rectangle.cells > MAX_DATASET_CELLS or rectangle.width > MAX_DATASET_COLUMNS:
             raise WorkbookError("limit", "Select at most 500,000 cells and 200 columns")
         for merge in self._archive.merges[selection.sheet_id]:
@@ -218,8 +253,8 @@ class OpenpyxlExcelReader:
                     f"Selection intersects merged cells at {range_address(merge)}; choose an unmerged range",
                 )
         with workbook_errors():
-            validation_top = rectangle.top + (header_rows if declared_headers is not None else 0)
-            validation_bottom = rectangle.bottom - totals_rows
+            validation_top = rectangle.top + (region.header_rows if region.declared_headers is not None else 0)
+            validation_bottom = rectangle.bottom - region.totals_rows
             metadata = (
                 self._archive.read_cell_metadata(
                     selection.sheet_id,
@@ -246,62 +281,81 @@ class OpenpyxlExcelReader:
                     + ". Recalculate, save, and upload the workbook again.",
                 )
             worksheet = cast(ReadOnlyWorksheet, self._workbook[sheet.name])
-            headers, kinds, content_bytes, notices = self._inspect(
-                worksheet,
-                rectangle,
-                header_rows,
-                totals_rows,
-                declared_headers,
-                metadata,
+            scan = self._inspect(worksheet, region, metadata)
+            columns = tuple(
+                Column(name=name, data_type=kind) for name, kind in zip(scan.headers, scan.kinds, strict=True)
             )
-            columns = tuple(Column(name=name, data_type=kind) for name, kind in zip(headers, kinds, strict=True))
             result = WorkbookInspection(
                 sheet_name=sheet.name,
                 rectangle=rectangle,
                 columns=columns,
-                row_count=rectangle.height - header_rows - totals_rows,
-                warnings=(FORMULA_CACHE_NOTICE, *notices),
+                row_count=rectangle.height - region.header_rows - region.totals_rows,
+                warnings=(FORMULA_CACHE_NOTICE, *scan.notices),
             )
-            if len(result.model_dump_json().encode("utf-8")) > 768 * 1024:
+            if len(result.model_dump_json().encode("utf-8")) > _MAX_INSPECTION_BYTES:
                 raise WorkbookError(
                     "limit", "Selection column metadata exceeds the preview limit; choose fewer columns"
                 )
-        return _SelectionProfile(result, worksheet, header_rows, totals_rows, kinds, content_bytes, metadata)
+        return _SelectionProfile(
+            inspection=result,
+            worksheet=worksheet,
+            header_rows=region.header_rows,
+            totals_rows=region.totals_rows,
+            kinds=scan.kinds,
+            content_bytes=scan.content_bytes,
+            metadata=metadata,
+        )
 
-    def _selection(self, selection: WorkbookSelection) -> tuple[CellRectangle, int, int, tuple[str, ...] | None]:
+    def _selection(self, selection: WorkbookSelection) -> _SelectedRegion:
+        """Resolve native Table metadata or the custom range's header setting."""
         sheet = self._archive.sheet(selection.sheet_id)
         if selection.table_name is not None:
             for table in sheet.tables:
                 if table.name == selection.table_name:
-                    return table.rectangle, table.header_rows, table.totals_rows, table.columns
+                    return _SelectedRegion(
+                        rectangle=table.rectangle,
+                        header_rows=table.header_rows,
+                        totals_rows=table.totals_rows,
+                        declared_headers=table.columns,
+                    )
             raise WorkbookError("invalid_selection", "Table is unavailable; choose another Table")
         assert selection.rectangle is not None
-        return selection.rectangle, int(selection.has_headers), 0, None
+        return _SelectedRegion(
+            rectangle=selection.rectangle,
+            header_rows=int(selection.has_headers),
+            totals_rows=0,
+            declared_headers=None,
+        )
 
     def _inspect(
         self,
         worksheet: ReadOnlyWorksheet,
-        rectangle: CellRectangle,
-        header_rows: int,
-        totals_rows: int,
-        declared_headers: tuple[str, ...] | None,
+        region: _SelectedRegion,
         metadata: CellMetadata,
-    ) -> tuple[tuple[str, ...], tuple[ExcelSqlType, ...], int, tuple[str, ...]]:
+    ) -> _ColumnScan:
+        """Scan data rows for column types, normalized names and retained text size.
+
+        Native Table column names come from catalog metadata; custom-range
+        headers come from the first row when enabled. Headers and totals are
+        excluded from type inference. Normalized names count toward the
+        content-byte limit.
+        """
+        rectangle = region.rectangle
         header_values: tuple[ExcelValue, ...] = (
-            tuple(declared_headers) if declared_headers is not None else (None,) * rectangle.width
+            tuple(region.declared_headers) if region.declared_headers is not None else (None,) * rectangle.width
         )
         kinds: list[ExcelSqlType | None] = [None] * rectangle.width
         seen_types: list[set[ExcelSqlType]] = [set() for _ in kinds]
         unsafe_double: list[bool] = [False] * rectangle.width
         content_bytes = 0
         for row_index, row in enumerate(self._cells(worksheet, rectangle)):
-            if row_index >= rectangle.height - totals_rows:
+            if row_index >= rectangle.height - region.totals_rows:
                 continue
-            if row_index == 0 and header_rows and declared_headers is not None:
+            if row_index == 0 and region.header_rows and region.declared_headers is not None:
                 continue
             values = self._values(row, rectangle.top + row_index, rectangle.left, metadata)
-            if row_index == 0 and header_rows:
-                if declared_headers is None:
+            if row_index == 0 and region.header_rows:
+                if region.declared_headers is None:
                     header_values = values
                 continue
             for index, value in enumerate(values):
@@ -326,7 +380,12 @@ class OpenpyxlExcelReader:
             for index, kind in enumerate(kinds)
             if kind == "VARCHAR" and len(seen_types[index]) > 1
         )
-        return headers, tuple(kind or "VARCHAR" for kind in kinds), content_bytes, (*header_notices, *mixed_notices)
+        return _ColumnScan(
+            headers=headers,
+            kinds=tuple(kind or "VARCHAR" for kind in kinds),
+            content_bytes=content_bytes,
+            notices=(*header_notices, *mixed_notices),
+        )
 
     def _create_table(self, table_name: str, profile: _SelectionProfile) -> None:
         columns = profile.inspection.columns
@@ -341,7 +400,7 @@ class OpenpyxlExcelReader:
                     continue
                 values = self._values(row, rectangle.top + row_index, rectangle.left, profile.metadata)
                 batch.append(tuple(typed_value(value, kind) for value, kind in zip(values, kinds, strict=True)))
-                if len(batch) >= 512:
+                if len(batch) >= _INSERT_BATCH_ROWS:
                     self._insert(table_name, batch, kinds)
                     batch.clear()
             if batch:

@@ -10,7 +10,7 @@ import pytest
 import xlsxwriter
 from openpyxl import Workbook
 
-from rowside.data.excel.archive import parse_rectangle
+from rowside.data.excel.coordinates import parse_rectangle
 from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
 from rowside.data.excel.text import decode_spreadsheet_text
 from rowside.domain.workbook import WorkbookPreviewRequest, WorkbookSelection

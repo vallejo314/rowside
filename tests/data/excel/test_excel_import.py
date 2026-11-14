@@ -9,7 +9,7 @@ import pytest
 import xlsxwriter
 
 from rowside.data.duckdb_connection import open_restricted_source_connection
-from rowside.data.excel.archive import parse_rectangle
+from rowside.data.excel.coordinates import parse_rectangle
 from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
 from rowside.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection
 

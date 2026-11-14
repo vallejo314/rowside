@@ -12,6 +12,9 @@ from rowside.domain.workbook import WorkbookError
 type ExcelValue = str | int | float | bool | date | datetime | time | timedelta | None
 type ExcelSqlType = Literal["VARCHAR", "BOOLEAN", "BIGINT", "DOUBLE", "DATE", "TIMESTAMP", "TIME", "INTERVAL"]
 
+_MAX_PREVIEW_TEXT_BYTES = 512
+_MAX_HEADER_BYTES = 1024
+
 
 def normalize_value(value: object, number_format: str, *, date_epoch: datetime | None = None) -> ExcelValue:
     """Preserve time components and normalize date-only cells.
@@ -93,13 +96,13 @@ def typed_value(value: ExcelValue, sql_type: ExcelSqlType) -> ExcelValue:
 
 def preview_text(value: str) -> tuple[str, bool]:
     """Bound serialized cell text, including JSON escaping of control characters."""
-    candidate = value[:512]
-    if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) <= 512:
+    candidate = value[:_MAX_PREVIEW_TEXT_BYTES]
+    if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) <= _MAX_PREVIEW_TEXT_BYTES:
         return candidate, len(candidate) < len(value)
     low, high = 0, len(candidate)
     while low < high:
         middle = (low + high + 1) // 2
-        if len(json.dumps(candidate[:middle], ensure_ascii=False).encode("utf-8")) <= 512:
+        if len(json.dumps(candidate[:middle], ensure_ascii=False).encode("utf-8")) <= _MAX_PREVIEW_TEXT_BYTES:
             low = middle
         else:
             high = middle - 1
@@ -107,13 +110,13 @@ def preview_text(value: str) -> tuple[str, bool]:
 
 
 def unique_headers(values: tuple[ExcelValue, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Generate SQL-safe unique names and explain replacements."""
+    """Choose distinct column names and report renamed headers."""
     used: set[str] = set()
     names: list[str] = []
     notices: list[str] = []
     for index, value in enumerate(values, 1):
         original = text_value(value) or ""
-        if len(original.encode("utf-8")) > 1024 or "\x00" in original:
+        if len(original.encode("utf-8")) > _MAX_HEADER_BYTES or "\x00" in original:
             raise WorkbookError("limit", "Selected column headers exceed the supported length")
         base = original.strip() or f"column_{index}"
         name = base

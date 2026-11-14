@@ -10,7 +10,7 @@ import xlsxwriter
 
 import rowside.data.excel.archive as archive_module
 import rowside.data.excel.openpyxl_reader as reader_module
-from rowside.data.excel.archive import parse_rectangle
+from rowside.data.excel.coordinates import parse_rectangle
 from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
 from rowside.demo.fixtures.workbook import write_example_workbook
 from rowside.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection

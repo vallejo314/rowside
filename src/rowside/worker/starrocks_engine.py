@@ -1,13 +1,11 @@
 """Schedule bounded StarRocks reads and serve shared snapshot operations."""
 
-import json
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from threading import Lock, RLock
-from typing import Any
 
 import pymysql
 from pydantic import ValidationError
@@ -17,28 +15,23 @@ from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.starrocks_connection import connect_starrocks
 from rowside.data.starrocks_snapshot import materialize_starrocks_read
 from rowside.domain.db_query import (
-    DatabaseAccessDenied,
     DatabaseCatalog,
     DatabaseColumnInfo,
     DatabaseQueryInterrupted,
     DatabaseSourceUnavailable,
 )
-from rowside.domain.excel_export import ExcelExportError
-from rowside.domain.query_errors import (
-    InvalidSqlError,
-    RowBlockTooLargeError,
-    SqlSnapshotTooLargeError,
-    UnknownSqlSnapshotError,
-)
+from rowside.domain.query_errors import SqlSnapshotTooLargeError
 from rowside.domain.query_session import QueryRunResult
+from rowside.worker.db_execution import database_operation_response
 from rowside.worker.db_protocol import (
-    DatabaseWorkerCancel,
+    DatabaseOperationResult,
     DatabaseWorkerRequest,
     DatabaseWorkerResponse,
     DatabaseWorkerStart,
 )
 from rowside.worker.db_scheduler import FairRequestQueue
 from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
+from rowside.worker.db_wire import serve_database_requests, write_database_response
 
 
 @dataclass
@@ -145,26 +138,7 @@ class StarRocksWorkerEngine:
             with self._lock:
                 if self._active[request.request_id].cancelled:
                     return DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
-            result = self._operation(request)
-            return DatabaseWorkerResponse(request_id=request.request_id, result=result.model_dump(mode="json"))
-        except InvalidSqlError:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="invalid_sql", detail="Query is invalid or disallowed"
-            )
-        except (SqlSnapshotTooLargeError, RowBlockTooLargeError, ExcelExportError) as error:
-            return DatabaseWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
-        except UnknownSqlSnapshotError:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="expired_result", detail="Result expired; run the query again"
-            )
-        except DatabaseAccessDenied:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
-            )
-        except DatabaseQueryInterrupted:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="timeout", detail="Query deadline exceeded"
-            )
+            return database_operation_response(request.request_id, lambda: self._operation(request))
         except (DatabaseSourceUnavailable, pymysql.OperationalError):
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="StarRocks is unavailable"
@@ -174,7 +148,7 @@ class StarRocksWorkerEngine:
                 request_id=request.request_id, error="invalid_sql", detail="StarRocks read failed"
             )
 
-    def _operation(self, request: DatabaseWorkerRequest) -> Any:
+    def _operation(self, request: DatabaseWorkerRequest) -> DatabaseOperationResult:
         if request.operation in {"run", "metadata"}:
             transport = self._start.transport
             if transport == "isolated_local":
@@ -254,12 +228,7 @@ class StarRocksWorkerEngine:
         )
 
     def _write(self, response: DatabaseWorkerResponse) -> None:
-        payload = response.model_dump_json()
-        if len(payload.encode("utf-8")) > self._max_response_bytes:
-            payload = DatabaseWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()
-        with self._output_lock:
-            sys.stdout.write(payload + "\n")
-            sys.stdout.flush()
+        write_database_response(response, max_bytes=self._max_response_bytes, output_lock=self._output_lock)
 
 
 def serve_starrocks_worker() -> None:
@@ -289,17 +258,4 @@ def serve_starrocks_worker() -> None:
         return
     probe.close()
     engine = StarRocksWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path("/export")))
-    sys.stdout.write("READY\n")
-    sys.stdout.flush()
-    try:
-        for line in sys.stdin:
-            try:
-                message = json.loads(line)
-                if "cancel_request_id" in message:
-                    engine.cancel(DatabaseWorkerCancel.model_validate(message).cancel_request_id)
-                else:
-                    engine.submit(DatabaseWorkerRequest.model_validate(message))
-            except (ValueError, ValidationError):
-                continue
-    finally:
-        engine.close()
+    serve_database_requests(engine)

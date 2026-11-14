@@ -4,14 +4,26 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from rowside.domain.db_query import DatabaseCatalog
 from rowside.domain.db_resource import DatabaseKind
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
-from rowside.domain.query_session import SnapshotExportRequest, SnapshotRowRequest, SnapshotValuesRequest
+from rowside.domain.query_session import (
+    QueryRunResult,
+    SnapshotExportRequest,
+    SnapshotExportResult,
+    SnapshotJsonPage,
+    SnapshotRowRequest,
+    SnapshotValuesRequest,
+)
+from rowside.domain.row_block import RowBlock
 from rowside.domain.row_request import RowRequest
+from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.worker_limits import MIB
 
 type DatabaseOperation = Literal["run", "rows", "json", "values", "export", "metadata"]
+type DatabaseSnapshotResult = RowBlock | SnapshotJsonPage | SnapshotExportResult | ValueOptionsResult
+type DatabaseOperationResult = DatabaseSnapshotResult | QueryRunResult | DatabaseCatalog
 
 
 class DatabaseWorkerStart(BaseModel):

@@ -1,6 +1,5 @@
 """Schedule fair PostgreSQL reads inside one resource worker."""
 
-import json
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -17,28 +16,22 @@ from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.pg_snapshot import materialize_pg_read
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.domain.db_query import (
-    DatabaseAccessDenied,
     DatabaseCatalog,
     DatabaseColumnInfo,
-    DatabaseQueryInterrupted,
     DatabaseSourceUnavailable,
 )
-from rowside.domain.excel_export import ExcelExportError
-from rowside.domain.query_errors import (
-    InvalidSqlError,
-    RowBlockTooLargeError,
-    SqlSnapshotTooLargeError,
-    UnknownSqlSnapshotError,
-)
+from rowside.domain.query_errors import SqlSnapshotTooLargeError
 from rowside.domain.query_session import QueryRunResult
+from rowside.worker.db_execution import database_operation_response
 from rowside.worker.db_protocol import (
-    DatabaseWorkerCancel,
+    DatabaseOperationResult,
     DatabaseWorkerRequest,
     DatabaseWorkerResponse,
     DatabaseWorkerStart,
 )
 from rowside.worker.db_scheduler import FairRequestQueue
 from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
+from rowside.worker.db_wire import serve_database_requests, write_database_response
 
 
 @dataclass
@@ -172,26 +165,7 @@ class PgWorkerEngine:
             with self._lock:
                 if self._active[request.request_id].cancelled:
                     return DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
-            result = self._operation(request)
-            return DatabaseWorkerResponse(request_id=request.request_id, result=result.model_dump(mode="json"))
-        except InvalidSqlError:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="invalid_sql", detail="Query is invalid or disallowed"
-            )
-        except (SqlSnapshotTooLargeError, RowBlockTooLargeError) as error:
-            return DatabaseWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
-        except UnknownSqlSnapshotError:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="expired_result", detail="Result expired; run the query again"
-            )
-        except DatabaseAccessDenied:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
-            )
-        except DatabaseQueryInterrupted:
-            return DatabaseWorkerResponse(
-                request_id=request.request_id, error="timeout", detail="Query deadline exceeded"
-            )
+            return database_operation_response(request.request_id, lambda: self._operation(request))
         except psycopg.errors.QueryCanceled:
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="timeout", detail="Query deadline exceeded"
@@ -200,8 +174,6 @@ class PgWorkerEngine:
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
             )
-        except ExcelExportError as error:
-            return DatabaseWorkerResponse(request_id=request.request_id, error="result_too_large", detail=str(error))
         except (DatabaseSourceUnavailable, PoolTimeout, TooManyRequests, psycopg.OperationalError):
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="Database is unavailable"
@@ -211,7 +183,7 @@ class PgWorkerEngine:
                 request_id=request.request_id, error="source_unavailable", detail="Database read failed"
             )
 
-    def _operation(self, request: DatabaseWorkerRequest) -> Any:
+    def _operation(self, request: DatabaseWorkerRequest) -> DatabaseOperationResult:
         if request.operation == "run":
             assert request.sql is not None and request.rows is not None
             with self._pool.connection() as connection:
@@ -282,12 +254,7 @@ class PgWorkerEngine:
         )
 
     def _write(self, response: DatabaseWorkerResponse) -> None:
-        payload = response.model_dump_json()
-        if len(payload.encode("utf-8")) > self._max_response_bytes:
-            payload = DatabaseWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()
-        with self._output_lock:
-            sys.stdout.write(payload + "\n")
-            sys.stdout.flush()
+        write_database_response(response, max_bytes=self._max_response_bytes, output_lock=self._output_lock)
 
 
 def serve_pg_worker() -> None:
@@ -302,17 +269,4 @@ def serve_pg_worker() -> None:
     if start.kind != "postgres" or start.transport == "starrocks_demo":
         return
     engine = PgWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path("/export")))
-    sys.stdout.write("READY\n")
-    sys.stdout.flush()
-    try:
-        for line in sys.stdin:
-            try:
-                message = json.loads(line)
-                if "cancel_request_id" in message:
-                    engine.cancel(DatabaseWorkerCancel.model_validate(message).cancel_request_id)
-                else:
-                    engine.submit(DatabaseWorkerRequest.model_validate(message))
-            except (ValueError, ValidationError):
-                continue
-    finally:
-        engine.close()
+    serve_database_requests(engine)

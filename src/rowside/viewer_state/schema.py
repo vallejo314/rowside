@@ -5,12 +5,12 @@ from collections import defaultdict
 import duckdb
 
 from rowside.domain.saved_view import MAX_VIEW_NAME_CHARACTERS, normalize_view_name
+from rowside.viewer_state.transactions import metadata_transaction
 
 
 def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
     """Create or migrate the metadata schema in one transaction."""
-    connection.execute("BEGIN")
-    try:
+    with metadata_transaction(connection):
         connection.execute("CREATE TABLE IF NOT EXISTS state_schema (version INTEGER NOT NULL)")
         versions = connection.execute("SELECT version FROM state_schema").fetchall()
         if versions not in ([], [(1,)], [(2,)]):
@@ -40,10 +40,6 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
         connection.execute("UPDATE shared_views SET state = 'unknown' WHERE state = 'pending'")
         connection.execute("DELETE FROM state_schema")
         connection.execute("INSERT INTO state_schema VALUES (2)")
-        connection.execute("COMMIT")
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
 
 
 def _create_private_table(connection: duckdb.DuckDBPyConnection) -> None:

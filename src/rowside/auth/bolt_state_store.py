@@ -1,12 +1,35 @@
 """Bound Bolt's process-local SQLite OAuth state records."""
 
 import asyncio
+import logging
+import sqlite3
 from threading import Lock
 from time import time
 
 from slack_sdk.oauth.state_store.sqlite3 import SQLite3OAuthStateStore
 
+from rowside.auth.sqlite_connection import ClosingSQLiteConnection
+
 DEFAULT_MAX_PENDING_OAUTH_STATES = 1024
+_STATE_LOG_MESSAGES = {
+    "issue's insertion result:": "Slack OAuth state issued",
+    "consume's query result:": "Slack OAuth state lookup completed",
+    "Failed to find any persistent data for state:": "Slack OAuth state lookup failed",
+}
+
+
+class _OAuthStateLogFilter(logging.Filter):
+    """Retain SDK state-store diagnostics without their state values or storage details."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Replace the SDK messages that embed OAuth state."""
+        message = record.getMessage()
+        for prefix, replacement in _STATE_LOG_MESSAGES.items():
+            if message.startswith(prefix):
+                record.msg = replacement
+                record.args = ()
+                break
+        return True
 
 
 class OAuthStateCapacityError(RuntimeError):
@@ -23,9 +46,18 @@ class BoundedSQLiteOAuthStateStore(SQLite3OAuthStateStore):
         """Configure Bolt's SQLite state store with a positive pending cap."""
         if max_pending < 1:
             raise ValueError("Pending OAuth state cap must be positive")
-        super().__init__(database=database, expiration_seconds=expiration_seconds)
+        logger = logging.getLogger(__name__)
+        if not any(isinstance(filter_, _OAuthStateLogFilter) for filter_ in logger.filters):
+            logger.addFilter(_OAuthStateLogFilter())
+        super().__init__(database=database, expiration_seconds=expiration_seconds, logger=logger)
         self._max_pending = max_pending
         self._admission_lock = Lock()
+
+    def connect(self) -> sqlite3.Connection:
+        """Return an operation connection that closes after its transaction context."""
+        if not self.init_called:
+            self.init()  # type: ignore[no-untyped-call]
+        return sqlite3.connect(database=self.database, factory=ClosingSQLiteConnection)
 
     async def async_issue(self) -> str:
         """Run state admission and SQLite work outside the event loop."""

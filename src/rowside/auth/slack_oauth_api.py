@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from slack_bolt.adapter.starlette.async_handler import to_async_bolt_request, to_starlette_response
 
-from rowside.auth.bolt_oauth import BoltUserOAuth
+from rowside.auth.bolt_oauth import BoltUserOAuth, oauth_response_headers
 from rowside.auth.bolt_state_store import OAuthStateCapacityError
 
 
@@ -28,8 +28,7 @@ def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
                 headers={"Retry-After": "1", "Cache-Control": "no-store"},
             ) from error
         response = to_starlette_response(result)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers.update(oauth_response_headers())
         return response
 
     @router.get(oauth.flow.redirect_uri_path)
@@ -37,8 +36,7 @@ def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
         """Let Bolt verify state, exchange the code, and store the grant."""
         result = await oauth.flow.handle_callback(to_async_bolt_request(request, b""))
         response = to_starlette_response(result)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers.update(oauth_response_headers())
         return response
 
     @router.get("/slack/auth/complete")
@@ -46,7 +44,7 @@ def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
         """Tell the user to reopen the Slack file card after authorization."""
         return PlainTextResponse(
             "Slack authorization completed for this account. Return to Slack and reopen the file card.",
-            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+            headers=oauth_response_headers(),
         )
 
     return router

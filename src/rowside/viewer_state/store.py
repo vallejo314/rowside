@@ -1,21 +1,18 @@
 """Serialize metadata access through one API-owned DuckDB connection."""
 
 import asyncio
-import json
 from functools import partial
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
 import duckdb
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from rowside.async_cleanup import complete_cleanup
-from rowside.domain.db_resource import database_scope_key
 from rowside.domain.saved_view import (
     CopyToPrivateRequest,
-    DatabaseSavedSource,
     DeleteViewRequest,
     Preferences,
     PreferenceUpdate,
@@ -26,19 +23,20 @@ from rowside.domain.saved_view import (
     ShareViewRequest,
     UpdateSharedViewRequest,
     ViewerStoredState,
-    ViewKind,
     ViewSource,
     normalize_view_name,
 )
 from rowside.domain.viewer_launch import SharedViewTarget, SlackThread, ViewMessage, ViewPublication
 from rowside.domain.viewer_scope import ViewerScope
+from rowside.viewer_state.metadata import StateDataError as StateDataError
+from rowside.viewer_state.metadata import parse_source, read_definition, read_view, source_key
 from rowside.viewer_state.schema import initialize_schema
+from rowside.viewer_state.transactions import metadata_transaction
 
 MAX_SAVED_VIEWS = 50
 MAX_SHARED_VIEWS = 50
 MAX_SHARED_RECORDS = 500
 MAX_PENDING_PUBLICATIONS = 10
-_SOURCE_ADAPTER: TypeAdapter[ViewSource] = TypeAdapter(ViewSource)
 
 
 class StateConflict(ValueError):
@@ -59,10 +57,6 @@ class StateDeleted(StateNotFound):
 
 class StateStoreClosed(RuntimeError):
     """Reject metadata work after the store starts shutting down."""
-
-
-class StateDataError(RuntimeError):
-    """Report invalid stored view data or inconsistent source references."""
 
 
 class ViewerStateStore:
@@ -154,20 +148,20 @@ class ViewerStateStore:
                 "WHERE team_id = ? AND user_id = ? AND file_id = ? ORDER BY name, id",
                 [scope.team_id, scope.user_id, scope.file_id],
             ).fetchall()
-            views = tuple(self._read_view(scope, row[0], row[1], row[2], row[3]) for row in rows)
+            views = tuple(read_view(scope, row[0], row[1], row[2], row[3]) for row in rows)
             shared = connection.execute(
                 "SELECT id, name, definition, revision, source FROM shared_views "
                 "WHERE team_id = ? AND file_id = ? AND state = 'published' ORDER BY name, id",
                 [scope.team_id, scope.file_id],
             ).fetchall()
             views += tuple(
-                self._read_view(
+                read_view(
                     scope,
                     row[0],
                     row[1],
                     row[2],
                     row[3],
-                    source=_parse_source(row[4], expected_key=scope.file_id),
+                    source=parse_source(row[4], expected_key=scope.file_id),
                     kind="shared",
                 )
                 for row in shared
@@ -275,10 +269,10 @@ class ViewerStateStore:
             raise StateDataError("Stored shared view has an invalid state")
         if for_retry and row[4] != "failed":
             raise StateDataError("Stored share reservation has an invalid state")
-        source = _parse_source(row[3], expected_key=scope.file_id)
+        source = parse_source(row[3], expected_key=scope.file_id)
         view = None
         if row[4] != "deleted":
-            view = self._read_view(scope, view_id, row[0], row[1], row[2], kind="shared", source=source)
+            view = read_view(scope, view_id, row[0], row[1], row[2], kind="shared", source=source)
         return SharedViewTarget(source=source, view=view)
 
     def _locate_shared_source(self, team_id: str, view_id: str) -> ViewSource:
@@ -293,7 +287,7 @@ class ViewerStateStore:
             )
             if row is None:
                 raise StateNotFound("Shared view not found")
-            return _parse_source(row[1], expected_key=row[0])
+            return parse_source(row[1], expected_key=row[0])
 
     def _require_shared(
         self, connection: duckdb.DuckDBPyConnection, scope: ViewerScope, view_id: str, revision: int
@@ -430,13 +424,12 @@ class ViewerStateStore:
             if pending and pending[0] >= MAX_PENDING_PUBLICATIONS:
                 raise StateCapacityError("Too many unresolved shares for this source")
             view_id = existing[2] if existing else uuid4().hex
-            definition = self._read_definition(scope, source[1])
+            definition = read_definition(scope, source[1])
             if existing:
                 retained = self._read_shared(connection, scope, view_id, for_retry=True)
                 if retained.view is None or retained.view.definition != definition:
                     raise StateDataError("Stored share reservation is inconsistent with its private view")
-            connection.execute("BEGIN")
-            try:
+            with metadata_transaction(connection):
                 if existing:
                     connection.execute(
                         "UPDATE shared_views SET name = ?, normalized_name = ?, state = 'pending' "
@@ -467,10 +460,6 @@ class ViewerStateStore:
                         "INSERT INTO view_publications VALUES (?, ?, ?, ?, ?, ?, ?, 'posting')",
                         [*owner, scope.file_id, request.model_dump_json(), view_id, thread.model_dump_json()],
                     )
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.execute("ROLLBACK")
-                raise
             return ViewPublication(
                 view=SavedView(id=view_id, name=request.name, definition=definition, revision=1, kind="shared"),
                 thread=thread,
@@ -501,8 +490,7 @@ class ViewerStateStore:
                 if self._read_message(connection, scope, row[0]) != message:
                     raise StateConflict("Share request was already confirmed with a different reply")
                 return target.view
-            connection.execute("BEGIN")
-            try:
+            with metadata_transaction(connection):
                 connection.execute(
                     "UPDATE shared_views SET state = 'published', message = ? WHERE team_id = ? AND "
                     "file_id = ? AND id = ? AND state != 'deleted'",
@@ -513,10 +501,6 @@ class ViewerStateStore:
                     "? AND operation_id = ?",
                     [scope.team_id, scope.user_id, operation_id],
                 )
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.execute("ROLLBACK")
-                raise
             return target.view
 
     def _fail_share(self, scope: ViewerScope, operation_id: str, uncertain: bool) -> None:
@@ -530,8 +514,7 @@ class ViewerStateStore:
             if row is None:
                 return
             status = "unknown" if uncertain else "failed"
-            connection.execute("BEGIN")
-            try:
+            with metadata_transaction(connection):
                 connection.execute(
                     "UPDATE view_publications SET status = ? WHERE team_id = ? AND user_id = ? AND operation_id = ?",
                     [status, scope.team_id, scope.user_id, operation_id],
@@ -541,10 +524,6 @@ class ViewerStateStore:
                     "normalized_name ELSE NULL END WHERE team_id = ? AND file_id = ? AND id = ?",
                     [status, uncertain, scope.team_id, scope.file_id, row[0]],
                 )
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.execute("ROLLBACK")
-                raise
 
     def _shared_message(self, scope: ViewerScope, view_id: str) -> ViewMessage | None:
         with self._lock:
@@ -562,40 +541,8 @@ class ViewerStateStore:
         except ValidationError:
             raise StateDataError("Stored view message is invalid") from None
 
-    def _read_view(
-        self,
-        scope: ViewerScope,
-        view_id: str,
-        name: str,
-        raw_definition: str,
-        revision: int,
-        *,
-        kind: ViewKind = "private",
-        source: ViewSource | None = None,
-    ) -> SavedView:
-        """Validate a stored view without including its contents in errors."""
-        definition = self._read_definition(scope, raw_definition, source=source)
-        try:
-            return SavedView(id=view_id, name=name, definition=definition, revision=revision, kind=kind)
-        except ValidationError:
-            raise StateDataError("Stored view metadata is invalid") from None
-
-    def _read_definition(
-        self, scope: ViewerScope, raw: str, *, source: ViewSource | None = None
-    ) -> SavedViewDefinition:
-        """Reject invalid stored definitions without exposing their contents."""
-        try:
-            definition = SavedViewDefinition.model_validate_json(raw)
-        except ValueError:
-            raise StateDataError("Stored view definition is invalid") from None
-        if _source_key(definition.source) != scope.file_id:
-            raise StateDataError("Stored view source is inconsistent with its scope")
-        if source is not None and definition.source != source:
-            raise StateDataError("Stored view source is inconsistent with its definition")
-        return definition
-
     def _validate_definition(self, scope: ViewerScope, definition: SavedViewDefinition) -> None:
-        if _source_key(definition.source) != scope.file_id:
+        if source_key(definition.source) != scope.file_id:
             source_kind = "file" if isinstance(definition.source, SavedSource) else "database resource"
             raise ValueError(f"A saved view must refer to the current {source_kind}")
         if len(definition.model_dump_json().encode()) > 256 * 1024:
@@ -621,23 +568,3 @@ class ViewerStateStore:
             if self._connection is not None:
                 self._connection.close()
                 self._connection = None
-
-
-def _source_key(source: ViewSource) -> str:
-    if isinstance(source, SavedSource):
-        return source.file_id
-    assert isinstance(source, DatabaseSavedSource)
-    return database_scope_key(source.resource_id, source.engine)
-
-
-def _parse_source(raw: str, *, expected_key: str) -> ViewSource:
-    try:
-        value = json.loads(raw)
-        if isinstance(value, dict) and "kind" not in value and "file_id" in value:
-            value = {"kind": "file", **value}
-        source = _SOURCE_ADAPTER.validate_python(value)
-    except (ValueError, TypeError):
-        raise StateDataError("Stored view source is invalid") from None
-    if _source_key(source) != expected_key:
-        raise StateDataError("Stored view source is inconsistent with its scope")
-    return source

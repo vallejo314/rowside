@@ -1,8 +1,10 @@
 """Keep SQLite waits off the event loop without weakening OAuth store behavior."""
 
 import asyncio
+import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
+from contextlib import closing
 from pathlib import Path
 from threading import Event, get_ident
 
@@ -121,6 +123,66 @@ def test_concurrent_installation_saves_initialize_once_and_preserve_user_scope(t
         assert await store.async_find_installation(enterprise_id=None, team_id="T999", user_id="U0") is None
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("kind", ["state", "installation"])
+@pytest.mark.parametrize("rollback", [False, True])
+def test_operation_connections_close_after_commit_or_rollback(tmp_path: Path, kind: str, rollback: bool) -> None:
+    database = tmp_path / "oauth.sqlite3"
+    store = (
+        BoundedSQLiteOAuthStateStore(database=str(database), expiration_seconds=600, max_pending=2)
+        if kind == "state"
+        else AsyncSQLiteInstallationStore(database=str(database), client_id="client")
+    )
+    with closing(store.connect()) as setup:
+        setup.execute("CREATE TABLE probe (value INTEGER)")
+        setup.commit()
+    connection = store.connect()
+    try:
+        if rollback:
+            with pytest.raises(RuntimeError, match="rollback"):
+                with connection:
+                    connection.execute("INSERT INTO probe VALUES (1)")
+                    raise RuntimeError("rollback")
+        else:
+            with connection:
+                connection.execute("INSERT INTO probe VALUES (1)")
+        with closing(sqlite3.connect(database)) as check:
+            assert check.execute("SELECT count(*) FROM probe").fetchone() == (0 if rollback else 1,)
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
+    finally:
+        connection.close()
+
+
+def test_state_diagnostics_do_not_expose_issued_state(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    store = BoundedSQLiteOAuthStateStore(
+        database=str(tmp_path / "state.sqlite3"), expiration_seconds=600, max_pending=2
+    )
+    with caplog.at_level(logging.DEBUG, logger=store.logger.name):
+        state = store.issue()
+        assert store.consume(state)
+    assert state not in caplog.text
+    assert "Slack OAuth state issued" in caplog.text
+    assert "Slack OAuth state lookup completed" in caplog.text
+
+
+def test_state_lookup_failure_does_not_log_state_or_storage_details(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = BoundedSQLiteOAuthStateStore(
+        database=str(tmp_path / "state.sqlite3"), expiration_seconds=600, max_pending=2
+    )
+
+    def fail_connect() -> sqlite3.Connection:
+        raise OSError("private-storage-message")
+
+    monkeypatch.setattr(store, "connect", fail_connect)
+    with caplog.at_level(logging.WARNING, logger=store.logger.name):
+        assert not store.consume("private-state")
+    assert "private-state" not in caplog.text
+    assert "private-storage-message" not in caplog.text
+    assert "Slack OAuth state lookup failed" in caplog.text
 
 
 def _installation(user_id: str) -> Installation:

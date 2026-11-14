@@ -1,7 +1,6 @@
 """Configure Bolt's OAuth flow for per-user Slack file access."""
 
 import logging
-from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -19,7 +18,6 @@ from rowside.auth.bolt_state_store import DEFAULT_MAX_PENDING_OAUTH_STATES, Boun
 from rowside.domain.work_object_open import WorkObjectOpen
 
 _STATE_TTL_SECONDS = 600
-_PRIVATE_HEADERS: dict[str, str | Sequence[str]] = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
 class BoltUserOAuth:
@@ -50,12 +48,33 @@ class BoltUserOAuth:
             installation is None
             or installation.team_id != team_id
             or installation.user_id != user_id
-            or not installation.user_token
-            or not installation.user_scopes
-            or "files:read" not in {scope.strip() for scope in installation.user_scopes}
+            or not _has_file_read_grant(installation)
         ):
             return None
         return installation.user_token
+
+
+class _OAuthCodeFilter(logging.Filter):
+    """Remove authorization codes from Bolt's exchange-failure log message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Keep the failure category while removing the temporary code."""
+        if record.getMessage().startswith("Failed to fetch oauth.v2.access result with code:"):
+            record.msg = "Slack OAuth code exchange failed"
+            record.args = ()
+        return True
+
+
+class _FileReadOAuthFlow(AsyncOAuthFlow):
+    """Reject grants without user file access before Bolt saves them."""
+
+    async def store_installation(self, request: AsyncBoltRequest, installation: Installation) -> None:
+        """Check the user grant and normalize missing bot scopes for SQLite."""
+        if not _has_file_read_grant(installation):
+            raise BoltError("Slack did not grant user file access")
+        if installation.bot_scopes is None:
+            installation.bot_scopes = []
+        await super().store_installation(request, installation)
 
 
 def create_bolt_user_oauth(
@@ -109,9 +128,14 @@ def create_bolt_user_oauth(
     return BoltUserOAuth(flow, origin)
 
 
+def oauth_response_headers() -> dict[str, str]:
+    """Return fresh privacy headers for an OAuth response."""
+    return {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
 async def _oauth_success(_args: AsyncSuccessArgs) -> BoltResponse:
     """Remove the temporary Slack code from the final browser URL."""
-    return BoltResponse(status=303, headers={**_PRIVATE_HEADERS, "Location": "/slack/auth/complete"})
+    return BoltResponse(status=303, headers={**oauth_response_headers(), "Location": "/slack/auth/complete"})
 
 
 async def _oauth_failure(_args: AsyncFailureArgs) -> BoltResponse:
@@ -119,7 +143,7 @@ async def _oauth_failure(_args: AsyncFailureArgs) -> BoltResponse:
     return BoltResponse(
         status=400,
         body="Slack authorization could not be completed. Return to Slack and try again.",
-        headers=_PRIVATE_HEADERS,
+        headers={**oauth_response_headers()},
     )
 
 
@@ -144,28 +168,10 @@ def _validated_origin(origin: str) -> str:
     return origin.rstrip("/")
 
 
-class _OAuthCodeFilter(logging.Filter):
-    """Remove authorization codes from Bolt's exchange-failure log message."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        """Keep the failure category while removing the temporary code."""
-        if record.getMessage().startswith("Failed to fetch oauth.v2.access result with code:"):
-            record.msg = "Slack OAuth code exchange failed"
-            record.args = ()
-        return True
-
-
-class _FileReadOAuthFlow(AsyncOAuthFlow):
-    """Reject grants without user file access before Bolt saves them."""
-
-    async def store_installation(self, request: AsyncBoltRequest, installation: Installation) -> None:
-        """Check the user grant and normalize missing bot scopes for SQLite."""
-        if (
-            not installation.user_token
-            or not installation.user_scopes
-            or "files:read" not in {scope.strip() for scope in installation.user_scopes}
-        ):
-            raise BoltError("Slack did not grant user file access")
-        if installation.bot_scopes is None:
-            installation.bot_scopes = []
-        await super().store_installation(request, installation)
+def _has_file_read_grant(installation: Installation) -> bool:
+    """Require a user token and the file-read scope before saving or using a grant."""
+    return bool(
+        installation.user_token
+        and installation.user_scopes
+        and "files:read" in {scope.strip() for scope in installation.user_scopes}
+    )

@@ -1,12 +1,15 @@
 """Run Bolt installation-store operations outside the HTTP event loop."""
 
 import asyncio
+import sqlite3
 from collections.abc import Callable
 from functools import partial
 from threading import Lock
 
 from slack_sdk.oauth.installation_store import Bot, Installation
 from slack_sdk.oauth.installation_store.sqlite3 import SQLite3InstallationStore
+
+from rowside.auth.sqlite_connection import ClosingSQLiteConnection
 
 
 class AsyncSQLiteInstallationStore(SQLite3InstallationStore):
@@ -16,6 +19,12 @@ class AsyncSQLiteInstallationStore(SQLite3InstallationStore):
         """Keep one operation lock for this process-local store."""
         super().__init__(database=database, client_id=client_id)
         self._operation_lock = Lock()
+
+    def connect(self) -> sqlite3.Connection:
+        """Return an operation connection that closes after its transaction context."""
+        if not self.init_called:
+            self.init()  # type: ignore[no-untyped-call]
+        return sqlite3.connect(database=self.database, factory=ClosingSQLiteConnection)
 
     async def async_save(self, installation: Installation) -> None:
         """Persist the user and any bot grant without blocking other HTTP requests."""

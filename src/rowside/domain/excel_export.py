@@ -5,14 +5,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from rowside.domain.excel_limits import MAX_EXCEL_COLUMNS as MAX_EXCEL_COLUMNS
+from rowside.domain.excel_limits import MAX_EXCEL_ROWS as MAX_EXCEL_ROWS
 from rowside.domain.worker_limits import MIB
 
 MAX_EXCEL_CELLS = 500_000
 MAX_EXCEL_CONTENT_BYTES = 16 * MIB
 MAX_EXCEL_CELL_CHARACTERS = 32_767
 MAX_EXCEL_HEADER_CHARACTERS = 255
-MAX_EXCEL_ROWS = 1_048_576
-MAX_EXCEL_COLUMNS = 16_384
 
 
 class ExcelExportReason(StrEnum):

@@ -4,11 +4,11 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from rowside.domain.excel_limits import MAX_EXCEL_COLUMNS as MAX_EXCEL_COLUMNS
+from rowside.domain.excel_limits import MAX_EXCEL_ROWS as MAX_EXCEL_ROWS
 from rowside.domain.query_result import CellValue
 from rowside.domain.schema import Column
 
-MAX_EXCEL_ROWS = 1_048_576
-MAX_EXCEL_COLUMNS = 16_384
 MAX_DATASET_CELLS = 500_000
 MAX_DATASET_BYTES = 16 * 1024 * 1024
 MAX_DATASET_COLUMNS = 200

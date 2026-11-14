@@ -1,6 +1,6 @@
 """Validate durable viewer definitions and personal preferences."""
 
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
@@ -106,7 +106,7 @@ class SavedViewDefinition(StateModel):
 
     @model_validator(mode="before")
     @classmethod
-    def migrate_file_source(cls, value: Any) -> Any:
+    def migrate_file_source(cls, value: object) -> object:
         """Read version-one file definitions written before source tags existed."""
         if isinstance(value, dict) and isinstance(value.get("source"), dict):
             source = value["source"]
@@ -152,7 +152,7 @@ class ViewReference(StateModel):
 
 
 class DeletedView(StateModel):
-    """Identify the private definition removed from storage."""
+    """Identify a removed private or shared definition."""
 
     id: str
 

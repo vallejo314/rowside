@@ -121,6 +121,10 @@ def test_database_routes_dispatch_starrocks_only_for_granted_users() -> None:
     asyncio.run(_check_starrocks_dispatch())
 
 
+def test_export_remains_available_after_running_on_another_resource() -> None:
+    asyncio.run(_check_cross_resource_export())
+
+
 async def _check_starrocks_dispatch() -> None:
     sessions = ViewerSessions(b"k" * 32)
     resource = StarRocksResourceFactory.build(
@@ -191,10 +195,6 @@ async def _check_database_routes() -> None:
         assert catalog.status_code == 200
         assert catalog.json() == {"database_name": "rowside_demo", "columns": []}
         assert denied_catalog.status_code == 404
-
-
-def test_export_remains_available_after_running_on_another_resource() -> None:
-    asyncio.run(_check_cross_resource_export())
 
 
 async def _check_cross_resource_export() -> None:

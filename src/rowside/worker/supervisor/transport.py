@@ -1,12 +1,23 @@
 """Bound authenticated HTTP exchanges with the local worker supervisor."""
 
 import asyncio
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel
 
 from rowside.worker.errors import WorkerOutputTooLargeError, WorkerProcessError, WorkerTimeoutError
+
+TRANSPORT_MARGIN_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class SupervisorResponse:
+    """Carry the HTTP status and bounded response bytes to a supervisor client."""
+
+    status_code: int
+    body: bytes
 
 
 class SupervisorTransport:
@@ -33,7 +44,7 @@ class SupervisorTransport:
         max_response_bytes: int,
         payload: BaseModel | None = None,
         params: dict[str, str] | None = None,
-    ) -> tuple[int, bytes]:
+    ) -> SupervisorResponse:
         """Read a bounded response without interpreting operation-specific statuses.
 
         The total deadline includes connection acquisition, writing, and reading;
@@ -53,7 +64,7 @@ class SupervisorTransport:
                         if len(body) + len(chunk) > max_response_bytes:
                             raise WorkerOutputTooLargeError("Supervisor response exceeds the byte limit")
                         body.extend(chunk)
-                    return response.status_code, bytes(body)
+                    return SupervisorResponse(status_code=response.status_code, body=bytes(body))
         except (TimeoutError, httpx2.TimeoutException) as error:
             raise WorkerTimeoutError("Supervisor request timed out") from error
         except httpx2.RequestError as error:

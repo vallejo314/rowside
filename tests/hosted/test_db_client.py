@@ -1,4 +1,4 @@
-"""Check the private PostgreSQL client bounds and response validation."""
+"""Check private database client budgets, cancellation and response validation."""
 
 import asyncio
 import json
@@ -14,8 +14,64 @@ from rowside.worker.db_protocol import DatabaseWorkerRequest
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 
 
-def test_client_uses_export_deadline_and_rejects_invalid_responses() -> None:
-    asyncio.run(_check_client())
+def test_client_uses_operation_and_export_deadlines() -> None:
+    async def exercise() -> None:
+        observed: dict[str, float] = {}
+
+        async def reply(request: httpx2.Request) -> httpx2.Response:
+            payload = json.loads(request.content)
+            observed[payload["operation"]] = request.extensions["timeout"]["read"]
+            return httpx2.Response(200, json={"request_id": payload["request_id"], "result": {}})
+
+        client = DatabaseSupervisorClient(
+            "http://127.0.0.1:8010",
+            api_token="t" * 32,
+            limits=WorkerLimits(export_timeout_seconds=180),
+            transport=httpx2.MockTransport(reply),
+        )
+        try:
+            await client.execute(
+                "demo-analytics",
+                DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
+            )
+            await client.execute(
+                "demo-analytics",
+                DatabaseWorkerRequest(
+                    request_id="b" * 32,
+                    owner="owner",
+                    viewer_key="viewer",
+                    operation="export",
+                    export=SnapshotExportRequest(result_id="c" * 32),
+                    format="csv",
+                ),
+            )
+        finally:
+            await client.aclose()
+        assert observed == {"metadata": 45, "export": 210}
+
+    asyncio.run(exercise())
+
+
+def test_client_rejects_malformed_json_response() -> None:
+    async def exercise() -> None:
+        async def malformed(_request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=b"bad worker response")
+
+        client = DatabaseSupervisorClient(
+            "http://127.0.0.1:8010", api_token="t" * 32, transport=httpx2.MockTransport(malformed)
+        )
+        try:
+            with pytest.raises(WorkerProcessError, match="invalid response"):
+                await client.execute(
+                    "demo-analytics",
+                    DatabaseWorkerRequest(
+                        request_id="d" * 32, owner="owner", viewer_key="viewer", operation="metadata"
+                    ),
+                )
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())
 
 
 def test_client_requires_private_token_and_loopback() -> None:
@@ -103,7 +159,7 @@ def test_interrupted_request_sends_targeted_cancel(timeout: bool) -> None:
 
 @pytest.mark.parametrize("failure", ["status", "connection", "stall"])
 def test_cancel_delivery_failure_preserves_request_timeout(failure: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("rowside.hosted.db_client._CANCEL_SECONDS", 0.02)
+    monkeypatch.setattr("rowside.hosted.db_client._CANCEL_TIMEOUT_SECONDS", 0.02)
 
     async def exercise() -> None:
         cancelled: list[str] = []
@@ -190,53 +246,3 @@ def test_client_rejects_a_response_for_another_request() -> None:
 
 def _metadata_request() -> DatabaseWorkerRequest:
     return DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata")
-
-
-async def _check_client() -> None:
-    observed: dict[str, float] = {}
-
-    async def reply(request: httpx2.Request) -> httpx2.Response:
-        payload = json.loads(request.content)
-        observed[payload["operation"]] = request.extensions["timeout"]["read"]
-        return httpx2.Response(200, json={"request_id": payload["request_id"], "result": {}})
-
-    client = DatabaseSupervisorClient(
-        "http://127.0.0.1:8010",
-        api_token="t" * 32,
-        limits=WorkerLimits(export_timeout_seconds=180),
-        transport=httpx2.MockTransport(reply),
-    )
-    try:
-        await client.execute(
-            "demo-analytics",
-            DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
-        )
-        await client.execute(
-            "demo-analytics",
-            DatabaseWorkerRequest(
-                request_id="b" * 32,
-                owner="owner",
-                viewer_key="viewer",
-                operation="export",
-                export=SnapshotExportRequest(result_id="c" * 32),
-                format="csv",
-            ),
-        )
-    finally:
-        await client.aclose()
-    assert observed == {"metadata": 45, "export": 210}
-
-    async def malformed(_request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(200, content=b"bad worker response")
-
-    client = DatabaseSupervisorClient(
-        "http://127.0.0.1:8010", api_token="t" * 32, transport=httpx2.MockTransport(malformed)
-    )
-    try:
-        with pytest.raises(WorkerProcessError, match="invalid response"):
-            await client.execute(
-                "demo-analytics",
-                DatabaseWorkerRequest(request_id="d" * 32, owner="owner", viewer_key="viewer", operation="metadata"),
-            )
-    finally:
-        await client.aclose()

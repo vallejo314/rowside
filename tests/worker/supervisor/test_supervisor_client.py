@@ -397,7 +397,7 @@ def test_invalid_response_does_not_escape_in_traceback(operation: str) -> None:
 
 def test_total_deadline_bounds_a_transport_that_does_not_finish(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("rowside.worker.supervisor.client.DEFAULT_TIMEOUT_SECONDS", 0.02)
-    monkeypatch.setattr("rowside.worker.supervisor.client._TRANSPORT_MARGIN_SECONDS", 0)
+    monkeypatch.setattr("rowside.worker.supervisor.client.TRANSPORT_MARGIN_SECONDS", 0)
 
     async def respond(_request: httpx2.Request) -> httpx2.Response:
         await asyncio.Event().wait()

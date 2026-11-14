@@ -46,7 +46,9 @@ def test_response_limit_closes_stream_and_stops_reading(oversized: bool) -> None
                 with pytest.raises(WorkerOutputTooLargeError):
                     await transport.send("GET", "/test", timeout_seconds=1, max_response_bytes=4)
             else:
-                assert await transport.send("GET", "/test", timeout_seconds=1, max_response_bytes=4) == (200, b"1234")
+                response = await transport.send("GET", "/test", timeout_seconds=1, max_response_bytes=4)
+                assert response.status_code == 200
+                assert response.body == b"1234"
             assert stream.closed
             assert stream.yielded == 2
         finally:
@@ -124,7 +126,9 @@ def test_redirect_never_contacts_the_location() -> None:
             "http://127.0.0.1:8010", api_token="s" * 32, transport=httpx2.MockTransport(respond)
         )
         try:
-            assert await transport.send("GET", "/test", timeout_seconds=1, max_response_bytes=32) == (307, b"")
+            response = await transport.send("GET", "/test", timeout_seconds=1, max_response_bytes=32)
+            assert response.status_code == 307
+            assert response.body == b""
             assert seen == [("http://127.0.0.1:8010/test", f"Bearer {'s' * 32}")]
         finally:
             await transport.aclose()

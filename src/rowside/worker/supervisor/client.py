@@ -43,10 +43,10 @@ from rowside.worker.errors import (
 )
 from rowside.worker.session import DEFAULT_TIMEOUT_SECONDS
 from rowside.worker.supervisor.models import ExpiredWorkerResource, OpenWorkerRequest, OpenWorkerResponse
-from rowside.worker.supervisor.transport import SupervisorTransport
+from rowside.worker.supervisor.transport import TRANSPORT_MARGIN_SECONDS, SupervisorTransport
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
-_TRANSPORT_MARGIN_SECONDS = 30
+_RESPONSE_HEADROOM_BYTES = 1024
 
 
 class SupervisorHttpClient:
@@ -62,14 +62,14 @@ class SupervisorHttpClient:
     ) -> None:
         """Require a loopback supervisor URL and a separate private token."""
         self._limits = limits if limits is not None else WorkerLimits()
-        self._max_response_bytes = self._limits.max_response_bytes + 1024
+        self._max_response_bytes = self._limits.max_response_bytes + _RESPONSE_HEADROOM_BYTES
         self._transport = SupervisorTransport(base_url, api_token=api_token, transport=transport)
 
     async def open(self, source_key: str, reader: FileReader) -> str:
         """Ask the supervisor to bind one private source to a worker."""
         request = OpenWorkerRequest(source_key=source_key, reader=reader)
         body = await self._send("POST", "/internal/workers", payload=request)
-        return self._parse(OpenWorkerResponse, body).session_id
+        return _parse_response(OpenWorkerResponse, body).session_id
 
     async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
         """Read columns from a supervised worker."""
@@ -78,14 +78,14 @@ class SupervisorHttpClient:
             f"/internal/workers/{session_id}/schema",
             params={"dataset_id": dataset_id} if dataset_id is not None else None,
         )
-        return self._parse(ResultSchema, body)
+        return _parse_response(ResultSchema, body)
 
     async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
         """Discover worksheets and native Tables."""
         body = await self._send(
             "GET", f"/internal/workers/{session_id}/workbook", timeout_seconds=WORKBOOK_PREVIEW_TIMEOUT
         )
-        return self._parse(WorkbookCatalog, body)
+        return _parse_response(WorkbookCatalog, body)
 
     async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
         """Read a bounded worksheet window."""
@@ -95,7 +95,7 @@ class SupervisorHttpClient:
             payload=request,
             timeout_seconds=WORKBOOK_PREVIEW_TIMEOUT,
         )
-        return self._parse(WorkbookPreview, body)
+        return _parse_response(WorkbookPreview, body)
 
     async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
         """Allow the full import deadline plus HTTP transport margin."""
@@ -105,7 +105,7 @@ class SupervisorHttpClient:
             payload=request,
             timeout_seconds=WORKBOOK_IMPORT_TIMEOUT,
         )
-        return self._parse(WorkbookDataset, body)
+        return _parse_response(WorkbookDataset, body)
 
     async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
         """Allow a full selection scan before confirmation."""
@@ -115,7 +115,7 @@ class SupervisorHttpClient:
             payload=request,
             timeout_seconds=WORKBOOK_IMPORT_TIMEOUT,
         )
-        return self._parse(WorkbookInspection, body)
+        return _parse_response(WorkbookInspection, body)
 
     async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
         """Allow selection scanning and SQL execution in one request."""
@@ -125,22 +125,22 @@ class SupervisorHttpClient:
             payload=request,
             timeout_seconds=DEFAULT_TIMEOUT_SECONDS + (WORKBOOK_IMPORT_TIMEOUT if request.workbook else 0),
         )
-        return self._parse(QueryApplyResult, body)
+        return _parse_response(QueryApplyResult, body)
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Materialize SQL once inside the assigned worker."""
         body = await self._send("POST", f"/internal/workers/{session_id}/query/run", payload=request)
-        return self._parse(QueryRunResult, body)
+        return _parse_response(QueryRunResult, body)
 
     async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
         """Page a stored query result."""
         body = await self._send("POST", f"/internal/workers/{session_id}/query/rows", payload=request)
-        return self._parse(RowBlock, body)
+        return _parse_response(RowBlock, body)
 
     async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
         """Page formatted JSON from a stored query result."""
         body = await self._send("POST", f"/internal/workers/{session_id}/query/json", payload=request)
-        return self._parse(SnapshotJsonPage, body)
+        return _parse_response(SnapshotJsonPage, body)
 
     async def fetch_query_export(
         self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
@@ -152,7 +152,7 @@ class SupervisorHttpClient:
             payload=request,
             timeout_seconds=self._limits.export_timeout_seconds,
         )
-        return self._parse(SnapshotExportResult, body)
+        return _parse_response(SnapshotExportResult, body)
 
     async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
         """Read string choices from a stored query result."""
@@ -180,30 +180,31 @@ class SupervisorHttpClient:
         params: dict[str, str] | None = None,
     ) -> bytes:
         """Allow transport margin beyond the worker budget and bound the response."""
-        status, body = await self._transport.send(
+        response = await self._transport.send(
             method,
             path,
             payload=payload,
             params=params,
             timeout_seconds=(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds)
-            + _TRANSPORT_MARGIN_SECONDS,
+            + TRANSPORT_MARGIN_SECONDS,
             max_response_bytes=self._max_response_bytes,
         )
-        if path == "/internal/workers" and status == 415:
+        if path == "/internal/workers" and response.status_code == 415:
             raise SupervisorSourceRejected("Assigned file cannot be previewed")
-        if path == "/internal/workers" and status >= 400:
+        if path == "/internal/workers" and response.status_code >= 400:
             raise SupervisorOpenRejected("Supervisor rejected worker startup")
-        _raise_for_status(status, body)
-        if status != (204 if method == "DELETE" else 200):
+        _raise_for_status(response.status_code, response.body)
+        if response.status_code != (204 if method == "DELETE" else 200):
             raise WorkerProcessError("Supervisor returned an unexpected response status")
-        return body
+        return response.body
 
-    def _parse[Model: BaseModel](self, model: type[Model], body: bytes) -> Model:
-        """Validate a bounded supervisor response before using it."""
-        try:
-            return model.model_validate_json(body)
-        except ValidationError:
-            raise WorkerProcessError("Supervisor returned an invalid response") from None
+
+def _parse_response[Model: BaseModel](model: type[Model], body: bytes) -> Model:
+    """Validate a bounded supervisor response before using it."""
+    try:
+        return model.model_validate_json(body)
+    except ValidationError:
+        raise WorkerProcessError("Supervisor returned an invalid response") from None
 
 
 def _raise_for_status(status: int, body: bytes) -> None:

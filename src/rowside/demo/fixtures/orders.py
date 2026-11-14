@@ -62,8 +62,7 @@ def main() -> None:
 def _write_example(path: Path, file_format: FileFormat) -> Path:
     """Keep all three fixture formats on one deterministic SQL dataset."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = duckdb.connect(":memory:")
-    try:
+    with duckdb.connect(":memory:") as connection:
         orders = connection.sql(_ORDERS_SQL)
         if file_format is FileFormat.PARQUET:
             orders.write_parquet(str(path), overwrite=True)
@@ -74,8 +73,6 @@ def _write_example(path: Path, file_format: FileFormat) -> Path:
             connection.execute("COPY _example_orders TO ? (FORMAT JSON, ARRAY true)", [str(path)])
         else:
             raise ValueError("Unsupported fixture format")
-    finally:
-        connection.close()
     return path
 
 

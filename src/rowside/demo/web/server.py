@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from rowside.demo.fixtures.paths import DEFAULT_FIXTURE_PATH
 from rowside.demo.web.session_manager import DemoSessionManager
-from rowside.demo.web.shared_views import DemoViewPublisher
+from rowside.demo.web.shared_views import DemoReply, DemoViewPublisher
 from rowside.demo.web.source import DemoSourceInfo, DemoSourceKind, selected_demo_source
 from rowside.domain.excel_export import ExcelExportError
 from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
@@ -139,9 +139,9 @@ def create_app(
     )
 
     @viewer_app.get("/api/example/shared-replies")
-    async def shared_replies() -> list[dict[str, object]]:
+    async def shared_replies() -> list[DemoReply]:
         """Show the synthetic reply payloads for the current demo session."""
-        return list(shared_publisher.replies.values())
+        return shared_publisher.list_replies()
 
     async def workbook_worker_error(_request: Request, error: Exception) -> JSONResponse:
         """Translate workbook-route worker failures into safe retry guidance."""
@@ -358,10 +358,10 @@ def _worker_errors(*, size_detail: str, timeout_detail: str) -> Iterator[None]:
         raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error
 
 
-_source_path, _source_kind = selected_demo_source()
+_source = selected_demo_source()
 app = create_app(
-    _source_path,
-    source_kind=_source_kind,
+    _source.path,
+    source_kind=_source.kind,
     limits=worker_limits_from_env(os.environ),
     pending_export_mib=int(os.environ.get("ROWSIDE_PENDING_EXPORT_MIB", DEFAULT_PENDING_EXPORT_MIB)),
     state_directory=Path(os.environ.get("ROWSIDE_STATE_DIRECTORY", "data/demo-viewer-state")),

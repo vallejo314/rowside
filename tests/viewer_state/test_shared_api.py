@@ -59,8 +59,10 @@ def test_share_update_copy_and_deleted_launch_keep_file_and_user_boundaries(tmp_
         assert shared["kind"] == "shared"
         assert shared["id"] != private["id"]
         assert client.post("/views/share", headers=headers[0], json=request).json() == shared
-        assert len(publisher.replies) == 1
-        assert publisher.replies[shared["id"]]["thread_ts"] == "123.456"
+        assert len(publisher.list_replies()) == 1
+        reply = publisher.list_replies()[0]
+        assert reply.viewer_path == f"/?shared_view={shared['id']}"
+        assert reply.thread_ts == "123.456"
         second_views = client.get("/state", headers=headers[1]).json()["views"]
         assert {view["id"] for view in second_views} == {other["id"], shared["id"]}
         assert client.get("/state", headers=headers[2]).status_code == 403
@@ -76,7 +78,7 @@ def test_share_update_copy_and_deleted_launch_keep_file_and_user_boundaries(tmp_
         )
         assert changed.status_code == 200, changed.text
         assert changed.json()["revision"] == 2
-        assert len(publisher.replies) == 1
+        assert len(publisher.list_replies()) == 1
         copied = client.post(
             "/shared-views/copy-private",
             headers=headers[1],
@@ -106,4 +108,4 @@ def test_share_update_copy_and_deleted_launch_keep_file_and_user_boundaries(tmp_
             ).status_code
             == 410
         )
-        assert len(publisher.replies) == 1
+        assert len(publisher.list_replies()) == 1

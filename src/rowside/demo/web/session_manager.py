@@ -52,7 +52,9 @@ class DemoSessionManager:
     async def fetch_schema(self, *, dataset_id: str | None = None) -> ResultSchema:
         """Read the selected source's columns from the reusable worker."""
         session = await self._get_session()
-        return await session.fetch_schema() if dataset_id is None else await session.fetch_schema(dataset_id=dataset_id)
+        if dataset_id is None:
+            return await session.fetch_schema()
+        return await session.fetch_schema(dataset_id=dataset_id)
 
     async def workbook_catalog(self) -> WorkbookCatalog:
         """Discover the selected local workbook."""

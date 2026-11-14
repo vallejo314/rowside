@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createDatabaseApi } from "./databaseApi";
+import { stubJsonResponse } from "./testFactories";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -36,16 +37,7 @@ it("binds catalog, result reads, and exports to one selected resource and bearer
 });
 
 it("shows a structured PostgreSQL validation message", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ detail: { code: "invalid_sql", message: "Only one SELECT is allowed" } }), {
-          status: 422,
-          headers: { "Content-Type": "application/json" },
-        }),
-    ),
-  );
+  stubJsonResponse({ detail: { code: "invalid_sql", message: "Only one SELECT is allowed" } }, { status: 422 });
   await expect(
     createDatabaseApi("private-token", "demo-analytics").fetchRun({ sql: "DELETE FROM demo.orders" }),
   ).rejects.toThrow("Only one SELECT is allowed");
@@ -53,16 +45,7 @@ it("shows a structured PostgreSQL validation message", async () => {
 
 it("shows the database row limit when a query cannot be exported", async () => {
   const message = "Query returns more than 10,000 rows. Add WHERE or LIMIT to run and export a smaller result.";
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ detail: { code: "result_too_large", message } }), {
-          status: 413,
-          headers: { "Content-Type": "application/json" },
-        }),
-    ),
-  );
+  stubJsonResponse({ detail: { code: "result_too_large", message } }, { status: 413 });
   await expect(
     createDatabaseApi("private-token", "demo-analytics").fetchRun({ sql: "SELECT * FROM demo.orders" }),
   ).rejects.toThrow(message);

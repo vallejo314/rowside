@@ -32,6 +32,7 @@ type QueryRunResponse = {
 
 type QueryRunRequest = { sql: string; state?: ResultViewState };
 type FileQueryRunRequest = QueryRunRequest & { datasetId?: string };
+type QueryRunBody = Omit<QueryRowsRequest, "result_id"> & { sql: string; dataset_id?: string };
 type FileSchemaRequest = { datasetId?: string };
 type ExportRequest = { format: ExportFormat; resultId: string; state: ResultViewState };
 type FetchExport = (request: ExportRequest, signal?: AbortSignal) => Promise<ExportLink>;
@@ -108,6 +109,7 @@ export {
   type QueryRunResponse,
   type QueryRunRequest,
   type FileQueryRunRequest,
+  type QueryRunBody,
   type FileSchemaRequest,
   type ExportRequest,
   type FetchExport,

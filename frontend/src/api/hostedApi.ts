@@ -1,5 +1,4 @@
 import {
-  INITIAL_ROW_BLOCK_SIZE,
   type ResultSchema,
   type HostedSourceInfo,
   type QueryRunResponse,
@@ -12,6 +11,7 @@ import { readQueryResponse, readExportLink } from "./responses";
 import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";
 import { postJson } from "./jsonRequest";
+import { queryRunBody } from "./queryRun";
 
 /** Bind all hosted viewer requests to one in-memory bearer token. */
 function createHostedApi(token: string): ViewerApi {
@@ -35,20 +35,9 @@ function createHostedApi(token: string): ViewerApi {
         await fetch(`/api/viewer/schema${suffix}`, { headers: authorization, signal }),
       );
     },
-    async fetchRun({ sql, datasetId, state }, signal) {
+    async fetchRun(request, signal) {
       return readQueryResponse<QueryRunResponse>(
-        await postJson(
-          "/api/viewer/query/run",
-          {
-            sql,
-            start_row: 0,
-            end_row: INITIAL_ROW_BLOCK_SIZE,
-            sorts: state?.sorts ?? [],
-            filters: state?.filters ?? {},
-            ...(datasetId ? { dataset_id: datasetId } : {}),
-          },
-          { headers: authorization, signal },
-        ),
+        await postJson("/api/viewer/query/run", queryRunBody(request), { headers: authorization, signal }),
       );
     },
     async fetchRows(request, signal) {

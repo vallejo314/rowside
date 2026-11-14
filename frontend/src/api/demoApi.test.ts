@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDemoSource, fetchDemoSchema, fetchQueryValues, fetchQueryRun, fetchDemoJsonPage } from "./demoApi";
+import { stubJsonResponse } from "./testFactories";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("demo viewer API", () => {
   it("identifies the local Slack-file source", async () => {
     const source = { kind: "slack_file", filename: "example-orders.parquet" };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(source))));
+    stubJsonResponse(source);
 
     expect(await fetchDemoSource()).toEqual(source);
   });
@@ -18,8 +19,7 @@ describe("demo viewer API", () => {
         { name: "status", data_type: "VARCHAR" },
       ],
     };
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(schema), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = stubJsonResponse(schema);
     const controller = new AbortController();
 
     expect(await fetchDemoSchema({}, controller.signal)).toEqual(schema);
@@ -28,8 +28,7 @@ describe("demo viewer API", () => {
 
   it("loads choices for an aliased SQL result column", async () => {
     const result = { kind: "values", values: ["active", "pending"] };
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(result), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = stubJsonResponse(result);
     const resultId = "a".repeat(32);
 
     expect(await fetchQueryValues({ resultId, column: "State Label" })).toEqual(result);
@@ -41,14 +40,7 @@ describe("demo viewer API", () => {
   });
 
   it("surfaces an expired result when loading choices", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(JSON.stringify({ detail: "SQL result expired; run the query again" }), { status: 410 }),
-        ),
-    );
+    stubJsonResponse({ detail: "SQL result expired; run the query again" }, { status: 410 });
 
     await expect(fetchQueryValues({ resultId: "a".repeat(32), column: "status" })).rejects.toThrow(
       "SQL result expired; run the query again",
@@ -57,8 +49,7 @@ describe("demo viewer API", () => {
 
   it("runs SQL once and returns a result ID with the first block", async () => {
     const result = { result_id: "a".repeat(32), block: { columns: [], rows: [], start_row: 0, end_of_result: true } };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(result)));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = stubJsonResponse(result);
 
     expect(await fetchQueryRun({ sql: "SELECT * FROM data" })).toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -70,13 +61,7 @@ describe("demo viewer API", () => {
   });
 
   it("surfaces the preview limit when Run is too large", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ detail: "Result exceeds 100,000 rows; add WHERE or LIMIT" }), { status: 413 }),
-      ),
-    );
+    stubJsonResponse({ detail: "Result exceeds 100,000 rows; add WHERE or LIMIT" }, { status: 413 });
 
     await expect(fetchQueryRun({ sql: "SELECT * FROM data" })).rejects.toThrow("Result exceeds 100,000 rows");
   });
@@ -90,8 +75,7 @@ describe("demo viewer API", () => {
       filters: {},
     };
     const response = { records: ['{"id":2}'], start_row: 25, end_of_result: true };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(response)));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = stubJsonResponse(response);
 
     expect(await fetchDemoJsonPage(request)).toEqual(response);
     expect(fetchMock).toHaveBeenCalledWith(

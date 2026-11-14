@@ -1,5 +1,4 @@
 import {
-  INITIAL_ROW_BLOCK_SIZE,
   type DemoSourceInfo,
   type ResultSchema,
   type FileSchemaRequest,
@@ -18,6 +17,7 @@ import { readMetadataResponse, readQueryResponse, readExportLink } from "./respo
 import { createWorkbookApi } from "./workbookApi";
 import { createViewerStateApi } from "./viewerStateApi";
 import { postJson } from "./jsonRequest";
+import { queryRunBody } from "./queryRun";
 
 /** Identify the fixed source file selected by the demo API. */
 async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
@@ -41,22 +41,8 @@ async function fetchQueryValues(
 }
 
 /** Store one SQL result and return its first grid block. */
-async function fetchQueryRun(
-  { sql, datasetId, state }: FileQueryRunRequest,
-  signal?: AbortSignal,
-): Promise<QueryRunResponse> {
-  const response = await postJson(
-    "/api/example/query/run",
-    {
-      sql,
-      start_row: 0,
-      end_row: INITIAL_ROW_BLOCK_SIZE,
-      sorts: state?.sorts ?? [],
-      filters: state?.filters ?? {},
-      ...(datasetId ? { dataset_id: datasetId } : {}),
-    },
-    { signal },
-  );
+async function fetchQueryRun(request: FileQueryRunRequest, signal?: AbortSignal): Promise<QueryRunResponse> {
+  const response = await postJson("/api/example/query/run", queryRunBody(request), { signal });
   return readQueryResponse<QueryRunResponse>(response);
 }
 

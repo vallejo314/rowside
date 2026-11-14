@@ -1,5 +1,4 @@
 import {
-  INITIAL_ROW_BLOCK_SIZE,
   type ExportRequest,
   type ExportLink,
   type JsonResultPage,
@@ -12,6 +11,7 @@ import {
 } from "./types";
 import { readMetadataResponse, readQueryResponse } from "./responses";
 import { postJson } from "./jsonRequest";
+import { queryRunBody } from "./queryRun";
 import type { DatabaseResource, DatabaseCatalog, DatabaseQueryApi } from "../database/types";
 
 /** Create a query client for one database resource using the given bearer token. */
@@ -34,17 +34,7 @@ function createDatabaseApi(token: string, resourceId: string): DatabaseQueryApi 
         }),
       ),
     fetchRun: ({ sql, state }: QueryRunRequest, signal?: AbortSignal): Promise<QueryRunResponse> =>
-      post(
-        "run",
-        {
-          sql,
-          start_row: 0,
-          end_row: INITIAL_ROW_BLOCK_SIZE,
-          sorts: state?.sorts ?? [],
-          filters: state?.filters ?? {},
-        },
-        signal,
-      ),
+      post("run", queryRunBody({ sql, state }), signal),
     fetchRows: (request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> =>
       post("rows", request, signal),
     fetchJson: (request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> =>

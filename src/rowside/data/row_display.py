@@ -11,13 +11,13 @@ from rowside.data.sql_identifiers import column_sql as column_sql
 from rowside.data.sql_identifiers import quoted_identifier as quoted_identifier
 from rowside.data.sql_types import is_numeric_type
 from rowside.domain.query_errors import RowBlockTooLargeError as RowBlockTooLargeError
+from rowside.domain.query_result import MAX_SAFE_JSON_INTEGER as MAX_SAFE_JSON_INTEGER
 from rowside.domain.query_result import CellValue
 from rowside.domain.row_block import MAX_BLOCK_RESPONSE_BYTES
 from rowside.domain.schema import Column
 
 MAX_DISPLAY_COLUMNS = 1024
 MAX_DISPLAY_CHARACTERS = 1024
-MAX_SAFE_JSON_INTEGER = (1 << 53) - 1  # Largest integer JavaScript Number can represent exactly.
 
 
 def columns_for_relation(relation: duckdb.DuckDBPyRelation) -> tuple[Column, ...]:

@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from rowside.domain.schema import Column
 
+MAX_SAFE_JSON_INTEGER = (1 << 53) - 1  # Maximum safe integer for JavaScript Number.
+
 type CellValue = str | int | float | bool | None
 
 

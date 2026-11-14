@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Literal, TypedDict
 
 from rowside.domain.file_info import FileInfo
-from rowside.domain.query_result import CellValue, QueryResult
+from rowside.domain.query_result import MAX_SAFE_JSON_INTEGER, CellValue, QueryResult
 
 MAX_ROWS = 50
 MAX_COLUMNS = 10
@@ -136,7 +136,7 @@ def _cell(value: CellValue) -> _PreviewCell:
         return {"type": "raw_text", "text": str(value).lower()}
     if isinstance(value, int):
         text = str(value)
-        if abs(value) <= (2**53 - 1):
+        if abs(value) <= MAX_SAFE_JSON_INTEGER:
             return {"type": "raw_number", "value": value, "text": text}
         return {"type": "raw_text", "text": _clip(text, MAX_CELL_CHARS)}
     if isinstance(value, float):

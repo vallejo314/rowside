@@ -19,6 +19,7 @@ type DatabaseColumn = {
   relation_kind: "table" | "view";
 };
 type DatabaseCatalog = { database_name?: string; columns: DatabaseColumn[] };
+type DatabaseQueryTarget = { schema: string; relation: string };
 type DatabaseSavedViewDefinition = (
   | { version: 2; source: { kind: "database"; resource_id: string; engine?: "postgres" } }
   | { version: 3; source: { kind: "database"; resource_id: string; engine: DatabaseResource["kind"] } }
@@ -36,6 +37,25 @@ type DatabaseLaunch = {
   initial_view: DatabaseSharedTarget | null;
 };
 type DatabaseStoredState = { views: DatabaseSavedView[]; initial_view: DatabaseSharedTarget | null };
+
+type DatabaseReaderSession = {
+  draft: string;
+  catalog: DatabaseCatalog | null;
+  catalogError: string | null;
+  result: (QueryRunResponse & { sql: string }) | null;
+  grid: ResultViewState;
+  firstBlockState: ResultViewState;
+  columns: ColumnLayout[];
+  resultView: "table" | "json";
+  views: DatabaseSavedView[] | null;
+  viewsError: string | null;
+  viewsNeedReload: boolean;
+  activeView: DatabaseSavedView | null;
+  viewName: string;
+  notice: string | null;
+};
+
+type DatabaseExplorerState = { search: string; expanded: Record<string, boolean>; selected: string[] };
 
 type DatabaseQueryApi = ResultApi & {
   fetchCatalog: (signal?: AbortSignal) => Promise<DatabaseCatalog>;
@@ -57,11 +77,14 @@ export {
   type DatabaseResource,
   type DatabaseColumn,
   type DatabaseCatalog,
+  type DatabaseQueryTarget,
   type DatabaseSavedViewDefinition,
   type DatabaseSavedView,
   type DatabaseSharedTarget,
   type DatabaseLaunch,
   type DatabaseStoredState,
+  type DatabaseReaderSession,
+  type DatabaseExplorerState,
   type DatabaseQueryApi,
   type DatabaseStateApi,
 };

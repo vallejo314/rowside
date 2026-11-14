@@ -430,7 +430,7 @@ it.each(["run", "draft", "catalog", "open"])(
     await act(async () => {
       if (action === "run") await ui.result.current.runQuery("SELECT manual_query");
       else if (action === "draft") ui.result.current.setDraft("SELECT manual_draft");
-      else if (action === "catalog") ui.result.current.chooseCatalogQuery("public", "orders");
+      else if (action === "catalog") ui.result.current.chooseCatalogQuery({ schema: "public", relation: "orders" });
       else await ui.result.current.openSaved(privateView);
     });
     expect(ui.result.current.initialViewFailed).toBe(false);

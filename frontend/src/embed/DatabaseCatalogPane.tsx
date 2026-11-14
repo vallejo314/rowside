@@ -9,29 +9,11 @@ import {
   getTreeExpandedState,
   useTree,
   type RenderTreeNodePayload,
-  type TreeNodeData,
 } from "@mantine/core";
-import type { DatabaseCatalog, DatabaseColumn } from "../database/types";
+import type { DatabaseCatalog, DatabaseExplorerState, DatabaseQueryTarget } from "../database/types";
 import type { DatabaseEngine } from "../database/engines";
+import { buildDatabaseTree, type NodeKind, type NodeMeta } from "./databaseTree";
 import classes from "./DatabaseCatalogPane.module.css";
-
-type NodeKind = "source" | "database" | "schemas" | "schema" | "tables" | "views" | "table" | "view" | "column";
-type NodeMeta = { kind: NodeKind; count?: number; detail?: string };
-type QueryTarget = { schema: string; relation: string };
-type Relation = {
-  name: string;
-  kind: DatabaseColumn["relation_kind"];
-  columns: Array<Pick<DatabaseColumn, "column_name" | "data_type">>;
-};
-type SchemaGroup = { name: string; relations: Relation[] };
-type ExplorerData = {
-  nodes: TreeNodeData[];
-  meta: Map<string, NodeMeta>;
-  queryTargets: Map<string, QueryTarget>;
-  defaultExpanded: string[];
-  visibleRelations: number;
-};
-type DatabaseExplorerState = { search: string; expanded: Record<string, boolean>; selected: string[] };
 
 type Props = {
   sourceLabel: string;
@@ -41,7 +23,7 @@ type Props = {
   collapsed?: boolean;
   onToggle?: () => void;
   onRefresh: () => void;
-  onUseQuery: (schema: string, relation: string) => void;
+  onUseQuery: (target: DatabaseQueryTarget) => void;
   queryDisabled?: boolean;
   initialState?: DatabaseExplorerState | null;
   onStateChange?: (state: DatabaseExplorerState) => void;
@@ -55,6 +37,7 @@ type TreeContentProps = Pick<
   onMenuChange: (opened: boolean) => void;
 };
 
+/** Browse database relations and prepare a query for the selected target. */
 function DatabaseCatalogPane({
   sourceLabel,
   engine,
@@ -124,6 +107,7 @@ function DatabaseCatalogPane({
   );
 }
 
+/** Coordinate search, selection and query actions for the catalog tree. */
 function DatabaseTreeContent({
   sourceLabel,
   engine,
@@ -137,8 +121,11 @@ function DatabaseTreeContent({
   onStateChange,
 }: TreeContentProps) {
   const [search, setSearch] = useState(initialState?.search ?? "");
-  const [contextTarget, setContextTarget] = useState<QueryTarget | null>(null);
-  const data = useMemo(() => _buildTree(catalog, sourceLabel, search, engine), [catalog, sourceLabel, search, engine]);
+  const [contextTarget, setContextTarget] = useState<DatabaseQueryTarget | null>(null);
+  const data = useMemo(
+    () => buildDatabaseTree({ catalog, sourceLabel, search, grouping: engine.catalogGrouping }),
+    [catalog, sourceLabel, search, engine],
+  );
   const tree = useTree({
     initialExpandedState: initialState?.expanded ?? getTreeExpandedState(data.nodes, data.defaultExpanded),
     initialSelectedState: initialState?.selected,
@@ -198,7 +185,7 @@ function DatabaseTreeContent({
           size="compact-xs"
           variant="light"
           disabled={!selectedTarget || queryDisabled}
-          onClick={() => !queryDisabled && selectedTarget && onUseQuery(selectedTarget.schema, selectedTarget.relation)}
+          onClick={() => !queryDisabled && selectedTarget && onUseQuery(selectedTarget)}
         >
           Use Query
         </Button>
@@ -210,7 +197,12 @@ function DatabaseTreeContent({
           value={search}
           onChange={(event) => {
             const next = event.currentTarget.value;
-            const nextData = _buildTree(catalog, sourceLabel, next, engine);
+            const nextData = buildDatabaseTree({
+              catalog,
+              sourceLabel,
+              search: next,
+              grouping: engine.catalogGrouping,
+            });
             setContextTarget(null);
             onMenuChange(false);
             tree.clearSelected();
@@ -258,9 +250,7 @@ function DatabaseTreeContent({
           <Menu.Dropdown>
             <Menu.Item
               disabled={queryDisabled}
-              onClick={() =>
-                !queryDisabled && contextTarget && onUseQuery(contextTarget.schema, contextTarget.relation)
-              }
+              onClick={() => !queryDisabled && contextTarget && onUseQuery(contextTarget)}
             >
               Query...
             </Menu.Item>
@@ -283,106 +273,6 @@ function _PaneChevron({ collapsed }: { collapsed: boolean }) {
       />
     </svg>
   );
-}
-
-function _buildTree(
-  catalog: DatabaseCatalog,
-  sourceLabel: string,
-  search: string,
-  engine: DatabaseEngine,
-): ExplorerData {
-  const meta = new Map<string, NodeMeta>();
-  const queryTargets = new Map<string, QueryTarget>();
-  const defaultExpanded: string[] = [];
-  const term = search.trim().toLocaleLowerCase();
-  const grouped = _groupCatalog(catalog);
-  let visibleRelations = 0;
-
-  const add = (
-    parts: string[],
-    label: string,
-    kind: NodeKind,
-    children: TreeNodeData[] = [],
-    extras: Omit<NodeMeta, "kind"> = {},
-  ) => {
-    const value = JSON.stringify(parts);
-    meta.set(value, { kind, ...extras });
-    if (kind === "source" || kind === "database" || kind === "schemas" || kind === "schema")
-      defaultExpanded.push(value);
-    return { value, label, children };
-  };
-
-  const schemas = grouped.flatMap((group) => {
-    const relations = group.relations.filter(
-      (relation) =>
-        !term ||
-        group.name.toLocaleLowerCase().includes(term) ||
-        relation.name.toLocaleLowerCase().includes(term) ||
-        relation.columns.some((column) => column.column_name.toLocaleLowerCase().includes(term)),
-    );
-    if (relations.length === 0) return [];
-    visibleRelations += relations.length;
-    const folders = (["table", "view"] as const).map((kind) => {
-      const items = relations
-        .filter((relation) => relation.kind === kind)
-        .map((relation) => {
-          const target = { schema: group.name, relation: relation.name };
-          const columns = relation.columns.map((column) => {
-            const item = add(
-              ["column", group.name, relation.name, column.column_name],
-              column.column_name,
-              "column",
-              [],
-              { detail: column.data_type },
-            );
-            queryTargets.set(item.value, target);
-            return item;
-          });
-          const item = add(["relation", group.name, relation.name], relation.name, kind, columns, {
-            count: columns.length,
-          });
-          queryTargets.set(item.value, target);
-          return item;
-        });
-      return add(
-        ["category", group.name, kind],
-        kind === "table" ? "Tables" : "Views",
-        kind === "table" ? "tables" : "views",
-        items,
-        {
-          count: items.length,
-        },
-      );
-    });
-    return engine.catalogGrouping === "database"
-      ? folders
-      : [add(["schema", group.name], group.name, "schema", folders, { count: relations.length })];
-  });
-
-  const databaseChildren =
-    engine.catalogGrouping === "database"
-      ? schemas
-      : [add(["schemas"], "Schemas", "schemas", schemas, { count: schemas.length })];
-  const databaseName = catalog.database_name || "Connected Database";
-  const database = add(["database", databaseName], databaseName, "database", databaseChildren);
-  const source = add(["source"], sourceLabel, "source", [database]);
-  return { nodes: [source], meta, queryTargets, defaultExpanded, visibleRelations };
-}
-
-function _groupCatalog(catalog: DatabaseCatalog): SchemaGroup[] {
-  const groups = new Map<string, Map<string, Relation>>();
-  for (const column of catalog.columns) {
-    const relations = groups.get(column.schema_name) ?? new Map<string, Relation>();
-    const relation = relations.get(column.table_name) ?? {
-      name: column.table_name,
-      kind: column.relation_kind,
-      columns: [],
-    };
-    relation.columns.push({ column_name: column.column_name, data_type: column.data_type });
-    relations.set(column.table_name, relation);
-    groups.set(column.schema_name, relations);
-  }
-  return [...groups].map(([name, relations]) => ({ name, relations: [...relations.values()] }));
 }
 
 function _renderNode(
@@ -462,4 +352,4 @@ function _ToolbarIcon({ kind }: { kind: "refresh" | "collapse" | "expand" }) {
   );
 }
 
-export { type DatabaseExplorerState, DatabaseCatalogPane };
+export { DatabaseCatalogPane };

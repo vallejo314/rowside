@@ -20,7 +20,8 @@ import { JsonResultView } from "../json/JsonResultView";
 import { ResultArea } from "../ResultArea";
 import { SqlEditor } from "../sql/SqlEditor";
 import { sqlConfigForDatabaseCatalog } from "../sql/sqlCompletion";
-import { DatabaseCatalogPane, type DatabaseExplorerState } from "./DatabaseCatalogPane";
+import { DatabaseCatalogPane } from "./DatabaseCatalogPane";
+import type { DatabaseExplorerState } from "../database/types";
 import { useDatabaseReaderSession, type PendingView } from "./useDatabaseReaderSession";
 import classes from "./DatabaseReader.module.css";
 
@@ -123,9 +124,9 @@ function DatabaseReaderSession({ token }: { token: string }) {
       onStateChange={rememberExplorerState}
       onToggle={isNarrow ? undefined : () => setDesktopPaneOpen((open) => !open)}
       onRefresh={refreshCatalog}
-      onUseQuery={(schema, relation) => {
+      onUseQuery={(target) => {
         if (pendingView) return;
-        chooseCatalogQuery(schema, relation);
+        chooseCatalogQuery(target);
         if (isNarrow) setDrawerOpen(false);
       }}
     />

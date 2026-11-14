@@ -3,14 +3,20 @@ import _ from "lodash";
 import type { ResultViewState } from "../api/types";
 import { ApiRequestError, ExpiredResultError } from "../api/responses";
 import { createDatabaseApi, fetchDatabaseResources } from "../api/databaseApi";
-import type { DatabaseResource } from "../database/types";
+import type {
+  DatabaseResource,
+  DatabaseQueryTarget,
+  DatabaseReaderSession,
+  DatabaseLaunch,
+  DatabaseSavedView,
+  DatabaseSavedViewDefinition,
+} from "../database/types";
 import { createDatabaseStateApi, fetchDatabaseLaunch } from "../api/databaseStateApi";
-import type { DatabaseLaunch, DatabaseSavedView, DatabaseSavedViewDefinition } from "../database/types";
 import { databaseEngine } from "../database/engines";
 import { usePreparedExport } from "../export/usePreparedExport";
 import type { ColumnLayout } from "../viewer/types";
 import { reconcileColumnLayout } from "../viewer/columnLayout";
-import { EMPTY_GRID, type ResourceSession, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
+import { EMPTY_GRID, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
 
 type OpeningView = { resourceId: string; name: string };
 type PendingView = { name: string; first: boolean };
@@ -551,7 +557,7 @@ function useDatabaseReaderSession(token: string) {
 
   const refreshCatalog = () =>
     updateSession(selectedId, (current) => ({ ...current, catalog: null, catalogError: null }));
-  const chooseCatalogQuery = (schema: string, relation: string) => {
+  const chooseCatalogQuery = ({ schema, relation }: DatabaseQueryTarget) => {
     if (!selectedEngine || pendingView) return;
     claimSource();
     updateSession(selectedId, (current) => ({ ...current, draft: selectedEngine.tableQuery(schema, relation) }));
@@ -576,7 +582,7 @@ function useDatabaseReaderSession(token: string) {
     setLaunchViewSettled(true);
     setInitialViewFailed(false);
     invalidateExport();
-    const prior = sessions[nextId]?.result;
+    const prior = sessions.get(nextId)?.result;
     setCheckingResult(prior ? `${nextId}:${prior.result_id}` : null);
     setSourceSelection({ id: nextId, chosen: true });
   };
@@ -632,7 +638,7 @@ function useDatabaseReaderSession(token: string) {
   };
 }
 
-function _receiveView(current: ResourceSession, view: DatabaseSavedView): ResourceSession {
+function _receiveView(current: DatabaseReaderSession, view: DatabaseSavedView): DatabaseReaderSession {
   return {
     ...current,
     activeView: view,
@@ -661,7 +667,7 @@ function _pendingView(
   launch: DatabaseLaunch | null,
   resourceId: string,
   launchViewSettled: boolean,
-  session: ResourceSession,
+  session: DatabaseReaderSession,
 ): PendingView | null {
   const name =
     opening?.resourceId === resourceId

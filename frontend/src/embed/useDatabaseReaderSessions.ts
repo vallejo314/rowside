@@ -1,28 +1,10 @@
 import { useCallback, useState } from "react";
-import type { QueryRunResponse, ResultViewState } from "../api/types";
-import type { DatabaseCatalog, DatabaseSavedView } from "../database/types";
-import type { ColumnLayout } from "../viewer/types";
-
-type ResourceSession = {
-  draft: string;
-  catalog: DatabaseCatalog | null;
-  catalogError: string | null;
-  result: (QueryRunResponse & { sql: string }) | null;
-  grid: ResultViewState;
-  firstBlockState: ResultViewState;
-  columns: ColumnLayout[];
-  resultView: "table" | "json";
-  views: DatabaseSavedView[] | null;
-  viewsError: string | null;
-  viewsNeedReload: boolean;
-  activeView: DatabaseSavedView | null;
-  viewName: string;
-  notice: string | null;
-};
+import type { ResultViewState } from "../api/types";
+import type { DatabaseReaderSession } from "../database/types";
 
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 
-const EMPTY_SESSION: ResourceSession = {
+const EMPTY_SESSION: DatabaseReaderSession = {
   draft: "",
   catalog: null,
   catalogError: null,
@@ -41,17 +23,17 @@ const EMPTY_SESSION: ResourceSession = {
 
 /** Store drafts and results by resource ID, applying updates to the latest session. */
 function useDatabaseReaderSessions(selectedId: string) {
-  const [sessions, setSessions] = useState<Record<string, ResourceSession>>({});
-  const session = sessions[selectedId] ?? EMPTY_SESSION;
-  const updateSession = useCallback((id: string, update: (current: ResourceSession) => ResourceSession) => {
+  const [sessions, setSessions] = useState(() => new Map<string, DatabaseReaderSession>());
+  const session = sessions.get(selectedId) ?? EMPTY_SESSION;
+  const updateSession = useCallback((id: string, update: (current: DatabaseReaderSession) => DatabaseReaderSession) => {
     setSessions((current) => {
-      const previous = current[id] ?? EMPTY_SESSION;
+      const previous = current.get(id) ?? EMPTY_SESSION;
       const next = update(previous);
-      return next === previous ? current : { ...current, [id]: next };
+      return next === previous ? current : new Map(current).set(id, next);
     });
   }, []);
 
   return { sessions, session, updateSession };
 }
 
-export { type ResourceSession, EMPTY_GRID, useDatabaseReaderSessions };
+export { EMPTY_GRID, useDatabaseReaderSessions };

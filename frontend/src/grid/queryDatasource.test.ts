@@ -25,7 +25,7 @@ describe("SQL datasource", () => {
     const fetchRows = vi.fn(() => reply.promise);
     const onError = vi.fn(),
       onLoading = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, onLoading, fetchRows);
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading, fetchRows });
     const params: IGetRowsParams<QueryRow> = {
       startRow: 50,
       endRow: 100,
@@ -54,7 +54,13 @@ describe("SQL datasource", () => {
   it("reports malformed outer JSON without reflecting response text", async () => {
     const onError = vi.fn();
     const fetchRows = vi.fn().mockRejectedValue(new SyntaxError("private-sentinel"));
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError,
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     await expect(_load(datasource, 50, 100)).rejects.toThrow();
     expect(onError).toHaveBeenLastCalledWith("The server returned an invalid row page. Try again.");
   });
@@ -64,7 +70,13 @@ describe("SQL datasource", () => {
       latest = _deferred<QueryRowBlock>();
     const fetchRows = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
     const onError = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError,
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     const oldPage = _load(datasource, 50, 100).catch(() => undefined);
     await Promise.resolve();
     const currentPage = _load(datasource, 50, 100, [{ colId: "status", sort: "asc" }]).catch(() => undefined);
@@ -82,13 +94,13 @@ describe("SQL datasource", () => {
 
   it("retries an invalid cached first block through the adapter", async () => {
     const fetchRows = vi.fn(async () => ({ ...firstBlock, rows: [[9, "active"]], end_of_result: true }));
-    const datasource = createQueryDatasource(
-      RESULT_ID,
-      { ...firstBlock, rows: [[9, {}]] } as unknown as QueryRowBlock,
-      vi.fn(),
-      vi.fn(),
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock: { ...firstBlock, rows: [[9, {}]] } as unknown as QueryRowBlock,
+      onError: vi.fn(),
+      onLoading: vi.fn(),
       fetchRows,
-    );
+    });
     await expect(_load(datasource, 0, 50)).rejects.toThrow("Grid request failed");
     expect(fetchRows).not.toHaveBeenCalled();
     expect(await _load(datasource, 0, 50)).toEqual({ rows: [{ c0: 9, c1: "active" }], lastRow: 1 });
@@ -98,7 +110,13 @@ describe("SQL datasource", () => {
   it("stops queued adapters and settles callbacks when destroyed", async () => {
     const fetchRows = vi.fn();
     const onLoading = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), onLoading, fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError: vi.fn(),
+      onLoading,
+      fetchRows,
+    });
     const pending = _load(datasource, 50, 100).catch(() => undefined);
     datasource.destroy!();
     await pending;
@@ -110,7 +128,13 @@ describe("SQL datasource", () => {
     const filter: StringFilterModel = { kind: "values", values: ["active"] };
     const filters = { status: filter };
     const fetchRows = vi.fn(async () => ({ ...firstBlock, start_row: 50 }));
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError: vi.fn(),
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     const pending = _load(datasource, 50, 100, [], filters);
     filter.values.push("caller");
     await pending;
@@ -126,7 +150,13 @@ describe("SQL datasource", () => {
       .fn()
       .mockRejectedValueOnce(new Error("page unavailable"))
       .mockRejectedValueOnce(new ExpiredResultError(EXPIRED_RESULT_MESSAGE));
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError,
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     await expect(_load(datasource, 50, 100)).rejects.toThrow();
     datasource.resetErrors();
     expect(onError).toHaveBeenLastCalledWith(null);
@@ -146,7 +176,7 @@ describe("SQL datasource", () => {
       .mockResolvedValueOnce({ ...firstBlock, rows: [[9, null]], start_row: 50, end_of_result: true });
     const onError = vi.fn(),
       onLoading = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, onLoading, fetchRows);
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading, fetchRows });
     await expect(_load(datasource, 50, 100)).rejects.toThrow("Grid request failed");
     await vi.waitFor(() => expect(onLoading).toHaveBeenLastCalledWith(false));
     expect(onError).toHaveBeenLastCalledWith("adapter failed");
@@ -164,7 +194,7 @@ describe("SQL datasource", () => {
     const onError = vi.fn(),
       onLoading = vi.fn();
     const fetchRows = vi.fn(async () => block as unknown as QueryRowBlock);
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, onLoading, fetchRows);
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading, fetchRows });
     await expect(_load(datasource, 50, 100)).rejects.toThrow("Grid request failed");
     expect(onError).toHaveBeenLastCalledWith("The server returned an invalid row page. Try again.");
     await vi.waitFor(() => expect(onLoading).toHaveBeenLastCalledWith(false));
@@ -174,7 +204,13 @@ describe("SQL datasource", () => {
     const later = _deferred<QueryRowBlock>();
     const onError = vi.fn();
     const fetchRows = vi.fn().mockRejectedValueOnce(new Error("page unavailable")).mockReturnValueOnce(later.promise);
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError,
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     const failed = _load(datasource, 50, 100).catch(() => undefined);
     const succeeding = _load(datasource, 100, 150);
     await failed;
@@ -193,7 +229,13 @@ describe("SQL datasource", () => {
       .fn()
       .mockReturnValueOnce(old.promise)
       .mockResolvedValueOnce({ ...firstBlock, rows: [[9, "active"]], start_row: 50, end_of_result: true });
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError,
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     const original = _load(datasource, 50, 100).catch(() => undefined);
     await Promise.resolve();
     const oldSignal = fetchRows.mock.calls[0][1] as AbortSignal;
@@ -210,7 +252,13 @@ describe("SQL datasource", () => {
       .fn()
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ ...firstBlock, rows: [[9, "active"]], start_row: 100, end_of_result: true });
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError: vi.fn(),
+      onLoading: vi.fn(),
+      fetchRows,
+    });
     const pending = _load(datasource, 50, 100, [], { status: { kind: "text", operator: "equals", value: "active" } });
     await Promise.resolve();
     const firstSignal = fetchRows.mock.calls[0][1] as AbortSignal;
@@ -226,7 +274,14 @@ describe("SQL datasource", () => {
       filters: { status: { kind: "values" as const, values: ["active"] } },
     };
     const fetchRows = vi.fn(async () => ({ ...firstBlock, rows: [[8, "other"]], end_of_result: true }));
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn(), fetchRows, grid);
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock,
+      onError: vi.fn(),
+      onLoading: vi.fn(),
+      fetchRows,
+      firstBlockState: grid,
+    });
     const restored = await _load(datasource, 0, 50, [{ colId: "status", sort: "desc" }], grid.filters);
     expect(restored.rows).toHaveLength(50);
     expect(restored.rows[0]).toEqual({ c0: 4, c1: "active" });
@@ -251,7 +306,7 @@ describe("SQL datasource", () => {
     vi.stubGlobal("fetch", fetchMock);
     const onError = vi.fn();
     const onLoading = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, onLoading);
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading });
     const first = await _load(datasource, 0, 50);
     expect(first.rows).toHaveLength(50);
     expect(first.rows[0]).toEqual({ c0: 4, c1: "active" });
@@ -273,7 +328,7 @@ describe("SQL datasource", () => {
       async () => new Response(JSON.stringify({ ...firstBlock, rows: [[9, "active"]], end_of_result: true })),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn());
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError: vi.fn(), onLoading: vi.fn() });
     const sorts = [
       { colId: "status", sort: "asc" as const },
       { colId: "total", sort: "desc" as const },
@@ -302,7 +357,7 @@ describe("SQL datasource", () => {
       async () => new Response(JSON.stringify({ ...firstBlock, rows: [[2, "active"]], end_of_result: true })),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn());
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError: vi.fn(), onLoading: vi.fn() });
     const filters: Record<string, StringFilterModel> = { status: { kind: "values", values: ["active"] } };
 
     expect(await _load(datasource, 0, 50, [], filters)).toEqual({
@@ -335,7 +390,7 @@ describe("SQL datasource", () => {
     vi.stubGlobal("fetch", fetchMock);
     const onError = vi.fn();
     const onLoading = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, onLoading);
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading });
 
     const oldPage = _load(datasource, 0, 50, [{ colId: "total", sort: "asc" }]);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
@@ -364,7 +419,7 @@ describe("SQL datasource", () => {
       );
     });
     vi.stubGlobal("fetch", fetchMock);
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, vi.fn(), vi.fn());
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError: vi.fn(), onLoading: vi.fn() });
     const oldFilter: Record<string, StringFilterModel> = { status: { kind: "text", operator: "equals", value: "old" } };
     const newFilter: Record<string, StringFilterModel> = {
       status: { kind: "text", operator: "equals", value: "active" },
@@ -397,7 +452,7 @@ describe("SQL datasource", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const onError = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn());
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading: vi.fn() });
 
     await expect(_load(datasource, 50, 100)).rejects.toThrow("Grid request failed");
     expect(onError).toHaveBeenLastCalledWith("The SQL result changed while loading rows. Run the query again.");
@@ -409,7 +464,7 @@ describe("SQL datasource", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ detail: "expired" }), { status: 410 }));
     vi.stubGlobal("fetch", fetchMock);
     const onError = vi.fn();
-    const datasource = createQueryDatasource(RESULT_ID, firstBlock, onError, vi.fn());
+    const datasource = createQueryDatasource({ resultId: RESULT_ID, firstBlock, onError, onLoading: vi.fn() });
 
     await expect(_load(datasource, 0, 50, [{ colId: "total", sort: "asc" }])).rejects.toThrow("Grid request failed");
     expect(onError).toHaveBeenLastCalledWith(EXPIRED_RESULT_MESSAGE);

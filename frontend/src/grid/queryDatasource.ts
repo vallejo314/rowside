@@ -10,27 +10,34 @@ import {
 } from "../api/types";
 import { fetchQueryRows } from "../api/demoApi";
 import { EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
+import {
+  type GridRowPage,
+  readRowPage,
+  ResultChangedError,
+  GRID_RESULT_CHANGED_MESSAGE,
+  INVALID_ROW_PAGE_MESSAGE,
+} from "./rowPage";
 
-const GRID_RESULT_CHANGED_MESSAGE = "The SQL result changed while loading rows. Run the query again.";
-const INVALID_ROW_PAGE_MESSAGE = "The server returned an invalid row page. Try again.";
 type PendingRead = { controller: AbortController; fail: () => void };
 type QueryDatasource = IDatasource & { resetErrors: () => void };
-
-class ResultChangedError extends Error {
-  constructor() {
-    super(GRID_RESULT_CHANGED_MESSAGE);
-  }
-}
+type QueryDatasourceOptions = {
+  resultId: string;
+  firstBlock: QueryRowBlock;
+  onError: (message: string | null) => void;
+  onLoading: (loading: boolean) => void;
+  fetchRows?: FetchQueryRows;
+  firstBlockState?: ResultViewState;
+};
 
 /** Feed positional SQL results into an infinite grid with stable column keys. */
-function createQueryDatasource(
-  resultId: string,
-  firstBlock: QueryRowBlock,
-  onError: (message: string | null) => void,
-  onLoading: (loading: boolean) => void,
-  fetchRows: FetchQueryRows = fetchQueryRows,
-  firstBlockState: ResultViewState = { sorts: [], filters: {} },
-): QueryDatasource {
+function createQueryDatasource({
+  resultId,
+  firstBlock,
+  onError,
+  onLoading,
+  fetchRows = fetchQueryRows,
+  firstBlockState = { sorts: [], filters: {} },
+}: QueryDatasourceOptions): QueryDatasource {
   let activeQuery: ResultViewState | null = null;
   let revision = 0;
   let destroyed = false;
@@ -97,9 +104,13 @@ function createQueryDatasource(
             fail();
             return;
           }
-          let rows: QueryRow[];
+          let page: GridRowPage;
           try {
-            rows = _rows(block, firstBlock.columns, params.startRow, params.endRow);
+            page = readRowPage(block, {
+              columns: firstBlock.columns,
+              startRow: params.startRow,
+              endRow: params.endRow,
+            });
           } catch (error) {
             if (useFirstBlock) firstBlockUsable = false;
             throw error;
@@ -111,7 +122,7 @@ function createQueryDatasource(
             return;
           }
           settled = true;
-          params.successCallback(rows, block!.end_of_result ? params.startRow + rows.length : undefined);
+          params.successCallback(page.rows, page.lastRow);
         })
         .catch((error: unknown) => {
           // Expiry applies to the result even when an older filter request reports it.
@@ -166,49 +177,4 @@ function _retire(reads: readonly PendingRead[]): void {
   }
 }
 
-function _rows(
-  block: QueryRowBlock | undefined,
-  columns: QueryRowBlock["columns"],
-  start: number,
-  end: number,
-): QueryRow[] {
-  if (
-    !block ||
-    !Array.isArray(block.columns) ||
-    !Array.isArray(block.rows) ||
-    typeof block.end_of_result !== "boolean" ||
-    !Number.isSafeInteger(block.start_row) ||
-    block.start_row < 0 ||
-    block.columns.some(
-      (column) => !column || typeof column.name !== "string" || typeof column.data_type !== "string",
-    ) ||
-    block.rows.length > end - start ||
-    (!block.end_of_result && block.rows.length !== end - start)
-  )
-    throw new Error(INVALID_ROW_PAGE_MESSAGE);
-  if (
-    block.start_row !== start ||
-    block.columns.length !== columns.length ||
-    block.columns.some(
-      (column, index) => column.name !== columns[index].name || column.data_type !== columns[index].data_type,
-    )
-  )
-    throw new ResultChangedError();
-  return block.rows.map((cells) => {
-    if (
-      !Array.isArray(cells) ||
-      cells.length !== columns.length ||
-      cells.some(
-        (cell) =>
-          cell !== null &&
-          typeof cell !== "string" &&
-          typeof cell !== "boolean" &&
-          !(typeof cell === "number" && Number.isFinite(cell)),
-      )
-    )
-      throw new Error(INVALID_ROW_PAGE_MESSAGE);
-    return Object.fromEntries(cells.map((cell, index) => [`c${index}`, cell]));
-  });
-}
-
-export { createQueryDatasource, GRID_RESULT_CHANGED_MESSAGE, INVALID_ROW_PAGE_MESSAGE };
+export { type QueryDatasourceOptions, createQueryDatasource };

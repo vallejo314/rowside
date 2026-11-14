@@ -3,8 +3,11 @@ import type { SavedViewDefinition, ViewerStateApi } from "../viewer/types";
 
 type CellValue = string | number | boolean | null;
 
-type QueryRowBlock = {
+type ResultSchema = {
   columns: Array<{ name: string; data_type: string }>;
+};
+
+type QueryRowBlock = ResultSchema & {
   rows: CellValue[][];
   start_row: number;
   end_of_result: boolean;
@@ -40,10 +43,6 @@ type StringFilterModel =
 
 type ValueOptionsResult =
   { kind: "values"; values: Array<string | null> } | { kind: "too_many" } | { kind: "too_long" };
-
-type ResultSchema = {
-  columns: Array<{ name: string; data_type: string }>;
-};
 
 type DemoSourceInfo = {
   kind: "generated" | "slack_file";

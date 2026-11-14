@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from "@mantine/core";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
 import { JsonDocumentFooter, JsonDocumentHeader, JsonRecordText, type JsonDisplayContext } from "./JsonRecordText";
-import { INVALID_JSON_PAGE_MESSAGE, INVALID_JSON_RECORD_MESSAGE, validateJsonRecords } from "./jsonValidation";
+import { INVALID_JSON_PAGE_MESSAGE, INVALID_JSON_RECORD_MESSAGE, validateJsonPage } from "./jsonValidation";
 import { type FetchJsonPage } from "../api/types";
 import {
   appendJsonPage,
@@ -61,17 +61,7 @@ function JsonResultSession({ resultId, gridState, visible, fetchJson }: JsonResu
         .then(() => (controller.signal.aborted ? undefined : fetchJson(request, controller.signal)))
         .then((page) => {
           if (controller.signal.aborted) return;
-          if (
-            !page ||
-            !Array.isArray(page.records) ||
-            typeof page.end_of_result !== "boolean" ||
-            !Number.isSafeInteger(page.start_row) ||
-            page.start_row < 0
-          )
-            throw new Error(INVALID_JSON_PAGE_MESSAGE);
-          if (page.start_row !== startRow || page.records.length > JSON_PAGE_SIZE)
-            throw new Error(JSON_ROWS_CHANGED_MESSAGE);
-          validateJsonRecords(page.records);
+          validateJsonPage(page, startRow);
           const next =
             startRow === feedRef.current.nextRow
               ? appendJsonPage(feedRef.current, page)

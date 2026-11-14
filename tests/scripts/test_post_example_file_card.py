@@ -180,6 +180,7 @@ def test_upload_uses_only_the_selected_profiles_token_and_records(
 
 def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
     monkeypatch.setattr(post_example_file_card, "ROOT", tmp_path)
+    monkeypatch.delenv("ROWSIDE_POST_RECORD_DIRECTORY", raising=False)
     monkeypatch.setattr(
         post_example_file_card, "CARD_RECORD", tmp_path / ".tools" / "rowside" / "example-file-card.json"
     )

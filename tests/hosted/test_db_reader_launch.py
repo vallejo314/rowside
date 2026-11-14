@@ -8,6 +8,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from slack_sdk.signature import SignatureVerifier
@@ -73,23 +74,22 @@ def test_signed_item_issues_db_scope_without_file_oauth_and_rejects_file_routes(
         assert client.get("/api/viewer/database/resources").status_code == 401
 
 
-def test_signed_item_denies_unlisted_users_and_wrong_canonical_url(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("user_id", "entity_url", "status"),
+    [
+        ("U999", "https://viewer.example.com/reader", "restricted"),
+        ("U123", "https://viewer.example.com/files/F123", "not_found"),
+    ],
+    ids=["unlisted-user", "wrong-canonical-url"],
+)
+def test_signed_item_rejects_invalid_launch(tmp_path: Path, user_id: str, entity_url: str, status: str) -> None:
     client, bot, presented, verifier = _app(tmp_path)
+    click = _click(user_id, entity_url=entity_url)
 
     with client:
-        denied = _click("U999")
-        assert (
-            client.post("/slack/events", content=denied, headers=_signed_headers(verifier, denied)).status_code == 200
-        )
+        assert client.post("/slack/events", content=click, headers=_signed_headers(verifier, click)).status_code == 200
         assert presented.wait(2)
-        assert bot.api_call.await_args.kwargs["json"]["error"] == {"status": "restricted"}
-
-        presented.clear()
-        bot.api_call.reset_mock()
-        wrong = _click("U123", entity_url="https://viewer.example.com/files/F123")
-        assert client.post("/slack/events", content=wrong, headers=_signed_headers(verifier, wrong)).status_code == 200
-        assert presented.wait(2)
-        assert bot.api_call.await_args.kwargs["json"]["error"] == {"status": "not_found"}
+        assert bot.api_call.await_args.kwargs["json"]["error"] == {"status": status}
 
 
 def test_public_item_card_contains_no_resource_connection_details() -> None:

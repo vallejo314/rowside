@@ -53,6 +53,7 @@ def test_repeat_posts_a_new_item_card_without_a_flag(tmp_path: Path, monkeypatch
 
 def _profile(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(post_example_db_card, "ROOT", root)
+    monkeypatch.delenv("ROWSIDE_POST_RECORD_DIRECTORY", raising=False)
     monkeypatch.delenv("ROWSIDE_PUBLIC_ORIGIN", raising=False)
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     (root / ".env").write_text(

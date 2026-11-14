@@ -277,13 +277,18 @@ def test_accepts_exact_header_and_cell_limits(tmp_path: Path) -> None:
     assert len(strings[int(_cell_value(cells["A2"]))]) == 32_767
 
 
-def test_guards_streaming_cell_count_and_content_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_guards_streaming_cell_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "MAX_EXCEL_CELLS", 3)
     columns = (Column(name="a", data_type="INTEGER"),)
     assert _export(tmp_path, columns, [(1,), (2,)])
     with pytest.raises(ExcelExportError) as caught:
         _export(tmp_path, columns, [(1,), (2,), (3,)])
     assert caught.value.reason == ExcelExportReason.CELL_COUNT
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_guards_streaming_content_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    columns = (Column(name="a", data_type="INTEGER"),)
     monkeypatch.setattr(module, "MAX_EXCEL_CONTENT_BYTES", 5)
     assert _export(tmp_path, columns, [("雪",), (1,)])
     with pytest.raises(ExcelExportError) as caught:
@@ -345,10 +350,13 @@ def test_rejects_invalid_column_dimensions(tmp_path: Path, columns: tuple[Column
     assert caught.value.reason == ExcelExportReason.DIMENSIONS
 
 
-def test_rejects_duplicate_headers_and_mismatched_rows(tmp_path: Path) -> None:
+def test_rejects_duplicate_headers(tmp_path: Path) -> None:
     with pytest.raises(ExcelExportError) as caught:
         _export(tmp_path, (Column(name="a", data_type="INTEGER"), Column(name="A", data_type="INTEGER")), [])
     assert caught.value.reason == ExcelExportReason.HEADER
+
+
+def test_rejects_mismatched_rows(tmp_path: Path) -> None:
     with pytest.raises(ExcelExportError) as caught:
         _export(tmp_path, (Column(name="a", data_type="INTEGER"),), [(1, 2)])
     assert caught.value.reason == ExcelExportReason.DIMENSIONS

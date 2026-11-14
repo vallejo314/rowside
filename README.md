@@ -6,7 +6,9 @@ Save private views for your own work. Sharing a view copies its saved definition
 
 CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. The hosted pilot verifies the user's Slack access before opening a file. The API downloads a private copy and sends queries through a separate Docker supervisor.
 
-The worker image uses the locked Pixi environment and Debian trixie-slim. Each container mounts one read-only file and gets private, bounded scratch space. It has no external network, a read-only root filesystem, two CPUs, and 64 PIDs. Worker memory defaults to about 1.3 GiB with no swap. DuckDB has a separate 512 MiB memory limit by default. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. Both pilot processes run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
+The file-worker image uses the locked Pixi environment and Debian trixie-slim. Each container mounts one read-only file and gets private, bounded scratch space. It has no external network, a read-only root filesystem, two CPUs, and 64 PIDs. Worker memory defaults to about 1.3 GiB with no swap. DuckDB has a separate 512 MiB memory limit by default. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. Both pilot processes run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
+
+All three worker builds use the root `.dockerignore`, which makes only `pyproject.toml`, `pixi.lock`, and `src/` available to `COPY`, with Python bytecode excluded. Root settings, local data, posting records, environments, repository metadata, and frontend assets are excluded. Docker still supplies the Dockerfile and ignore file as special build inputs.
 
 ## Local web demo
 

@@ -1,13 +1,14 @@
 import {
   INITIAL_ROW_BLOCK_SIZE,
-  type ExportFormat,
+  type ExportRequest,
   type ExportLink,
   type JsonResultPage,
   type QueryRowBlock,
   type QueryRowsRequest,
   type QueryRunResponse,
-  type ResultViewState,
+  type QueryRunRequest,
   type ValueOptionsResult,
+  type ValueOptionsRequest,
 } from "./types";
 import { readMetadataResponse, readQueryResponse } from "./responses";
 import { postJson } from "./jsonRequest";
@@ -32,7 +33,7 @@ function createDatabaseApi(token: string, resourceId: string): DatabaseQueryApi 
           signal,
         }),
       ),
-    fetchRun: (sql: string, signal?: AbortSignal, state?: ResultViewState): Promise<QueryRunResponse> =>
+    fetchRun: ({ sql, state }: QueryRunRequest, signal?: AbortSignal): Promise<QueryRunResponse> =>
       post(
         "run",
         {
@@ -48,14 +49,10 @@ function createDatabaseApi(token: string, resourceId: string): DatabaseQueryApi 
       post("rows", request, signal),
     fetchJson: (request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> =>
       post("json", request, signal),
-    fetchValues: (resultId: string, column: string, signal?: AbortSignal): Promise<ValueOptionsResult> =>
+    fetchValues: ({ resultId, column }: ValueOptionsRequest, signal?: AbortSignal): Promise<ValueOptionsResult> =>
       post("values", { result_id: resultId, column }, signal),
-    fetchExport: (
-      format: ExportFormat,
-      resultId: string,
-      state: ResultViewState,
-      signal?: AbortSignal,
-    ): Promise<ExportLink> => post(`export/${format}`, { result_id: resultId, ...state }, signal),
+    fetchExport: ({ format, resultId, state }: ExportRequest, signal?: AbortSignal): Promise<ExportLink> =>
+      post(`export/${format}`, { result_id: resultId, ...state }, signal),
   };
 }
 

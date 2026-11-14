@@ -50,5 +50,5 @@ it("replaces unavailable saved choices without clearing the grid filter", async 
   await choice.click();
   await expect.poll(() => observed.mock.lastCall?.[0].filters.status).toEqual({ kind: "values", values: ["A"] });
   await expect.poll(() => rows.mock.lastCall?.[0].filters.status).toEqual({ kind: "values", values: ["A"] });
-  expect(values).toHaveBeenCalledExactlyOnceWith("result-a", "status", expect.any(AbortSignal));
+  expect(values).toHaveBeenCalledExactlyOnceWith({ resultId: "result-a", column: "status" }, expect.any(AbortSignal));
 });

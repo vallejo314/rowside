@@ -36,7 +36,7 @@ function SqlEditor({
   defaultSql,
   onSqlDraftChange,
   onRun,
-  fetchSchema = fetchDemoSchema,
+  fetchSchema = _fetchDefaultSchema,
   focusOnMount = false,
   disabled = false,
   viewName = null,
@@ -179,6 +179,10 @@ function SqlEditor({
       </p>
     </section>
   );
+}
+
+function _fetchDefaultSchema(signal?: AbortSignal): Promise<ResultSchema> {
+  return fetchDemoSchema({}, signal);
 }
 
 function _insertNewline(view: EditorView): boolean {

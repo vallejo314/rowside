@@ -127,8 +127,11 @@ describe("workbook startup", () => {
       expect(api.fetchSchema).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(ui.container.querySelector(".workbook-picker h2"));
       await confirmSelection(ui.container);
-      expect(api.fetchSchema).toHaveBeenCalledWith(expect.any(AbortSignal), selected.dataset_id);
-      expect(api.fetchRun).toHaveBeenCalledWith("SELECT * FROM data", expect.any(AbortSignal), selected.dataset_id);
+      expect(api.fetchSchema).toHaveBeenCalledWith({ datasetId: selected.dataset_id }, expect.any(AbortSignal));
+      expect(api.fetchRun).toHaveBeenCalledWith(
+        { sql: "SELECT * FROM data", datasetId: selected.dataset_id },
+        expect.any(AbortSignal),
+      );
       expect(ui.container.textContent).toContain("Query result grid");
       expect(document.activeElement).toBe(ui.container.querySelector("#query-heading"));
     } finally {
@@ -152,7 +155,7 @@ describe("workbook startup", () => {
         editor.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await click(ui.container, "Run");
-      expect(api.fetchRun).toHaveBeenCalledWith(sql, expect.any(AbortSignal), selected.dataset_id);
+      expect(api.fetchRun).toHaveBeenCalledWith({ sql, datasetId: selected.dataset_id }, expect.any(AbortSignal));
       expect(ui.container.textContent).toContain("Query result grid");
     } finally {
       ui.unmount();
@@ -240,7 +243,7 @@ describe("workbook startup", () => {
       expect(ui.container.querySelector(".viewer__result-pane")).toBeNull();
       expect(ui.container.textContent).toContain("Selection imported.");
       expect(api.fetchRun).toHaveBeenCalledOnce();
-      expect(api.fetchSchema).toHaveBeenLastCalledWith(expect.any(AbortSignal), tall.dataset_id);
+      expect(api.fetchSchema).toHaveBeenLastCalledWith({ datasetId: tall.dataset_id }, expect.any(AbortSignal));
       expect(ui.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="SQL query"]')?.value).toBe(
         "SELECT * FROM data",
       );
@@ -253,7 +256,7 @@ describe("workbook startup", () => {
     const api = fakeApi();
     let finish!: (result: Awaited<ReturnType<ViewerApi["fetchRun"]>>) => void;
     const pending = new Promise<Awaited<ReturnType<ViewerApi["fetchRun"]>>>((resolve) => (finish = resolve));
-    const result = await api.fetchRun("SELECT * FROM data");
+    const result = await api.fetchRun({ sql: "SELECT * FROM data" });
     vi.mocked(api.fetchRun).mockClear().mockReturnValueOnce(pending);
     const ui = await mount(api);
     try {
@@ -446,7 +449,10 @@ describe("SQL draft and result lifecycle", () => {
 
       await editSql(ui.container, submittedSql);
       await click(ui.container, "Run");
-      expect(api.fetchRun).toHaveBeenLastCalledWith(submittedSql, expect.any(AbortSignal), selected.dataset_id);
+      expect(api.fetchRun).toHaveBeenLastCalledWith(
+        { sql: submittedSql, datasetId: selected.dataset_id },
+        expect.any(AbortSignal),
+      );
       await editSql(ui.container, newerDraft);
       await act(async () => finish(completed));
 
@@ -457,7 +463,10 @@ describe("SQL draft and result lifecycle", () => {
 
       vi.mocked(api.fetchRun).mockRejectedValueOnce(new Error("Invalid SQL"));
       await click(ui.container, "Run");
-      expect(api.fetchRun).toHaveBeenLastCalledWith(newerDraft, expect.any(AbortSignal), selected.dataset_id);
+      expect(api.fetchRun).toHaveBeenLastCalledWith(
+        { sql: newerDraft, datasetId: selected.dataset_id },
+        expect.any(AbortSignal),
+      );
       expect(ui.container.textContent).toContain("Invalid SQL");
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(editor.value).toBe(newerDraft);
@@ -474,7 +483,7 @@ describe("SQL draft and result lifecycle", () => {
 
   it("ignores a late startup response after a manually submitted query succeeds", async () => {
     const api = fakeApi();
-    const startupResult = await api.fetchRun("SELECT * FROM data");
+    const startupResult = await api.fetchRun({ sql: "SELECT * FROM data" });
     let finish!: (result: typeof startupResult) => void;
     vi.mocked(api.fetchRun)
       .mockClear()
@@ -751,9 +760,8 @@ describe("private saved views", () => {
         if (deleted) {
           expect(api.fetchApply).not.toHaveBeenCalled();
           expect(api.fetchRun).toHaveBeenCalledExactlyOnceWith(
-            "SELECT * FROM data",
+            { sql: "SELECT * FROM data", datasetId: undefined },
             expect.any(AbortSignal),
-            undefined,
           );
           expect(ui.container.textContent).toContain("This shared view was deleted.");
           expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
@@ -800,9 +808,8 @@ describe("private saved views", () => {
           expect(ui.container.textContent).toContain("Selection imported.");
         } else
           expect(api.fetchRun).toHaveBeenCalledExactlyOnceWith(
-            "SELECT * FROM data",
+            { sql: "SELECT * FROM data", datasetId: next.dataset_id },
             expect.any(AbortSignal),
-            next.dataset_id,
           );
       } finally {
         ui.unmount();

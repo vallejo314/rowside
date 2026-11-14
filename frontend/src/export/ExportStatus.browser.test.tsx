@@ -2,7 +2,7 @@ import { Button, MantineProvider } from "@mantine/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import type { ViewerApi } from "../api/types";
+import type { ResultApi } from "../api/types";
 import { ExportStatus } from "./ExportStatus";
 import { usePreparedExport } from "./usePreparedExport";
 import "@mantine/core/styles.css";
@@ -18,7 +18,7 @@ it("keeps copy busy and preserves focus when clipboard permission fails", async 
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValue(undefined);
   const api = {
-    fetchExport: vi.fn<ViewerApi["fetchExport"]>(async () => ({
+    fetchExport: vi.fn<ResultApi["fetchExport"]>(async () => ({
       download_path: "/api/example/query/download/csv/ticket",
       expires_in_seconds: 120,
     })),
@@ -42,7 +42,7 @@ it("keeps copy busy and preserves focus when clipboard permission fails", async 
   expect(writeText).toHaveBeenCalledTimes(2);
 });
 
-function Harness({ api }: { api: Pick<ViewerApi, "fetchExport"> }) {
+function Harness({ api }: { api: Pick<ResultApi, "fetchExport"> }) {
   const flow = usePreparedExport(api, "result-a", { sorts: [], filters: {} });
   return (
     <MantineProvider forceColorScheme="dark">

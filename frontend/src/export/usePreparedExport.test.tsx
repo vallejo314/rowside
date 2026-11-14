@@ -2,8 +2,7 @@
 import { act, useLayoutEffect } from "react";
 import { cleanup, render, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { demoApi } from "../api/demoApi";
-import type { ExportLink, ResultViewState, ViewerApi } from "../api/types";
+import type { ExportLink, ResultViewState, ResultApi } from "../api/types";
 import { EXPIRED_EXPORT_MESSAGE, usePreparedExport } from "./usePreparedExport";
 
 let container: HTMLElement;
@@ -33,7 +32,7 @@ describe("prepared export lifecycle", () => {
     const writeText = vi.fn(() => copy.promise);
     vi.mocked(document.execCommand).mockReturnValue(false);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    _render({ ...demoApi, fetchExport: vi.fn(async () => link) });
+    _render({ fetchExport: vi.fn(async () => link) });
     await act(async () => flow.prepare("csv"));
     let first!: Promise<void>, second!: Promise<void>;
     act(() => {
@@ -52,7 +51,7 @@ describe("prepared export lifecycle", () => {
   });
 
   it("does not retain an old copied notice when a later copy fails", async () => {
-    _render({ ...demoApi, fetchExport: vi.fn(async () => link) });
+    _render({ fetchExport: vi.fn(async () => link) });
     await act(async () => flow.prepare("csv"));
     await act(async () => flow.copyLink());
     expect(flow.copied).toBe(true);
@@ -73,7 +72,7 @@ describe("prepared export lifecycle", () => {
       configurable: true,
       value: { writeText: vi.fn(() => copy.promise) },
     });
-    _render({ ...demoApi, fetchExport: vi.fn(async () => link) });
+    _render({ fetchExport: vi.fn(async () => link) });
     await act(async () => flow.prepare("csv"));
     let copying!: Promise<void>;
     act(() => {
@@ -105,7 +104,7 @@ describe("prepared export lifecycle", () => {
     { ...link, expires_in_seconds: 2147484 },
     { ...link, expires_in_seconds: Number.MAX_SAFE_INTEGER },
   ])("rejects unusable export metadata before showing a link: %j", async (invalid) => {
-    _render({ ...demoApi, fetchExport: vi.fn(async () => invalid as unknown as ExportLink) });
+    _render({ fetchExport: vi.fn(async () => invalid as unknown as ExportLink) });
     await act(async () => flow.prepare("csv"));
     expect(flow.prepared).toBeNull();
     expect(flow.error).toContain("Invalid download link");
@@ -115,7 +114,6 @@ describe("prepared export lifecycle", () => {
   it("starts TTL on the response and removes the link when it expires", async () => {
     let resolve!: (value: ExportLink) => void;
     const api = {
-      ...demoApi,
       fetchExport: vi.fn(
         () =>
           new Promise<ExportLink>((finish) => {
@@ -144,7 +142,7 @@ describe("prepared export lifecycle", () => {
   });
 
   it("checks the deadline before copying when a background timer has not fired", async () => {
-    _render({ ...demoApi, fetchExport: vi.fn(async () => link) });
+    _render({ fetchExport: vi.fn(async () => link) });
     await act(async () => flow.prepare("csv"));
     vi.setSystemTime(Date.now() + 120_000);
     await act(async () => flow.copyLink());
@@ -164,7 +162,7 @@ describe("prepared export lifecycle", () => {
         }),
     );
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    _render({ ...demoApi, fetchExport: vi.fn(async () => link) });
+    _render({ fetchExport: vi.fn(async () => link) });
     await act(async () => flow.prepare("csv"));
     let copying!: Promise<void>;
     act(() => {
@@ -181,13 +179,13 @@ describe("prepared export lifecycle", () => {
 
   it("aborts an invalidated request and ignores its late response", async () => {
     let resolve!: (value: ExportLink) => void;
-    const fetchExport = vi.fn<ViewerApi["fetchExport"]>(
+    const fetchExport = vi.fn<ResultApi["fetchExport"]>(
       () =>
         new Promise<ExportLink>((finish) => {
           resolve = finish;
         }),
     );
-    const api = { ...demoApi, fetchExport };
+    const api = { fetchExport };
     _render(api);
     let preparing!: Promise<void>;
     act(() => {
@@ -195,7 +193,7 @@ describe("prepared export lifecycle", () => {
     });
     act(() => flow.invalidate());
     _render(api, "result-b");
-    expect(fetchExport.mock.calls[0][3]?.aborted).toBe(true);
+    expect(fetchExport.mock.calls[0][1]?.aborted).toBe(true);
     await act(async () => {
       resolve(link);
       await preparing;
@@ -210,7 +208,7 @@ describe("prepared export lifecycle", () => {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error("blocked")) },
     });
-    _render({ ...demoApi, fetchExport: vi.fn(async () => link) });
+    _render({ fetchExport: vi.fn(async () => link) });
     await act(async () => flow.prepare("csv"));
     await act(async () => flow.copyLink());
     expect(flow.copied).toBe(false);
@@ -226,7 +224,7 @@ describe("prepared export lifecycle", () => {
       vi.mocked(document.execCommand).mockReturnValue(false);
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
       const nextLink = { ...link, download_path: "/api/example/query/download/csv/new-ticket" };
-      const api = { ...demoApi, fetchExport: vi.fn().mockResolvedValueOnce(link).mockResolvedValueOnce(nextLink) };
+      const api = { fetchExport: vi.fn().mockResolvedValueOnce(link).mockResolvedValueOnce(nextLink) };
       _render(api);
       await act(async () => flow.prepare("csv"));
       let copying!: Promise<void>;
@@ -256,7 +254,7 @@ describe("prepared export lifecycle", () => {
   );
 });
 
-function Harness({ api, resultId }: { api: ViewerApi; resultId: string }) {
+function Harness({ api, resultId }: { api: Pick<ResultApi, "fetchExport">; resultId: string }) {
   const nextFlow = usePreparedExport(api, resultId, state);
   const { prepared, linkInputRef } = nextFlow;
   useLayoutEffect(() => {
@@ -265,7 +263,7 @@ function Harness({ api, resultId }: { api: ViewerApi; resultId: string }) {
   return prepared ? <input ref={linkInputRef} readOnly value={prepared.url} /> : null;
 }
 
-function _render(api: ViewerApi, resultId = "result-a") {
+function _render(api: Pick<ResultApi, "fetchExport">, resultId = "result-a") {
   const harness = <Harness api={api} resultId={resultId} />;
   if (rendered) rendered.rerender(harness);
   else rendered = render(harness);

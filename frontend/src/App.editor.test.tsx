@@ -80,7 +80,7 @@ it("resets the real editor after editing and saving a view", async () => {
         new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, bubbles: true, cancelable: true }),
       );
     });
-    expect(api.fetchRun).toHaveBeenLastCalledWith(sql, expect.any(AbortSignal), undefined);
+    expect(api.fetchRun).toHaveBeenLastCalledWith({ sql, datasetId: undefined }, expect.any(AbortSignal));
     const name = container.querySelector<HTMLInputElement>('[aria-label="View Name"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Amount > 30");
@@ -99,7 +99,10 @@ it("resets the real editor after editing and saving a view", async () => {
     await waitFor(() => expect(editor.state.doc.toString()).toBe("SELECT * FROM data"), { timeout: 3000 });
     expect(api.fetchRun).toHaveBeenCalledTimes(2);
     await act(async () => button("Run").click());
-    expect(api.fetchRun).toHaveBeenLastCalledWith("SELECT * FROM data", expect.any(AbortSignal), undefined);
+    expect(api.fetchRun).toHaveBeenLastCalledWith(
+      { sql: "SELECT * FROM data", datasetId: undefined },
+      expect.any(AbortSignal),
+    );
   } finally {
     cleanup();
     vi.restoreAllMocks();

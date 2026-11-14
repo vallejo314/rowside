@@ -1,12 +1,4 @@
-import type {
-  ExportFormat,
-  ExportLink,
-  FetchJsonPage,
-  FetchQueryRows,
-  FetchValueOptions,
-  QueryRunResponse,
-  ResultViewState,
-} from "../api/types";
+import type { ResultApi, QueryRunResponse, QueryRunRequest, ResultViewState } from "../api/types";
 import type {
   ColumnLayout,
   CopyToPrivateRequest,
@@ -45,18 +37,9 @@ type DatabaseLaunch = {
 };
 type DatabaseStoredState = { views: DatabaseSavedView[]; initial_view: DatabaseSharedTarget | null };
 
-type DatabaseQueryApi = {
+type DatabaseQueryApi = ResultApi & {
   fetchCatalog: (signal?: AbortSignal) => Promise<DatabaseCatalog>;
-  fetchRun: (sql: string, signal?: AbortSignal, state?: ResultViewState) => Promise<QueryRunResponse>;
-  fetchRows: FetchQueryRows;
-  fetchJson: FetchJsonPage;
-  fetchValues: FetchValueOptions;
-  fetchExport: (
-    format: ExportFormat,
-    resultId: string,
-    state: ResultViewState,
-    signal?: AbortSignal,
-  ) => Promise<ExportLink>;
+  fetchRun: (request: QueryRunRequest, signal?: AbortSignal) => Promise<QueryRunResponse>;
 };
 
 type DatabaseStateApi = {

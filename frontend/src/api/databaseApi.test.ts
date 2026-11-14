@@ -14,11 +14,11 @@ it("binds catalog, result reads, and exports to one selected resource and bearer
   const grid = { sorts: [{ column: "status", direction: "asc" as const }], filters: {} };
   const page = { result_id: "result-1", start_row: 0, end_row: 50, ...grid };
   await api.fetchCatalog();
-  await api.fetchRun("SELECT 1", undefined, grid);
+  await api.fetchRun({ sql: "SELECT 1", state: grid });
   await api.fetchRows(page);
   await api.fetchJson(page);
-  await api.fetchValues("result-1", "status");
-  await api.fetchExport("csv", "result-1", grid);
+  await api.fetchValues({ resultId: "result-1", column: "status" });
+  await api.fetchExport({ format: "csv", resultId: "result-1", state: grid });
 
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
     "/api/viewer/database/demo-analytics/catalog",
@@ -47,7 +47,7 @@ it("shows a structured PostgreSQL validation message", async () => {
     ),
   );
   await expect(
-    createDatabaseApi("private-token", "demo-analytics").fetchRun("DELETE FROM demo.orders"),
+    createDatabaseApi("private-token", "demo-analytics").fetchRun({ sql: "DELETE FROM demo.orders" }),
   ).rejects.toThrow("Only one SELECT is allowed");
 });
 
@@ -64,6 +64,6 @@ it("shows the database row limit when a query cannot be exported", async () => {
     ),
   );
   await expect(
-    createDatabaseApi("private-token", "demo-analytics").fetchRun("SELECT * FROM demo.orders"),
+    createDatabaseApi("private-token", "demo-analytics").fetchRun({ sql: "SELECT * FROM demo.orders" }),
   ).rejects.toThrow(message);
 });

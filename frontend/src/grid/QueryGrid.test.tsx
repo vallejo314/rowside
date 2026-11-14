@@ -122,7 +122,10 @@ describe("grid clipboard feedback", () => {
       await act(async () => {
         await params.loadValues(controller.signal);
       });
-      expect(fetchValues).toHaveBeenCalledExactlyOnceWith("result-a", "status", controller.signal);
+      expect(fetchValues).toHaveBeenCalledExactlyOnceWith(
+        { resultId: "result-a", column: "status" },
+        controller.signal,
+      );
     } finally {
       cleanup();
       vi.unstubAllGlobals();

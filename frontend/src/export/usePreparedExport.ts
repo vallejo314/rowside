@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ResultViewState } from "../api/types";
-import { type ExportFormat, type ViewerApi } from "../api/types";
+import type { ExportFormat, ResultApi, ResultViewState } from "../api/types";
 
 type PreparedExport = {
   url: string;
@@ -15,7 +14,7 @@ const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /** Track a prepared download across query changes and clipboard requests. */
 function usePreparedExport(
-  api: Pick<ViewerApi, "fetchExport">,
+  api: Pick<ResultApi, "fetchExport">,
   resultId: string | undefined,
   gridState: ResultViewState,
 ) {
@@ -77,7 +76,7 @@ function usePreparedExport(
       setError(null);
       clearPrepared();
       try {
-        const link = await api.fetchExport(format, resultId, gridState, controller.signal);
+        const link = await api.fetchExport({ format, resultId, state: gridState }, controller.signal);
         const receivedAt = Date.now();
         if (controller.signal.aborted) return;
         const ready = {

@@ -29,13 +29,13 @@ function createHostedApi(token: string): ViewerApi {
       const source = await readQueryResponse<Omit<HostedSourceInfo, "kind">>(response);
       return { kind: "viewer_file", ...source };
     },
-    async fetchSchema(signal, datasetId) {
+    async fetchSchema({ datasetId }, signal) {
       const suffix = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
       return readQueryResponse<ResultSchema>(
         await fetch(`/api/viewer/schema${suffix}`, { headers: authorization, signal }),
       );
     },
-    async fetchRun(sql, signal, datasetId, state) {
+    async fetchRun({ sql, datasetId, state }, signal) {
       return readQueryResponse<QueryRunResponse>(
         await postJson(
           "/api/viewer/query/run",
@@ -61,7 +61,7 @@ function createHostedApi(token: string): ViewerApi {
         await postJson("/api/viewer/query/json", request, { headers: authorization, signal }),
       );
     },
-    async fetchExport(format, resultId, state, signal) {
+    async fetchExport({ format, resultId, state }, signal) {
       const response = await postJson(
         `/api/viewer/query/export/${format}`,
         { result_id: resultId, ...state },
@@ -69,7 +69,7 @@ function createHostedApi(token: string): ViewerApi {
       );
       return readExportLink(response);
     },
-    async fetchValues(resultId, column, signal) {
+    async fetchValues({ resultId, column }, signal) {
       return readQueryResponse<ValueOptionsResult>(
         await postJson("/api/viewer/query/values", { result_id: resultId, column }, { headers: authorization, signal }),
       );

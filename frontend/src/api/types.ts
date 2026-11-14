@@ -27,6 +27,12 @@ type QueryRunResponse = {
   block: QueryRowBlock;
 };
 
+type QueryRunRequest = { sql: string; state?: ResultViewState };
+type FileQueryRunRequest = QueryRunRequest & { datasetId?: string };
+type FileSchemaRequest = { datasetId?: string };
+type ExportRequest = { format: ExportFormat; resultId: string; state: ResultViewState };
+type FetchExport = (request: ExportRequest, signal?: AbortSignal) => Promise<ExportLink>;
+
 type FetchQueryRows = (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
 
 type StringFilterModel =
@@ -51,7 +57,8 @@ type JsonResultPage = {
 };
 
 type FetchJsonPage = (request: QueryRowsRequest, signal?: AbortSignal) => Promise<JsonResultPage>;
-type FetchValueOptions = (resultId: string, column: string, signal?: AbortSignal) => Promise<ValueOptionsResult>;
+type ValueOptionsRequest = { resultId: string; column: string };
+type FetchValueOptions = (request: ValueOptionsRequest, signal?: AbortSignal) => Promise<ValueOptionsResult>;
 
 type HostedReader =
   | { format: "parquet" }
@@ -61,30 +68,23 @@ type HostedReader =
 type HostedSourceInfo = { kind: "viewer_file"; filename: string; size_bytes: number; reader: HostedReader };
 type ViewerSourceInfo = DemoSourceInfo | HostedSourceInfo;
 
-type ViewerApi = {
+type ResultApi = {
+  fetchRows: FetchQueryRows;
+  fetchJson: FetchJsonPage;
+  fetchExport: FetchExport;
+  fetchValues: FetchValueOptions;
+};
+
+type ViewerApi = ResultApi & {
   fetchSource: (signal?: AbortSignal) => Promise<ViewerSourceInfo>;
-  fetchSchema: (signal?: AbortSignal, datasetId?: string) => Promise<ResultSchema>;
-  fetchRun: (
-    sql: string,
-    signal?: AbortSignal,
-    datasetId?: string,
-    state?: ResultViewState,
-  ) => Promise<QueryRunResponse>;
+  fetchSchema: (request: FileSchemaRequest, signal?: AbortSignal) => Promise<ResultSchema>;
+  fetchRun: (request: FileQueryRunRequest, signal?: AbortSignal) => Promise<QueryRunResponse>;
   state?: ViewerStateApi;
   fetchApply: (
     definition: SavedViewDefinition,
     signal?: AbortSignal,
   ) => Promise<QueryRunResponse & { dataset: WorkbookDataset | null }>;
   workbook?: WorkbookApi;
-  fetchRows: (request: QueryRowsRequest, signal?: AbortSignal) => Promise<QueryRowBlock>;
-  fetchJson: FetchJsonPage;
-  fetchExport: (
-    format: ExportFormat,
-    resultId: string,
-    state: ResultViewState,
-    signal?: AbortSignal,
-  ) => Promise<ExportLink>;
-  fetchValues: FetchValueOptions;
 };
 
 const EXPORT_FORMATS = [
@@ -106,6 +106,11 @@ export {
   type QueryRowsRequest,
   type ResultViewState,
   type QueryRunResponse,
+  type QueryRunRequest,
+  type FileQueryRunRequest,
+  type FileSchemaRequest,
+  type ExportRequest,
+  type FetchExport,
   type FetchQueryRows,
   type StringFilterModel,
   type ValueOptionsResult,
@@ -114,10 +119,12 @@ export {
   type JsonResultPage,
   type FetchJsonPage,
   type FetchValueOptions,
+  type ValueOptionsRequest,
   type HostedReader,
   type HostedSourceInfo,
   type ViewerSourceInfo,
   type ViewerApi,
+  type ResultApi,
   EXPORT_FORMATS,
   type ExportFormat,
   type ExportLink,

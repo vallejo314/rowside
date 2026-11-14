@@ -44,18 +44,26 @@ describe("hosted viewer API", () => {
       size_bytes: 15,
       reader: { format: "parquet" },
     });
-    await api.fetchRun("SELECT 1");
+    await api.fetchRun({ sql: "SELECT 1" });
     expect(
       (await api.fetchJson({ result_id: "a".repeat(32), start_row: 0, end_row: 25, sorts: [], filters: {} })).records,
     ).toEqual(['{"value":1}']);
     expect(
-      await api.fetchExport("csv", "a".repeat(32), { sorts: [{ column: "id", direction: "desc" }], filters: {} }),
+      await api.fetchExport({
+        format: "csv",
+        resultId: "a".repeat(32),
+        state: { sorts: [{ column: "id", direction: "desc" }], filters: {} },
+      }),
     ).toEqual({ download_path: "/api/viewer/query/download/csv/ticket", expires_in_seconds: 120 });
-    expect(await api.fetchExport("parquet", "a".repeat(32), { sorts: [], filters: {} })).toEqual({
+    expect(
+      await api.fetchExport({ format: "parquet", resultId: "a".repeat(32), state: { sorts: [], filters: {} } }),
+    ).toEqual({
       download_path: "/api/viewer/query/download/parquet/ticket",
       expires_in_seconds: 120,
     });
-    expect(await api.fetchExport("xlsx", "a".repeat(32), { sorts: [], filters: {} })).toEqual({
+    expect(
+      await api.fetchExport({ format: "xlsx", resultId: "a".repeat(32), state: { sorts: [], filters: {} } }),
+    ).toEqual({
       download_path: "/api/viewer/query/download/xlsx/ticket",
       expires_in_seconds: 120,
     });
@@ -91,8 +99,8 @@ describe("hosted viewer API", () => {
     );
     const api = createHostedApi("private-session");
 
-    await expect(api.fetchExport("csv", "a".repeat(32), { sorts: [], filters: {} })).rejects.toThrow(
-      "Restart hosted-demo",
-    );
+    await expect(
+      api.fetchExport({ format: "csv", resultId: "a".repeat(32), state: { sorts: [], filters: {} } }),
+    ).rejects.toThrow("Restart hosted-demo");
   });
 });

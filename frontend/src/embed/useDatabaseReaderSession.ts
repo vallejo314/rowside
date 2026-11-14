@@ -256,7 +256,7 @@ function useDatabaseReaderSession(token: string) {
       setRunning(true);
       invalidateExport();
       try {
-        const result = await api.fetchRun(sql, controller.signal);
+        const result = await api.fetchRun({ sql }, controller.signal);
         if (!controller.signal.aborted)
           updateSession(selectedId, (current) => ({
             ...current,
@@ -316,7 +316,7 @@ function useDatabaseReaderSession(token: string) {
         !selectedEngine?.acceptsSavedView(definition)
       )
         throw new Error("This view belongs to another database resource.");
-      const result = await api.fetchRun(definition.sql, controller.signal, definition.grid);
+      const result = await api.fetchRun({ sql: definition.sql, state: definition.grid }, controller.signal);
       if (!controller.signal.aborted)
         updateSession(selectedId, (current) => ({
           ...current,

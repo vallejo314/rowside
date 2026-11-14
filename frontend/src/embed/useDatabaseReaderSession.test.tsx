@@ -349,7 +349,10 @@ it("retries an initial shared query using refreshed launch metadata", async () =
   });
   await act(async () => ui.result.current.retryLaunch());
   await waitFor(() => expect(ui.result.current.session.activeView).toEqual(newer));
-  expect(query.fetchRun).toHaveBeenLastCalledWith("SELECT 2", expect.any(AbortSignal), newer.definition.grid);
+  expect(query.fetchRun).toHaveBeenLastCalledWith(
+    { sql: "SELECT 2", state: newer.definition.grid },
+    expect.any(AbortSignal),
+  );
   expect(ui.result.current.initialViewFailed).toBe(false);
   expect(ui.result.current.pendingView).toBeNull();
 });

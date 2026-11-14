@@ -22,7 +22,7 @@ describe("demo viewer API", () => {
     vi.stubGlobal("fetch", fetchMock);
     const controller = new AbortController();
 
-    expect(await fetchDemoSchema(controller.signal)).toEqual(schema);
+    expect(await fetchDemoSchema({}, controller.signal)).toEqual(schema);
     expect(fetchMock).toHaveBeenCalledWith("/api/example/schema", { signal: controller.signal });
   });
 
@@ -32,7 +32,7 @@ describe("demo viewer API", () => {
     vi.stubGlobal("fetch", fetchMock);
     const resultId = "a".repeat(32);
 
-    expect(await fetchQueryValues(resultId, "State Label")).toEqual(result);
+    expect(await fetchQueryValues({ resultId, column: "State Label" })).toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith("/api/example/query/values", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -50,7 +50,9 @@ describe("demo viewer API", () => {
         ),
     );
 
-    await expect(fetchQueryValues("a".repeat(32), "status")).rejects.toThrow("SQL result expired; run the query again");
+    await expect(fetchQueryValues({ resultId: "a".repeat(32), column: "status" })).rejects.toThrow(
+      "SQL result expired; run the query again",
+    );
   });
 
   it("runs SQL once and returns a result ID with the first block", async () => {
@@ -58,7 +60,7 @@ describe("demo viewer API", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(result)));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await fetchQueryRun("SELECT * FROM data")).toEqual(result);
+    expect(await fetchQueryRun({ sql: "SELECT * FROM data" })).toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/example/query/run",
       expect.objectContaining({
@@ -76,7 +78,7 @@ describe("demo viewer API", () => {
       ),
     );
 
-    await expect(fetchQueryRun("SELECT * FROM data")).rejects.toThrow("Result exceeds 100,000 rows");
+    await expect(fetchQueryRun({ sql: "SELECT * FROM data" })).rejects.toThrow("Result exceeds 100,000 rows");
   });
 
   it("sends the current grid state to the demo JSON route", async () => {

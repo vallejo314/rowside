@@ -17,7 +17,10 @@ it.each(["demo", "hosted", "database"])(
           ? createHostedApi("token").fetchValues
           : createDatabaseApi("token", "warehouse").fetchValues;
     const controller = new AbortController();
-    expect(await read("result-a", "status", controller.signal)).toEqual({ kind: "values", values: ["A"] });
+    expect(await read({ resultId: "result-a", column: "status" }, controller.signal)).toEqual({
+      kind: "values",
+      values: ["A"],
+    });
     const [url, init] = fetcher.mock.calls[0];
     expect(url).toBe(
       kind === "demo"

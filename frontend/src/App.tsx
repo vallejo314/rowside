@@ -114,7 +114,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     [viewer, state.gridGeneration, queryResult],
   );
   const fetchSchema = useCallback(
-    (signal?: AbortSignal) => api.fetchSchema(signal, dataset?.dataset_id),
+    (signal?: AbortSignal) => api.fetchSchema({ datasetId: dataset?.dataset_id }, signal),
     [api, dataset?.dataset_id],
   );
   const finishWorkbookSelection = useCallback((selectedDataset: WorkbookDataset) => {

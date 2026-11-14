@@ -2,13 +2,15 @@ import {
   INITIAL_ROW_BLOCK_SIZE,
   type DemoSourceInfo,
   type ResultSchema,
+  type FileSchemaRequest,
   type ValueOptionsResult,
+  type ValueOptionsRequest,
   type QueryRunResponse,
+  type FileQueryRunRequest,
   type QueryRowsRequest,
   type QueryRowBlock,
   type JsonResultPage,
-  type ExportFormat,
-  type ResultViewState,
+  type ExportRequest,
   type ExportLink,
   type ViewerApi,
 } from "./types";
@@ -23,13 +25,16 @@ async function fetchDemoSource(signal?: AbortSignal): Promise<DemoSourceInfo> {
 }
 
 /** Read source columns for SQL completion, allowing stale requests to be canceled. */
-async function fetchDemoSchema(signal?: AbortSignal, datasetId?: string): Promise<ResultSchema> {
+async function fetchDemoSchema({ datasetId }: FileSchemaRequest, signal?: AbortSignal): Promise<ResultSchema> {
   const suffix = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
   return readMetadataResponse<ResultSchema>(await fetch(`/api/example/schema${suffix}`, { signal }));
 }
 
 /** Load distinct choices from a string column in the current SQL result. */
-async function fetchQueryValues(resultId: string, column: string, signal?: AbortSignal): Promise<ValueOptionsResult> {
+async function fetchQueryValues(
+  { resultId, column }: ValueOptionsRequest,
+  signal?: AbortSignal,
+): Promise<ValueOptionsResult> {
   return readMetadataResponse<ValueOptionsResult>(
     await postJson("/api/example/query/values", { result_id: resultId, column }, { signal }),
   );
@@ -37,10 +42,8 @@ async function fetchQueryValues(resultId: string, column: string, signal?: Abort
 
 /** Store one SQL result and return its first grid block. */
 async function fetchQueryRun(
-  sql: string,
+  { sql, datasetId, state }: FileQueryRunRequest,
   signal?: AbortSignal,
-  datasetId?: string,
-  state?: ResultViewState,
 ): Promise<QueryRunResponse> {
   const response = await postJson(
     "/api/example/query/run",
@@ -69,12 +72,7 @@ async function fetchDemoJsonPage(request: QueryRowsRequest, signal?: AbortSignal
 }
 
 /** Prepare a one-time demo download with the grid's current order and filters. */
-async function fetchDemoExport(
-  format: ExportFormat,
-  resultId: string,
-  state: ResultViewState,
-  signal?: AbortSignal,
-): Promise<ExportLink> {
+async function fetchDemoExport({ format, resultId, state }: ExportRequest, signal?: AbortSignal): Promise<ExportLink> {
   const response = await postJson(`/api/example/query/export/${format}`, { result_id: resultId, ...state }, { signal });
   return readExportLink(response);
 }

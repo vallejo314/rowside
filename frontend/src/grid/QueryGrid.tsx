@@ -83,7 +83,7 @@ function ResultGrid({
             ? {
                 resultId,
                 columnLabel: column.name,
-                loadValues: (signal?: AbortSignal) => fetchValues(resultId, column.name, signal),
+                loadValues: (signal?: AbortSignal) => fetchValues({ resultId, column: column.name }, signal),
               }
             : undefined,
       })),

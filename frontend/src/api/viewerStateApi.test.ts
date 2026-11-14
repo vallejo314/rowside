@@ -59,8 +59,8 @@ describe("saved-view requests", () => {
       sorts: [{ column: "status", direction: "desc" as const }],
       filters: { status: { kind: "values" as const, values: ["open"] } },
     };
-    await createHostedApi("token").fetchRun("SELECT * FROM data LIMIT 10", undefined, undefined, grid);
-    await fetchQueryRun("SELECT * FROM data LIMIT 10", undefined, undefined, grid);
+    await createHostedApi("token").fetchRun({ sql: "SELECT * FROM data LIMIT 10", state: grid });
+    await fetchQueryRun({ sql: "SELECT * FROM data LIMIT 10", state: grid });
     for (const [, init] of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
       expect(JSON.parse(init.body as string)).toEqual({
         sql: "SELECT * FROM data LIMIT 10",

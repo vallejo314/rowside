@@ -347,7 +347,7 @@ class ViewerController {
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     try {
-      const response = await this._api.fetchRun(sql, request.controller.signal, dataset?.dataset_id);
+      const response = await this._api.fetchRun({ sql, datasetId: dataset?.dataset_id }, request.controller.signal);
       if (!this._current(request)) return { status: "cancelled" };
       this._accept(response, sql, dataset, EMPTY_GRID, this._state.columns);
       return this._success();

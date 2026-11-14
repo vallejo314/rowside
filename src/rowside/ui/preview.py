@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Sequence
+from typing import Literal, TypedDict
 
 from rowside.domain.file_info import FileInfo
 from rowside.domain.query_result import CellValue, QueryResult
@@ -11,6 +12,20 @@ MAX_COLUMNS = 10
 MAX_CELL_CHARS = 120
 TABLE_CHAR_BUDGET = 19_000  # Slack's documented hard limit is 20,000.
 SCHEMA_CHAR_BUDGET = 2_800  # Section text has a separate 3,000-character limit.
+
+
+class _TextCell(TypedDict):
+    type: Literal["raw_text"]
+    text: str
+
+
+class _NumberCell(TypedDict):
+    type: Literal["raw_number"]
+    value: int | float
+    text: str
+
+
+type _PreviewCell = _TextCell | _NumberCell
 
 
 def render_preview(
@@ -51,20 +66,7 @@ def render_preview(
     if any(index < 0 or index >= len(query_result.columns) for index in indices):
         raise ValueError("selected column index is outside the query result")
 
-    available_rows = query_result.rows[:MAX_ROWS]
-    table_rows: list[list[dict[str, str | int | float]]] = []
-    char_count = 0
-    if indices and available_rows:
-        header = [_cell(query_result.columns[index].name) for index in indices]
-        table_rows.append(header)
-        char_count = sum(len(str(cell["text"])) for cell in header)
-        for row in available_rows:
-            rendered = [_cell(row[index]) for index in indices]
-            row_chars = sum(len(str(cell["text"])) for cell in rendered)
-            if char_count + row_chars > TABLE_CHAR_BUDGET:
-                break
-            table_rows.append(rendered)
-            char_count += row_chars
+    table_rows = _table_rows(query_result, indices)
 
     shown_rows = max(0, len(table_rows) - 1)
     name = _escape(_clip(file_info.filename, MAX_CELL_CHARS))
@@ -99,6 +101,25 @@ def render_preview(
     }
 
 
+def _table_rows(query_result: QueryResult, indices: tuple[int, ...]) -> list[list[_PreviewCell]]:
+    """Build a bounded table from validated column indexes."""
+    available_rows = query_result.rows[:MAX_ROWS]
+    table_rows: list[list[_PreviewCell]] = []
+    char_count = 0
+    if indices and available_rows:
+        header = [_cell(query_result.columns[index].name) for index in indices]
+        table_rows.append(header)
+        char_count = sum(len(cell["text"]) for cell in header)
+        for row in available_rows:
+            rendered = [_cell(row[index]) for index in indices]
+            row_chars = sum(len(cell["text"]) for cell in rendered)
+            if char_count + row_chars > TABLE_CHAR_BUDGET:
+                break
+            table_rows.append(rendered)
+            char_count += row_chars
+    return table_rows
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -108,7 +129,7 @@ def _escape(text: str) -> str:
     return single_line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _cell(value: CellValue) -> dict[str, str | int | float]:
+def _cell(value: CellValue) -> _PreviewCell:
     if value is None:
         return {"type": "raw_text", "text": "null"}
     if isinstance(value, bool):

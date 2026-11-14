@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 from slack_sdk.signature import SignatureVerifier
@@ -17,6 +17,28 @@ class UntrustedSlackRequest(ValueError):
 
 class InvalidWorkObjectEvent(ValueError):
     """Report a signed request that lacks the required Work Object fields."""
+
+
+class _ExternalRef(BaseModel):
+    id: str
+    type: str
+
+
+class _DetailsEvent(BaseModel):
+    type: Literal["entity_details_requested"]
+    user: str
+    external_ref: _ExternalRef
+    entity_url: str
+    channel: str | None = None
+    message_ts: str | None = None
+    thread_ts: str | None = None
+    trigger_id: str
+
+
+class _EventEnvelope(BaseModel):
+    type: Literal["event_callback"]
+    team_id: str
+    event: _DetailsEvent
 
 
 def parse_verified_work_object_open(
@@ -46,7 +68,7 @@ def parse_verified_work_object_open(
     return _to_open(envelope)
 
 
-def parse_work_object_open_from_bolt(body: Mapping[str, Any]) -> WorkObjectOpen:
+def parse_work_object_open_from_bolt(body: Mapping[str, object]) -> WorkObjectOpen:
     """Read typed click context after Bolt has verified the Slack request.
 
     Raises:
@@ -85,25 +107,3 @@ def _to_open(envelope: _EventEnvelope) -> WorkObjectOpen:
         )
     except ValidationError as error:
         raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
-
-
-class _ExternalRef(BaseModel):
-    id: str
-    type: str
-
-
-class _DetailsEvent(BaseModel):
-    type: Literal["entity_details_requested"]
-    user: str
-    external_ref: _ExternalRef
-    entity_url: str
-    channel: str | None = None
-    message_ts: str | None = None
-    thread_ts: str | None = None
-    trigger_id: str
-
-
-class _EventEnvelope(BaseModel):
-    type: Literal["event_callback"]
-    team_id: str
-    event: _DetailsEvent

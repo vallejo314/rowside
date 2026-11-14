@@ -9,14 +9,17 @@ from threading import Event
 from time import time
 
 import pytest
+from aiohttp import ClientResponse
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from slack_sdk.errors import SlackApiError
 from slack_sdk.signature import SignatureVerifier
 
 from rowside.auth.bolt_oauth import create_bolt_user_oauth
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.bolt_events import create_work_object_bolt_app
 from rowside.slack.events_api import MAX_SLACK_EVENT_BYTES, create_slack_events_router
+from tests.factories.slack_response import http_error_response
 from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
@@ -127,10 +130,42 @@ def test_other_workspace_cannot_run_handler(tmp_path: Path) -> None:
     assert opened == []
 
 
+@pytest.mark.parametrize("raw_http", [False, True], ids=["object-response", "raw-http-response"])
+def test_listener_logging_preserves_the_original_api_failure(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, raw_http: bool
+) -> None:
+    raised: list[SlackApiError] = []
+    received: list[Exception] = []
+
+    async def fail_open(_opened: WorkObjectOpen) -> None:
+        response = http_error_response(503) if raw_http else {"error": "ratelimited"}
+        failure = SlackApiError("Synthetic Slack failure", response)  # type: ignore[no-untyped-call]
+        raised.append(failure)
+        try:
+            raise failure
+        finally:
+            if isinstance(response, ClientResponse):
+                response.close()
+
+    async def record_error(error: Exception) -> None:
+        received.append(error)
+
+    client, _opened, verifier = _app(tmp_path, on_open=fail_open, on_error=record_error)
+    body = _event_body()
+    with caplog.at_level(logging.ERROR, logger="rowside.slack.bolt_events"), client:
+        response = client.post("/slack/events", content=body, headers=_signed_headers(verifier, body))
+
+    assert response.status_code == 500
+    assert received == raised
+    expected_code = "unknown" if raw_http else "ratelimited"
+    assert f"work_object_open slack_api_error={expected_code}" in caplog.text
+
+
 def _app(
     tmp_path: Path,
     *,
     on_open: Callable[[WorkObjectOpen], Awaitable[None]] | None = None,
+    on_error: Callable[[Exception], Awaitable[None]] | None = None,
     process_before_response: bool = True,
 ) -> tuple[TestClient, list[WorkObjectOpen], SignatureVerifier]:
     opened: list[WorkObjectOpen] = []
@@ -153,6 +188,8 @@ def _app(
         on_open=on_open if on_open is not None else record_open,
         process_before_response=process_before_response,
     )
+    if on_error is not None:
+        bolt_app.error(on_error)
     app = FastAPI()
     app.include_router(create_slack_events_router(bolt_app))
     return TestClient(app), opened, verifier

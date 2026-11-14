@@ -2,7 +2,6 @@
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from slack_bolt.async_app import AsyncApp
 from slack_bolt.authorization import AuthorizeResult
@@ -12,9 +11,34 @@ from slack_sdk.errors import SlackApiError
 
 from rowside.auth.bolt_oauth import BoltUserOAuth
 from rowside.domain.work_object_open import WorkObjectOpen
+from rowside.slack.responses import error_code
 from rowside.slack.work_object_open import InvalidWorkObjectEvent, parse_work_object_open_from_bolt
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _SingleWorkspaceAuthorize(AsyncAuthorize):
+    """Give Bolt the pilot bot token only for its configured workspace."""
+
+    def __init__(self, team_id: str, bot_token: str) -> None:
+        self._team_id = team_id
+        self._bot_token = bot_token
+
+    async def __call__(
+        self,
+        *,
+        context: AsyncBoltContext,
+        enterprise_id: str | None,
+        team_id: str | None,
+        user_id: str | None,
+        actor_enterprise_id: str | None = None,
+        actor_team_id: str | None = None,
+        actor_user_id: str | None = None,
+    ) -> AuthorizeResult | None:
+        """Reject another workspace before Bolt invokes a listener."""
+        if team_id != self._team_id:
+            return None
+        return AuthorizeResult(enterprise_id=enterprise_id, team_id=team_id, bot_token=self._bot_token)
 
 
 def create_work_object_bolt_app(
@@ -50,7 +74,7 @@ def create_work_object_bolt_app(
     )
 
     @app.event("entity_details_requested")
-    async def open_details(body: dict[str, Any]) -> None:
+    async def open_details(body: dict[str, object]) -> None:
         """Pass Bolt-verified click context to the file-access handler."""
         _LOGGER.info("work_object_open received")
         try:
@@ -61,35 +85,11 @@ def create_work_object_bolt_app(
         try:
             await on_open(opened)
         except SlackApiError as error:
-            code = error.response.get("error")
-            _LOGGER.error("work_object_open slack_api_error=%s", code if isinstance(code, str) else "unknown")
+            code = error_code(error.response)
+            _LOGGER.error("work_object_open slack_api_error=%s", code if code is not None else "unknown")
             raise
         except Exception as error:
             _LOGGER.error("work_object_open handler_failed error_type=%s", type(error).__name__)
             raise
 
     return app
-
-
-class _SingleWorkspaceAuthorize(AsyncAuthorize):
-    """Give Bolt the pilot bot token only for its configured workspace."""
-
-    def __init__(self, team_id: str, bot_token: str) -> None:
-        self._team_id = team_id
-        self._bot_token = bot_token
-
-    async def __call__(
-        self,
-        *,
-        context: AsyncBoltContext,
-        enterprise_id: str | None,
-        team_id: str | None,
-        user_id: str | None,
-        actor_enterprise_id: str | None = None,
-        actor_team_id: str | None = None,
-        actor_user_id: str | None = None,
-    ) -> AuthorizeResult | None:
-        """Reject another workspace before Bolt invokes a listener."""
-        if team_id != self._team_id:
-            return None
-        return AuthorizeResult(enterprise_id=enterprise_id, team_id=team_id, bot_token=self._bot_token)

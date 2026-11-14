@@ -58,6 +58,10 @@ def test_same_resource_id_cannot_reinterpret_postgres_view_as_starrocks(tmp_path
     asyncio.run(_check_engine_scopes(tmp_path))
 
 
+def test_database_views_keep_revisions_and_authorization_scope(tmp_path: Path) -> None:
+    asyncio.run(_exercise_database_views(tmp_path))
+
+
 async def _check_engine_scopes(tmp_path: Path) -> None:
     store = ViewerStateStore(tmp_path)
     postgres = ViewerScope(team_id="T123", user_id="U123", file_id="db:warehouse")
@@ -80,10 +84,6 @@ async def _check_engine_scopes(tmp_path: Path) -> None:
         assert (await store.load(starrocks)).views == (starrocks_saved,)
     finally:
         await store.close()
-
-
-def test_database_views_keep_revisions_and_authorization_scope(tmp_path: Path) -> None:
-    asyncio.run(_exercise_database_views(tmp_path))
 
 
 async def _exercise_database_views(tmp_path: Path) -> None:

@@ -29,7 +29,7 @@ from tests.factories.row_block import EmptyRowBlockFactory
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     path = write_example_parquet(tmp_path / "example-orders.parquet")
-    with TestClient(create_app(path)) as example_client:
+    with TestClient(create_app(path, state_directory=tmp_path / "state")) as example_client:
         yield example_client
 
 
@@ -44,7 +44,7 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
         return opened
 
     monkeypatch.setattr(ContainerWorkerSession, "start", track_start)
-    with TestClient(create_app(path)) as client:
+    with TestClient(create_app(path, state_directory=tmp_path / "state")) as client:
         assert client.get("/api/example/schema").status_code == 200
         run = client.post("/api/example/query/run", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1})
         assert run.status_code == 200
@@ -145,7 +145,9 @@ def test_http_requests_reuse_and_close_one_worker(tmp_path: Path, monkeypatch: p
 
 def test_parquet_export_quota_returns_413_and_keeps_the_demo_usable(tmp_path: Path) -> None:
     source = write_example_parquet(tmp_path / "orders.parquet")
-    with TestClient(create_app(source, limits=WorkerLimits(max_export_mib=1))) as client:
+    with TestClient(
+        create_app(source, limits=WorkerLimits(max_export_mib=1), state_directory=tmp_path / "state")
+    ) as client:
         run = client.post(
             "/api/example/query/run",
             json={
@@ -163,7 +165,7 @@ def test_parquet_export_quota_returns_413_and_keeps_the_demo_usable(tmp_path: Pa
 
 def test_default_export_limit_allows_a_csv_over_eight_mib(tmp_path: Path) -> None:
     source = write_example_parquet(tmp_path / "orders.parquet")
-    with TestClient(create_app(source)) as client:
+    with TestClient(create_app(source, state_directory=tmp_path / "state")) as client:
         run = client.post(
             "/api/example/query/run",
             json={
@@ -189,7 +191,7 @@ def test_schema_accepts_other_parquet_columns(tmp_path: Path) -> None:
     finally:
         connection.close()
 
-    with TestClient(create_app(path)) as client:
+    with TestClient(create_app(path, state_directory=tmp_path / "state")) as client:
         response = client.get("/api/example/schema")
         assert response.status_code == 200
         assert [column["name"] for column in response.json()["columns"]] == ["id", "name"]
@@ -216,7 +218,7 @@ def test_schema_reads_the_fixture(client: TestClient) -> None:
 
 def test_slack_file_demo_identifies_and_queries_selected_copy(tmp_path: Path) -> None:
     path = write_example_parquet(tmp_path / "slack-example-orders.parquet")
-    with TestClient(create_app(path, source_kind="slack_file")) as client:
+    with TestClient(create_app(path, source_kind="slack_file", state_directory=tmp_path / "state")) as client:
         assert client.get("/api/example/source").json() == {
             "kind": "slack_file",
             "filename": "example-orders.parquet",
@@ -247,7 +249,7 @@ def test_schema_worker_failures_are_mapped_to_http(
 
 
 def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
-    with TestClient(create_app(tmp_path / "missing.parquet")) as client:
+    with TestClient(create_app(tmp_path / "missing.parquet", state_directory=tmp_path / "state")) as client:
         response = client.post(
             "/api/example/query/run", json={"sql": "SELECT * FROM data", "start_row": 0, "end_row": 1}
         )
@@ -261,7 +263,9 @@ def test_missing_fixture_reports_how_to_create_it(tmp_path: Path) -> None:
 
 
 def test_missing_slack_copy_names_its_download_task(tmp_path: Path) -> None:
-    with TestClient(create_app(tmp_path / "missing.parquet", source_kind="slack_file")) as client:
+    with TestClient(
+        create_app(tmp_path / "missing.parquet", source_kind="slack_file", state_directory=tmp_path / "state")
+    ) as client:
         response = client.get("/api/example/schema")
         assert response.status_code == 503
         assert "download-example-slack-file" in response.json()["detail"]
@@ -276,7 +280,7 @@ def test_demo_excel_rejection_keeps_public_status_and_message(
     result = QueryRunResult(result_id="a" * 32, block=EmptyRowBlockFactory.build())
     monkeypatch.setattr(DemoSessionManager, "run_query", AsyncMock(return_value=result))
     monkeypatch.setattr(DemoSessionManager, "fetch_query_export", AsyncMock(side_effect=ExcelExportError(reason)))
-    with TestClient(create_app(source)) as client:
+    with TestClient(create_app(source, state_directory=tmp_path / "state")) as client:
         assert (
             client.post("/api/example/query/run", json={"sql": "SELECT 1", "start_row": 0, "end_row": 1}).status_code
             == 200
@@ -297,7 +301,7 @@ def test_demo_xlsx_download_consumes_its_ticket(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(
         DemoSessionManager, "fetch_query_export", AsyncMock(return_value=SnapshotExportResult.from_bytes(payload))
     )
-    with TestClient(create_app(source)) as client:
+    with TestClient(create_app(source, state_directory=tmp_path / "state")) as client:
         assert (
             client.post("/api/example/query/run", json={"sql": "SELECT 1", "start_row": 0, "end_row": 1}).status_code
             == 200

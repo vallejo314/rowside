@@ -45,6 +45,74 @@ from tests.factories.slack_file import SlackFileMetadataFactory
 from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
 
+class _FakeSupervisor:
+    def __init__(self, root: Path, expected_bytes: bytes, expected_reader: FileReader) -> None:
+        self.root = root
+        self.expected_bytes = expected_bytes
+        self.expected_reader = expected_reader
+        self.opened_count = 0
+        self.closed_sessions: list[str] = []
+        self.client_closed = False
+        self.source: Path | None = None
+
+    async def open(self, source_key: str, reader: FileReader) -> str:
+        assert reader == self.expected_reader
+        self.opened_count += 1
+        self.source = self.root / source_key / "source"
+        assert self.source.read_bytes() == self.expected_bytes
+        return "a" * 32
+
+    async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
+        assert session_id == "a" * 32
+        return ResultSchema(columns=(Column(name="value", data_type="BIGINT"),))
+
+    async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
+        assert session_id == "a" * 32
+        return QueryApplyResult(result_id="0" * 32, block=_block())
+
+    async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
+        assert session_id == "a" * 32
+        assert request.sql == "SELECT 1 AS value"
+        return QueryRunResult(result_id="0" * 32, block=_block())
+
+    async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
+        return _block()
+
+    async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        return SnapshotJsonPage(records=('{"value":1}',), start_row=request.start_row, end_of_result=True)
+
+    async def fetch_query_export(
+        self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
+    ) -> SnapshotExportResult:
+        assert request.result_id == "0" * 32
+        assert request.sorts[0].column == "value"
+        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
+        return SnapshotExportResult.from_bytes(content)
+
+    async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
+        return TooManyValues()
+
+    async def close(self, session_id: str) -> None:
+        assert session_id == "a" * 32
+        assert self.source is not None
+        self.closed_sessions.append(session_id)
+
+    async def aclose(self) -> None:
+        self.client_closed = True
+
+
 @pytest.mark.parametrize(
     ("filename", "file_bytes", "reader"),
     [
@@ -64,6 +132,7 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
         viewer_origin="https://viewer.example.com",
         oauth_database=tmp_path / "oauth.sqlite3",
         private_file_root=tmp_path / "private",
+        state_directory=tmp_path / "viewer-state",
     )
     oauth = AsyncMock(spec=AsyncWebClient)
     oauth.oauth_v2_access.return_value = {
@@ -285,74 +354,6 @@ def _signed_headers(verifier: SignatureVerifier, body: bytes) -> dict[str, str]:
     signature = verifier.generate_signature(timestamp=timestamp, body=body)
     assert signature is not None
     return {"X-Slack-Request-Timestamp": timestamp, "X-Slack-Signature": signature}
-
-
-class _FakeSupervisor:
-    def __init__(self, root: Path, expected_bytes: bytes, expected_reader: FileReader) -> None:
-        self.root = root
-        self.expected_bytes = expected_bytes
-        self.expected_reader = expected_reader
-        self.opened_count = 0
-        self.closed_sessions: list[str] = []
-        self.client_closed = False
-        self.source: Path | None = None
-
-    async def open(self, source_key: str, reader: FileReader) -> str:
-        assert reader == self.expected_reader
-        self.opened_count += 1
-        self.source = self.root / source_key / "source"
-        assert self.source.read_bytes() == self.expected_bytes
-        return "a" * 32
-
-    async def fetch_schema(self, session_id: str, *, dataset_id: str | None = None) -> ResultSchema:
-        assert session_id == "a" * 32
-        return ResultSchema(columns=(Column(name="value", data_type="BIGINT"),))
-
-    async def workbook_catalog(self, session_id: str) -> WorkbookCatalog:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def workbook_preview(self, session_id: str, request: WorkbookPreviewRequest) -> WorkbookPreview:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def workbook_inspect(self, session_id: str, request: WorkbookSelection) -> WorkbookInspection:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def workbook_import(self, session_id: str, request: WorkbookSelection) -> WorkbookDataset:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
-        assert session_id == "a" * 32
-        return QueryApplyResult(result_id="0" * 32, block=_block())
-
-    async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
-        assert session_id == "a" * 32
-        assert request.sql == "SELECT 1 AS value"
-        return QueryRunResult(result_id="0" * 32, block=_block())
-
-    async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> RowBlock:
-        return _block()
-
-    async def fetch_query_json(self, session_id: str, request: SnapshotRowRequest) -> SnapshotJsonPage:
-        return SnapshotJsonPage(records=('{"value":1}',), start_row=request.start_row, end_of_result=True)
-
-    async def fetch_query_export(
-        self, session_id: str, format: ExportFormat, request: SnapshotExportRequest
-    ) -> SnapshotExportResult:
-        assert request.result_id == "0" * 32
-        assert request.sorts[0].column == "value"
-        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
-        return SnapshotExportResult.from_bytes(content)
-
-    async def fetch_query_values(self, session_id: str, request: SnapshotValuesRequest) -> ValueOptionsResult:
-        return TooManyValues()
-
-    async def close(self, session_id: str) -> None:
-        assert session_id == "a" * 32
-        assert self.source is not None
-        self.closed_sessions.append(session_id)
-
-    async def aclose(self) -> None:
-        self.client_closed = True
 
 
 def _block() -> RowBlock:

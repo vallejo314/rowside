@@ -49,6 +49,73 @@ from rowside.worker.supervisor.manager import WorkerSupervisor
 from tests.factories.row_block import EmptyRowBlockFactory
 
 
+class _FakeWorker:
+    def __init__(self, path: Path, reader: FileReader) -> None:
+        self.path = path
+        self.reader = reader
+        self.closed = False
+        self.started = False
+        self.fail_close = False
+
+    @property
+    def is_running(self) -> bool:
+        return self.started and not self.closed
+
+    async def start(self) -> Self:
+        self.started = True
+        return self
+
+    async def fetch_schema(self, *, dataset_id: str | None = None) -> ResultSchema:
+        return ResultSchema(columns=())
+
+    async def workbook_catalog(self) -> WorkbookCatalog:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
+        raise AssertionError("This fixture is not an Excel workbook")
+
+    async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
+        return QueryApplyResult(
+            result_id="0" * 32,
+            block=EmptyRowBlockFactory.build(start_row=request.start_row),
+        )
+
+    async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
+        return QueryRunResult(
+            result_id="0" * 32,
+            block=EmptyRowBlockFactory.build(start_row=request.start_row),
+        )
+
+    async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
+        return EmptyRowBlockFactory.build(start_row=request.start_row)
+
+    async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
+        return SnapshotJsonPage(records=(), start_row=request.start_row, end_of_result=True)
+
+    async def fetch_query_export(self, format: ExportFormat, request: SnapshotExportRequest) -> SnapshotExportResult:
+        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
+        return SnapshotExportResult.from_bytes(content)
+
+    async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
+        return TooManyValues()
+
+    async def close(self) -> None:
+        if self.fail_close:
+            raise RuntimeError("Docker unavailable")
+        self.closed = True
+
+
+class _MissingResultWorker(_FakeWorker):
+    async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
+        raise UnknownSqlSnapshotError("result expired")
+
+
 def test_supervisor_runs_one_worker_and_removes_its_private_file(tmp_path: Path) -> None:
     source_key = "a" * 32
     source = _source(tmp_path, source_key)
@@ -492,70 +559,3 @@ def _source(root: Path, key: str) -> Path:
     source = directory / "source"
     source.write_bytes(b"PAR1examplePAR1")
     return source
-
-
-class _FakeWorker:
-    def __init__(self, path: Path, reader: FileReader) -> None:
-        self.path = path
-        self.reader = reader
-        self.closed = False
-        self.started = False
-        self.fail_close = False
-
-    @property
-    def is_running(self) -> bool:
-        return self.started and not self.closed
-
-    async def start(self) -> Self:
-        self.started = True
-        return self
-
-    async def fetch_schema(self, *, dataset_id: str | None = None) -> ResultSchema:
-        return ResultSchema(columns=())
-
-    async def workbook_catalog(self) -> WorkbookCatalog:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def workbook_preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def workbook_inspect(self, request: WorkbookSelection) -> WorkbookInspection:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def workbook_import(self, request: WorkbookSelection) -> WorkbookDataset:
-        raise AssertionError("This fixture is not an Excel workbook")
-
-    async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
-        return QueryApplyResult(
-            result_id="0" * 32,
-            block=EmptyRowBlockFactory.build(start_row=request.start_row),
-        )
-
-    async def run_query(self, request: QueryRowRequest) -> QueryRunResult:
-        return QueryRunResult(
-            result_id="0" * 32,
-            block=EmptyRowBlockFactory.build(start_row=request.start_row),
-        )
-
-    async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
-        return EmptyRowBlockFactory.build(start_row=request.start_row)
-
-    async def fetch_query_json(self, request: SnapshotRowRequest) -> SnapshotJsonPage:
-        return SnapshotJsonPage(records=(), start_row=request.start_row, end_of_result=True)
-
-    async def fetch_query_export(self, format: ExportFormat, request: SnapshotExportRequest) -> SnapshotExportResult:
-        content = b"value\r\n1\r\n" if format == "csv" else b"PAR1fakePAR1"
-        return SnapshotExportResult.from_bytes(content)
-
-    async def fetch_query_values(self, request: SnapshotValuesRequest) -> ValueOptionsResult:
-        return TooManyValues()
-
-    async def close(self) -> None:
-        if self.fail_close:
-            raise RuntimeError("Docker unavailable")
-        self.closed = True
-
-
-class _MissingResultWorker(_FakeWorker):
-    async def fetch_query_rows(self, request: SnapshotRowRequest) -> RowBlock:
-        raise UnknownSqlSnapshotError("result expired")

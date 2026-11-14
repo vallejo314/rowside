@@ -10,7 +10,6 @@ import pytest
 
 from rowside.data.duckdb_connection import open_restricted_source_connection
 from rowside.data.snapshot_query import (
-    _quote_nonfinite_json_tokens,
     fetch_snapshot_csv,
     fetch_snapshot_json_rows,
     fetch_snapshot_parquet,
@@ -353,12 +352,6 @@ def test_json_page_quotes_nested_nonfinite_values(tmp_path: Path) -> None:
         }
         assert "9007199254740993" in record
         cache.close()
-
-
-def test_nonfinite_json_rewrite_preserves_strings_and_number_spelling() -> None:
-    record = r'{"text":"\"NaN\" and \\Infinity","exact":0.123456789012345678901,"value":-Infinity}'
-    expected = r'{"text":"\"NaN\" and \\Infinity","exact":0.123456789012345678901,"value":"-Infinity"}'
-    assert _quote_nonfinite_json_tokens(record) == expected
 
 
 def test_json_page_rejects_a_response_over_the_byte_limit(tmp_path: Path) -> None:

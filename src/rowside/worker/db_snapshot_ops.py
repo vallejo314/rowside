@@ -1,7 +1,5 @@
 """Serve owned database snapshots after a source connection is released."""
 
-from typing import Any
-
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import (
     fetch_snapshot_csv,
@@ -11,6 +9,9 @@ from rowside.data.snapshot_query import (
     fetch_snapshot_values,
     fetch_snapshot_xlsx,
 )
+from rowside.domain.query_session import SnapshotExportResult, SnapshotJsonPage
+from rowside.domain.row_block import RowBlock
+from rowside.domain.string_filter import ValueOptionsResult
 from rowside.worker.db_protocol import DatabaseWorkerRequest
 
 
@@ -20,7 +21,7 @@ def execute_database_snapshot_operation(
     store: DatabaseSnapshotStore,
     resource_id: str,
     max_export_bytes: int,
-) -> Any:
+) -> RowBlock | SnapshotJsonPage | SnapshotExportResult | ValueOptionsResult:
     """Apply paging, JSON, values, or export to the caller's frozen result."""
     with store.acquire(request.owner, resource_id, _result_id(request)) as (snapshot, local):
         if request.operation == "rows":

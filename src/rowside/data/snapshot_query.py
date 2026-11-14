@@ -1,27 +1,20 @@
 """Page and export one materialized SQL result without rerunning its SELECT."""
 
-import csv
-import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
 import duckdb
 
-from rowside.data.json_output import format_json_record
+from rowside.data.csv_output import write_csv
+from rowside.data.json_output import format_json_record, quote_nonfinite_json_tokens
 from rowside.data.row_display import display_char_limit, display_column_sql, display_value
+from rowside.data.snapshot_sql import ordered_snapshot_query
+from rowside.data.snapshot_xlsx import validate_xlsx_size
 from rowside.data.sql_identifiers import column_sql, quoted_identifier
 from rowside.data.sql_snapshot import SqlSnapshot
 from rowside.data.sql_types import is_numeric_type
-from rowside.data.string_filter_sql import InvalidColumnError, string_filter_sql
 from rowside.data.xlsx_export import write_xlsx
-from rowside.domain.excel_export import (
-    MAX_EXCEL_CELL_CHARACTERS,
-    MAX_EXCEL_CELLS,
-    MAX_EXCEL_CONTENT_BYTES,
-    ExcelExportError,
-    ExcelExportReason,
-)
 from rowside.domain.query_errors import InvalidSqlError, RowBlockTooLargeError
 from rowside.domain.query_session import (
     SnapshotExportRequest,
@@ -29,34 +22,16 @@ from rowside.domain.query_session import (
     SnapshotJsonPage,
 )
 from rowside.domain.row_block import MAX_BLOCK_RESPONSE_BYTES, RowBlock
-from rowside.domain.row_request import RowRequest, SortKey
+from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
 from rowside.domain.string_filter import (
     MAX_DISTINCT_VALUES,
     MAX_PICKER_VALUE_CHARACTERS,
-    StringFilter,
     TooManyValues,
     ValueChoices,
     ValueOptionsResult,
     ValuesTooLong,
 )
-
-_JSON_STRING_OR_NONFINITE = re.compile(
-    r"""
-    (?P<string> "(?:\\.|[^"\\])*" )
-    |
-    (?P<token> (?<=[\s:,\[]) -?(?:nan|inf(?:inity)?) (?=[\s,\]}]) )
-    """,
-    re.VERBOSE | re.IGNORECASE,
-)
-"""Match complete JSON strings or bare nonfinite values between JSON separators.
-
-The string branch consumes escaped quotes and backslashes first, keeping token-like
-text inside strings untouched.
-"""
-
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
-_IGNORED_FORMULA_LEADING = " \t\r\n\v\f\u00a0\ufeff\x00"
 
 
 def fetch_snapshot_rows(
@@ -113,7 +88,7 @@ def fetch_snapshot_json_rows(
     records: list[str] = []
     remaining = MAX_BLOCK_RESPONSE_BYTES
     for row in rows[:block_size]:
-        record = format_json_record(_quote_nonfinite_json_tokens(cast(str, row[0])), max_bytes=remaining)
+        record = format_json_record(quote_nonfinite_json_tokens(cast(str, row[0])), max_bytes=remaining)
         records.append(record)
         remaining -= len(record.encode("utf-8"))
     page = SnapshotJsonPage(
@@ -139,17 +114,16 @@ def fetch_snapshot_csv(
         column_sql(column.name, alias="result") if column.data_type == "BLOB" else _export_column_sql(column)
         for column in snapshot.columns
     )
-    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
-    output = _BoundedCsv(max_bytes)
-    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-    writer.writerow(_spreadsheet_safe_csv_field(column.name) for column in snapshot.columns)
+    query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
     try:
-        cursor = connection.execute(query, parameters)
-        while rows := cursor.fetchmany(200):
-            writer.writerows(tuple(_spreadsheet_safe_csv_field(value) for value in row) for row in rows)
+        content = write_csv(
+            snapshot.columns,
+            _csv_rows(query, parameters, connection=connection),
+            max_bytes=max_bytes,
+        )
     except duckdb.Error as error:
         raise InvalidSqlError(str(error)[:1024]) from error
-    return SnapshotExportResult.from_bytes(output.content().encode("utf-8"))
+    return SnapshotExportResult.from_bytes(content)
 
 
 def fetch_snapshot_parquet(
@@ -166,7 +140,7 @@ def fetch_snapshot_parquet(
     temporary file's size, reads it for transport, then removes it.
     """
     projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
-    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
+    query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
     target = "'" + str(output_path).replace("'", "''") + "'"
     output_path.unlink(missing_ok=True)
     try:
@@ -199,9 +173,9 @@ def fetch_snapshot_xlsx(
     interval, and out-of-range date details.
     """
     projection = ", ".join(_export_column_sql(column) for column in snapshot.columns)
-    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
+    query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
     try:
-        _validate_xlsx_size(query, parameters, snapshot.columns, connection=connection)
+        validate_xlsx_size(query, parameters, snapshot.columns, connection=connection)
         connection.execute(query, parameters)
         content = write_xlsx(
             snapshot.columns,
@@ -258,30 +232,13 @@ def _export_column_sql(column: Column) -> str:
     return f"CAST({reference} AS VARCHAR) AS {quoted_identifier(column.name)}"
 
 
-def _validate_xlsx_size(
-    query: str,
-    parameters: list[object],
-    columns: tuple[Column, ...],
-    *,
-    connection: duckdb.DuckDBPyConnection,
-) -> None:
-    """Reject oversized cell content before Python or the workbook buffers it."""
-    text = [f"CAST({column_sql(column.name, alias='checked')} AS VARCHAR)" for column in columns]
-    byte_lengths = ", ".join(f"octet_length(encode({expression}))" for expression in text)
-    character_lengths = ", ".join(f"length({expression})" for expression in text)
-    size = connection.execute(
-        f"SELECT count(*), coalesce(sum(list_sum([{byte_lengths}])), 0), "
-        f"coalesce(max(list_max([{character_lengths}])), 0) FROM ({query}) AS checked",
-        parameters,
-    ).fetchone()
-    assert size is not None
-    if (size[0] + 1) * len(columns) > MAX_EXCEL_CELLS:
-        raise ExcelExportError(ExcelExportReason.CELL_COUNT)
-    if size[2] > MAX_EXCEL_CELL_CHARACTERS:
-        raise ExcelExportError(ExcelExportReason.CELL_LENGTH)
-    header_bytes = sum(len(column.name.encode("utf-8")) for column in columns)
-    if size[1] + header_bytes > MAX_EXCEL_CONTENT_BYTES:
-        raise ExcelExportError(ExcelExportReason.CONTENT_SIZE)
+def _csv_rows(
+    query: str, parameters: list[object], *, connection: duckdb.DuckDBPyConnection
+) -> Iterator[tuple[object, ...]]:
+    """Run the query after the CSV header fits, then fetch rows in batches of 200."""
+    cursor = connection.execute(query, parameters)
+    while rows := cursor.fetchmany(200):
+        yield from rows
 
 
 def _xlsx_rows(connection: duckdb.DuckDBPyConnection) -> Iterator[tuple[object, ...]]:
@@ -310,7 +267,7 @@ def _fetch_page(
     Raises:
         InvalidSqlError: If a column is invalid or DuckDB rejects the page.
     """
-    query, parameters = _ordered_result_query(request.sorts, request.filters, snapshot, projection)
+    query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
     block_size = request.end_row - request.start_row
     try:
         return connection.execute(
@@ -319,65 +276,3 @@ def _fetch_page(
         ).fetchall()
     except duckdb.Error as error:
         raise InvalidSqlError(str(error)[:1024]) from error
-
-
-def _ordered_result_query(
-    sorts: tuple[SortKey, ...],
-    filters: dict[str, StringFilter],
-    snapshot: SqlSnapshot,
-    projection: str,
-) -> tuple[str, list[object]]:
-    """Build the filtered, sorted query used by pages and full exports."""
-    names = {column.name for column in snapshot.columns}
-    if any(sort.column not in names for sort in sorts):
-        raise InvalidSqlError("Unknown query result sort column")
-    try:
-        predicate, parameters = string_filter_sql(
-            filters, {column.name: column.data_type for column in snapshot.columns}, alias="result"
-        )
-    except InvalidColumnError as error:
-        raise InvalidSqlError(str(error)) from error
-    order_clauses = [f"{column_sql(sort.column, alias='result')} {sort.direction.upper()} NULLS LAST" for sort in sorts]
-    order_clauses.append(f"{column_sql(snapshot.order_column, alias='result')} ASC")
-    order_sql = ", ".join(order_clauses)
-    return (
-        f"SELECT {projection} FROM {quoted_identifier(snapshot.table_name)} AS result "
-        f"WHERE {predicate} ORDER BY {order_sql}",
-        list(parameters),
-    )
-
-
-def _spreadsheet_safe_csv_field(value: object) -> object:
-    """Keep text that looks like a formula from executing in spreadsheets."""
-    if not isinstance(value, str):
-        return value
-    if value.lstrip(_IGNORED_FORMULA_LEADING).startswith(_FORMULA_PREFIXES):
-        return "\t" + value
-    return value
-
-
-class _BoundedCsv:
-    """Collect CSV chunks up to the UTF-8 byte limit."""
-
-    def __init__(self, max_bytes: int) -> None:
-        self._parts: list[str] = []
-        self._size = 0
-        self._max_bytes = max_bytes
-
-    def write(self, value: str) -> int:
-        """Add a CSV chunk, raising an error if it exceeds the byte limit."""
-        size = len(value.encode("utf-8"))
-        if self._size + size > self._max_bytes:
-            raise RowBlockTooLargeError("CSV export exceeds the configured size limit")
-        self._parts.append(value)
-        self._size += size
-        return len(value)
-
-    def content(self) -> str:
-        """Join the CSV chunks after the query finishes."""
-        return "".join(self._parts)
-
-
-def _quote_nonfinite_json_tokens(record: str) -> str:
-    """Quote bare nonfinite values while leaving JSON strings and numbers intact."""
-    return _JSON_STRING_OR_NONFINITE.sub(lambda match: match.group("string") or f'"{match.group("token")}"', record)

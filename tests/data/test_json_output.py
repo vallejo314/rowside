@@ -2,7 +2,7 @@
 
 import pytest
 
-from rowside.data.json_output import format_json_record
+from rowside.data.json_output import format_json_record, quote_nonfinite_json_tokens
 from rowside.domain.query_errors import RowBlockTooLargeError
 
 
@@ -37,3 +37,9 @@ def test_indentation_budget_counts_utf8_and_inserted_whitespace() -> None:
         format_json_record(source, max_bytes=size - 1)
     with pytest.raises(RowBlockTooLargeError):
         format_json_record("[" * 1000 + "0" + "]" * 1000, max_bytes=4096)
+
+
+def test_nonfinite_json_rewrite_preserves_strings_and_number_spelling() -> None:
+    record = r'{"text":"\"NaN\" and \\Infinity","exact":0.123456789012345678901,"value":-Infinity}'
+    expected = r'{"text":"\"NaN\" and \\Infinity","exact":0.123456789012345678901,"value":"-Infinity"}'
+    assert quote_nonfinite_json_tokens(record) == expected

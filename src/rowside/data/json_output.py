@@ -6,6 +6,25 @@ from rowside.domain.query_errors import RowBlockTooLargeError
 
 _TOKENS = re.compile(r'"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:]+')
 
+_JSON_STRING_OR_NONFINITE = re.compile(
+    r"""
+    (?P<string> "(?:\\.|[^"\\])*" )
+    |
+    (?P<token> (?<=[\s:,\[]) -?(?:nan|inf(?:inity)?) (?=[\s,\]}]) )
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+"""Match complete JSON strings or bare nonfinite values between JSON separators.
+
+The string branch consumes escaped quotes and backslashes first, keeping token-like
+text inside strings untouched.
+"""
+
+
+def quote_nonfinite_json_tokens(record: str) -> str:
+    """Quote bare nonfinite values while leaving JSON strings and numbers intact."""
+    return _JSON_STRING_OR_NONFINITE.sub(lambda match: match.group("string") or f'"{match.group("token")}"', record)
+
 
 def format_json_record(record: str, *, max_bytes: int) -> str:
     """Format trusted JSON without parsing numbers or recursing through containers.

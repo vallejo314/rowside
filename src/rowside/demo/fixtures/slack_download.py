@@ -17,6 +17,23 @@ from rowside.settings import DEFAULT_POST_RECORD_DIRECTORY
 from rowside.slack.file_download import download_slack_file
 
 
+class _UploadRecord(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    file_id: str = Field(pattern=r"^F[A-Z0-9]+$")
+
+
+class _DownloadableFile(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(pattern=r"^F[A-Z0-9]+$")
+    name: Literal["example-orders.parquet"]
+    size: int = Field(gt=0, le=MAX_PREVIEW_FILE_BYTES)
+    file_access: Literal["visible"]
+    is_external: Literal[False]
+    url_private_download: str = Field(min_length=1)
+
+
 def download_example_slack_file(record_path: Path, destination: Path, *, token: str) -> Path:
     """Download the recorded synthetic Slack file for the local demo.
 
@@ -80,23 +97,6 @@ def main() -> None:
     path = download_example_slack_file(record, DOWNLOADED_FIXTURE_PATH, token=token)
     print(f"Downloaded the posted example Parquet to {path.resolve()}")
     print("Run: ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev demo")
-
-
-class _UploadRecord(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    file_id: str = Field(pattern=r"^F[A-Z0-9]+$")
-
-
-class _DownloadableFile(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = Field(pattern=r"^F[A-Z0-9]+$")
-    name: Literal["example-orders.parquet"]
-    size: int = Field(gt=0, le=MAX_PREVIEW_FILE_BYTES)
-    file_access: Literal["visible"]
-    is_external: Literal[False]
-    url_private_download: str = Field(min_length=1)
 
 
 if __name__ == "__main__":

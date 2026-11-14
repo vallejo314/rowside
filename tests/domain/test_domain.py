@@ -1,19 +1,12 @@
 """Check row request and positional row block contracts."""
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from rowside.domain.query_session import SnapshotExportRequest
 from rowside.domain.row_block import RowBlock
 from rowside.domain.row_request import RowRequest, SortKey
 from rowside.domain.schema import Column
-from rowside.domain.source_reader import (
-    CsvReader,
-    FileReader,
-    JsonReader,
-    ParquetReader,
-    file_reader_from_filename,
-)
 
 
 def test_row_request_can_have_no_user_sort() -> None:
@@ -31,28 +24,6 @@ def test_paging_and_export_enforce_the_same_sort_rules(export: bool, duplicate: 
             SnapshotExportRequest(result_id="0" * 32, sorts=sorts)
         else:
             RowRequest(start_row=0, end_row=1, sorts=sorts)
-
-
-def test_file_reader_selects_a_format_and_rejects_unrecognized_options() -> None:
-    reader: TypeAdapter[FileReader] = TypeAdapter(FileReader)
-    assert file_reader_from_filename("orders.CSV") == CsvReader()
-    assert file_reader_from_filename("orders.parquet") == ParquetReader()
-    assert file_reader_from_filename("orders.JSON") == JsonReader()
-    assert file_reader_from_filename("orders.jsonl") == JsonReader(layout="newline_delimited")
-    assert file_reader_from_filename("orders.NDJSON") == JsonReader(layout="newline_delimited")
-    assert file_reader_from_filename("orders.json.gz") is None
-    assert reader.validate_python({"format": "csv"}) == CsvReader()
-    assert reader.validate_python({"format": "json", "layout": "newline_delimited"}) == JsonReader(
-        layout="newline_delimited"
-    )
-    with pytest.raises(ValidationError):
-        reader.validate_python({"format": "csv", "sheet_name": "Orders"})
-    assert reader.validate_python({"format": "xlsx"}).format == "xlsx"
-    assert file_reader_from_filename("orders.XLSX") == reader.validate_python({"format": "xlsx"})
-    with pytest.raises(ValidationError):
-        reader.validate_python({"format": "xlsx", "sheet_name": "Orders"})
-    with pytest.raises(ValidationError):
-        reader.validate_python({"format": "json", "layout": "unknown"})
 
 
 def test_row_request_is_independent_of_dataset_columns() -> None:

@@ -121,22 +121,32 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
     except (AttributeError, ClientError, TimeoutError, ValueError):
         # The SDK can fail before returning a response whose body is not an object.
         raise SlackFileLookupUnavailable("Could not check Slack file access") from None
-    try:
-        identity = _SlackIdentity.model_validate(response_data(auth_response))
-    except ValidationError:
-        _LOGGER.warning("viewer_file_access denied reason=identity_metadata")
-        raise SlackFileAccessDenied("Slack file access denied") from None
-    if identity.bot_id is not None or identity.team_id != scope.team_id or identity.user_id != scope.user_id:
-        _LOGGER.warning("viewer_file_access denied reason=identity_mismatch")
-        raise SlackFileAccessDenied("Slack file access denied")
+    _require_viewer_identity(scope, auth_response)
     try:
         file_response = await client.files_info(file=scope.file_id)
     except SlackApiError as error:
         _raise_slack_lookup_error(error)
     except (AttributeError, ClientError, TimeoutError, ValueError):
         raise SlackFileLookupUnavailable("Could not check Slack file access") from None
+    return _validate_file_download(scope, file_response)
+
+
+def _require_viewer_identity(scope: ViewerScope, response: object) -> None:
+    """Reject bot tokens and identities outside the assigned viewer scope."""
     try:
-        file = _SlackFile.model_validate(response_data(file_response).get("file"))
+        identity = _SlackIdentity.model_validate(response_data(response))
+    except ValidationError:
+        _LOGGER.warning("viewer_file_access denied reason=identity_metadata")
+        raise SlackFileAccessDenied("Slack file access denied") from None
+    if identity.bot_id is not None or identity.team_id != scope.team_id or identity.user_id != scope.user_id:
+        _LOGGER.warning("viewer_file_access denied reason=identity_mismatch")
+        raise SlackFileAccessDenied("Slack file access denied")
+
+
+def _validate_file_download(scope: ViewerScope, response: object) -> AuthorizedSlackDownload:
+    """Check file metadata and the private URL before allowing a host download."""
+    try:
+        file = _SlackFile.model_validate(response_data(response).get("file"))
     except ValidationError:
         raise UnsupportedSlackFile("Slack returned invalid file metadata") from None
     if file.id != scope.file_id or file.file_access not in (None, "visible"):

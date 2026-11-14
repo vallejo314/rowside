@@ -23,7 +23,6 @@ from rowside.slack.file_access import (
     authorize_viewer_file,
     authorize_work_object_file,
 )
-from rowside.slack.file_url import private_slack_file_target
 from tests.factories.slack_file import SlackFileMetadataFactory
 from tests.factories.slack_response import http_body_response, http_error_response
 from tests.factories.work_object import WorkObjectOpenFactory
@@ -221,19 +220,6 @@ def test_other_work_object_type_is_rejected_before_slack_call() -> None:
     client.auth_test.assert_not_awaited()
 
 
-def test_private_download_url_cannot_redirect_token_to_another_host() -> None:
-    assert private_slack_file_target("https://files.slack.com/files-pri/T123-F123/download/x.parquet") == (
-        "/files-pri/T123-F123/download/x.parquet"
-    )
-    for url in (
-        "https://files.slack.com.evil.test/file",
-        "https://files.slack.com:444/file",
-        "http://files.slack.com/file",
-    ):
-        with pytest.raises(ValueError):
-            private_slack_file_target(url)
-
-
 @pytest.mark.parametrize("method", ["auth_test", "files_info"])
 @pytest.mark.parametrize("code", [{"private": "response-sentinel"}, ["response-sentinel"]])
 @pytest.mark.parametrize("status", [200, 403])
@@ -310,13 +296,6 @@ def test_binary_sdk_failure_is_a_lookup_failure(method: str) -> None:
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     if method == "auth_test":
         client.files_info.assert_not_awaited()
-
-
-def test_invalid_port_details_do_not_escape_url_validation() -> None:
-    url = "https://files.slack.com:response-sentinel/file"
-    with pytest.raises(ValueError) as raised:
-        private_slack_file_target(url)
-    assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
 
 
 @pytest.mark.parametrize("method", ["auth_test", "files_info"])

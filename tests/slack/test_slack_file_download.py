@@ -1,4 +1,4 @@
-"""Check cancellation does not outlive a private-file writer."""
+"""Check bounded downloads, atomic replacement and writer cancellation."""
 
 import asyncio
 from http.client import HTTPException
@@ -25,9 +25,7 @@ def test_text_download_keeps_the_original_bytes(
 ) -> None:
     response = Mock(status=200)
     response.read1.side_effect = [body, b""]
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
+    connection = _mock_connection(monkeypatch, response)
     destination = tmp_path / "source"
 
     result = file_download.download_slack_file(
@@ -50,11 +48,9 @@ def test_transport_failure_is_a_download_error(
     failure = failure_type("transfer failed")
     response = Mock(status=200)
     response.read1.side_effect = [b"id\n", failure]
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
+    connection = _mock_connection(monkeypatch, response)
     if stage != "read1":
         getattr(connection, stage).side_effect = failure
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
     destination = tmp_path / "private" / "source"
 
     with pytest.raises(file_download.SlackFileDownloadError) as raised:
@@ -139,9 +135,7 @@ def test_eof_after_deadline_does_not_replace_existing_destination(
 
     response = Mock(status=200)
     response.read1.side_effect = read
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
+    _mock_connection(monkeypatch, response)
     monkeypatch.setattr(file_download, "monotonic", lambda: clock[0])
     destination = tmp_path / "source"
     destination.write_bytes(b"previous")
@@ -160,10 +154,8 @@ def test_failed_connection_close_does_not_skip_temporary_cleanup(
 ) -> None:
     response = Mock(status=200)
     response.read1.side_effect = [b"short", b""]
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
+    connection = _mock_connection(monkeypatch, response)
     connection.close.side_effect = OSError("close failed")
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
 
     with pytest.raises(file_download.SlackFileDownloadError, match="reported size"):
         file_download.download_slack_file(
@@ -177,9 +169,7 @@ def test_failed_connection_close_does_not_skip_temporary_cleanup(
 def test_failed_temporary_removal_preserves_transfer_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     response = Mock(status=200)
     response.read1.side_effect = [b"short", b""]
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
+    connection = _mock_connection(monkeypatch, response)
     unlink = Path.unlink
 
     def locked(path: Path, missing_ok: bool = False) -> None:
@@ -201,10 +191,8 @@ def test_valid_download_survives_connection_cleanup_failure(
 ) -> None:
     response = Mock(status=200)
     response.read1.side_effect = [b"id\n", b""]
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
+    connection = _mock_connection(monkeypatch, response)
     connection.close.side_effect = OSError("close failed")
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
     destination = tmp_path / "source"
 
     assert (
@@ -233,9 +221,7 @@ def test_invalid_file_never_replaces_an_existing_destination(
 ) -> None:
     response = Mock(status=200)
     response.read1.side_effect = [body, b""]
-    connection = Mock(sock=None)
-    connection.getresponse.return_value = response
-    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
+    _mock_connection(monkeypatch, response)
     destination = tmp_path / "source"
     destination.write_bytes(b"previous")
     with pytest.raises(file_download.SlackFileDownloadError):
@@ -256,3 +242,10 @@ def test_uncancelled_async_download_preserves_writer_failure(tmp_path: Path, mon
             )
         )
     assert raised.value is failure
+
+
+def _mock_connection(monkeypatch: pytest.MonkeyPatch, response: Mock) -> Mock:
+    connection = Mock(sock=None)
+    connection.getresponse.return_value = response
+    monkeypatch.setattr(file_download, "HTTPSConnection", lambda host, timeout: connection)
+    return connection

@@ -41,8 +41,7 @@ function createViewerStateApi(
     updateShared: (request) => post<SavedView>("shared-views/update", request),
     deleteShared: (request) => post<DeletedView>("shared-views/delete", request),
     copyToPrivate: (request) => post<SavedView>("shared-views/copy-private", request),
-    savePreferences: (theme, expectedRevision) =>
-      post<Preferences>("preferences", { theme, expected_revision: expectedRevision }),
+    savePreferences: ({ theme, expected_revision }) => post<Preferences>("preferences", { theme, expected_revision }),
   };
 }
 

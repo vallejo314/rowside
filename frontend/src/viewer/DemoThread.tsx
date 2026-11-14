@@ -1,21 +1,17 @@
 import { useEffect, useState } from "react";
-
-type Reply = { ts: string; text: string; viewer_path: string };
+import { fetchDemoThreadReplies } from "../api/demoThreadApi";
+import type { DemoThreadReply } from "../api/types";
 
 /** Preview local shared-view replies with links that open the normal viewer. */
 function DemoThread() {
-  const [replies, setReplies] = useState<Reply[]>([]);
+  const [replies, setReplies] = useState<DemoThreadReply[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const response = await fetch("/api/example/shared-replies", { signal: controller.signal });
-        if (!response.ok) throw new Error("Could not read the example thread.");
-        const data: unknown = await response.json();
-        if (!Array.isArray(data) || !data.every(_isReply))
-          throw new Error("The example thread returned invalid replies.");
+        const data = await fetchDemoThreadReplies(controller.signal);
         if (!controller.signal.aborted) {
           setReplies(data.slice(-100));
           setError(null);
@@ -62,17 +58,6 @@ function DemoThread() {
         ))}
       </section>
     </main>
-  );
-}
-
-function _isReply(value: unknown): value is Reply {
-  if (!value || typeof value !== "object") return false;
-  const reply = value as Partial<Reply>;
-  return (
-    typeof reply.ts === "string" &&
-    typeof reply.text === "string" &&
-    typeof reply.viewer_path === "string" &&
-    /^\/\?shared_view=[a-f0-9]{32}$/.test(reply.viewer_path)
   );
 }
 

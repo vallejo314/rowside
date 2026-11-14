@@ -48,6 +48,7 @@ type DemoSourceInfo = {
   kind: "generated" | "slack_file";
   filename: string;
 };
+type DemoThreadReply = { ts: string; text: string; viewer_path: string };
 
 type JsonResultPage = {
   records: string[];
@@ -115,6 +116,7 @@ export {
   type ValueOptionsResult,
   type ResultSchema,
   type DemoSourceInfo,
+  type DemoThreadReply,
   type JsonResultPage,
   type FetchJsonPage,
   type FetchValueOptions,

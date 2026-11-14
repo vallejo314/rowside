@@ -22,7 +22,7 @@ describe("saved-view requests", () => {
     };
     await api.state!.load();
     await api.state!.saveView(request);
-    await api.state!.savePreferences("light", 3);
+    await api.state!.savePreferences({ theme: "light", expected_revision: 3 });
     await api.state!.deleteView({ view_id: "view-1", expected_revision: 2 });
     expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/viewer/state", {
       headers: { Authorization: "Bearer session-token" },

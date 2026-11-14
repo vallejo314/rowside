@@ -25,10 +25,7 @@ async function readQueryResponse<T>(response: Response): Promise<T> {
     if (response.status === 410 && _.get(payload, "detail.kind") !== "excel_import") {
       throw new ExpiredResultError(EXPIRED_RESULT_MESSAGE);
     }
-    throw new ApiRequestError(
-      typeof detail === "string" ? detail : `SQL request failed (${response.status}).`,
-      response.status,
-    );
+    throw new ApiRequestError(detail ?? `SQL request failed (${response.status}).`, response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -38,7 +35,7 @@ async function readMetadataResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const detail = _errorDetail(payload);
-    throw new Error(typeof detail === "string" ? detail : `Metadata request failed (${response.status}).`);
+    throw new Error(detail ?? `Metadata request failed (${response.status}).`);
   }
   return response.json() as Promise<T>;
 }
@@ -49,7 +46,7 @@ async function readExportLink(response: Response): Promise<ExportLink> {
   }
   if (
     response.status === 422 &&
-    isUnsupportedExportFormat(
+    _isUnsupportedExportFormat(
       await response
         .clone()
         .json()
@@ -61,7 +58,7 @@ async function readExportLink(response: Response): Promise<ExportLink> {
   return readQueryResponse<ExportLink>(response);
 }
 
-function isUnsupportedExportFormat(payload: unknown): boolean {
+function _isUnsupportedExportFormat(payload: unknown): boolean {
   const details: unknown = _.get(payload, "detail");
   return (
     Array.isArray(details) &&

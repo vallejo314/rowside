@@ -59,6 +59,7 @@ type UpdateSharedViewRequest<Definition = SavedViewDefinition> = {
   name: string;
   definition: Definition;
 };
+type SavePreferencesRequest = { theme: Preferences["theme"]; expected_revision: number };
 type DeletedView = { id: string };
 type ViewerStateApi = {
   sessionKey: string;
@@ -70,7 +71,7 @@ type ViewerStateApi = {
   updateShared?: (request: UpdateSharedViewRequest) => Promise<SavedView>;
   deleteShared?: (request: DeleteViewRequest) => Promise<DeletedView>;
   copyToPrivate?: (request: CopyToPrivateRequest) => Promise<SavedView>;
-  savePreferences: (theme: Preferences["theme"], expectedRevision: number) => Promise<Preferences>;
+  savePreferences: (request: SavePreferencesRequest) => Promise<Preferences>;
 };
 
 type ViewOperationOutcome =
@@ -95,6 +96,7 @@ export {
   type ShareViewRequest,
   type CopyToPrivateRequest,
   type UpdateSharedViewRequest,
+  type SavePreferencesRequest,
   type DeletedView,
   type ViewerStateApi,
   type ViewOperationOutcome,

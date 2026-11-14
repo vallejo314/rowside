@@ -57,9 +57,7 @@ function useStoredViewer(api: ViewerStateApi | undefined) {
     retry: false,
     onMutate: cancelReads,
     onSuccess: receiveRecord,
-    onError: () => {
-      void client.invalidateQueries({ queryKey: key });
-    },
+    onError: refreshAfterError,
   });
   const deleteView = useMutation({
     mutationFn: (request: DeleteViewRequest & { kind?: ViewKind }) =>
@@ -79,9 +77,7 @@ function useStoredViewer(api: ViewerStateApi | undefined) {
           : state,
       );
     },
-    onError: () => {
-      void client.invalidateQueries({ queryKey: key });
-    },
+    onError: refreshAfterError,
   });
   const shareView = useMutation({
     mutationFn: (request: ShareViewRequest) => api!.shareView!(request),
@@ -111,15 +107,13 @@ function useStoredViewer(api: ViewerStateApi | undefined) {
     mutationFn: async (theme: Preferences["theme"]) => {
       const state = client.getQueryData<StoredViewerState>(key);
       if (!state) throw new Error("Preferences are still loading.");
-      return api!.savePreferences(theme, state.preferences.revision);
+      return api!.savePreferences({ theme, expected_revision: state.preferences.revision });
     },
     onSuccess: async (preferences) => {
       await cancelReads();
       client.setQueryData<StoredViewerState>(key, (state) => (state ? { ...state, preferences } : state));
     },
-    onError: () => {
-      void client.invalidateQueries({ queryKey: key });
-    },
+    onError: refreshAfterError,
   });
   return {
     data: records.data,

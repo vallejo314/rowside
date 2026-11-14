@@ -44,14 +44,14 @@ describe("preference write ordering", () => {
         result.current.savePreferences.mutate("light");
         result.current.savePreferences.mutate("dark");
       });
-      expect(api.savePreferences).toHaveBeenCalledExactlyOnceWith("light", 0);
+      expect(api.savePreferences).toHaveBeenCalledExactlyOnceWith({ theme: "light", expected_revision: 0 });
       await act(async () => {
         finish({ theme: "light", revision: 1 });
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(api.savePreferences).toHaveBeenNthCalledWith(2, "dark", 1);
+      expect(api.savePreferences).toHaveBeenNthCalledWith(2, { theme: "dark", expected_revision: 1 });
       expect(result.current.data?.preferences).toEqual({ theme: "dark", revision: 2 });
     } finally {
       unmount();
@@ -63,95 +63,98 @@ describe("preference write ordering", () => {
 });
 
 describe("metadata read ordering", () => {
-  it.each(["save-before", "save-during", "delete-before", "delete-during", "preferences-before", "preferences-during"])(
-    "keeps %s from being overwritten by an older response",
-    async (scenario) => {
-      vi.useFakeTimers();
-      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-      const view = savedViewFactory.build({
-        id: "saved",
-        name: "Old",
-        definition: { sql: "SELECT 1" },
+  it.each([
+    ["save", "before"],
+    ["save", "during"],
+    ["delete", "before"],
+    ["delete", "during"],
+    ["preferences", "before"],
+    ["preferences", "during"],
+  ] as const)("keeps %s-%s from being overwritten by an older response", async (operation, readTiming) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const view = savedViewFactory.build({
+      id: "saved",
+      name: "Old",
+      definition: { sql: "SELECT 1" },
+    });
+    const initial: StoredViewerState = {
+      scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+      preferences: { theme: "dark", revision: 0 },
+      views: [view],
+    };
+    const updated = { ...view, name: "New", revision: 2 };
+    let finishRead!: (value: StoredViewerState) => void;
+    let finishWrite!: () => void;
+    const written = new Promise<void>((resolve) => {
+      finishWrite = resolve;
+    });
+    const api: ViewerStateApi = {
+      sessionKey: `${operation}-${readTiming}`,
+      load: vi
+        .fn()
+        .mockResolvedValueOnce(initial)
+        .mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              finishRead = resolve;
+            }),
+        ),
+      saveView: vi.fn(async () => {
+        await written;
+        return updated;
+      }),
+      deleteView: vi.fn(async () => {
+        await written;
+        return { id: view.id };
+      }),
+      savePreferences: vi.fn(async () => {
+        await written;
+        return { theme: "light" as const, revision: 1 };
+      }),
+    };
+    const client = new QueryClient();
+    const key = ["viewer-state", "T1", "U1", "F1"];
+    const { result, unmount } = renderHook(() => useStoredViewer(api), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
       });
-      const initial: StoredViewerState = {
-        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
-        preferences: { theme: "dark", revision: 0 },
-        views: [view],
+      expect(result.current.data).toEqual(initial);
+      const read = () => {
+        void client.refetchQueries({ queryKey: key });
       };
-      const updated = { ...view, name: "New", revision: 2 };
-      let finishRead!: (value: StoredViewerState) => void;
-      let finishWrite!: () => void;
-      const written = new Promise<void>((resolve) => {
-        finishWrite = resolve;
-      });
-      const api: ViewerStateApi = {
-        sessionKey: scenario,
-        load: vi
-          .fn()
-          .mockResolvedValueOnce(initial)
-          .mockImplementation(
-            () =>
-              new Promise((resolve) => {
-                finishRead = resolve;
-              }),
-          ),
-        saveView: vi.fn(async () => {
-          await written;
-          return updated;
-        }),
-        deleteView: vi.fn(async () => {
-          await written;
-          return { id: view.id };
-        }),
-        savePreferences: vi.fn(async () => {
-          await written;
-          return { theme: "light" as const, revision: 1 };
-        }),
-      };
-      const client = new QueryClient();
-      const key = ["viewer-state", "T1", "U1", "F1"];
-      const { result, unmount } = renderHook(() => useStoredViewer(api), {
-        wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-      });
-      try {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(0);
-        });
-        expect(result.current.data).toEqual(initial);
-        const read = () => {
-          void client.refetchQueries({ queryKey: key });
-        };
-        let mutation!: Promise<unknown>;
-        await act(async () => {
-          if (scenario.endsWith("before")) read();
-          mutation = scenario.startsWith("save")
+      let mutation!: Promise<unknown>;
+      await act(async () => {
+        if (readTiming === "before") read();
+        mutation =
+          operation === "save"
             ? result.current.saveView.mutateAsync({ name: "New", definition: view.definition })
-            : scenario.startsWith("delete")
+            : operation === "delete"
               ? result.current.deleteView.mutateAsync({ view_id: view.id, expected_revision: 1 })
               : result.current.savePreferences.mutateAsync("light");
-        });
-        if (scenario.endsWith("during")) await act(async () => read());
-        await act(async () => {
-          finishWrite();
-          await mutation;
-        });
-        await act(async () => {
-          finishRead(initial);
-          await vi.advanceTimersByTimeAsync(0);
-        });
-        const state = client.getQueryData<StoredViewerState>(key)!;
-        expect(state.views).toEqual(
-          scenario.startsWith("save") ? [updated] : scenario.startsWith("delete") ? [] : [view],
-        );
-        expect(state.preferences).toEqual(
-          scenario.startsWith("preferences") ? { theme: "light", revision: 1 } : initial.preferences,
-        );
-      } finally {
-        unmount();
-        client.clear();
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
-      }
-    },
-  );
+      });
+      if (readTiming === "during") await act(async () => read());
+      await act(async () => {
+        finishWrite();
+        await mutation;
+      });
+      await act(async () => {
+        finishRead(initial);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const state = client.getQueryData<StoredViewerState>(key)!;
+      expect(state.views).toEqual(operation === "save" ? [updated] : operation === "delete" ? [] : [view]);
+      expect(state.preferences).toEqual(
+        operation === "preferences" ? { theme: "light", revision: 1 } : initial.preferences,
+      );
+    } finally {
+      unmount();
+      client.clear();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

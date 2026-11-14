@@ -181,13 +181,7 @@ async def present_database_shared_details(
         if target.view
         else database_reader_card_metadata(viewer_origin)
     )
-    entity = metadata["entities"][0]
-    entity["url"] = opened.entity_url
-    entity["external_ref"] = {"id": opened.entity_id, "type": DB_SHARED_VIEW_REF_TYPE}
-    entity["entity_payload"]["attributes"]["full_size_preview"]["preview_url"] = embed_preview_url(
-        viewer_origin, ticket
-    )
-    await bot_client.api_call("entity.presentDetails", json={"trigger_id": opened.trigger_id, "metadata": entity})
+    await _present_shared_card(opened, metadata, ticket=ticket, bot_client=bot_client, viewer_origin=viewer_origin)
 
 
 async def present_shared_details(
@@ -211,9 +205,21 @@ async def present_shared_details(
     metadata = file_card_metadata(
         viewer_origin, source.file_id, target.view.name if target.view else checked.file.filename
     )
+    await _present_shared_card(opened, metadata, ticket=ticket, bot_client=bot_client, viewer_origin=viewer_origin)
+
+
+async def _present_shared_card(
+    opened: WorkObjectOpen,
+    metadata: dict[str, Any],
+    *,
+    ticket: str,
+    bot_client: AsyncWebClient,
+    viewer_origin: str,
+) -> None:
+    """Present shared card metadata after the caller checks access and issues the ticket."""
     entity = metadata["entities"][0]
     entity["url"] = opened.entity_url
-    entity["external_ref"] = {"id": opened.entity_id, "type": SHARED_VIEW_REF_TYPE}
+    entity["external_ref"] = {"id": opened.entity_id, "type": opened.entity_type}
     entity["entity_payload"]["attributes"]["full_size_preview"]["preview_url"] = embed_preview_url(
         viewer_origin, ticket
     )

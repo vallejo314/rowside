@@ -1,7 +1,8 @@
-"""Respond to a verified Work Object click with auth or file details."""
+"""Handle verified Slack Work Object clicks for authorization and file or database previews."""
 
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Literal
 from urllib.parse import urlsplit
 
 from slack_sdk.web.async_client import AsyncWebClient
@@ -37,6 +38,7 @@ from rowside.slack.work_object_details import InvalidFileCard, require_file_card
 from rowside.viewer_state.store import StateDataError, StateNotFound, StateStoreClosed, ViewerStateStore
 
 type AuthUrlBuilder = Callable[[WorkObjectOpen], Awaitable[str]]
+type _ErrorStatus = Literal["not_found", "restricted", "internal_error", "custom"]
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -173,7 +175,9 @@ async def _present_auth_prompt(client: AsyncWebClient, opened: WorkObjectOpen, a
     )
 
 
-async def _present_error(client: AsyncWebClient, trigger_id: str, status: str, message: str | None = None) -> None:
+async def _present_error(
+    client: AsyncWebClient, trigger_id: str, status: _ErrorStatus, message: str | None = None
+) -> None:
     """Tell Slack why a checked Work Object could not be shown."""
     error: dict[str, str] = {"status": status}
     if message is not None:

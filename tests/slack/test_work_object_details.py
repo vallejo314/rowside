@@ -47,15 +47,17 @@ def test_details_bind_authorized_file_to_clicked_card_and_ticket() -> None:
     assert ticket not in str(metadata["external_ref"])
 
 
-def test_details_reject_another_user_or_entity_url() -> None:
+@pytest.mark.parametrize(
+    "change",
+    [{"user_id": "U999"}, {"entity_url": "https://viewer.example.com/files/F999"}],
+    ids=["wrong-user", "wrong-url"],
+)
+def test_details_reject_another_user_or_entity_url(change: dict[str, str]) -> None:
     scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
     file = AuthorizedSlackFile(scope=scope, filename="orders.parquet", size_bytes=1024, reader=ParquetReader())
-    for opened in (
-        _opened().model_copy(update={"user_id": "U999"}),
-        _opened().model_copy(update={"entity_url": "https://viewer.example.com/files/F999"}),
-    ):
-        with pytest.raises(ValueError, match="does not match"):
-            file_details_metadata(opened, file, "https://viewer.example.com", "ticket")
+    opened = _opened().model_copy(update=change)
+    with pytest.raises(ValueError, match="does not match"):
+        file_details_metadata(opened, file, "https://viewer.example.com", "ticket")
 
 
 @pytest.mark.parametrize(

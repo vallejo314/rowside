@@ -23,11 +23,7 @@ def database_reader_card_metadata(viewer_origin: str) -> dict[str, Any]:
 def database_reader_details_metadata(opened: WorkObjectOpen, viewer_origin: str, ticket: str) -> dict[str, Any]:
     """Present an authorized per-click embed URL in the reader Item."""
     require_database_reader_card(opened, viewer_origin)
-    entity = _entity(viewer_origin)
-    entity["entity_payload"]["attributes"]["full_size_preview"]["preview_url"] = embed_preview_url(
-        viewer_origin, ticket
-    )
-    return entity
+    return _entity(viewer_origin, preview_url=embed_preview_url(viewer_origin, ticket))
 
 
 def require_database_reader_card(opened: WorkObjectOpen, viewer_origin: str) -> None:
@@ -40,14 +36,14 @@ def require_database_reader_card(opened: WorkObjectOpen, viewer_origin: str) -> 
         raise InvalidReaderCard("Work Object does not match the Rowside database reader")
 
 
-def _entity(viewer_origin: str) -> dict[str, Any]:
+def _entity(viewer_origin: str, *, preview_url: str | None = None) -> dict[str, Any]:
     """Keep the unfurl and opened flexpane metadata aligned."""
     return {
         "url": database_reader_entity_url(viewer_origin),
         "external_ref": {"id": DB_READER_ENTITY_ID, "type": DB_READER_REF_TYPE},
         "entity_type": _ITEM_TYPE,
         "entity_payload": {
-            "attributes": embed_attributes("Database Reader", display_type="Data Reader"),
+            "attributes": embed_attributes("Database Reader", display_type="Data Reader", preview_url=preview_url),
             "custom_fields": [{"key": "source", "label": "Source", "type": "string", "value": "Configured databases"}],
         },
     }

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from rowside.domain.db_resource import load_database_resources
 from rowside.domain.worker_limits import worker_limits_from_env
 from rowside.logging_config import configure_console_logging
+from rowside.settings import DEFAULT_PRIVATE_FILE_ROOT
 from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_WORKER_IMAGE
 from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor.api import create_supervisor_app
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[4]
 def create_app_from_env() -> FastAPI:
     """Start a supervisor with no Slack credentials or public file routes."""
     configure_console_logging()
-    root = Path(os.environ.get("ROWSIDE_PRIVATE_FILE_ROOT", "data/rowside/private-files"))
+    root = Path(os.environ.get("ROWSIDE_PRIVATE_FILE_ROOT", DEFAULT_PRIVATE_FILE_ROOT))
     image = os.environ.get("ROWSIDE_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)
     limits = worker_limits_from_env(os.environ)
     supervisor = WorkerSupervisor(root, image=image, limits=limits)

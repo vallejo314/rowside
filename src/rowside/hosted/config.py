@@ -1,18 +1,20 @@
 """Validate configuration for one hosted Slack workspace pilot."""
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, SecretBytes, SecretStr, model_validator
 
 from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB
-from rowside.domain.worker_limits import WorkerLimits
+from rowside.domain.worker_limits import WorkerLimits, worker_limits_from_env
+from rowside.settings import DEFAULT_OAUTH_DATABASE, DEFAULT_PRIVATE_FILE_ROOT, DEFAULT_STATE_DIRECTORY
 
 
 class HostedPilotConfig(BaseModel):
-    """Keep Slack credentials and viewer signing material out of repr output."""
+    """Hide credentials in repr output and rendered validation errors."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     team_id: str = Field(min_length=3, max_length=32, pattern=r"^T[A-Z0-9]+$")
     bot_token: SecretStr = Field(min_length=1)
@@ -23,7 +25,7 @@ class HostedPilotConfig(BaseModel):
     viewer_signing_key: SecretBytes = Field(min_length=32)
     oauth_database: Path
     private_file_root: Path
-    state_directory: Path = Path("data/rowside/viewer-state")
+    state_directory: Path = Path(DEFAULT_STATE_DIRECTORY)
     supervisor_url: str = Field(min_length=1)
     supervisor_api_token: SecretStr = Field(min_length=32)
     db_resources_file: Path | None = None
@@ -37,3 +39,31 @@ class HostedPilotConfig(BaseModel):
         if self.pending_export_mib < self.worker_limits.max_export_mib:
             raise ValueError("Pending export memory must cover one configured export")
         return self
+
+
+def hosted_config_from_env(environ: Mapping[str, str], *, workspace_root: Path) -> HostedPilotConfig:
+    """Parse hosted settings without constructing clients or starting the application.
+
+    Configured paths retain their supplied form. The launcher resolves profile
+    paths before passing them to the entrypoint.
+    """
+    return HostedPilotConfig.model_validate(
+        {
+            "team_id": environ["ROWSIDE_TEAM_ID"],
+            "bot_token": environ["SLACK_BOT_TOKEN"],
+            "signing_secret": environ["SLACK_SIGNING_SECRET"],
+            "client_id": environ["SLACK_CLIENT_ID"],
+            "client_secret": environ["SLACK_CLIENT_SECRET"],
+            "viewer_origin": environ["ROWSIDE_PUBLIC_ORIGIN"],
+            "viewer_signing_key": bytes.fromhex(environ["ROWSIDE_VIEWER_SIGNING_KEY_HEX"]),
+            "oauth_database": Path(environ.get("ROWSIDE_OAUTH_DATABASE", DEFAULT_OAUTH_DATABASE)),
+            "private_file_root": Path(environ.get("ROWSIDE_PRIVATE_FILE_ROOT", DEFAULT_PRIVATE_FILE_ROOT)),
+            "state_directory": Path(environ.get("ROWSIDE_STATE_DIRECTORY", DEFAULT_STATE_DIRECTORY)),
+            "supervisor_url": environ["ROWSIDE_SUPERVISOR_URL"],
+            "supervisor_api_token": environ["ROWSIDE_SUPERVISOR_API_TOKEN"],
+            "db_resources_file": environ.get("ROWSIDE_DB_RESOURCES_FILE") or None,
+            "workspace_root": workspace_root,
+            "worker_limits": worker_limits_from_env(environ),
+            "pending_export_mib": environ.get("ROWSIDE_PENDING_EXPORT_MIB", DEFAULT_PENDING_EXPORT_MIB),
+        }
+    )

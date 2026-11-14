@@ -20,6 +20,7 @@ from rowside.demo.fixtures.workbook import write_example_workbook
 from rowside.demo.posting_records import read_record, write_record
 from rowside.domain.file_format import FileFormat
 from rowside.runtime_environment import load_environment, runtime_path
+from rowside.settings import DEFAULT_POST_RECORD_DIRECTORY
 from rowside.slack.embed_policy import validate_viewer_origin
 from rowside.slack.work_object_details import file_card_metadata
 
@@ -43,7 +44,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     environment = load_environment(ROOT, args.env_file)
     CARD_RECORD = (
-        runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside") / "example-file-card.json"
+        runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", DEFAULT_POST_RECORD_DIRECTORY)
+        / "example-file-card.json"
     )
     channel_id = _channel_id(args.channel_id)
     file_format: FileFormat = args.format

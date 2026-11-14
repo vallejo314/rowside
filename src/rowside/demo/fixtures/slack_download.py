@@ -13,6 +13,7 @@ from rowside.demo.fixtures.paths import UPLOAD_RECORD_PATH as UPLOAD_RECORD_PATH
 from rowside.domain.file_info import MAX_PREVIEW_FILE_BYTES
 from rowside.domain.source_reader import ParquetReader
 from rowside.runtime_environment import load_environment, runtime_path
+from rowside.settings import DEFAULT_POST_RECORD_DIRECTORY
 from rowside.slack.file_download import download_slack_file
 
 
@@ -73,7 +74,8 @@ def main() -> None:
     if not token:
         raise ValueError("SLACK_BOT_TOKEN is required")
     record = (
-        runtime_path(root, environment, "ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside") / UPLOAD_RECORD_PATH.name
+        runtime_path(root, environment, "ROWSIDE_POST_RECORD_DIRECTORY", DEFAULT_POST_RECORD_DIRECTORY)
+        / UPLOAD_RECORD_PATH.name
     )
     path = download_example_slack_file(record, DOWNLOADED_FIXTURE_PATH, token=token)
     print(f"Downloaded the posted example Parquet to {path.resolve()}")

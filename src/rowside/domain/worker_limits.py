@@ -15,6 +15,14 @@ DEFAULT_DUCKDB_MEMORY_MIB = 512
 DEFAULT_EXPORT_TIMEOUT_SECONDS = 60
 _EXPORT_MEMORY_MULTIPLIER = 8  # Allow for file bytes, base64, JSON, and response buffers.
 _MIN_EXPORT_MEMORY_MIB = 256  # Bounded Excel workbooks need room even when the ZIP cap is small.
+_ENVIRONMENT_FIELDS = {
+    "max_export_mib": ("ROWSIDE_MAX_EXPORT_MIB", DEFAULT_MAX_EXPORT_MIB),
+    "memory_mib": ("ROWSIDE_WORKER_MEMORY_MIB", DEFAULT_WORKER_MEMORY_MIB),
+    "scratch_mib": ("ROWSIDE_WORKER_SCRATCH_MIB", DEFAULT_WORKER_SCRATCH_MIB),
+    "duckdb_memory_mib": ("ROWSIDE_DUCKDB_MEMORY_MIB", DEFAULT_DUCKDB_MEMORY_MIB),
+    "export_timeout_seconds": ("ROWSIDE_EXPORT_TIMEOUT_SECONDS", DEFAULT_EXPORT_TIMEOUT_SECONDS),
+}
+WORKER_LIMIT_ENV_KEYS = tuple(name for name, _default in _ENVIRONMENT_FIELDS.values())
 
 
 class WorkerLimits(BaseModel):
@@ -63,11 +71,5 @@ def worker_limits_from_env(environ: Mapping[str, str]) -> WorkerLimits:
     """Read server-owned worker and export settings at startup."""
     reject_legacy_settings(environ)
     return WorkerLimits.model_validate(
-        {
-            "max_export_mib": environ.get("ROWSIDE_MAX_EXPORT_MIB", DEFAULT_MAX_EXPORT_MIB),
-            "memory_mib": environ.get("ROWSIDE_WORKER_MEMORY_MIB", DEFAULT_WORKER_MEMORY_MIB),
-            "scratch_mib": environ.get("ROWSIDE_WORKER_SCRATCH_MIB", DEFAULT_WORKER_SCRATCH_MIB),
-            "duckdb_memory_mib": environ.get("ROWSIDE_DUCKDB_MEMORY_MIB", DEFAULT_DUCKDB_MEMORY_MIB),
-            "export_timeout_seconds": environ.get("ROWSIDE_EXPORT_TIMEOUT_SECONDS", DEFAULT_EXPORT_TIMEOUT_SECONDS),
-        }
+        {field: environ.get(name, default) for field, (name, default) in _ENVIRONMENT_FIELDS.items()}
     )

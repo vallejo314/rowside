@@ -66,6 +66,8 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
             "ROWSIDE_PG_READER_PASSWORD": "reader-private",
             "ROWSIDE_SUPERVISOR_API_TOKEN": "private-internal",
             "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
+            "ROWSIDE_WORKER_IMAGE": "custom/file:test",
+            "ROWSIDE_PG_WORKER_IMAGE": "custom/postgres:test",
         }
     )
 
@@ -74,6 +76,8 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
         "ROWSIDE_SUPERVISOR_API_TOKEN": "private-internal",
         "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
         "ROWSIDE_DB_RESOURCES_FILE": "private-resource-registry.json",
+        "ROWSIDE_WORKER_IMAGE": "custom/file:test",
+        "ROWSIDE_PG_WORKER_IMAGE": "custom/postgres:test",
     }
 
 
@@ -100,7 +104,9 @@ def test_dry_run_reports_isolated_paths_without_network_or_secrets(
 ) -> None:
     profile = tmp_path / "rowside.env"
     profile.write_text(
-        "ROWSIDE_PUBLIC_ORIGIN=https://viewer.example.com\nROWSIDE_STATE_DIRECTORY=custom/state\n", encoding="utf-8"
+        "ROWSIDE_PUBLIC_ORIGIN=https://viewer.example.com\nROWSIDE_STATE_DIRECTORY=custom/state\n"
+        "ROWSIDE_PG_WORKER_IMAGE=custom/postgres:test\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(hosted_demo, "ROOT", tmp_path)
     monkeypatch.setattr(sys, "argv", ["hosted-demo", "--env-file", str(profile), "--dry-run"])
@@ -116,6 +122,7 @@ def test_dry_run_reports_isolated_paths_without_network_or_secrets(
     assert "SLACK_BOT_TOKEN" in summary["missing_values"]
     assert summary["state_directory"] == str(tmp_path / "custom/state")
     assert summary["oauth_database"] == str(tmp_path / "data/rowside/oauth.sqlite3")
+    assert summary["pg_worker_image"] == "custom/postgres:test"
     assert not (tmp_path / "data").exists()
     assert not (tmp_path / "custom").exists()
 

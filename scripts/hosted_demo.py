@@ -11,9 +11,17 @@ from pathlib import Path
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
-from rowside.domain.worker_limits import worker_limits_from_env
+from rowside.domain.worker_limits import WORKER_LIMIT_ENV_KEYS, worker_limits_from_env
 from rowside.runtime_environment import load_environment, runtime_path
+from rowside.settings import (
+    DEFAULT_FRONTEND_DIST,
+    DEFAULT_OAUTH_DATABASE,
+    DEFAULT_POST_RECORD_DIRECTORY,
+    DEFAULT_PRIVATE_FILE_ROOT,
+    DEFAULT_STATE_DIRECTORY,
+)
 from rowside.slack.embed_policy import validate_viewer_origin
+from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_WORKER_IMAGE
 from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,11 +114,11 @@ def _environment(env_file: Path | None = None, *, require_credentials: bool = Tr
         raise ValueError("ROWSIDE_API_PORT and ROWSIDE_SUPERVISOR_PORT must differ")
     env["ROWSIDE_SUPERVISOR_URL"] = f"http://127.0.0.1:{supervisor_port}"
     for name, default in (
-        ("ROWSIDE_PRIVATE_FILE_ROOT", "data/rowside/private-files"),
-        ("ROWSIDE_OAUTH_DATABASE", "data/rowside/oauth.sqlite3"),
-        ("ROWSIDE_STATE_DIRECTORY", "data/rowside/viewer-state"),
-        ("ROWSIDE_FRONTEND_DIST", "frontend/dist"),
-        ("ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside"),
+        ("ROWSIDE_PRIVATE_FILE_ROOT", DEFAULT_PRIVATE_FILE_ROOT),
+        ("ROWSIDE_OAUTH_DATABASE", DEFAULT_OAUTH_DATABASE),
+        ("ROWSIDE_STATE_DIRECTORY", DEFAULT_STATE_DIRECTORY),
+        ("ROWSIDE_FRONTEND_DIST", DEFAULT_FRONTEND_DIST),
+        ("ROWSIDE_POST_RECORD_DIRECTORY", DEFAULT_POST_RECORD_DIRECTORY),
     ):
         env[name] = str(runtime_path(ROOT, env, name, default))
     local_resources = ROOT / ".tools" / "db-resources.local.json"
@@ -140,7 +148,8 @@ def _environment_summary(env: dict[str, str], env_file: Path | None) -> dict[str
         "private_file_root": env["ROWSIDE_PRIVATE_FILE_ROOT"],
         "frontend_dist": env["ROWSIDE_FRONTEND_DIST"],
         "post_record_directory": env["ROWSIDE_POST_RECORD_DIRECTORY"],
-        "worker_image": env.get("ROWSIDE_WORKER_IMAGE", "rowside-worker:local"),
+        "worker_image": env.get("ROWSIDE_WORKER_IMAGE", DEFAULT_WORKER_IMAGE),
+        "pg_worker_image": env.get("ROWSIDE_PG_WORKER_IMAGE", DEFAULT_PG_WORKER_IMAGE),
         "db_resources_file": env.get("ROWSIDE_DB_RESOURCES_FILE"),
         "missing_values": [name for name in _REQUIRED_KEYS if not env.get(name)],
     }
@@ -162,17 +171,12 @@ def _supervisor_environment(env: dict[str, str]) -> dict[str, str]:
     supervisor_env = {name: env[name] for name in _SUPERVISOR_HOST_KEYS if name in env}
     supervisor_env["ROWSIDE_SUPERVISOR_API_TOKEN"] = env["ROWSIDE_SUPERVISOR_API_TOKEN"]
     supervisor_env["ROWSIDE_PRIVATE_FILE_ROOT"] = env["ROWSIDE_PRIVATE_FILE_ROOT"]
-    if "ROWSIDE_WORKER_IMAGE" in env:
-        supervisor_env["ROWSIDE_WORKER_IMAGE"] = env["ROWSIDE_WORKER_IMAGE"]
+    for name in ("ROWSIDE_WORKER_IMAGE", "ROWSIDE_PG_WORKER_IMAGE"):
+        if name in env:
+            supervisor_env[name] = env[name]
     if env.get("ROWSIDE_DB_RESOURCES_FILE"):
         supervisor_env["ROWSIDE_DB_RESOURCES_FILE"] = env["ROWSIDE_DB_RESOURCES_FILE"]
-    for name in (
-        "ROWSIDE_MAX_EXPORT_MIB",
-        "ROWSIDE_WORKER_MEMORY_MIB",
-        "ROWSIDE_WORKER_SCRATCH_MIB",
-        "ROWSIDE_DUCKDB_MEMORY_MIB",
-        "ROWSIDE_EXPORT_TIMEOUT_SECONDS",
-    ):
+    for name in WORKER_LIMIT_ENV_KEYS:
         if name in env:
             supervisor_env[name] = env[name]
     return supervisor_env

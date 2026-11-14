@@ -10,6 +10,7 @@ from slack_sdk.errors import SlackApiError
 
 from rowside.demo.posting_records import read_record, write_record
 from rowside.runtime_environment import load_environment, runtime_path
+from rowside.settings import DEFAULT_POST_RECORD_DIRECTORY
 from rowside.slack.db_reader_card import database_reader_card_metadata
 from rowside.slack.work_object_details import database_reader_entity_url
 
@@ -29,7 +30,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
     args = parser.parse_args(argv)
     environment = load_environment(ROOT, args.env_file)
-    record_root = runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", ".tools/rowside")
+    record_root = runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", DEFAULT_POST_RECORD_DIRECTORY)
     file_record = record_root / _FILE_CARD_RECORD.name
     db_record = record_root / _DB_CARD_RECORD.name
     channel_id = _channel_id(args.channel_id, db_record, file_record)

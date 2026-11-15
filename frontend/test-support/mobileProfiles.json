@@ -1,0 +1,50 @@
+{
+  "android-reference": {
+    "label": "Android reference (Pixel 10 Pro)",
+    "device": "Pixel 10 Pro",
+    "viewport": { "width": 427, "height": 876 },
+    "deviceScaleFactor": 3,
+    "isMobile": true,
+    "hasTouch": true
+  },
+  "narrow-stress": {
+    "label": "Narrow phone stress",
+    "device": "Pixel 10 Pro",
+    "viewport": { "width": 320, "height": 568 },
+    "deviceScaleFactor": 3,
+    "isMobile": true,
+    "hasTouch": true
+  },
+  "phone-landscape": {
+    "label": "Phone landscape",
+    "device": "Pixel 10 Pro landscape",
+    "viewport": { "width": 900, "height": 375 },
+    "deviceScaleFactor": 3,
+    "isMobile": true,
+    "hasTouch": true
+  },
+  "short-height-stress": {
+    "label": "Short-height phone stress",
+    "device": "Pixel 10 Pro",
+    "viewport": { "width": 427, "height": 480 },
+    "deviceScaleFactor": 3,
+    "isMobile": true,
+    "hasTouch": true
+  },
+  "touch-tablet": {
+    "label": "Touch tablet expansion",
+    "device": null,
+    "viewport": { "width": 768, "height": 1024 },
+    "deviceScaleFactor": 2,
+    "isMobile": true,
+    "hasTouch": true
+  },
+  "desktop-control": {
+    "label": "Desktop control",
+    "device": null,
+    "viewport": { "width": 1280, "height": 800 },
+    "deviceScaleFactor": 1,
+    "isMobile": false,
+    "hasTouch": false
+  }
+}

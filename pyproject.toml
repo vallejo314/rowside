@@ -62,6 +62,7 @@ hosted-demo = { cmd = "python -m scripts.hosted_demo", description = "Start Slac
 _frontend-build = { cmd = "npm --prefix frontend run build", description = "Typecheck and build the frontend" }
 frontend-test = { cmd = "npm --prefix frontend test", description = "Run frontend tests" }
 frontend-browser-test = { cmd = "npm --prefix frontend run test:browser", description = "Run frontend tests in Chromium with Vitest Browser Mode" }
+mobile-baseline = { cmd = "npm --prefix frontend run test:mobile-baseline", description = "Capture synthetic mobile baseline screenshots and geometry" }
 _frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
 frontend-format = { cmd = "npm --prefix frontend run format", description = "Format frontend source" }
 _frontend-format-check = { cmd = "npm --prefix frontend run format-check", description = "Check frontend formatting" }

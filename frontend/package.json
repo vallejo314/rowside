@@ -8,12 +8,13 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run --project unit",
     "test:browser": "msw init .browser-public --no-save && vitest run --project browser",
+    "test:mobile-baseline": "msw init .browser-public --no-save && vitest run --config vitest.mobile-baseline.config.ts",
     "test:coverage": "msw init .browser-public --no-save && vitest run --coverage",
     "browser:install": "playwright install chromium",
-    "lint": "eslint src vite.config.ts vitest.config.ts",
+    "lint": "eslint src test-support vite.config.ts vitest*.config.ts",
     "complexity": "eslint src --rule \"complexity: [warn, 15]\" --format json --output-file ../.tools/quality/frontend-complexity.json",
-    "format": "prettier --write src index.html vite.config.ts vitest.config.ts eslint.config.mjs package.json",
-    "format-check": "prettier --check src index.html vite.config.ts vitest.config.ts eslint.config.mjs package.json",
+    "format": "prettier --write src test-support index.html vite.config.ts vitest*.config.ts eslint.config.mjs package.json",
+    "format-check": "prettier --check src test-support index.html vite.config.ts vitest*.config.ts eslint.config.mjs package.json",
     "preview": "vite preview"
   },
   "prettier": {

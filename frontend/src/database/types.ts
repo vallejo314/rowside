@@ -56,6 +56,7 @@ type DatabaseReaderSession = {
 };
 
 type DatabaseExplorerState = { search: string; expanded: Record<string, boolean>; selected: string[] };
+type PendingDatabaseView = { name: string; first: boolean };
 
 type DatabaseQueryApi = ResultApi & {
   fetchCatalog: (signal?: AbortSignal) => Promise<DatabaseCatalog>;
@@ -85,6 +86,7 @@ export {
   type DatabaseStoredState,
   type DatabaseReaderSession,
   type DatabaseExplorerState,
+  type PendingDatabaseView,
   type DatabaseQueryApi,
   type DatabaseStateApi,
 };

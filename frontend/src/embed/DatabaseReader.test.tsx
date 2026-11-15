@@ -137,12 +137,7 @@ it.each([
       { id: "demo-analytics", label: "Demo Analytics", kind: "postgres" },
       { id: "other-data", label: "Other Data", kind: "postgres" },
     ],
-    catalog: {
-      database_name: "rowside_demo",
-      columns: [
-        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
-      ],
-    },
+    catalog: _ordersCatalog(),
     rows: () => {
       if (status === 200) return response({ columns: [], rows: [], start_row: 0, end_of_result: true });
       return new Response(
@@ -312,12 +307,7 @@ it("keeps explorer search and tree state across a breakpoint change without reop
     await act(async () => listeners.forEach((listener) => listener({ matches })));
   };
   _mockReader({
-    catalog: {
-      database_name: "rowside_demo",
-      columns: [
-        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
-      ],
-    },
+    catalog: _ordersCatalog(),
   });
   const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
@@ -351,12 +341,7 @@ it("keeps explorer search and tree state across a breakpoint change without reop
 it("ignores grid callbacks from a result replaced by a newer Run", async () => {
   let runs = 0;
   _mockReader({
-    catalog: {
-      database_name: "rowside_demo",
-      columns: [
-        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
-      ],
-    },
+    catalog: _ordersCatalog(),
     run: () => response(queryRunResponseFactory.build({ result_id: `result-${++runs}` })),
   });
   const { container: node, unmount } = await _mountReader();
@@ -439,12 +424,7 @@ it("shows a placeholder until an initial shared view and its result are ready", 
       launch: { thread: null, shared_view_id: view.id },
       initial_view: { source: view.definition.source, view },
     },
-    catalog: {
-      database_name: "rowside_demo",
-      columns: [
-        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
-      ],
-    },
+    catalog: _ordersCatalog(),
     state: { views: [view], initial_view: null },
     run: () => run,
   });
@@ -579,12 +559,7 @@ it("keeps the previous query and result while another saved view opens or fails"
   });
   let runs = 0;
   _mockReader({
-    catalog: {
-      database_name: "rowside_demo",
-      columns: [
-        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
-      ],
-    },
+    catalog: _ordersCatalog(),
     state: { views: [view], initial_view: null },
   });
   // MSW returns HTTP 500 when a handler throws, so this test stubs fetch to reject.
@@ -664,12 +639,7 @@ it("saves successful SQL and shares it from the verified Slack thread", async ()
       launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
       initial_view: null,
     },
-    catalog: {
-      database_name: "rowside_demo",
-      columns: [
-        { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
-      ],
-    },
+    catalog: _ordersCatalog(),
     state: () => ({ views, initial_view: null }),
     run: () => response(queryRunResponseFactory.build({ result_id: `result-${++runs}` })),
     handlers: [
@@ -1031,6 +1001,15 @@ it("shows StarRocks and saves its own engine with backtick-quoted table SQL", as
   });
   unmount();
 });
+
+function _ordersCatalog(): DatabaseCatalog {
+  return {
+    database_name: "rowside_demo",
+    columns: [
+      { schema_name: "demo", table_name: "orders", column_name: "id", data_type: "integer", relation_kind: "table" },
+    ],
+  };
+}
 
 function _mockReader({
   launch = { resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null },

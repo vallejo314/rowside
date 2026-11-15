@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Button, Drawer, MantineProvider, NativeSelect, createTheme } from "@mantine/core";
+import { Button, Drawer, MantineProvider, NativeSelect } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { viewerTheme } from "./grid/gridSetup";
 import { SqlEditor } from "./sql/SqlEditor";
@@ -19,11 +19,11 @@ import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
 import type { ColumnLayout } from "./viewer/types";
+import { mantineTheme } from "./theme";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
 const COMPACT_QUERY = "(max-width: 48rem)";
-const mantineTheme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
 
 /** Render the selected file with SQL, result views, and export controls. */
 function App({ api = demoApi }: { api?: ViewerApi }) {
@@ -443,11 +443,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
               focusOnMount={isWorkbook && !compact}
               onRun={runQuery}
               fetchSchema={fetchSchema}
-              disabled={
-                selectingWorkbook ||
-                !state.initialViewResolved ||
-                (state.operation !== null && state.operation !== "run")
-              }
+              disabled={selectingWorkbook || !state.initialViewResolved || viewBusy}
             />
           </div>
         )}

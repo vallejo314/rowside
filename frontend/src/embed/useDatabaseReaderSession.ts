@@ -10,6 +10,7 @@ import type {
   DatabaseLaunch,
   DatabaseSavedView,
   DatabaseSavedViewDefinition,
+  PendingDatabaseView,
 } from "../database/types";
 import { createDatabaseStateApi, fetchDatabaseLaunch } from "../api/databaseStateApi";
 import { databaseEngine } from "../database/engines";
@@ -20,7 +21,6 @@ import { createShareOperationId } from "../viewer/shareOperation";
 import { EMPTY_GRID, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
 
 type OpeningView = { resourceId: string; name: string };
-type PendingView = { name: string; first: boolean };
 
 const PREVIOUS_RESULT_NOTICE = "The previous query result is still shown. Export downloads that result.";
 
@@ -669,7 +669,7 @@ function _pendingView(
   resourceId: string,
   launchViewSettled: boolean,
   session: DatabaseReaderSession,
-): PendingView | null {
+): PendingDatabaseView | null {
   const name =
     opening?.resourceId === resourceId
       ? opening.name
@@ -683,4 +683,4 @@ function _message(cause: unknown): string {
   return cause instanceof Error ? cause.message : "Could not update the saved view.";
 }
 
-export { useDatabaseReaderSession, type PendingView };
+export { useDatabaseReaderSession };

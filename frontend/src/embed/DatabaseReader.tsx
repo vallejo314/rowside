@@ -9,7 +9,6 @@ import {
   NativeSelect,
   Skeleton,
   TextInput,
-  createTheme,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { EXPORT_FORMATS, type ExportFormat } from "../api/types";
@@ -21,12 +20,12 @@ import { ResultArea } from "../ResultArea";
 import { SqlEditor } from "../sql/SqlEditor";
 import { sqlConfigForDatabaseCatalog } from "../sql/sqlCompletion";
 import { DatabaseCatalogPane } from "./DatabaseCatalogPane";
-import type { DatabaseExplorerState } from "../database/types";
-import { useDatabaseReaderSession, type PendingView } from "./useDatabaseReaderSession";
+import type { DatabaseExplorerState, PendingDatabaseView } from "../database/types";
+import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
+import { mantineTheme } from "../theme";
 import classes from "./DatabaseReader.module.css";
 
 const NARROW_QUERY = "(max-width: 64rem)";
-const theme = createTheme({ primaryColor: "teal", fontFamily: "var(--viewer-font-family)" });
 
 /** Reset database state when the authorization token changes. */
 function DatabaseReader({ token }: { token: string }) {
@@ -230,7 +229,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
   );
 
   return (
-    <MantineProvider theme={theme} forceColorScheme={mode}>
+    <MantineProvider theme={mantineTheme} forceColorScheme={mode}>
       <main className={`viewer viewer--${mode} ag-theme-mode ${classes.page}`} data-ag-theme-mode={mode}>
         <header className={`viewer__header ${classes.header}`}>
           <h1 className={classes.screenReaderTitle}>{selectedEngine?.readerTitle ?? "Database Reader"}</h1>
@@ -423,7 +422,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
   );
 }
 
-function _SavedViewStage({ pending, children }: { pending: PendingView | null; children: ReactNode }) {
+function _SavedViewStage({ pending, children }: { pending: PendingDatabaseView | null; children: ReactNode }) {
   if (pending?.first)
     return (
       <div className={classes.initialView} aria-busy="true">

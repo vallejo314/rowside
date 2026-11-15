@@ -7,7 +7,7 @@ import type { ViewerApi } from "./api/types";
 import { queryRunResponseFactory } from "./api/testFactories";
 import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/types";
 import { workbookDatasetFactory } from "./workbook/testFactories";
-import type { SavedView, StoredViewerState } from "./viewer/types";
+import type { SavedView, StoredViewerState, ViewerStateApi } from "./viewer/types";
 import { savedViewFactory } from "./viewer/testFactories";
 const captured = vi.hoisted(() => ({ viewer: null as import("./viewer/ViewerController").ViewerController | null }));
 vi.mock("./viewer/ViewerController", async (importOriginal) => {
@@ -82,7 +82,7 @@ describe("workbook startup", () => {
         result_view: "table",
       },
     };
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "saved-workbook-startup",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -90,10 +90,7 @@ describe("workbook startup", () => {
         views: [view],
         initial_view: { source: view.definition.source, view },
       })),
-      saveView: vi.fn(),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
-    };
+    });
     let finishApply!: (response: Awaited<ReturnType<ViewerApi["fetchApply"]>>) => void;
     vi.mocked(api.fetchApply).mockReturnValueOnce(new Promise((resolve) => (finishApply = resolve)));
     const ui = await mount(api);
@@ -375,7 +372,7 @@ describe("SQL draft and result lifecycle", () => {
       removeEventListener: vi.fn(),
     }));
     const api = fakeApi();
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "compact-feedback",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -385,9 +382,7 @@ describe("SQL draft and result lifecycle", () => {
       saveView: vi.fn(async () => {
         throw new Error("Save unavailable");
       }),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
-    };
+    });
     vi.mocked(api.fetchExport)
       .mockRejectedValueOnce(new Error("Export unavailable"))
       .mockResolvedValueOnce({ download_path: "/api/export/ready", expires_in_seconds: 60 });
@@ -535,7 +530,7 @@ describe("private saved views", () => {
       block: { columns: selected.columns, rows: [["001"]], start_row: 0, end_of_result: true },
       dataset: null,
     });
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "compact-share-name",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -543,11 +538,8 @@ describe("private saved views", () => {
         views: [view],
         launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
       })),
-      saveView: vi.fn(),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
       shareView: vi.fn(),
-    };
+    });
     const ui = await mount(api);
     try {
       await flushMetadata();
@@ -602,7 +594,7 @@ describe("private saved views", () => {
     const shareReady = new Promise<void>((resolve) => {
       finishShare = resolve;
     });
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "shared-actions",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -610,12 +602,10 @@ describe("private saved views", () => {
         views: records,
         launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
       })),
-      saveView: vi.fn(),
       deleteView: vi.fn(async (request) => {
         records = records.filter((view) => view.id !== request.view_id);
         return { id: request.view_id };
       }),
-      savePreferences: vi.fn(),
       getShared: vi.fn(async (id) => ({
         source: original.definition.source,
         view: records.find((view) => view.id === id)!,
@@ -643,7 +633,7 @@ describe("private saved views", () => {
         records = records.map((item) => (item.id === original.id ? copied : item));
         return copied;
       }),
-    };
+    });
     const ui = await mount(api);
     try {
       await flushMetadata();
@@ -723,7 +713,7 @@ describe("private saved views", () => {
         revision: 3,
         definition: { sql: "SELECT id FROM data LIMIT 1" },
       });
-      api.state = {
+      api.state = fakeStateApi({
         sessionKey: `initial-shared-${deleted}`,
         load: vi.fn(async () => ({
           scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -732,10 +722,7 @@ describe("private saved views", () => {
           launch: { thread: null, shared_view_id: view.id },
           initial_view: { source: view.definition.source, view: deleted ? null : view },
         })),
-        saveView: vi.fn(),
-        deleteView: vi.fn(),
-        savePreferences: vi.fn(),
-      };
+      });
       let metadataAvailable = !retry;
       if (retry) {
         const load = vi.mocked(api.state.load).getMockImplementation()!;
@@ -782,7 +769,7 @@ describe("private saved views", () => {
     async (rowCount) => {
       const next = { ...selected, row_count: rowCount };
       const api = fakeApi(next);
-      api.state = {
+      api.state = fakeStateApi({
         sessionKey: `deleted-excel-${rowCount}`,
         load: vi.fn(async () => ({
           scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -793,10 +780,7 @@ describe("private saved views", () => {
             view: null,
           },
         })),
-        saveView: vi.fn(),
-        deleteView: vi.fn(),
-        savePreferences: vi.fn(),
-      };
+      });
       const ui = await mount(api);
       try {
         await flushMetadata();
@@ -867,17 +851,14 @@ describe("private saved views", () => {
       name: "Saved Orders",
       definition: { sql: "SELECT id FROM data LIMIT 1" },
     });
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "restoration-race",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
         preferences: { theme: "dark" as const, revision: 0 },
         views: [view],
       })),
-      saveView: vi.fn(),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
-    };
+    });
     let identify!: (source: Awaited<ReturnType<ViewerApi["fetchSource"]>>) => void;
     let finish!: (response: Awaited<ReturnType<ViewerApi["fetchApply"]>>) => void;
     vi.mocked(api.fetchSource).mockImplementation(
@@ -927,7 +908,7 @@ describe("private saved views", () => {
   it("saves executed SQL and reopens its workbook selection after a fresh mount", async () => {
     const api = fakeApi();
     let records: SavedView[] = [];
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "saved-view-test",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
@@ -945,9 +926,7 @@ describe("private saved views", () => {
         records = [view];
         return view;
       }),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
-    };
+    });
     let ui = await mount(api);
     try {
       await flushMetadata();
@@ -1021,20 +1000,18 @@ describe("private saved views", () => {
       revision: 3,
     });
     let records = [view];
-    api.state = {
+    api.state = fakeStateApi({
       sessionKey: "delete-view-test",
       load: vi.fn(async () => ({
         scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
         preferences: { theme: "dark" as const, revision: 0 },
         views: records,
       })),
-      saveView: vi.fn(),
-      savePreferences: vi.fn(),
       deleteView: vi.fn(async (request) => {
         records = records.filter((record) => record.id !== request.view_id);
         return { id: request.view_id };
       }),
-    };
+    });
     const ui = await mount(api);
     try {
       await flushMetadata();
@@ -1073,7 +1050,7 @@ describe("private saved views", () => {
     const first = fakeApi();
     const second = fakeApi();
     let finish!: (data: StoredViewerState) => void;
-    first.state = {
+    first.state = fakeStateApi({
       sessionKey: "first",
       load: vi.fn(
         () =>
@@ -1081,21 +1058,15 @@ describe("private saved views", () => {
             finish = resolve;
           }),
       ),
-      saveView: vi.fn(),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
-    };
-    second.state = {
+    });
+    second.state = fakeStateApi({
       sessionKey: "second",
       load: vi.fn(async () => ({
         scope: { team_id: "T2", user_id: "U2", file_id: "F2" },
         preferences: { theme: "dark" as const, revision: 0 },
         views: [],
       })),
-      saveView: vi.fn(),
-      deleteView: vi.fn(),
-      savePreferences: vi.fn(),
-    };
+    });
     const ui = await mount(first);
     try {
       const firstSignal = vi.mocked(first.state!.load).mock.calls[0][0]!;
@@ -1150,6 +1121,15 @@ function fakeApi(dataset = selected): ViewerApi {
       inspect: vi.fn(async () => inspectionFor(dataset)),
       select: vi.fn(async () => dataset),
     },
+  };
+}
+
+function fakeStateApi(options: Pick<ViewerStateApi, "sessionKey" | "load"> & Partial<ViewerStateApi>): ViewerStateApi {
+  return {
+    ...options,
+    saveView: options.saveView ?? vi.fn(),
+    deleteView: options.deleteView ?? vi.fn(),
+    savePreferences: options.savePreferences ?? vi.fn(),
   };
 }
 

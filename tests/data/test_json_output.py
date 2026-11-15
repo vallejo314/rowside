@@ -35,6 +35,9 @@ def test_indentation_budget_counts_utf8_and_inserted_whitespace() -> None:
     assert format_json_record(source, max_bytes=size) == expected
     with pytest.raises(RowBlockTooLargeError):
         format_json_record(source, max_bytes=size - 1)
+
+
+def test_deep_indentation_exceeds_budget_without_recursion() -> None:
     with pytest.raises(RowBlockTooLargeError):
         format_json_record("[" * 1000 + "0" + "]" * 1000, max_bytes=4096)
 

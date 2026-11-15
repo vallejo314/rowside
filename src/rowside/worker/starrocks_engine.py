@@ -11,7 +11,6 @@ import pymysql
 from pydantic import ValidationError
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
-from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.starrocks_connection import connect_starrocks
 from rowside.data.starrocks_snapshot import materialize_starrocks_read
 from rowside.domain.db_query import (
@@ -21,7 +20,6 @@ from rowside.domain.db_query import (
     DatabaseSourceUnavailable,
 )
 from rowside.domain.query_errors import SqlSnapshotTooLargeError
-from rowside.domain.query_session import QueryRunResult
 from rowside.worker.db_execution import database_operation_response
 from rowside.worker.db_protocol import (
     DatabaseOperationResult,
@@ -30,7 +28,7 @@ from rowside.worker.db_protocol import (
     DatabaseWorkerStart,
 )
 from rowside.worker.db_scheduler import FairRequestQueue
-from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
+from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation, fetch_database_run_result
 from rowside.worker.db_wire import serve_database_requests, write_database_response
 
 
@@ -185,13 +183,13 @@ class StarRocksWorkerEngine:
                 with self._lock:
                     active.connection = None
                 connection.close()
-            try:
-                with self._store.acquire(request.owner, self._start.resource_id, result_id) as (snapshot, local):
-                    block = fetch_snapshot_rows(request.rows, snapshot, connection=local)
-            except BaseException:
-                self._store.remove(request.owner, self._start.resource_id, result_id)
-                raise
-            return QueryRunResult(result_id=result_id, block=block)
+            return fetch_database_run_result(
+                request.rows,
+                store=self._store,
+                owner=request.owner,
+                resource_id=self._start.resource_id,
+                result_id=result_id,
+            )
         return execute_database_snapshot_operation(
             request,
             store=self._store,

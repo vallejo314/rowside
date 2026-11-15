@@ -10,7 +10,7 @@ import duckdb
 import pytest
 
 import rowside.worker.container.commands as worker_commands
-from rowside.data.excel.reader import open_excel_reader
+from rowside.data.excel.reader import ExcelReader, open_excel_reader
 from rowside.data.sql_snapshot import SqlSnapshotCache
 from rowside.demo.fixtures.workbook import write_example_workbook
 from rowside.domain.export import ExportFormat
@@ -58,13 +58,7 @@ def test_invalid_run_page_preserves_existing_results(query: QueryRowRequest, tmp
         with pytest.raises(InvalidSqlError):
             worker_commands.answer_command(
                 WorkerQueryRunRequest(request=query),
-                worker_commands.FileCommandContext(
-                    snapshots=cache,
-                    columns=(),
-                    connection=connection,
-                    export_path=tmp_path / "result.parquet",
-                    limits=WorkerLimits(),
-                ),
+                _command_context(connection, cache, tmp_path),
             )
 
         assert _page_value(connection, cache, first.result_id, tmp_path) == "first"
@@ -92,13 +86,7 @@ def test_run_encoding_failure_drops_candidate_before_eviction(
         with pytest.raises(expected_error):
             worker_commands.answer_command(
                 WorkerQueryRunRequest(request=QueryRowRequest(sql="SELECT 3 AS id", start_row=0, end_row=1)),
-                worker_commands.FileCommandContext(
-                    snapshots=cache,
-                    columns=(),
-                    connection=connection,
-                    export_path=tmp_path / "result.parquet",
-                    limits=WorkerLimits(),
-                ),
+                _command_context(connection, cache, tmp_path),
             )
 
         assert cache.get(first.result_id) == first
@@ -118,13 +106,7 @@ def test_export_uses_its_own_wire_limit(tmp_path: Path, monkeypatch: pytest.Monk
 
         response = worker_commands.answer_command(
             WorkerSnapshotExportRequest(format=format, request=SnapshotExportRequest(result_id=snapshot.result_id)),
-            worker_commands.FileCommandContext(
-                snapshots=cache,
-                columns=(),
-                connection=connection,
-                export_path=tmp_path / "result.parquet",
-                limits=WorkerLimits(),
-            ),
+            _command_context(connection, cache, tmp_path),
         )
 
         assert len(response) > 1
@@ -143,13 +125,7 @@ def test_successful_run_returns_a_live_result(tmp_path: Path) -> None:
 
         response = worker_commands.answer_command(
             WorkerQueryRunRequest(request=QueryRowRequest(sql="SELECT 'new' AS id", start_row=0, end_row=1)),
-            worker_commands.FileCommandContext(
-                snapshots=cache,
-                columns=(),
-                connection=connection,
-                export_path=tmp_path / "result.parquet",
-                limits=WorkerLimits(),
-            ),
+            _command_context(connection, cache, tmp_path),
         )
 
         result = QueryRunResult.model_validate_json(response)
@@ -186,14 +162,7 @@ def test_failed_apply_reclaims_only_new_datasets(
             with pytest.raises(expected):
                 worker_commands.answer_command(
                     WorkerQueryApplyRequest(request=request),
-                    worker_commands.FileCommandContext(
-                        snapshots=cache,
-                        columns=(),
-                        connection=connection,
-                        export_path=tmp_path / "result.parquet",
-                        limits=WorkerLimits(),
-                        workbook=workbook,
-                    ),
+                    _command_context(connection, cache, tmp_path, workbook=workbook),
                 )
             assert workbook.materialize(WorkbookSelection(sheet_id="1", table_name="OrdersData")) == old
             assert workbook.bind(old.dataset_id) == old
@@ -205,16 +174,28 @@ def test_failed_apply_reclaims_only_new_datasets(
             workbook.close()
 
 
+def _command_context(
+    connection: duckdb.DuckDBPyConnection,
+    cache: SqlSnapshotCache,
+    tmp_path: Path,
+    *,
+    workbook: ExcelReader | None = None,
+) -> worker_commands.FileCommandContext:
+    """Build a command context with empty columns and default limits."""
+    return worker_commands.FileCommandContext(
+        snapshots=cache,
+        columns=(),
+        connection=connection,
+        export_path=tmp_path / "result.parquet",
+        limits=WorkerLimits(),
+        workbook=workbook,
+    )
+
+
 def _page_value(connection: duckdb.DuckDBPyConnection, cache: SqlSnapshotCache, result_id: str, tmp_path: Path) -> str:
     response = worker_commands.answer_command(
         WorkerSnapshotRowsRequest(request=SnapshotRowRequest(result_id=result_id, start_row=0, end_row=1)),
-        worker_commands.FileCommandContext(
-            snapshots=cache,
-            columns=(),
-            connection=connection,
-            export_path=tmp_path / "result.parquet",
-            limits=WorkerLimits(),
-        ),
+        _command_context(connection, cache, tmp_path),
     )
     value = json.loads(response)["rows"][0][0]
     assert isinstance(value, str)

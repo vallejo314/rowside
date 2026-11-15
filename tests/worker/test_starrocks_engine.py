@@ -2,8 +2,8 @@
 
 from pathlib import Path
 from time import monotonic, sleep
-from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
@@ -40,7 +40,7 @@ class _Connection:
         self.closed = True
 
 
-def test_starrocks_metadata_uses_configured_database_and_closes_connection(monkeypatch: Any) -> None:
+def test_starrocks_metadata_uses_configured_database_and_closes_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     start = _start()
     connection = _Connection()
     options: dict[str, object] = {}

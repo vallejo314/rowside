@@ -14,14 +14,12 @@ from pydantic import ValidationError
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.pg_snapshot import materialize_pg_read
-from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.domain.db_query import (
     DatabaseCatalog,
     DatabaseColumnInfo,
     DatabaseSourceUnavailable,
 )
 from rowside.domain.query_errors import SqlSnapshotTooLargeError
-from rowside.domain.query_session import QueryRunResult
 from rowside.worker.db_execution import database_operation_response
 from rowside.worker.db_protocol import (
     DatabaseOperationResult,
@@ -30,7 +28,7 @@ from rowside.worker.db_protocol import (
     DatabaseWorkerStart,
 )
 from rowside.worker.db_scheduler import FairRequestQueue
-from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation
+from rowside.worker.db_snapshot_ops import execute_database_snapshot_operation, fetch_database_run_result
 from rowside.worker.db_wire import serve_database_requests, write_database_response
 
 
@@ -202,13 +200,13 @@ class PgWorkerEngine:
                 finally:
                     with self._lock:
                         self._active[request.request_id].connection = None
-            try:
-                with self._store.acquire(request.owner, self._resource_id, result_id) as (snapshot, local):
-                    block = fetch_snapshot_rows(request.rows, snapshot, connection=local)
-            except BaseException:
-                self._store.remove(request.owner, self._resource_id, result_id)
-                raise
-            return QueryRunResult(result_id=result_id, block=block)
+            return fetch_database_run_result(
+                request.rows,
+                store=self._store,
+                owner=request.owner,
+                resource_id=self._resource_id,
+                result_id=result_id,
+            )
         if request.operation == "metadata":
             with self._pool.connection() as connection:
                 with self._lock:

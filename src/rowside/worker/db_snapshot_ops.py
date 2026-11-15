@@ -7,7 +7,30 @@ from rowside.data.snapshot_query import (
     fetch_snapshot_rows,
     fetch_snapshot_values,
 )
+from rowside.domain.query_session import QueryRunResult
+from rowside.domain.row_request import RowRequest
 from rowside.worker.db_protocol import DatabaseSnapshotResult, DatabaseWorkerRequest
+
+
+def fetch_database_run_result(
+    request: RowRequest,
+    *,
+    store: DatabaseSnapshotStore,
+    owner: str,
+    resource_id: str,
+    result_id: str,
+) -> QueryRunResult:
+    """Read the first page after the engine releases its source connection.
+
+    Remove the snapshot if acquisition or reading fails.
+    """
+    try:
+        with store.acquire(owner, resource_id, result_id) as (snapshot, local):
+            block = fetch_snapshot_rows(request, snapshot, connection=local)
+    except BaseException:
+        store.remove(owner, resource_id, result_id)
+        raise
+    return QueryRunResult(result_id=result_id, block=block)
 
 
 def execute_database_snapshot_operation(

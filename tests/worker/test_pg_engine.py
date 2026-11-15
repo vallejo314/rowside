@@ -4,8 +4,8 @@ from collections import Counter
 from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep
-from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
@@ -14,7 +14,7 @@ from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResp
 from rowside.worker.pg_engine import PgWorkerEngine
 
 
-def test_twenty_viewers_share_three_jobs(monkeypatch: Any) -> None:
+def test_twenty_viewers_share_three_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     start = DatabaseWorkerStart(
         resource_id="integration",
         host="127.0.0.1",

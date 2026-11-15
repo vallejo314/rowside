@@ -246,9 +246,7 @@ async def _execute[Result](
         raise HTTPException(status_code=401, detail="Slack user authorization is required") from error
     except SlackFileAccessDenied as error:
         raise HTTPException(status_code=403, detail="Slack file access denied") from error
-    except UnsupportedSlackFile as error:
-        raise HTTPException(status_code=415, detail="Slack file cannot be previewed") from error
-    except SupervisorSourceRejected as error:
+    except (UnsupportedSlackFile, SupervisorSourceRejected) as error:
         raise HTTPException(status_code=415, detail="Slack file cannot be previewed") from error
     except (WorkerOutputTooLargeError, SqlSnapshotTooLargeError) as error:
         raise HTTPException(status_code=413, detail=large_result_detail) from error

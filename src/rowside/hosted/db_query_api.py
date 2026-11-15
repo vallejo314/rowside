@@ -1,6 +1,6 @@
 """Serve resource-scoped database results to authenticated viewers."""
 
-from typing import Annotated, Protocol, TypeVar
+from typing import Annotated, Protocol
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -32,7 +32,6 @@ from rowside.worker.db_protocol import DatabaseOperation, DatabaseWorkerRequest,
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 
 _VALUE_OPTIONS: TypeAdapter[ValueOptionsResult] = TypeAdapter(ValueOptionsResult)
-_Model = TypeVar("_Model", bound=BaseModel)
 
 
 class _ValueResult(BaseModel):
@@ -76,13 +75,13 @@ def create_database_query_router(
         except LookupError as error:
             raise HTTPException(status_code=404, detail="Database resource is unavailable") from error
 
-    async def execute(
+    async def execute[Result: BaseModel](
         resource_id: str,
         viewer: DatabaseSessionIdentity,
         operation: DatabaseOperation,
-        model: type[_Model],
+        model: type[Result],
         **payload: object,
-    ) -> _Model:
+    ) -> Result:
         authorized(resource_id, viewer)
         request = DatabaseWorkerRequest.model_validate(
             {

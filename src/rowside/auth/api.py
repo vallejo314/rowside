@@ -89,7 +89,7 @@ def database_identity_from_authorization(
 def any_viewer_identity_from_authorization(
     authorization: str | None, sessions: ViewerSessions
 ) -> ViewerSessionIdentity | DatabaseSessionIdentity:
-    """Authenticate the common one-time ticket and live bearer transport."""
+    """Authenticate a live bearer session for either source type."""
     if authorization is None:
         raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
     scheme, separator, token = authorization.partition(" ")

@@ -183,6 +183,7 @@ describe("controlled SQL draft", () => {
     );
     const { container, rerender } = render(renderEditor("SELECT * FROM data"));
     const section = container.querySelector("section");
+    expect(section?.querySelector(":scope > p")).toBeNull();
     const restoredSql = "SELECT id FROM data LIMIT 10";
     rerender(renderEditor(restoredSql));
     expect(container.querySelector("section")).toBe(section);

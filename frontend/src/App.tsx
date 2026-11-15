@@ -61,7 +61,6 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     getInitialValueInEffect: false,
   });
   const [controlsOpen, setControlsOpen] = useState(false);
-  const [queryOpen, setQueryOpen] = useState(false);
   const [pendingFocus, setPendingFocus] = useState<"controls" | "query" | null>(null);
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
@@ -122,7 +121,6 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     setPendingFocus(window.matchMedia(COMPACT_QUERY).matches ? (needsQuery ? "query" : "controls") : null);
     setSelectionRevision((current) => current + 1);
     setJsonOpened(false);
-    setQueryOpen(needsQuery);
   }, []);
   const workbookApi = useMemo(
     () =>
@@ -353,18 +351,6 @@ function ViewerApp({ api }: { api: ViewerApi }) {
             {controlsVisible && viewFeedback}
             {controlsVisible && exportError}
             {controlsVisible && exportStatus}
-            {sourceInfo && (!isWorkbook || dataset) && (
-              <Button
-                variant="light"
-                onClick={() => {
-                  setQueryOpen((current) => !current);
-                  setControlsOpen(false);
-                  if (!queryOpen) requestAnimationFrame(() => document.getElementById("query-heading")?.focus());
-                }}
-              >
-                {queryOpen ? "Hide Query" : "Edit Query"}
-              </Button>
-            )}
           </div>
         </Drawer>
         {!controlsVisible && viewFeedback}
@@ -432,7 +418,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           </>
         )}
         {sourceInfo && (!isWorkbook || dataset) && (
-          <div className="viewer__sql-slot" hidden={selectingWorkbook || (compact && !queryOpen)}>
+          <div className="viewer__sql-slot" hidden={selectingWorkbook}>
             <SqlEditor
               key={`${dataset?.dataset_id ?? "file"}:${selectionRevision}`}
               mode={mode}

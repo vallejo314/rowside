@@ -158,25 +158,27 @@ function SqlEditor({
         editable={!disabled}
         readOnly={disabled}
       />
-      <p role={runError ? "alert" : undefined}>
-        {runError ?? "Run a SELECT with Ctrl+Enter. Click column headers to sort the result."}
-        {schemaError && (
-          <span role="status">
-            {" "}
-            Column suggestions are unavailable.{" "}
-            <Button
-              type="button"
-              size="xs"
-              variant="subtle"
-              onClick={() => {
-                setSchemaRequest((request) => ({ ...request }));
-              }}
-            >
-              Retry Suggestions
-            </Button>
-          </span>
-        )}
-      </p>
+      {(runError || schemaError) && (
+        <p role={runError ? "alert" : undefined}>
+          {runError}
+          {schemaError && (
+            <span role="status">
+              {runError && " "}
+              Column suggestions are unavailable.{" "}
+              <Button
+                type="button"
+                size="xs"
+                variant="subtle"
+                onClick={() => {
+                  setSchemaRequest((request) => ({ ...request }));
+                }}
+              >
+                Retry Suggestions
+              </Button>
+            </span>
+          )}
+        </p>
+      )}
     </section>
   );
 }

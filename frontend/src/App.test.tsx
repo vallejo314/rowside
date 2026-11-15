@@ -290,7 +290,31 @@ describe("workbook startup", () => {
 });
 
 describe("SQL draft and result lifecycle", () => {
-  it("keeps the editor draft and result mounted while mobile controls open and close", async () => {
+  it("shows a file query below compact Controls without another action", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 48rem"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const api = fakeApi();
+    vi.mocked(api.fetchSource).mockResolvedValueOnce({ kind: "generated", filename: "orders.parquet" });
+    const ui = await mount(api);
+    try {
+      await flushMetadata();
+      const query = ui.container.querySelector<HTMLElement>(".viewer__sql-slot")!;
+      expect(query.hidden).toBe(false);
+      expect(query.querySelector('[aria-label="SQL query"]')).not.toBeNull();
+      await click(ui.container, "Controls");
+      expect(button(document.body, "Edit Query")).toBeUndefined();
+      expect(query.hidden).toBe(false);
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+    } finally {
+      ui.unmount();
+    }
+  });
+
+  it("keeps the query visible and mounted while mobile controls open and close", async () => {
     const viewportListeners = new Set<(event: MediaQueryListEvent) => void>();
     const viewport = {
       matches: true,
@@ -314,16 +338,16 @@ describe("SQL draft and result lifecycle", () => {
       const editor = ui.container.querySelector<HTMLTextAreaElement>('[aria-label="SQL query"]')!;
       const result = ui.container.querySelector(".viewer__result-pane");
       const sqlSlot = ui.container.querySelector<HTMLElement>(".viewer__sql-slot")!;
-      expect(sqlSlot.hidden).toBe(true);
+      expect(sqlSlot.hidden).toBe(false);
       await click(ui.container, "Controls");
-      await click(document.body, "Edit Query");
-      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(button(document.body, "Edit Query")).toBeUndefined();
+      expect(button(document.body, "Hide Query")).toBeUndefined();
+      await act(async () =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      );
       expect(sqlSlot.hidden).toBe(false);
       expect(ui.container.querySelector('[aria-label="SQL query"]')).toBe(editor);
-      expect(document.activeElement).toBe(ui.container.querySelector("#query-heading"));
-      await click(ui.container, "Controls");
-      await click(document.body, "Hide Query");
-      expect(sqlSlot.hidden).toBe(true);
+      expect(button(ui.container, "Controls")?.getAttribute("aria-expanded")).toBe("false");
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       await act(async () => {
         viewport.matches = false;
@@ -336,7 +360,7 @@ describe("SQL draft and result lifecycle", () => {
         viewport.matches = true;
         viewportListeners.forEach((listener) => listener({ matches: true } as MediaQueryListEvent));
       });
-      expect(sqlSlot.hidden).toBe(true);
+      expect(sqlSlot.hidden).toBe(false);
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(api.fetchRun).toHaveBeenCalledOnce();
     } finally {

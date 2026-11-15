@@ -126,7 +126,12 @@ it.each([1280, 600])("opens saved-view actions and restores Share focus at %s pi
     },
   };
   await render(<App api={api} />);
-  if (width < 768) await page.getByRole("button", { name: "Controls", exact: true }).click();
+  if (width < 768) {
+    await expect.element(page.getByRole("textbox", { name: "SQL query" })).toBeVisible();
+    expect(document.body.textContent).not.toContain("Run a SELECT with Ctrl+Enter.");
+    await page.getByRole("button", { name: "Controls", exact: true }).click();
+    expect(page.getByRole("button", { name: "Edit Query" }).query()).toBeNull();
+  }
   const trigger = page.getByRole("button", { name: "View Actions" });
   await expect.element(page.getByRole("textbox", { name: "View Name", exact: true })).toHaveValue(view.name);
   await expect.element(page.getByRole("button", { name: "Update Private View" })).toBeVisible();

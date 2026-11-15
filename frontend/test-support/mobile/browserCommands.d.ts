@@ -6,9 +6,16 @@ type BaselineMetrics = {
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    baselineTap: (selector: string) => Promise<void>;
+    mobileTap: (selector: string) => Promise<void>;
     captureBaseline: (label: string, metrics: BaselineMetrics) => Promise<void>;
   }
 }
 
+declare module "vitest" {
+  interface ProvidedContext {
+    mobileProfile: (typeof mobileProfiles)[keyof typeof mobileProfiles];
+  }
+}
+
 export { type BaselineMetrics };
+import type mobileProfiles from "../mobileProfiles.json";

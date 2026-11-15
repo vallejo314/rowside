@@ -10,6 +10,7 @@ import {
   type MobileProfileId,
 } from "./test-support/mobileProfiles.ts";
 import type { BaselineMetrics } from "./test-support/mobile/browserCommands";
+import { mobileTap } from "./test-support/mobile/commands.ts";
 
 const evidenceDirectory = resolve(import.meta.dirname, "../.tools/mobile/baseline");
 
@@ -41,9 +42,7 @@ export default defineConfig({
         provider: playwright({ contextOptions: mobileContextOptions(id) }),
       })),
       commands: {
-        baselineTap: defineBrowserCommand(async ({ iframe }, selector: string) => {
-          await iframe.locator(selector).tap();
-        }),
+        mobileTap,
         captureBaseline: defineBrowserCommand(
           async ({ iframe, project, context }, label: string, metrics: BaselineMetrics) => {
             const name = `${project.name}-${label}`;

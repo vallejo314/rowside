@@ -1,4 +1,3 @@
-import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
@@ -7,6 +6,7 @@ import { App } from "../../src/App";
 import { createHostedApi } from "../../src/api/hostedApi";
 import { DatabaseReader } from "../../src/embed/DatabaseReader";
 import { baselineRoutes, type BaselineKind, type BaselineTheme } from "./baselineFixtures";
+import { mswFixtureHandlers } from "./mswFixtures";
 import "@mantine/core/styles.css";
 import "../../src/styles.css";
 
@@ -22,12 +22,9 @@ afterAll(() => worker.stop());
 it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
   const requests: string[] = [];
   worker.use(
-    ...baselineRoutes(kind, theme).map((route) =>
-      http[route.method](route.path, ({ request }) => {
-        requests.push(`${request.method} ${new URL(request.url).pathname}`);
-        return new HttpResponse(JSON.stringify(route.body), { headers: { "Content-Type": "application/json" } });
-      }),
-    ),
+    ...mswFixtureHandlers(baselineRoutes(kind, theme), (request) => {
+      requests.push(`${request.method} ${new URL(request.url).pathname}`);
+    }),
   );
   await render(
     kind === "database" ? (
@@ -89,7 +86,7 @@ it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
 });
 
 async function _activate(locator: ReturnType<typeof page.getByRole>): Promise<void> {
-  if (navigator.maxTouchPoints > 0) await commands.baselineTap(locator.selector);
+  if (navigator.maxTouchPoints > 0) await commands.mobileTap(locator.selector);
   else await locator.click();
 }
 

@@ -95,8 +95,8 @@ const WORKBOOK_PREVIEW: WorkbookPreview = {
   merges: [],
 };
 
-/** Return fixed API responses for reader layout captures. */
-function baselineRoutes(kind: BaselineKind, theme: BaselineTheme): FixtureRoute[] {
+/** Return fixed reader responses with an optional shared file launch. */
+function baselineRoutes(kind: BaselineKind, theme: BaselineTheme, { fileShared = true } = {}): FixtureRoute[] {
   const prefix = kind === "database" ? "/api/viewer/database" : "/api/viewer";
   const routes: FixtureRoute[] = [
     { method: "post", path: `${prefix}/query/run`, body: RESULT },
@@ -143,9 +143,9 @@ function baselineRoutes(kind: BaselineKind, theme: BaselineTheme): FixtureRoute[
   const state: StoredViewerState = {
     scope: { team_id: "T-MOBILE", user_id: "U-MOBILE", file_id: "F-MOBILE" },
     preferences: { theme, revision: 0 },
-    views: [FILE_VIEW],
-    launch: { thread: null, shared_view_id: kind === "file" ? FILE_VIEW.id : null },
-    initial_view: kind === "file" ? { source: FILE_VIEW.definition.source, view: FILE_VIEW } : null,
+    views: fileShared ? [FILE_VIEW] : [],
+    launch: { thread: null, shared_view_id: kind === "file" && fileShared ? FILE_VIEW.id : null },
+    initial_view: kind === "file" && fileShared ? { source: FILE_VIEW.definition.source, view: FILE_VIEW } : null,
   };
   return [
     ...routes,
@@ -168,4 +168,4 @@ function baselineRoutes(kind: BaselineKind, theme: BaselineTheme): FixtureRoute[
   ];
 }
 
-export { baselineRoutes, type BaselineKind, type BaselineTheme };
+export { baselineRoutes, type BaselineKind, type BaselineTheme, type FixtureRoute };

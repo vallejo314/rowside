@@ -11,6 +11,7 @@ from pathlib import Path
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB
 from rowside.domain.worker_limits import WORKER_LIMIT_ENV_KEYS, worker_limits_from_env
 from rowside.runtime_environment import load_environment, runtime_path
 from rowside.settings import (
@@ -129,7 +130,7 @@ def _environment(env_file: Path | None = None, *, require_credentials: bool = Tr
             runtime_path(ROOT, env, "ROWSIDE_DB_RESOURCES_FILE", ".tools/db-resources.local.json")
         )
     limits = worker_limits_from_env(env)
-    if int(env.get("ROWSIDE_PENDING_EXPORT_MIB", "64")) < limits.max_export_mib:
+    if int(env.get("ROWSIDE_PENDING_EXPORT_MIB", str(DEFAULT_PENDING_EXPORT_MIB))) < limits.max_export_mib:
         raise ValueError("Pending export memory must cover one configured export")
     return env
 

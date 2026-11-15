@@ -3,9 +3,14 @@ import type { QueryRunResponse, ViewerApi } from "../api/types";
 import { queryRunResponseFactory } from "../api/testFactories";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/types";
 import { workbookDatasetFactory } from "../workbook/testFactories";
-import type { SavedView, SavedViewDefinition } from "./types";
+import type { SavedView, SavedViewDefinition, ViewOperationOutcome } from "./types";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
 import { savedViewFactory } from "./testFactories";
+
+type InvalidCommand = {
+  name: string;
+  run: (viewer: ViewerController) => ViewOperationOutcome | Promise<ViewOperationOutcome>;
+};
 
 const block = {
   columns: [{ name: "status", data_type: "VARCHAR" }],
@@ -345,20 +350,43 @@ describe("shared viewer operations", () => {
     expect(api.fetchApply).toHaveBeenCalledWith(definition, expect.any(AbortSignal));
   });
 
-  it("rejects malformed commands without changing state or contacting the server", async () => {
+  it.each<InvalidCommand>([
+    {
+      name: "duplicate sort columns",
+      run: (viewer) =>
+        viewer.setGridState({ sorts: [definition.grid.sorts[0], definition.grid.sorts[0]], filters: {} }),
+    },
+    {
+      name: "too many filter values",
+      run: (viewer) =>
+        viewer.setGridState({ sorts: [], filters: { status: { kind: "values", values: Array(26).fill("a") } } }),
+    },
+    {
+      name: "duplicate layout columns",
+      run: (viewer) => viewer.setColumnLayout([definition.columns[0], definition.columns[0]]),
+    },
+    {
+      name: "nonfinite column width",
+      run: (viewer) => viewer.setColumnLayout([{ ...definition.columns[0], width: Infinity }]),
+    },
+    {
+      name: "negative column flex",
+      run: (viewer) => viewer.setColumnLayout([{ ...definition.columns[0], flex: -1 }]),
+    },
+    {
+      name: "duplicate sorts in a restored view",
+      run: (viewer) =>
+        viewer.applyView({
+          ...definition,
+          grid: { sorts: [definition.grid.sorts[0], definition.grid.sorts[0]], filters: {} },
+        }),
+    },
+    { name: "oversized SQL", run: (viewer) => viewer.runQuery("x".repeat(32769)) },
+  ])("rejects $name without changing state or contacting the server", async ({ run }) => {
     const { api, viewer } = setup();
     await viewer.runQuery();
     const original = viewer.getSnapshot();
-    const duplicate = { sorts: [definition.grid.sorts[0], definition.grid.sorts[0]], filters: {} };
-    expect(viewer.setGridState(duplicate).status).toBe("error");
-    expect(
-      viewer.setGridState({ sorts: [], filters: { status: { kind: "values", values: Array(26).fill("a") } } }).status,
-    ).toBe("error");
-    expect(viewer.setColumnLayout([definition.columns[0], definition.columns[0]]).status).toBe("error");
-    expect(viewer.setColumnLayout([{ ...definition.columns[0], width: Infinity }]).status).toBe("error");
-    expect(viewer.setColumnLayout([{ ...definition.columns[0], flex: -1 }]).status).toBe("error");
-    expect((await viewer.applyView({ ...definition, grid: duplicate })).status).toBe("error");
-    expect((await viewer.runQuery("x".repeat(32769))).status).toBe("error");
+    expect((await run(viewer)).status).toBe("error");
     expect(api.fetchApply).not.toHaveBeenCalled();
     expect(api.fetchRun).toHaveBeenCalledOnce();
     expect(viewer.getSnapshot()).toBe(original);

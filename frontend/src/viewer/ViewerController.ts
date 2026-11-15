@@ -375,8 +375,8 @@ class ViewerController {
     } catch (error) {
       return { status: "error", message: _errorMessage(error) };
     }
-    if (definition.version !== 1 || definition.source.file_id !== this._state.fileId) {
-      return { status: "error", message: "This saved view belongs to a different file or format version." };
+    if (definition.source.file_id !== this._state.fileId) {
+      return { status: "error", message: "This saved view belongs to a different file." };
     }
     const request = this._begin("restore");
     try {

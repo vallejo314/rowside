@@ -129,17 +129,13 @@ def create_hosted_app(
         download=download,
     )
     manager = HostedQueryManager(preparer, supervisor)
-    db_client = (
-        database_client
-        if database_client is not None
-        else DatabaseSupervisorClient(
+    db_client = database_client
+    if db_client is None and db_resources.resources:
+        db_client = DatabaseSupervisorClient(
             config.supervisor_url,
             api_token=config.supervisor_api_token.get_secret_value(),
             limits=config.worker_limits,
         )
-        if db_resources.resources
-        else None
-    )
     sharing = ViewSharing(
         state_store,
         SlackViewPublisher(

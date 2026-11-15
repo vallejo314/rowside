@@ -47,10 +47,8 @@ def test_real_postgres_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     reader_password = secrets.token_urlsafe(36)
     environment = {**os.environ, "ROWSIDE_PG_ADMIN_PASSWORD": admin_password}
     compose = ["docker", "compose", "--project-name", project, "--file", str(_COMPOSE)]
-    started = False
     try:
         subprocess.run([*compose, "up", "--detach", "--wait"], env=environment, check=True, capture_output=True)
-        started = True
         container_id = subprocess.run([*compose, "ps", "-q", "db"], env=environment, check=True, capture_output=True)
         host_config = json.loads(
             subprocess.run(
@@ -162,9 +160,8 @@ def test_real_postgres_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         asyncio.run(_exercise_api(resource, tmp_path))
         _compare_cursor_memory(network_name, reader_password)
     finally:
-        if started:
-            assert project.startswith("rowside-pg-test-")
-            subprocess.run([*compose, "down", "--volumes"], env=environment, check=True, capture_output=True)
+        assert project.startswith("rowside-pg-test-")
+        subprocess.run([*compose, "down", "--volumes"], env=environment, check=True, capture_output=True)
 
 
 def _verify_reader_rejects_broad_grants(

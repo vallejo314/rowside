@@ -77,9 +77,13 @@ def create_supervisor_app(
         reapers: list[asyncio.Task[None]] = []
         try:
             await supervisor.reap_idle()
-            reapers.append(asyncio.create_task(_reap_idle(supervisor)))
+            reapers.append(asyncio.create_task(_reap_idle(supervisor, error_message="Could not reap idle row workers")))
             if database_supervisor is not None:
-                reapers.append(asyncio.create_task(_reap_idle_database(database_supervisor)))
+                reapers.append(
+                    asyncio.create_task(
+                        _reap_idle(database_supervisor, error_message="Could not reap idle database workers")
+                    )
+                )
             yield
         finally:
             await complete_cleanup(asyncio.create_task(_shutdown_workers(supervisor, database_supervisor, reapers)))
@@ -245,24 +249,14 @@ async def _shutdown_workers(
         raise ExceptionGroup("Could not close worker supervisors", errors)
 
 
-async def _reap_idle(supervisor: WorkerSupervisor) -> None:
-    """Continue idle cleanup after one transient Docker failure."""
+async def _reap_idle(supervisor: WorkerSupervisor | DatabaseWorkerSupervisor, *, error_message: str) -> None:
+    """Retry idle cleanup after failures until task cancellation."""
     while True:
         await asyncio.sleep(_REAP_INTERVAL_SECONDS)
         try:
             await supervisor.reap_idle()
         except Exception:
-            _LOGGER.exception("Could not reap idle row workers")
-
-
-async def _reap_idle_database(supervisor: DatabaseWorkerSupervisor) -> None:
-    """Expire inactive database workers independently of file workers."""
-    while True:
-        await asyncio.sleep(_REAP_INTERVAL_SECONDS)
-        try:
-            await supervisor.reap_idle()
-        except Exception:
-            _LOGGER.exception("Could not reap idle database workers")
+            _LOGGER.exception(error_message)
 
 
 async def _worker_error_response(_request: Request, error: Exception) -> JSONResponse:

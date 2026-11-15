@@ -102,7 +102,7 @@ The operator controls the hosted process and Funnel. Automated checks do not pos
 
 ## Run local checks
 
-`pixi run -e dev check` runs Python and frontend tests, lint, type checking, builds, and the disposable PostgreSQL integration check. Frontend tests use deterministic API responses for source switching and shared-view restoration. Database-state and card tests use synthetic identities. To rerun only the disposable PostgreSQL check, use `pixi run -e dev _pg-integration-test`. It creates and removes a uniquely named Compose project, leaving `rowside-pg-demo` and its volume untouched.
+`pixi run -e dev check` runs Python and frontend tests, lint, type checking, builds, and both disposable PostgreSQL and StarRocks integrations. Frontend tests use deterministic API responses for source switching and shared-view restoration. Database-state and card tests use synthetic identities. To rerun only the disposable PostgreSQL check, use `pixi run -e dev _pg-integration-test`. It creates and removes a uniquely named Compose project, leaving `rowside-pg-demo` and its volume untouched.
 
 ## Check and stop
 

@@ -4,6 +4,7 @@ import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
 import type { SavedView, ViewOperationOutcome } from "./types";
 import { ShareViewMenu } from "./ShareViewMenu";
+import { createShareOperationId } from "./shareOperation";
 import classes from "./SavedViews.module.css";
 
 type SavedViewRenderContext = {
@@ -113,7 +114,7 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
     setError(null);
     setShareError(null);
     const signature = JSON.stringify([selected.id, selected.revision, shareName.trim()]);
-    const attempt = shareAttempt?.signature === signature ? shareAttempt : { signature, id: _operationId() };
+    const attempt = shareAttempt?.signature === signature ? shareAttempt : { signature, id: createShareOperationId() };
     setShareAttempt(attempt);
     const outcome = await viewer.shareView(stored.shareView.mutateAsync, shareName.trim(), attempt.id);
     showOutcome(outcome);
@@ -303,10 +304,6 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
 
 function _message(error: unknown): string {
   return error instanceof Error ? error.message : "Could not open the view.";
-}
-
-function _operationId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export { SavedViews, type SavedViewRenderContext };

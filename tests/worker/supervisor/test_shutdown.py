@@ -9,8 +9,49 @@ import pytest
 from rowside.worker.container.lifecycle import ContainerLifecycle
 from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.errors import WorkerProcessError
+from rowside.worker.supervisor import api as supervisor_api
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
+
+
+@pytest.mark.parametrize("kind", ["file", "database"])
+def test_idle_cleanup_retries_after_failure_and_stops_at_shutdown(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, kind: str
+) -> None:
+    async def exercise() -> None:
+        retried = asyncio.Event()
+        calls = 0
+        first_background_call = 2 if kind == "file" else 1
+
+        async def reap() -> None:
+            nonlocal calls
+            calls += 1
+            if calls == first_background_call:
+                raise WorkerProcessError("temporary cleanup failure")
+            if calls > first_background_call:
+                retried.set()
+
+        files = Mock(reap_idle=AsyncMock(), close_all=AsyncMock())
+        databases = Mock(reap_idle=AsyncMock(), close_all=AsyncMock())
+        target = files if kind == "file" else databases
+        target.reap_idle = AsyncMock(side_effect=reap)
+        monkeypatch.setattr(supervisor_api, "_REAP_INTERVAL_SECONDS", 0)
+        app = create_supervisor_app(
+            cast(WorkerSupervisor, files),
+            api_token="s" * 32,
+            database_supervisor=cast(DatabaseWorkerSupervisor, databases),
+        )
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(retried.wait(), 1)
+        stopped_at = calls
+        await asyncio.sleep(0)
+        assert calls == stopped_at
+        files.close_all.assert_awaited_once()
+        databases.close_all.assert_awaited_once()
+        label = "row" if kind == "file" else "database"
+        assert f"Could not reap idle {label} workers" in caplog.text
+
+    asyncio.run(exercise())
 
 
 def test_database_cleanup_failure_does_not_skip_file_workers() -> None:

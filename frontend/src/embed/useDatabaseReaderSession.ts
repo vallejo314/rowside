@@ -16,6 +16,7 @@ import { databaseEngine } from "../database/engines";
 import { usePreparedExport } from "../export/usePreparedExport";
 import type { ColumnLayout } from "../viewer/types";
 import { reconcileColumnLayout } from "../viewer/columnLayout";
+import { createShareOperationId } from "../viewer/shareOperation";
 import { EMPTY_GRID, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
 
 type OpeningView = { resourceId: string; name: string };
@@ -466,7 +467,7 @@ function useDatabaseReaderSession(token: string) {
     const controller = beginView();
     if (!controller) return;
     const signature = `${active.id}:${active.revision}:${name}`;
-    const operationId = shareAttempts.current.get(signature) ?? _operationId();
+    const operationId = shareAttempts.current.get(signature) ?? createShareOperationId();
     shareAttempts.current.set(signature, operationId);
     try {
       const shared = await stateApi.shareView({
@@ -680,10 +681,6 @@ function _pendingView(
 
 function _message(cause: unknown): string {
   return cause instanceof Error ? cause.message : "Could not update the saved view.";
-}
-
-function _operationId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export { useDatabaseReaderSession, type PendingView };

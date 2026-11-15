@@ -660,23 +660,23 @@ def test_close_retries_failed_container_removal(
     source = write_example_parquet(tmp_path / "orders.parquet")
 
     async def exercise() -> None:
-        session = await ContainerWorkerSession(source, image=container_image).start()
-        original_remove = session._lifecycle._remove_container
-        attempts = 0
+        async with ContainerWorkerSession(source, image=container_image) as session:
+            original_remove = session._lifecycle._remove_container
+            attempts = 0
 
-        async def intermittent_remove() -> bool:
-            nonlocal attempts
-            attempts += 1
-            if attempts == 1:
-                raise WorkerProcessError("Docker control temporarily unavailable")
-            return await original_remove()
+            async def intermittent_remove() -> bool:
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise WorkerProcessError("Docker control temporarily unavailable")
+                return await original_remove()
 
-        monkeypatch.setattr(session._lifecycle, "_remove_container", intermittent_remove)
-        with pytest.raises(WorkerProcessError, match="temporarily unavailable"):
+            monkeypatch.setattr(session._lifecycle, "_remove_container", intermittent_remove)
+            with pytest.raises(WorkerProcessError, match="temporarily unavailable"):
+                await session.close()
             await session.close()
-        await session.close()
-        assert attempts == 2
-        _assert_removed(session.container_name)
+            assert attempts == 2
+            _assert_removed(session.container_name)
 
     asyncio.run(exercise())
 

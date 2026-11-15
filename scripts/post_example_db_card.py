@@ -8,7 +8,7 @@ from typing import Any
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
-from rowside.demo.posting_records import read_record, write_record
+from rowside.demo.posting_records import previous_message_timestamps, read_record, write_record
 from rowside.runtime_environment import load_environment, runtime_path
 from rowside.settings import DEFAULT_POST_RECORD_DIRECTORY
 from rowside.slack.db_reader_card import database_reader_card_metadata
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> None:
     if not token.startswith("xoxb-"):
         raise ValueError("A Rowside Slack bot token is required")
     metadata = database_reader_card_metadata(origin)
-    previous_posts = _previous_posts(db_record, channel_id)
+    previous_posts = previous_message_timestamps(db_record, channel_id)
     pending: dict[str, Any] = {
         "state": "pending",
         "channel_id": channel_id,
@@ -80,19 +80,6 @@ def _channel_id(argument: str | None, db_record: Path, file_record: Path) -> str
     if candidate is None or re.fullmatch(r"[CG][A-Z0-9]+", candidate) is None:
         raise ValueError("Pass a Slack channel ID beginning with C or G")
     return candidate
-
-
-def _previous_posts(path: Path, channel_id: str) -> list[str]:
-    """Retain confirmed card timestamps without blocking another post."""
-    record = read_record(path)
-    if record.get("channel_id") != channel_id:
-        return []
-    history = record.get("previous_message_timestamps")
-    previous = [value for value in history if isinstance(value, str)] if isinstance(history, list) else []
-    message_ts = record.get("message_ts")
-    if record.get("state") == "posted" and isinstance(message_ts, str):
-        previous.append(message_ts)
-    return previous
 
 
 if __name__ == "__main__":

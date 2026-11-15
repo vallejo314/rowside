@@ -17,7 +17,7 @@ from rowside.demo.fixtures.paths import (
     DEFAULT_XLSX_FIXTURE_PATH,
 )
 from rowside.demo.fixtures.workbook import write_example_workbook
-from rowside.demo.posting_records import read_record, write_record
+from rowside.demo.posting_records import previous_message_timestamps, read_record, write_record
 from rowside.domain.file_format import FileFormat
 from rowside.runtime_environment import load_environment, runtime_path
 from rowside.settings import DEFAULT_POST_RECORD_DIRECTORY
@@ -25,14 +25,12 @@ from rowside.slack.embed_policy import validate_viewer_origin
 from rowside.slack.work_object_details import file_card_metadata
 
 ROOT = Path(__file__).resolve().parent.parent
-CARD_RECORD = ROOT / ".tools" / "rowside" / "example-file-card.json"
 _COMMENT = "Synthetic example orders for testing the viewer. No real Slack data is included."
 _SHARE_RETRY_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)
 
 
 def main(argv: list[str] | None = None) -> None:
     """Upload a new fixture as a Slack post and reply with its Work Object card."""
-    global CARD_RECORD
     parser = argparse.ArgumentParser(
         prog="pixi run post-example-card file", description="Post a synthetic file and its Work Object card"
     )
@@ -43,11 +41,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
     args = parser.parse_args(argv)
     environment = load_environment(ROOT, args.env_file)
-    CARD_RECORD = (
+    card_record = (
         runtime_path(ROOT, environment, "ROWSIDE_POST_RECORD_DIRECTORY", DEFAULT_POST_RECORD_DIRECTORY)
         / "example-file-card.json"
     )
-    channel_id = _channel_id(args.channel_id)
+    channel_id = _channel_id(args.channel_id, card_record)
     file_format: FileFormat = args.format
     path = _fixture(file_format)
     if args.dry_run:
@@ -59,9 +57,9 @@ def main(argv: list[str] | None = None) -> None:
     if not bot_token.startswith("xoxb-"):
         raise ValueError("SLACK_BOT_TOKEN must be a bot token")
     client = WebClient(token=bot_token)
-    previous_posts = _previous_posts(channel_id)
+    previous_posts = previous_message_timestamps(card_record, channel_id)
     write_record(
-        CARD_RECORD,
+        card_record,
         {
             "state": "uploading",
             "channel_id": channel_id,
@@ -70,7 +68,7 @@ def main(argv: list[str] | None = None) -> None:
         },
     )
     file_id, file_info = _upload_fixture(client, channel_id, path)
-    upload_record = _upload_record_path(file_format)
+    upload_record = _upload_record_path(card_record, file_format)
     prior_file_ids = _previous_file_ids(upload_record, channel_id)
     write_record(upload_record, {"file_id": file_id, "channel_id": channel_id, "previous_file_ids": prior_file_ids})
     pending = {
@@ -80,17 +78,19 @@ def main(argv: list[str] | None = None) -> None:
         "file_format": file_format.value,
         "previous_message_timestamps": previous_posts,
     }
-    write_record(CARD_RECORD, pending)
-    thread_ts, message_ts = _post_card(client, channel_id, file_id, file_info, path.name, origin, pending)
-    write_record(CARD_RECORD, {**pending, "state": "posted", "thread_ts": thread_ts, "message_ts": message_ts})
+    write_record(card_record, pending)
+    thread_ts, message_ts = _post_card(
+        client, channel_id, file_id, file_info, path.name, origin, pending, card_record=card_record
+    )
+    write_record(card_record, {**pending, "state": "posted", "thread_ts": thread_ts, "message_ts": message_ts})
     print(f"Posted {path.name} and its card in {channel_id}; file ID: {file_id}")
 
 
-def _channel_id(argument: str | None) -> str:
+def _channel_id(argument: str | None, card_record: Path) -> str:
     """Use an explicit channel or the last recorded test channel."""
     candidate = argument
     if candidate is None:
-        for path in (CARD_RECORD, *(_upload_record_path(item) for item in FileFormat)):
+        for path in (card_record, *(_upload_record_path(card_record, item) for item in FileFormat)):
             record = read_record(path)
             value = record.get("channel_id")
             if isinstance(value, str):
@@ -131,13 +131,15 @@ def _post_card(
     filename: str,
     origin: str,
     pending: dict[str, Any],
+    *,
+    card_record: Path,
 ) -> tuple[str, str]:
     """Find the file post and reply only in its thread."""
     thread_ts = _uploaded_thread_ts(client, file_id, channel_id, file_info)
     if thread_ts is None:
         raise RuntimeError("File uploaded, but Slack returned no post timestamp; inspect the channel")
     metadata = file_card_metadata(origin, file_id, filename)
-    write_record(CARD_RECORD, {**pending, "state": "card_pending", "thread_ts": thread_ts})
+    write_record(card_record, {**pending, "state": "card_pending", "thread_ts": thread_ts})
     try:
         posted = client.chat_postMessage(
             channel=channel_id,
@@ -187,9 +189,9 @@ def _fixture(file_format: FileFormat) -> Path:
     raise ValueError("Unsupported fixture format")
 
 
-def _upload_record_path(file_format: FileFormat) -> Path:
+def _upload_record_path(card_record: Path, file_format: FileFormat) -> Path:
     """Keep the latest upload for each fixture format."""
-    return CARD_RECORD.parent / f"example-{file_format.value}-upload.json"
+    return card_record.parent / f"example-{file_format.value}-upload.json"
 
 
 def _previous_file_ids(path: Path, channel_id: str) -> list[str]:
@@ -202,19 +204,6 @@ def _previous_file_ids(path: Path, channel_id: str) -> list[str]:
     file_id = record.get("file_id")
     if isinstance(file_id, str):
         previous.append(file_id)
-    return previous
-
-
-def _previous_posts(channel_id: str) -> list[str]:
-    """Retain confirmed card timestamps without blocking a new upload."""
-    record = read_record(CARD_RECORD)
-    if record.get("channel_id") != channel_id:
-        return []
-    history = record.get("previous_message_timestamps")
-    previous = [value for value in history if isinstance(value, str)] if isinstance(history, list) else []
-    message_ts = record.get("message_ts")
-    if record.get("state") == "posted" and isinstance(message_ts, str):
-        previous.append(message_ts)
     return previous
 
 

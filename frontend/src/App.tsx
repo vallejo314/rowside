@@ -20,10 +20,10 @@ import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
 import type { ColumnLayout } from "./viewer/types";
 import { mantineTheme } from "./theme";
+import { COMPACT_QUERY } from "./viewer/compactReader";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
-const COMPACT_QUERY = "(max-width: 48rem)";
 
 /** Render the selected file with SQL, result views, and export controls. */
 function App({ api = demoApi }: { api?: ViewerApi }) {
@@ -75,6 +75,15 @@ function ViewerApp({ api }: { api: ViewerApi }) {
   const savePreferences = stored.savePreferences.mutate;
   const persistedTheme = stored.data?.preferences.theme;
   const initialViewStarted = useRef(false);
+
+  useEffect(() => {
+    const media = window.matchMedia(COMPACT_QUERY);
+    const closeOnWide = (event: MediaQueryListEvent) => {
+      if (!event.matches) setControlsOpen(false);
+    };
+    media.addEventListener("change", closeOnWide);
+    return () => media.removeEventListener("change", closeOnWide);
+  }, []);
 
   useEffect(() => {
     if (fileId) viewer.bindSource(fileId);
@@ -312,7 +321,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     );
     return (
       <main
-        className={`viewer viewer--${mode}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
+        className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
         data-ag-theme-mode={mode}
       >
         <header className="viewer__header">
@@ -328,6 +337,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
                 variant="light"
                 onClick={() => setControlsOpen(true)}
                 aria-expanded={controlsOpen}
+                aria-haspopup="dialog"
               >
                 Controls
               </Button>
@@ -341,6 +351,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           opened={compact && controlsOpen}
           onClose={() => setControlsOpen(false)}
           title="Controls"
+          closeButtonProps={{ "aria-label": "Close Controls" }}
           position="right"
           size="min(26rem, 92vw)"
           transitionProps={{ duration: 0 }}

@@ -157,6 +157,20 @@
   font-size: 0.8rem;
 }
 
+.mobileControls .controls,
+.mobileControls .saved,
+.mobileControls .resultControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  margin: 0;
+  order: 0;
+}
+
+.mobileControls .control {
+  min-width: 0;
+}
+
 @media (max-width: 64rem) {
   .controls {
     order: 1;

@@ -221,6 +221,35 @@ describe("preview against an isolated test-owned Vite server", () => {
     expect((await fetch(origin)).ok).toBe(true);
   }, 35_000);
 
+  it("waits for the next thread poll if a reload makes the first response body unreadable", async () => {
+    const launch = chromium.launch.bind(chromium);
+    let unreadable = false;
+    vi.spyOn(chromium, "launch").mockImplementationOnce(async (options) => {
+      const browser = await launch(options);
+      const newContext = browser.newContext.bind(browser);
+      vi.spyOn(browser, "newContext").mockImplementationOnce(async (contextOptions) => {
+        const context = await newContext(contextOptions);
+        context.on("page", (page) =>
+          page.on("response", (response) => {
+            if (!unreadable && response.url().endsWith("/api/example/shared-replies")) {
+              unreadable = true;
+              vi.spyOn(response, "json").mockRejectedValueOnce(new Error("Response body was lost during navigation"));
+            }
+          }),
+        );
+        return context;
+      });
+      return browser;
+    });
+    expect(
+      await main(["--smoke", "--mode", "connected", "--scenario", "thread", "--url", origin, "--timeout", "25000"]),
+    ).toBe(0);
+    expect(unreadable).toBe(true);
+    expect(
+      apiRequests.filter((request) => request === "GET /api/example/shared-replies").length,
+    ).toBeGreaterThanOrEqual(2);
+  }, 30_000);
+
   it.each([
     { dpr: 3.0000001192092896, expected: 0 },
     { dpr: 3.25, expected: 1 },

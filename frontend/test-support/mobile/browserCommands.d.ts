@@ -7,6 +7,7 @@ type BaselineMetrics = {
 declare module "vitest/browser" {
   interface BrowserCommands {
     mobileTap: (selector: string) => Promise<void>;
+    resetMobilePageScale: () => Promise<void>;
     captureBaseline: (label: string, metrics: BaselineMetrics) => Promise<void>;
   }
 }

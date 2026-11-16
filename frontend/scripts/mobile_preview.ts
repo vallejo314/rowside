@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page, type Response as BrowserResponse } from "playwright";
 import { mobileContextOptions, mobileProfiles, type MobileProfileId } from "../test-support/mobileProfiles.ts";
 import { installPreviewFixtures } from "../test-support/mobile/playwrightFixtures.ts";
 import { PREVIEW_SCENARIOS, previewRoutes, type PreviewScenarioId } from "../test-support/mobile/previewScenarios.ts";
@@ -128,13 +128,7 @@ async function runPreview(options: PreviewOptions): Promise<void> {
     page.setDefaultTimeout(remaining());
     const replies =
       options.mode === "connected" && options.scenario === "thread"
-        ? page
-            .waitForResponse(
-              (response) =>
-                response.url() === `${options.origin}/api/example/shared-replies` &&
-                response.request().method() === "GET",
-            )
-            .catch(() => null)
+        ? _waitForThreadReplies(page, options.origin)
         : null;
     const path =
       options.mode === "fixture"
@@ -152,11 +146,7 @@ async function runPreview(options: PreviewOptions): Promise<void> {
             ? ".workbook-picker .ag-cell"
             : ".ag-header-cell";
     await page.locator(ready).first().waitFor({ state: "attached" });
-    if (replies) {
-      const response = await replies;
-      if (!response?.ok() || !Array.isArray(await response.json()))
-        throw new Error("Demo thread replies are unavailable");
-    }
+    if (replies && !(await replies)) throw new Error("Demo thread replies are unavailable");
     if (blocked.length) throw new Error(blocked.join("; "));
     const metrics = await page.evaluate(() => ({
       width: innerWidth,
@@ -233,6 +223,34 @@ async function main(args = process.argv.slice(2)): Promise<number> {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
+}
+
+function _waitForThreadReplies(page: Page, origin: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ready: boolean) => {
+      if (settled) return;
+      settled = true;
+      page.removeListener("response", observe);
+      page.removeListener("close", closed);
+      resolve(ready);
+    };
+    const closed = () => finish(false);
+    const observe = async (response: BrowserResponse) => {
+      if (response.url() !== `${origin}/api/example/shared-replies` || response.request().method() !== "GET") return;
+      if (!response.ok()) {
+        finish(false);
+        return;
+      }
+      try {
+        finish(Array.isArray(await response.json()));
+      } catch {
+        // A Vite reload can discard the body; the component already polls for another response.
+      }
+    };
+    page.on("response", observe);
+    page.once("close", closed);
+  });
 }
 
 async function _checkServer(options: PreviewOptions, signal: AbortSignal): Promise<DemoSource | null> {

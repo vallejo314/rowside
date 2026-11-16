@@ -12,7 +12,9 @@ import {
 import type { BaselineMetrics } from "./test-support/mobile/browserCommands";
 import { mobileTap } from "./test-support/mobile/commands.ts";
 
-const evidenceDirectory = resolve(import.meta.dirname, "../.tools/mobile/baseline");
+const captureName = process.env.ROWSIDE_MOBILE_CAPTURE_NAME ?? "baseline";
+if (!/^[a-z0-9-]+$/.test(captureName)) throw new Error("Invalid mobile capture name");
+const evidenceDirectory = resolve(import.meta.dirname, `../.tools/mobile/${captureName}`);
 
 export default defineConfig({
   plugins: [react()],

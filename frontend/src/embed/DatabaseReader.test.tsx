@@ -220,7 +220,7 @@ it.each([
 
 it("opens the explorer as a narrow drawer and quotes a selected relation without running it", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query.includes("max-width: 64rem"),
+    matches: query === "(max-width: 64rem)",
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -295,10 +295,10 @@ it("keeps explorer search and tree state across a breakpoint change without reop
   let narrow = false;
   const listeners = new Set<(event: { matches: boolean }) => void>();
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query.includes("max-width: 64rem") && narrow,
+    matches: query === "(max-width: 64rem)" && narrow,
     media: query,
     addEventListener: (name: string, listener: (event: { matches: boolean }) => void) => {
-      if (query.includes("max-width: 64rem") && name === "change") listeners.add(listener);
+      if (query === "(max-width: 64rem)" && name === "change") listeners.add(listener);
     },
     removeEventListener: (_name: string, listener: (event: { matches: boolean }) => void) => listeners.delete(listener),
   }));

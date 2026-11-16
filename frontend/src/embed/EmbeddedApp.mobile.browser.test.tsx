@@ -6,6 +6,7 @@ import { commands, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { baselineRoutes } from "../../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../../test-support/mobile/mswFixtures";
+import { mobileViewport } from "../../test-support/mobile/viewport";
 import { EmbeddedApp } from "./EmbeddedApp";
 import "@mantine/core/styles.css";
 import "../styles.css";
@@ -17,7 +18,7 @@ const SHARED_ID = `shared:${"a".repeat(32)}`;
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 beforeEach(async () => {
   const profile = inject("mobileProfile");
-  await page.viewport(profile.viewport.width, profile.viewport.height);
+  await mobileViewport(profile.viewport.width, profile.viewport.height);
   expect({ width: innerWidth, height: innerHeight }).toEqual(profile.viewport);
   expect(devicePixelRatio).toBe(profile.deviceScaleFactor);
   expect(navigator.maxTouchPoints).toBeGreaterThan(0);
@@ -55,12 +56,12 @@ it.each([
 
   const stableRequests = [...requests];
   const { viewport } = inject("mobileProfile");
-  await page.viewport(viewport.height, viewport.width);
+  await mobileViewport(viewport.height, viewport.width);
   await expect.element(editor).toHaveTextContent(draft);
   await expect.element(id).toHaveAttribute("aria-sort", "ascending");
   expect(page.getByRole("grid", { name: "" }).element()).toBe(grid);
   await expect.element(link).toHaveValue(url);
-  await page.viewport(viewport.width, viewport.height);
+  await mobileViewport(viewport.width, viewport.height);
   await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
   await expect
     .element(page.getByRole("combobox", { name: "Saved Views", exact: true }))
@@ -85,10 +86,12 @@ it("preserves a restored database result and explorer search across viewport cha
   const requests = await _openReader("database");
   const editor = page.getByRole("textbox", { name: "SQL query", exact: true });
   await expect.element(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
   await expect
     .element(page.getByRole("combobox", { name: "Database Source", exact: true }))
     .toHaveValue("mobile-analytics");
   await expect.element(page.getByRole("combobox", { name: "Saved Views", exact: true })).toHaveValue(SHARED_ID);
+  await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
   const grid = page.getByRole("grid", { name: "" }).element();
   const draft = "SELECT status FROM demo.orders LIMIT 7";
   await _editDraft(editor, draft);
@@ -97,20 +100,123 @@ it("preserves a restored database result and explorer search across viewport cha
   await search.fill("orders");
   await userEvent.keyboard("{Escape}");
   const stableRequests = [...requests];
-  await page.viewport(900, 375);
+  await mobileViewport(900, 375);
   await expect.element(editor).toHaveTextContent(draft);
   expect(page.getByRole("grid", { name: "" }).element()).toBe(grid);
   await commands.mobileTap(page.getByRole("button", { name: "Browse Database", exact: true }).selector);
   await expect.element(search).toHaveValue("orders");
   await userEvent.keyboard("{Escape}");
   expect(requests).toEqual(stableRequests);
+  await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
   await userEvent.selectOptions(page.getByRole("combobox", { name: "Result View", exact: true }), "json");
+  await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
   await expect.poll(() => document.querySelector(".viewer__json-scroll")?.textContent).toContain("9007199254740993");
   await expect.element(editor).toHaveTextContent(draft);
   _expectRequests(requests, "/api/viewer/database/query/run", 1);
   _expectRequests(requests, "/api/viewer/database/query/json", 1);
   _expectSessionRequests(requests);
   expect(page.getByRole("alert").query()).toBeNull();
+});
+
+it.each(["file", "database"] as const)(
+  "keeps %s rows and Controls usable in narrow and short viewports",
+  async (kind) => {
+    const requests = await _openReader(kind);
+    await expect.element(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+    if (kind === "file") {
+      const id = page.getByRole("columnheader", { name: /^id\b/ });
+      await commands.mobileTap(id.selector);
+      await expect.element(id).toHaveAttribute("aria-sort", "ascending");
+      await expect.poll(() => requests.filter((request) => request.endsWith("/query/rows")).length).toBe(1);
+    }
+    const grid = page.getByRole("grid", { name: "" }).element();
+    let exportUrl: string | undefined;
+    for (const size of [
+      { width: 320, height: 568 },
+      { width: 900, height: 375 },
+      { width: 427, height: 480 },
+    ]) {
+      await mobileViewport(size.width, size.height);
+      const main = document.querySelector<HTMLElement>("main.viewer")!;
+      const controls = page.getByRole("button", { name: "Controls", exact: true });
+      await expect.element(controls).toBeVisible();
+      expect(document.querySelector(".viewer__query")!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        controls.element().getBoundingClientRect().bottom,
+      );
+      expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
+      const cell = page.getByRole("gridcell", { name: "Awaiting International Reconciliation", exact: true });
+      await expect.element(cell).toBeVisible();
+      const row = cell.element().closest<HTMLElement>('[role="row"]')!;
+      const viewport = cell.element().closest<HTMLElement>(".ag-grid-viewport")!;
+      expect(row.getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(viewport.getBoundingClientRect().bottom);
+      main.querySelector<HTMLElement>(".viewer__result-pane")!.scrollIntoView({ block: "start" });
+      const rowRect = row.getBoundingClientRect();
+      expect(rowRect.top).toBeGreaterThanOrEqual(main.getBoundingClientRect().top);
+      expect(rowRect.bottom).toBeLessThanOrEqual(main.getBoundingClientRect().bottom);
+      expect(page.getByRole("grid", { name: "" }).element()).toBe(grid);
+      await commands.mobileTap(controls.selector);
+      const dialog = page.getByRole("dialog", { name: "Controls", exact: true });
+      await expect.element(dialog).toBeVisible();
+      expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
+      if (!exportUrl) {
+        await userEvent.selectOptions(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
+        const link = page.getByRole("textbox", { name: "CSV download link", exact: true });
+        await expect.element(link).toBeVisible();
+        exportUrl = (link.element() as HTMLInputElement).value;
+      }
+      await expect
+        .element(page.getByRole("textbox", { name: "CSV download link", exact: true }))
+        .toHaveValue(exportUrl);
+      const close = page.getByRole("button", { name: "Close Controls", exact: true });
+      const closeRect = close.element().getBoundingClientRect();
+      expect(closeRect.top).toBeGreaterThanOrEqual(0);
+      expect(closeRect.bottom).toBeLessThanOrEqual(innerHeight);
+      await commands.mobileTap(close.selector);
+      await expect.element(cell).toBeVisible();
+      const currentRow = cell.element().closest<HTMLElement>('[role="row"]')!.getBoundingClientRect();
+      expect(currentRow.height).toBeGreaterThan(0);
+      expect(currentRow.bottom).toBeLessThanOrEqual(viewport.getBoundingClientRect().bottom);
+    }
+    await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+    await userEvent.selectOptions(
+      page.getByRole("combobox", { name: kind === "file" ? "View" : "Result View", exact: true }),
+      "json",
+    );
+    await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
+    await expect
+      .poll(() => document.querySelector<HTMLElement>(".viewer__json-scroll")?.clientHeight)
+      .toBeGreaterThan(0);
+    const prefix = kind === "file" ? "/api/viewer" : "/api/viewer/database";
+    _expectRequests(requests, `${prefix}/query/run`, kind === "file" ? 0 : 1);
+    _expectRequests(requests, `${prefix}/query/apply`, kind === "file" ? 1 : 0);
+    _expectRequests(requests, `${prefix}/query/export/csv`, 1);
+    _expectSessionRequests(requests);
+  },
+);
+
+it("shows a failed saved-view action in Controls and retains one notice after closing", async () => {
+  const requests = await _openReader("database");
+  const grid = page.getByRole("grid", { name: "" }).element();
+  const path = "/api/viewer/database/mobile-analytics/shared-views/copy-private";
+  worker.use(
+    http.post(path, ({ request }) => {
+      expect(request.headers.get("Authorization")).toBe(`Bearer ${TOKEN}`);
+      return HttpResponse.json({ detail: "Fixture copy failed." }, { status: 503 });
+    }),
+  );
+  await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+  await commands.mobileTap(page.getByRole("button", { name: "Copy to Private", exact: true }).selector);
+  const dialog = page.getByRole("dialog", { name: "Controls", exact: true });
+  await expect.element(dialog.getByRole("alert")).toHaveTextContent("Fixture copy failed.");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Fixture copy failed.");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(page.getByRole("grid", { name: "" }).element()).toBe(grid);
+  _expectRequests(requests, path, 1);
+  _expectRequests(requests, "/api/viewer/database/query/run", 1);
 });
 
 async function _editDraft(editor: ReturnType<typeof page.getByRole>, draft: string): Promise<void> {

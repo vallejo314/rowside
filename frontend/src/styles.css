@@ -121,6 +121,7 @@ body,
   gap: var(--viewer-gap);
   margin: 0;
   color: var(--viewer-error);
+  overflow-wrap: anywhere;
 }
 
 .viewer__controls {
@@ -381,6 +382,19 @@ body,
 
 .viewer__result-pane[hidden] {
   display: none;
+}
+
+.viewer--compact {
+  overflow-y: auto;
+}
+
+.viewer--compact > * {
+  flex-shrink: 0;
+}
+
+.viewer--compact > .viewer__result-pane {
+  flex: 1 0 18rem;
+  min-block-size: 18rem;
 }
 
 .viewer__grid {

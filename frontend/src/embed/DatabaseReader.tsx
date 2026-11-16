@@ -23,6 +23,7 @@ import { DatabaseCatalogPane } from "./DatabaseCatalogPane";
 import type { DatabaseExplorerState, PendingDatabaseView } from "../database/types";
 import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
 import { mantineTheme } from "../theme";
+import { COMPACT_QUERY } from "../viewer/compactReader";
 import classes from "./DatabaseReader.module.css";
 
 const NARROW_QUERY = "(max-width: 64rem)";
@@ -37,6 +38,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [desktopPaneOpen, setDesktopPaneOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [explorerSnapshot, setExplorerSnapshot] = useState<{
     resourceId: string;
     state: DatabaseExplorerState;
@@ -44,6 +46,10 @@ function DatabaseReaderSession({ token }: { token: string }) {
   const isNarrow = useMediaQuery(NARROW_QUERY, window.matchMedia(NARROW_QUERY).matches, {
     getInitialValueInEffect: false,
   });
+  const compact = useMediaQuery(COMPACT_QUERY, window.matchMedia(COMPACT_QUERY).matches, {
+    getInitialValueInEffect: false,
+  });
+  const controlsVisible = compact && controlsOpen;
   const {
     resources,
     resourcesError,
@@ -87,7 +93,8 @@ function DatabaseReaderSession({ token }: { token: string }) {
         : undefined,
     [session.catalog, selectedEngine],
   );
-  const showResultStatus = running || checkingResult !== null || Boolean(exportFlow.error || exportFlow.prepared);
+  const showResultStatus =
+    running || checkingResult !== null || (!controlsVisible && Boolean(exportFlow.error || exportFlow.prepared));
   const resultPaneClass = `viewer__result-pane ${showResultStatus ? "" : classes.resultGap}`;
 
   useEffect(() => {
@@ -96,7 +103,15 @@ function DatabaseReaderSession({ token }: { token: string }) {
       if (!event.matches) setDrawerOpen(false);
     };
     media.addEventListener("change", closeOnWide);
-    return () => media.removeEventListener("change", closeOnWide);
+    const controlsMedia = window.matchMedia(COMPACT_QUERY);
+    const closeControlsOnWide = (event: MediaQueryListEvent) => {
+      if (!event.matches) setControlsOpen(false);
+    };
+    controlsMedia.addEventListener("change", closeControlsOnWide);
+    return () => {
+      media.removeEventListener("change", closeOnWide);
+      controlsMedia.removeEventListener("change", closeControlsOnWide);
+    };
   }, []);
 
   const rememberExplorerState = useCallback(
@@ -227,47 +242,132 @@ function DatabaseReaderSession({ token }: { token: string }) {
       </label>
     </section>
   );
+  const sourceControls = (
+    <div className={classes.controls}>
+      <label className={classes.control}>
+        <span>Source</span>
+        <NativeSelect
+          aria-label="Database Source"
+          value={selectedId}
+          disabled={controlsBusy || !resources}
+          onChange={(event) => {
+            setExplorerSnapshot(null);
+            selectResource(event.currentTarget.value);
+          }}
+        >
+          <option value="">Choose Source</option>
+          {resources?.map((resource) => (
+            <option key={resource.id} value={resource.id}>
+              {resource.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      <label className={classes.control}>
+        <span>Theme</span>
+        <NativeSelect
+          aria-label="Theme"
+          value={mode}
+          onChange={(event) => setMode(event.currentTarget.value as "dark" | "light")}
+        >
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+        </NativeSelect>
+      </label>
+    </div>
+  );
+  const exportStatus = (
+    <>
+      {exportFlow.error && (
+        <p className="viewer__error" role="alert">
+          {exportFlow.error}
+        </p>
+      )}
+      {exportFlow.prepared && (
+        <ExportStatus
+          prepared={exportFlow.prepared}
+          copied={exportFlow.copied}
+          copying={exportFlow.copying}
+          linkInputRef={exportFlow.linkInputRef}
+          onCopy={() => void exportFlow.copyLink()}
+        />
+      )}
+    </>
+  );
+  const viewFeedback = selectedResource && (
+    <>
+      {!session.views && !session.viewsError && <p role="status">Loading saved views…</p>}
+      {session.viewsError && (
+        <p className="viewer__error" role="alert">
+          {session.viewsError}{" "}
+          <Button size="xs" variant="subtle" disabled={controlsBusy} onClick={retryViews}>
+            Retry Saved Views
+          </Button>
+        </p>
+      )}
+      {session.notice && (
+        <p className="viewer__error" role="alert">
+          {session.notice}{" "}
+          {initialViewFailed && !launchError && (
+            <Button size="xs" variant="subtle" loading={launchLoading} disabled={controlsBusy} onClick={retryLaunch}>
+              Retry Saved View
+            </Button>
+          )}
+        </p>
+      )}
+    </>
+  );
 
   return (
     <MantineProvider theme={mantineTheme} forceColorScheme={mode}>
-      <main className={`viewer viewer--${mode} ag-theme-mode ${classes.page}`} data-ag-theme-mode={mode}>
+      <main
+        className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""} ag-theme-mode ${classes.page}`}
+        data-ag-theme-mode={mode}
+      >
         <header className={`viewer__header ${classes.header}`}>
-          <h1 className={classes.screenReaderTitle}>{selectedEngine?.readerTitle ?? "Database Reader"}</h1>
-          {savedControls}
-          {resultControls}
-          <div className={classes.controls}>
-            <label className={classes.control}>
-              <span>Source</span>
-              <NativeSelect
-                aria-label="Database Source"
-                value={selectedId}
-                disabled={controlsBusy || !resources}
-                onChange={(event) => {
-                  setExplorerSnapshot(null);
-                  selectResource(event.currentTarget.value);
-                }}
-              >
-                <option value="">Choose Source</option>
-                {resources?.map((resource) => (
-                  <option key={resource.id} value={resource.id}>
-                    {resource.label}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
-            <label className={classes.control}>
-              <span>Theme</span>
-              <NativeSelect
-                aria-label="Theme"
-                value={mode}
-                onChange={(event) => setMode(event.currentTarget.value as "dark" | "light")}
-              >
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </NativeSelect>
-            </label>
-          </div>
+          {compact ? (
+            <>
+              <div className="viewer__heading">
+                <p className="viewer__eyebrow">{selectedEngine?.readerTitle ?? "Database Reader"}</p>
+                <h1>{selectedResource?.label ?? "Choose a Source"}</h1>
+              </div>
+              <div className="viewer__controls">
+                <Button
+                  variant="light"
+                  aria-haspopup="dialog"
+                  aria-expanded={controlsOpen}
+                  onClick={() => setControlsOpen(true)}
+                >
+                  Controls
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1 className={classes.screenReaderTitle}>{selectedEngine?.readerTitle ?? "Database Reader"}</h1>
+              {savedControls}
+              {resultControls}
+              {sourceControls}
+            </>
+          )}
         </header>
+        <Drawer
+          opened={controlsVisible}
+          onClose={() => setControlsOpen(false)}
+          title="Controls"
+          closeButtonProps={{ "aria-label": "Close Controls" }}
+          position="right"
+          size="min(26rem, 92vw)"
+          transitionProps={{ duration: 0 }}
+        >
+          <div className={`viewer__mobile-controls ${classes.mobileControls}`}>
+            {sourceControls}
+            {savedControls}
+            {controlsVisible && viewFeedback}
+            {resultControls}
+            {controlsVisible && exportStatus}
+          </div>
+        </Drawer>
         {!resources && !resourcesError && <p role="status">Loading sources…</p>}
         {resourcesError && (
           <p className="viewer__error" role="alert">
@@ -295,6 +395,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
                 opened={drawerOpen}
                 onClose={() => setDrawerOpen(false)}
                 title="Database Explorer"
+                closeButtonProps={{ "aria-label": "Close Database Explorer" }}
                 size="min(24rem, 90vw)"
                 keepMounted
               >
@@ -319,36 +420,17 @@ function DatabaseReaderSession({ token }: { token: string }) {
                   Browse Database
                 </Button>
               )}
-              {!session.views && !session.viewsError && <p role="status">Loading saved views…</p>}
-              {session.viewsError && (
-                <p className="viewer__error" role="alert">
-                  {session.viewsError}{" "}
-                  <Button size="xs" variant="subtle" disabled={controlsBusy} onClick={retryViews}>
-                    Retry Saved Views
-                  </Button>
-                </p>
-              )}
-              {session.notice && (
-                <p className="viewer__error" role="alert">
-                  {session.notice}{" "}
-                  {initialViewFailed && !launchError && (
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      loading={launchLoading}
-                      disabled={controlsBusy}
-                      onClick={retryLaunch}
-                    >
-                      Retry Saved View
-                    </Button>
-                  )}
-                </p>
-              )}
+              {!controlsVisible && viewFeedback}
               <_SavedViewStage pending={pendingView}>
                 <SqlEditor
                   key={selectedId}
                   mode={mode}
                   sqlDraft={session.draft}
+                  viewName={
+                    compact && session.activeView
+                      ? `${session.activeView.name} · ${session.activeView.kind === "shared" ? "Shared" : "Private"}`
+                      : null
+                  }
                   defaultSql=""
                   sqlConfig={sqlConfig}
                   onSqlDraftChange={setDraft}
@@ -365,24 +447,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
                       ) : null
                     }
                   >
-                    {(exportFlow.error || exportFlow.prepared) && (
-                      <>
-                        {exportFlow.error && (
-                          <p className="viewer__error" role="alert">
-                            {exportFlow.error}
-                          </p>
-                        )}
-                        {exportFlow.prepared && (
-                          <ExportStatus
-                            prepared={exportFlow.prepared}
-                            copied={exportFlow.copied}
-                            copying={exportFlow.copying}
-                            linkInputRef={exportFlow.linkInputRef}
-                            onCopy={() => void exportFlow.copyLink()}
-                          />
-                        )}
-                      </>
-                    )}
+                    {!controlsVisible && (exportFlow.error || exportFlow.prepared) && exportStatus}
                   </ResultArea>
                 )}
                 {session.result && !checkingResult && (

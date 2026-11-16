@@ -9,6 +9,7 @@ import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./wor
 import { workbookDatasetFactory } from "./workbook/testFactories";
 import type { SavedView, StoredViewerState, ViewerStateApi } from "./viewer/types";
 import { savedViewFactory } from "./viewer/testFactories";
+import { COMPACT_QUERY } from "./viewer/compactReader";
 const captured = vi.hoisted(() => ({ viewer: null as import("./viewer/ViewerController").ViewerController | null }));
 vi.mock("./viewer/ViewerController", async (importOriginal) => {
   const original = await importOriginal<typeof import("./viewer/ViewerController")>();
@@ -318,7 +319,7 @@ describe("SQL draft and result lifecycle", () => {
     const viewportListeners = new Set<(event: MediaQueryListEvent) => void>();
     const viewport = {
       matches: true,
-      media: "(max-width: 48rem)",
+      media: COMPACT_QUERY,
       addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
         viewportListeners.add(listener),
       removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
@@ -536,7 +537,7 @@ describe("private saved views", () => {
     const listeners = new Set<(event: MediaQueryListEvent) => void>();
     const viewport = {
       matches: true,
-      media: "(max-width: 48rem)",
+      media: COMPACT_QUERY,
       addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
       removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
         listeners.delete(listener),

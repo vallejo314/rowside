@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react";
 import { App } from "../../src/App";
 import { createHostedApi } from "../../src/api/hostedApi";
 import { DatabaseReader } from "../../src/embed/DatabaseReader";
+import { COMPACT_QUERY } from "../../src/viewer/compactReader";
 import { baselineRoutes, type BaselineKind, type BaselineTheme } from "./baselineFixtures";
 import { mswFixtureHandlers } from "./mswFixtures";
 import "@mantine/core/styles.css";
@@ -44,8 +45,14 @@ it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
     return;
   }
   await expect.element(page.getByRole("columnheader", { name: /customer_delivery_instructions/ })).toBeVisible();
-  if (kind === "database")
+  if (kind === "database") {
+    if (matchMedia(COMPACT_QUERY).matches) await _activate(page.getByRole("button", { name: "Controls", exact: true }));
     await userEvent.selectOptions(page.getByRole("combobox", { name: "Theme", exact: true }), theme);
+    if (matchMedia(COMPACT_QUERY).matches) {
+      await _capture(kind, theme, "controls", requests);
+      await _activate(page.getByRole("button", { name: "Close Controls", exact: true }));
+    }
+  }
   await expect.poll(() => document.documentElement.dataset.mantineColorScheme).toBe(theme);
   await _capture(kind, theme, "table", requests);
 
@@ -68,14 +75,14 @@ it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
   await _capture(kind, theme, "filter", requests);
   await userEvent.keyboard("{Escape}");
 
-  if (matchMedia("(max-width: 48rem)").matches) {
+  if (matchMedia(COMPACT_QUERY).matches) {
     await _activate(page.getByRole("button", { name: "Controls", exact: true }));
   }
   await userEvent.selectOptions(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
   await expect.element(page.getByRole("button", { name: "Copy Link", exact: true })).toBeVisible();
   await _capture(kind, theme, "export", requests);
   await userEvent.selectOptions(page.getByRole("combobox", { name: "View", exact: true }), "json");
-  if (matchMedia("(max-width: 48rem)").matches) await userEvent.keyboard("{Escape}");
+  if (matchMedia(COMPACT_QUERY).matches) await userEvent.keyboard("{Escape}");
   await expect.poll(() => document.querySelector(".viewer__json-line-text")?.textContent).toBeDefined();
   await expect.poll(() => document.querySelector(".viewer__json-scroll")?.textContent).toContain("9007199254740993");
   expect(document.querySelector(".viewer__json-scroll")?.textContent).toContain('"customer_delivery_instructions"');
@@ -101,7 +108,7 @@ async function _capture(kind: BaselineKind, theme: BaselineTheme, stage: string,
   );
   const rectangles = [
     ...document.querySelectorAll<HTMLElement>(
-      "main, header, .viewer__sql-slot, .viewer__query, .viewer__result-pane, .workbook-picker, .ag-body-viewport, .viewer__json-scroll, [role=dialog], .ag-filter, button, select, input",
+      "main, header, .viewer__sql-slot, .viewer__query, .viewer__result-pane, .workbook-picker, .ag-grid-viewport, .viewer__json-scroll, [role=dialog], .ag-filter, button, select, input",
     ),
   ]
     .filter((element) => element.checkVisibility())
@@ -124,7 +131,7 @@ async function _capture(kind: BaselineKind, theme: BaselineTheme, stage: string,
     });
   await commands.captureBaseline(`${kind}-${theme}-${stage}`, {
     viewport: { width: innerWidth, height: innerHeight, devicePixelRatio, maxTouchPoints: navigator.maxTouchPoints },
-    media: { compact: matchMedia("(max-width: 48rem)").matches, coarse: matchMedia("(pointer: coarse)").matches },
+    media: { compact: matchMedia(COMPACT_QUERY).matches, coarse: matchMedia("(pointer: coarse)").matches },
     page: {
       clientWidth: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth,

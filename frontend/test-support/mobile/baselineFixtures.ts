@@ -5,7 +5,7 @@ import type { WorkbookCatalog, WorkbookDataset, WorkbookPreview } from "../../sr
 
 type BaselineKind = "file" | "database" | "workbook";
 type BaselineTheme = "light" | "dark";
-type FixtureRoute = { method: "get" | "post"; path: string; body: unknown };
+type FixtureRoute = { method: "get" | "post"; path: string; body: unknown; status?: number; pending?: boolean };
 const LONG_NAME = "Quarterly Customer Orders — International Distribution and Reconciliation";
 const LONG_VALUE = "Customer delivery instructions: ".repeat(20) + "End of complete value.";
 const ROW = {

@@ -15,5 +15,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "test-support", "vite.config.ts", "vitest*.config.ts"]
+  "include": ["src", "test-support", "scripts", "vite.config.ts", "vitest*.config.ts"]
 }

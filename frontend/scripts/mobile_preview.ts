@@ -1,0 +1,269 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { chromium, type Browser } from "playwright";
+import { mobileContextOptions, mobileProfiles, type MobileProfileId } from "../test-support/mobileProfiles.ts";
+import { installPreviewFixtures } from "../test-support/mobile/playwrightFixtures.ts";
+import { PREVIEW_SCENARIOS, previewRoutes, type PreviewScenarioId } from "../test-support/mobile/previewScenarios.ts";
+
+type PreviewOptions = {
+  action: "run" | "help" | "list";
+  mode: "fixture" | "connected";
+  profile: MobileProfileId;
+  scenario: string;
+  origin: string;
+  smoke: boolean;
+  timeout: number;
+};
+type DemoSource = { kind: "generated" | "slack_file"; filename: string };
+// Headed Chromium on Windows can round an emulated DPR of 3 to 3.0000001192092896.
+const DPR_TOLERANCE = 1e-6;
+const EVIDENCE_DIRECTORY = resolve(import.meta.dirname, "../../.tools/mobile/preview");
+const STARTUP =
+  "Start Vite in your terminal: pixi run -e dev python -m scripts.web_demo frontend\nFor connected mode: ROWSIDE_STATE_DIRECTORY=data/mobile-demo-state pixi run -e dev demo\nSelect the demo file with ROWSIDE_DEMO_FILE at API startup. Use --url for a different Vite origin.";
+const HELP = `Usage: pixi run -e dev mobile-preview [options]
+  --list                 List profiles and scenarios without opening a browser
+  --mode fixture|connected  Fixture is the default; connected uses the real demo API
+  --profile NAME         Default: android-reference
+  --scenario NAME        Default: file; connected also supports thread
+  --url ORIGIN           Default: http://127.0.0.1:5173 (loopback only)
+  --smoke                Run headless, check readiness, then close the browser
+  --timeout MS           Startup/smoke deadline, 1000–60000; default 15000
+  --help                 Show usage
+
+Close the preview window or press Ctrl+C to close its browser. Services stay running.
+Fixture responses are synthetic and do not evaluate SQL. Connected mode uses no interception.
+${STARTUP}`;
+
+/** Parse preview options before checking services or opening Chromium. */
+function parsePreviewOptions(args: string[]): PreviewOptions {
+  const { values } = parseArgs({
+    args,
+    options: {
+      help: { type: "boolean" },
+      list: { type: "boolean" },
+      smoke: { type: "boolean" },
+      mode: { type: "string", default: "fixture" },
+      profile: { type: "string", default: "android-reference" },
+      scenario: { type: "string", default: "file" },
+      url: { type: "string", default: "http://127.0.0.1:5173" },
+      timeout: { type: "string", default: "15000" },
+    },
+  });
+  if (values.mode !== "fixture" && values.mode !== "connected") throw new Error("Mode must be fixture or connected");
+  if (!Object.hasOwn(mobileProfiles, values.profile)) throw new Error(`Unknown profile: ${values.profile}`);
+  const choices = values.mode === "fixture" ? Object.keys(PREVIEW_SCENARIOS) : ["file", "thread"];
+  if (!choices.includes(values.scenario)) throw new Error(`Unknown ${values.mode} scenario: ${values.scenario}`);
+  const url = new URL(values.url);
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("--url must be a loopback HTTP(S) origin without credentials, a path, or a query");
+  }
+  const timeout = Number(values.timeout);
+  if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 60_000)
+    throw new Error("--timeout must be 1000–60000 milliseconds");
+  return {
+    action: values.help ? "help" : values.list ? "list" : "run",
+    mode: values.mode,
+    profile: values.profile as MobileProfileId,
+    scenario: values.scenario,
+    origin: url.origin,
+    smoke: values.smoke ?? false,
+    timeout,
+  };
+}
+
+/** Run one preview and close only the browser created by this invocation. */
+async function runPreview(options: PreviewOptions): Promise<void> {
+  let browser: Browser | undefined;
+  let interrupted = false;
+  let timedOut = false;
+  const startup = new AbortController();
+  const expiresAt = performance.now() + options.timeout;
+  const remaining = () => Math.max(1, Math.ceil(expiresAt - performance.now()));
+  const stop = () => {
+    interrupted = true;
+    startup.abort();
+    void browser?.close();
+  };
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    startup.abort();
+    void browser?.close();
+  }, options.timeout);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  try {
+    const source = await _checkServer(options, startup.signal);
+    if (interrupted || timedOut) throw new Error("Preview startup interrupted or timed out");
+    console.log(JSON.stringify({ mode: options.mode, profile: options.profile, scenario: options.scenario, source }));
+    browser = await chromium.launch({ headless: options.smoke, timeout: remaining() });
+    if (interrupted || timedOut) throw new Error("Preview startup interrupted or timed out");
+    const context = await browser.newContext({ ...mobileContextOptions(options.profile), serviceWorkers: "block" });
+    const ticket = crypto.randomUUID();
+    const token = `preview-${crypto.randomUUID()}`;
+    const blocked =
+      options.mode === "fixture"
+        ? await installPreviewFixtures(
+            context,
+            options.origin,
+            previewRoutes(options.scenario as PreviewScenarioId, "light", token),
+            ticket,
+            token,
+          )
+        : [];
+    const page = await context.newPage();
+    const finished = new Promise<void>((resolve) => {
+      browser!.once("disconnected", () => resolve());
+      page.once("close", () => resolve());
+    });
+    page.setDefaultTimeout(remaining());
+    const replies =
+      options.mode === "connected" && options.scenario === "thread"
+        ? page
+            .waitForResponse(
+              (response) =>
+                response.url() === `${options.origin}/api/example/shared-replies` &&
+                response.request().method() === "GET",
+            )
+            .catch(() => null)
+        : null;
+    const path =
+      options.mode === "fixture"
+        ? `/embed/viewer?ticket=${ticket}`
+        : options.scenario === "thread"
+          ? "/demo-thread"
+          : "/";
+    await page.goto(options.origin + path, { waitUntil: "domcontentloaded", timeout: remaining() });
+    const ready =
+      options.mode === "fixture"
+        ? PREVIEW_SCENARIOS[options.scenario as PreviewScenarioId].ready
+        : options.scenario === "thread"
+          ? "text=Shared Views"
+          : source!.filename.toLowerCase().endsWith(".xlsx")
+            ? ".workbook-picker .ag-cell"
+            : ".ag-header-cell";
+    await page.locator(ready).first().waitFor({ state: "attached" });
+    if (replies) {
+      const response = await replies;
+      if (!response?.ok() || !Array.isArray(await response.json()))
+        throw new Error("Demo thread replies are unavailable");
+    }
+    if (blocked.length) throw new Error(blocked.join("; "));
+    const metrics = await page.evaluate(() => ({
+      width: innerWidth,
+      height: innerHeight,
+      dpr: devicePixelRatio,
+      touchPoints: navigator.maxTouchPoints,
+    }));
+    const profile = mobileProfiles[options.profile];
+    if (
+      metrics.width !== profile.viewport.width ||
+      metrics.height !== profile.viewport.height ||
+      Math.abs(metrics.dpr - profile.deviceScaleFactor) > DPR_TOLERANCE ||
+      metrics.touchPoints > 0 !== profile.hasTouch
+    )
+      throw new Error(
+        `Preview context does not match profile ${options.profile}: expected ${JSON.stringify({
+          width: profile.viewport.width,
+          height: profile.viewport.height,
+          dpr: profile.deviceScaleFactor,
+          hasTouch: profile.hasTouch,
+        })}, received ${JSON.stringify(metrics)}`,
+      );
+    if (options.smoke && options.mode === "fixture") {
+      const name = `${options.profile}-${options.scenario}-${crypto.randomUUID()}`;
+      await mkdir(EVIDENCE_DIRECTORY, { recursive: true });
+      await page.screenshot({ path: resolve(EVIDENCE_DIRECTORY, `${name}.png`) });
+      await writeFile(
+        resolve(EVIDENCE_DIRECTORY, `${name}.json`),
+        JSON.stringify(
+          {
+            mode: options.mode,
+            profile: options.profile,
+            scenario: options.scenario,
+            browserVersion: browser.version(),
+            metrics,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    }
+    if (interrupted || timedOut) throw new Error("Preview startup interrupted or timed out");
+    clearTimeout(deadline);
+    console.log(`Preview ready: ${options.mode} / ${options.profile} / ${options.scenario}`);
+    if (!options.smoke) {
+      console.log("Close the preview window or press Ctrl+C when finished.");
+      await finished;
+    }
+  } catch (error) {
+    if (!interrupted) throw timedOut ? new Error(`Preview exceeded its ${options.timeout}ms deadline`) : error;
+  } finally {
+    clearTimeout(deadline);
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+    await browser?.close();
+  }
+}
+
+/** Execute the CLI without starting or changing the user's demo services. */
+async function main(args = process.argv.slice(2)): Promise<number> {
+  try {
+    const options = parsePreviewOptions(args);
+    if (options.action === "help") console.log(HELP);
+    else if (options.action === "list") {
+      console.log("Profiles:");
+      for (const [id, profile] of Object.entries(mobileProfiles))
+        console.log(`  ${id}: ${profile.label} (${profile.viewport.width}×${profile.viewport.height})`);
+      console.log("Fixture Scenarios:");
+      for (const [id, scenario] of Object.entries(PREVIEW_SCENARIOS)) console.log(`  ${id}: ${scenario.label}`);
+      console.log("Connected Scenarios: file, thread");
+    } else await runPreview(options);
+    return 0;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
+async function _checkServer(options: PreviewOptions, signal: AbortSignal): Promise<DemoSource | null> {
+  try {
+    const response = await fetch(options.origin, {
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    });
+    if (!response.ok || !/id=["']root["']/.test(await response.text())) throw new Error("Not a Rowside frontend");
+    if (options.mode === "fixture") return null;
+    const sourceResponse = await fetch(`${options.origin}/api/example/source`, {
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    });
+    const source: unknown = await sourceResponse.json();
+    if (
+      !sourceResponse.ok ||
+      typeof source !== "object" ||
+      source === null ||
+      !("filename" in source) ||
+      typeof source.filename !== "string" ||
+      !("kind" in source) ||
+      !["generated", "slack_file"].includes(String(source.kind))
+    )
+      throw new Error("Demo source unavailable");
+    return source as DemoSource;
+  } catch {
+    throw new Error(`Rowside ${options.mode} preview is not ready at ${options.origin}.\n${STARTUP}`);
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
+
+export { main, parsePreviewOptions, runPreview, type PreviewOptions };

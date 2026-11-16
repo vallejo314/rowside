@@ -64,6 +64,7 @@ frontend-test = { cmd = "npm --prefix frontend test", description = "Run fronten
 frontend-browser-test = { cmd = "npm --prefix frontend run test:browser", description = "Run frontend tests in Chromium with Vitest Browser Mode" }
 mobile-baseline = { cmd = "npm --prefix frontend run test:mobile-baseline", description = "Capture synthetic mobile baseline screenshots and geometry" }
 mobile-test = { cmd = "npm --prefix frontend run test:mobile", description = "Run focused reader tests in Android and narrow touch contexts" }
+mobile-preview = { cmd = "npm --prefix frontend run mobile-preview --", description = "Open a user-operated mobile preview of an existing local frontend" }
 _frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
 frontend-format = { cmd = "npm --prefix frontend run format", description = "Format frontend source" }
 _frontend-format-check = { cmd = "npm --prefix frontend run format-check", description = "Check frontend formatting" }

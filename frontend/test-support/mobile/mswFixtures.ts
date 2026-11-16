@@ -9,7 +9,16 @@ function mswFixtureHandlers(
   return routes.map((route) =>
     http[route.method](route.path, async ({ request }) => {
       await observe?.(request);
-      return new HttpResponse(JSON.stringify(route.body), { headers: { "Content-Type": "application/json" } });
+      if (route.pending) {
+        return new Promise<Response>((resolve) => {
+          if (request.signal.aborted) resolve(HttpResponse.error());
+          else request.signal.addEventListener("abort", () => resolve(HttpResponse.error()), { once: true });
+        });
+      }
+      return new HttpResponse(JSON.stringify(route.body), {
+        status: route.status ?? 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }),
   );
 }

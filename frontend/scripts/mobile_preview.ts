@@ -7,11 +7,11 @@ import { mobileContextOptions, mobileProfiles, type MobileProfileId } from "../t
 import { installPreviewFixtures } from "../test-support/mobile/playwrightFixtures.ts";
 import { PREVIEW_SCENARIOS, previewRoutes, type PreviewScenarioId } from "../test-support/mobile/previewScenarios.ts";
 
-type PreviewOptions = {
+type PreviewTarget =
+  { mode: "fixture"; scenario: PreviewScenarioId } | { mode: "connected"; scenario: "file" | "thread" };
+type PreviewOptions = PreviewTarget & {
   action: "run" | "help" | "list";
-  mode: "fixture" | "connected";
   profile: MobileProfileId;
-  scenario: string;
   origin: string;
   smoke: boolean;
   timeout: number;
@@ -53,8 +53,16 @@ function parsePreviewOptions(args: string[]): PreviewOptions {
   });
   if (values.mode !== "fixture" && values.mode !== "connected") throw new Error("Mode must be fixture or connected");
   if (!Object.hasOwn(mobileProfiles, values.profile)) throw new Error(`Unknown profile: ${values.profile}`);
-  const choices = values.mode === "fixture" ? Object.keys(PREVIEW_SCENARIOS) : ["file", "thread"];
-  if (!choices.includes(values.scenario)) throw new Error(`Unknown ${values.mode} scenario: ${values.scenario}`);
+  let target: PreviewTarget;
+  if (values.mode === "fixture") {
+    if (!Object.hasOwn(PREVIEW_SCENARIOS, values.scenario))
+      throw new Error(`Unknown fixture scenario: ${values.scenario}`);
+    target = { mode: "fixture", scenario: values.scenario as PreviewScenarioId };
+  } else {
+    if (values.scenario !== "file" && values.scenario !== "thread")
+      throw new Error(`Unknown connected scenario: ${values.scenario}`);
+    target = { mode: "connected", scenario: values.scenario };
+  }
   const url = new URL(values.url);
   if (
     !["http:", "https:"].includes(url.protocol) ||
@@ -72,12 +80,11 @@ function parsePreviewOptions(args: string[]): PreviewOptions {
     throw new Error("--timeout must be 1000–60000 milliseconds");
   return {
     action: values.help ? "help" : values.list ? "list" : "run",
-    mode: values.mode,
     profile: values.profile as MobileProfileId,
-    scenario: values.scenario,
     origin: url.origin,
     smoke: values.smoke ?? false,
     timeout,
+    ...target,
   };
 }
 
@@ -102,20 +109,36 @@ async function runPreview(options: PreviewOptions): Promise<void> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    const source = await _checkServer(options, startup.signal);
+    const ticket = crypto.randomUUID();
+    let source: DemoSource | null = null;
+    let path: string;
+    let ready: string;
+    if (options.mode === "fixture") {
+      await _checkServer(options, startup.signal);
+      path = `/embed/viewer?ticket=${ticket}`;
+      ready = PREVIEW_SCENARIOS[options.scenario].ready;
+    } else {
+      source = await _checkServer(options, startup.signal);
+      if (options.scenario === "thread") {
+        path = "/demo-thread";
+        ready = "text=Shared Views";
+      } else {
+        path = "/";
+        ready = source.filename.toLowerCase().endsWith(".xlsx") ? ".workbook-picker .ag-cell" : ".ag-header-cell";
+      }
+    }
     if (interrupted || timedOut) throw new Error("Preview startup interrupted or timed out");
     console.log(JSON.stringify({ mode: options.mode, profile: options.profile, scenario: options.scenario, source }));
     browser = await chromium.launch({ headless: options.smoke, timeout: remaining() });
     if (interrupted || timedOut) throw new Error("Preview startup interrupted or timed out");
     const context = await browser.newContext({ ...mobileContextOptions(options.profile), serviceWorkers: "block" });
-    const ticket = crypto.randomUUID();
     const token = `preview-${crypto.randomUUID()}`;
     const blocked =
       options.mode === "fixture"
         ? await installPreviewFixtures(
             context,
             options.origin,
-            previewRoutes(options.scenario as PreviewScenarioId, "light", token),
+            previewRoutes(options.scenario, "light", token),
             ticket,
             token,
           )
@@ -130,21 +153,7 @@ async function runPreview(options: PreviewOptions): Promise<void> {
       options.mode === "connected" && options.scenario === "thread"
         ? _waitForThreadReplies(page, options.origin)
         : null;
-    const path =
-      options.mode === "fixture"
-        ? `/embed/viewer?ticket=${ticket}`
-        : options.scenario === "thread"
-          ? "/demo-thread"
-          : "/";
     await page.goto(options.origin + path, { waitUntil: "domcontentloaded", timeout: remaining() });
-    const ready =
-      options.mode === "fixture"
-        ? PREVIEW_SCENARIOS[options.scenario as PreviewScenarioId].ready
-        : options.scenario === "thread"
-          ? "text=Shared Views"
-          : source!.filename.toLowerCase().endsWith(".xlsx")
-            ? ".workbook-picker .ag-cell"
-            : ".ag-header-cell";
     await page.locator(ready).first().waitFor({ state: "attached" });
     if (replies && !(await replies)) throw new Error("Demo thread replies are unavailable");
     if (blocked.length) throw new Error(blocked.join("; "));
@@ -253,6 +262,8 @@ function _waitForThreadReplies(page: Page, origin: string): Promise<boolean> {
   });
 }
 
+function _checkServer(options: PreviewOptions & { mode: "fixture" }, signal: AbortSignal): Promise<null>;
+function _checkServer(options: PreviewOptions & { mode: "connected" }, signal: AbortSignal): Promise<DemoSource>;
 async function _checkServer(options: PreviewOptions, signal: AbortSignal): Promise<DemoSource | null> {
   try {
     const response = await fetch(options.origin, {

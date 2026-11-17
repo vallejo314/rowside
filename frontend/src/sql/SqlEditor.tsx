@@ -61,6 +61,13 @@ function SqlEditor({
   const completionConfig = sqlConfig ?? currentSchema?.config ?? EMPTY_SQL_CONFIG;
   const runningRef = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  /*
+   * @uiw/react-codemirror 4.25.12 can replay stale parent echoes through onChange.
+   * Each effect lifetime owns its deliveries, which retain the originating callback.
+   * Coalesce local edits per task; discard them if an external value replaces the document.
+   * Publish after CodeMirror updates, before later native input/Run, to align parent and view.
+   * See SqlEditor.mobile.browser.test.tsx for idle and mid-typing rollback regressions.
+   */
   const draftDelivery = useRef<DraftDelivery | null>(null);
 
   useEffect(() => {
@@ -116,7 +123,7 @@ function SqlEditor({
   const extensions = useMemo(
     () => [
       sqlWithSchemaCompletion(completionConfig),
-      // The wrapper's typing delay can replay a stale draft. Forward local edits directly.
+      // Parent value replacements carry ExternalChange and must not echo back to the caller.
       // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes the listener after render.
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(ExternalChange)))

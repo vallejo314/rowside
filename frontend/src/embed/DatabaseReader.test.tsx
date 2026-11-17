@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { cleanup, render, type RenderResult } from "@testing-library/react";
-import { Factory } from "fishery";
 import { http, HttpResponse, type HttpHandler } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -15,6 +14,7 @@ import type {
   DatabaseStoredState,
 } from "../database/types";
 import { queryRunResponseFactory } from "../api/testFactories";
+import { legacyDatabaseSavedViewFactory as savedViewFactory } from "../database/testFactories";
 import type { ColumnLayout } from "../viewer/types";
 import { DatabaseReader } from "./DatabaseReader";
 
@@ -28,20 +28,6 @@ type ReaderMocks = {
   handlers?: HttpHandler[];
 };
 
-const savedViewFactory = Factory.define<DatabaseSavedView>(({ sequence }) => ({
-  kind: "private",
-  id: sequence.toString(16).padStart(32, "0"),
-  name: "Orders",
-  revision: 1,
-  definition: {
-    version: 2,
-    source: { kind: "database", resource_id: "demo-analytics" },
-    sql: "SELECT status FROM demo.orders",
-    grid: { sorts: [], filters: {} },
-    columns: [],
-    result_view: "table",
-  },
-}));
 const server = setupServer();
 
 const gridEvents = vi.hoisted(() => ({

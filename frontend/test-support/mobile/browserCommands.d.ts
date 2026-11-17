@@ -10,6 +10,12 @@ type BaselineMetrics = {
 declare module "vitest/browser" {
   interface BrowserCommands {
     mobileTap: (selector: string) => Promise<void>;
+    /**
+     * Pan one axis using Chromium/CDP touch events.
+     * Delta requests scroll distance in CSS pixels: positive x/y scrolls right/down.
+     * Use one nonzero axis with a magnitude of at most 2000.
+     * Returns measured before/after offsets; movement need not equal the requested delta.
+     */
     mobilePan: (
       selector: string,
       delta: { x: number; y: number },

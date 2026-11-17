@@ -7,8 +7,8 @@ import { render } from "vitest-browser-react";
 import type { QueryRunBody, QueryRowsRequest } from "../api/types";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
-import type { DatabaseCatalog, DatabaseSavedView } from "../database/types";
-import { savedViewFactory } from "../viewer/testFactories";
+import type { DatabaseCatalog } from "../database/types";
+import { databaseSavedViewFactory } from "../database/testFactories";
 import { mobileViewport } from "../../test-support/mobile/viewport";
 import { DatabaseReader } from "./DatabaseReader";
 import "@mantine/core/styles.css";
@@ -141,16 +141,14 @@ it.each([200, 410])("checks a cached resource with %s and retains each database'
 });
 
 async function _openDatabase({ retry = false } = {}) {
-  const base = savedViewFactory.build({ kind: "shared", name: "Saved Database Orders" });
-  const view: DatabaseSavedView = {
-    ...base,
+  const view = databaseSavedViewFactory.build({
+    kind: "shared",
+    name: "Saved Database Orders",
     definition: {
-      ...base.definition,
-      version: 3,
-      source: { kind: "database", resource_id: PRIMARY, engine: "postgres" },
+      source: { resource_id: PRIMARY },
       sql: "SELECT 1 AS id FROM demo.orders",
     },
-  };
+  });
   const result = queryRunResponseFactory.build({ result_id: "d".repeat(32) });
   const catalog: DatabaseCatalog = {
     database_name: "mobile_analytics",

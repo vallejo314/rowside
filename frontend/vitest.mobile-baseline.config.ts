@@ -28,6 +28,7 @@ export default defineConfig({
       "@mantine/hooks",
       "@tanstack/react-query",
       "@uiw/react-codemirror",
+      "fishery",
       "react-virtuoso",
     ],
   },

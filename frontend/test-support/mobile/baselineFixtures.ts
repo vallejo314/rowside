@@ -1,7 +1,9 @@
 import type { QueryRunResponse } from "../../src/api/types";
-import type { DatabaseCatalog, DatabaseSavedView } from "../../src/database/types";
-import type { SavedView, StoredViewerState } from "../../src/viewer/types";
+import type { DatabaseCatalog } from "../../src/database/types";
+import type { StoredViewerState } from "../../src/viewer/types";
 import type { WorkbookCatalog, WorkbookDataset, WorkbookPreview } from "../../src/workbook/types";
+import { databaseSavedViewFactory } from "../../src/database/testFactories.ts";
+import { savedViewFactory } from "../../src/viewer/testFactories.ts";
 
 type BaselineKind = "file" | "database" | "workbook";
 type BaselineTheme = "light" | "dark";
@@ -27,29 +29,24 @@ const RESULT: QueryRunResponse = {
     end_of_result: true,
   },
 };
-const FILE_VIEW: SavedView = {
+const FILE_VIEW = savedViewFactory.build({
   kind: "shared",
   id: "a".repeat(32),
   name: LONG_NAME,
-  revision: 1,
   definition: {
-    version: 1,
-    source: { kind: "file", file_id: "F-MOBILE", workbook: null },
+    source: { file_id: "F-MOBILE" },
     sql: "SELECT * FROM data",
-    grid: { sorts: [], filters: {} },
-    columns: [],
-    result_view: "table",
   },
-};
-const DATABASE_VIEW: DatabaseSavedView = {
-  ...FILE_VIEW,
+});
+const DATABASE_VIEW = databaseSavedViewFactory.build({
+  kind: FILE_VIEW.kind,
+  id: FILE_VIEW.id,
+  name: FILE_VIEW.name,
   definition: {
-    ...FILE_VIEW.definition,
-    version: 3,
-    source: { kind: "database", resource_id: "mobile-analytics", engine: "postgres" },
+    source: { resource_id: "mobile-analytics" },
     sql: "SELECT * FROM demo.orders",
   },
-};
+});
 const DATABASE_CATALOG: DatabaseCatalog = {
   database_name: "mobile_analytics",
   columns: RESULT.block.columns.map((column) => ({

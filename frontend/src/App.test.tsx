@@ -10,6 +10,7 @@ import { workbookDatasetFactory } from "./workbook/testFactories";
 import type { SavedView, StoredViewerState, ViewerStateApi } from "./viewer/types";
 import { savedViewFactory } from "./viewer/testFactories";
 import { COMPACT_QUERY } from "./viewer/compactReader";
+import type { EditorView, ReactCodeMirrorProps, ViewUpdate } from "@uiw/react-codemirror";
 const captured = vi.hoisted(() => ({ viewer: null as import("./viewer/ViewerController").ViewerController | null }));
 vi.mock("./viewer/ViewerController", async (importOriginal) => {
   const original = await importOriginal<typeof import("./viewer/ViewerController")>();
@@ -50,12 +51,42 @@ const catalog: WorkbookCatalog = {
 };
 vi.mock("./grid/gridSetup", () => ({ viewerTheme: {} }));
 vi.mock("./workbook/WorkbookGrid", () => ({ WorkbookGrid: () => <div>Worksheet grid</div> }));
-vi.mock("@uiw/react-codemirror", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@uiw/react-codemirror")>()),
-  default: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
-    <textarea aria-label="SQL query" value={value} onChange={(event) => onChange(event.target.value)} />
-  ),
-}));
+vi.mock("@uiw/react-codemirror", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@uiw/react-codemirror")>();
+  return {
+    ...original,
+    default: ({ value = "", extensions = [] }: ReactCodeMirrorProps) => {
+      const state = original.EditorState.create({ doc: value, extensions });
+      return (
+        <textarea
+          aria-label="SQL query"
+          value={value}
+          onChange={(event) => {
+            const transaction = state.update({
+              changes: { from: 0, to: state.doc.length, insert: event.target.value },
+            });
+            const view = { state: transaction.state } as EditorView;
+            const update: ViewUpdate = {
+              view,
+              state: transaction.state,
+              transactions: [transaction],
+              changes: transaction.changes,
+              startState: state,
+              docChanged: transaction.docChanged,
+              viewportChanged: false,
+              viewportMoved: false,
+              heightChanged: false,
+              geometryChanged: transaction.docChanged,
+              focusChanged: false,
+              selectionSet: transaction.selection !== undefined,
+            };
+            for (const listener of transaction.state.facet(original.EditorView.updateListener)) listener(update);
+          }}
+        />
+      );
+    },
+  };
+});
 vi.mock("./grid/QueryGrid", () => ({
   QueryGrid: ({ resultId }: { resultId: string }) => <div data-result-id={resultId}>Query result grid</div>,
 }));

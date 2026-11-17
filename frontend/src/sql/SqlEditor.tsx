@@ -1,8 +1,9 @@
 import { insertNewlineKeepIndent } from "@codemirror/commands";
 import { type SQLConfig } from "@codemirror/lang-sql";
-import CodeMirror, { EditorView, keymap, Prec } from "@uiw/react-codemirror";
+import CodeMirror, { EditorView, ExternalChange, keymap, Prec } from "@uiw/react-codemirror";
 import { Button } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { fetchDemoSchema } from "../api/demoApi";
 import { type ResultSchema } from "../api/types";
 import { sqlConfigForSchema, sqlWithSchemaCompletion } from "./sqlCompletion";
@@ -28,6 +29,8 @@ type SqlEditorProps = {
 };
 type SchemaRequest = { fetch: NonNullable<SqlEditorProps["fetchSchema"]>; external: boolean };
 type SchemaResponse = { request: SchemaRequest; config: SQLConfig | null };
+type PendingDraft = { value: string; view: EditorView; change: (value: string) => void };
+type DraftDelivery = { pending: PendingDraft | null };
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
 function SqlEditor({
@@ -58,7 +61,34 @@ function SqlEditor({
   const completionConfig = sqlConfig ?? currentSchema?.config ?? EMPTY_SQL_CONFIG;
   const runningRef = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const changeSqlDraft = useCallback((value: string) => onSqlDraftChange(value), [onSqlDraftChange]);
+  const draftDelivery = useRef<DraftDelivery | null>(null);
+
+  useEffect(() => {
+    const delivery: DraftDelivery = { pending: null };
+    draftDelivery.current = delivery;
+    return () => {
+      draftDelivery.current = null;
+    };
+  }, []);
+
+  const changeSqlDraft = useCallback(
+    (value: string, view: EditorView) => {
+      const delivery = draftDelivery.current;
+      if (!delivery) return;
+      const queued = delivery.pending !== null;
+      delivery.pending = { value, view, change: onSqlDraftChange };
+      if (queued) return;
+      // Publish after CodeMirror's update, before another native input event can arrive.
+      queueMicrotask(() => {
+        if (draftDelivery.current !== delivery) return;
+        const pending = delivery.pending;
+        delivery.pending = null;
+        if (pending && pending.view.state.doc.toString() === pending.value)
+          flushSync(() => pending.change(pending.value));
+      });
+    },
+    [onSqlDraftChange],
+  );
 
   useEffect(() => {
     if (focusOnMount) heading.current?.focus();
@@ -86,6 +116,12 @@ function SqlEditor({
   const extensions = useMemo(
     () => [
       sqlWithSchemaCompletion(completionConfig),
+      // The wrapper's typing delay can replay a stale draft. Forward local edits directly.
+      // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes the listener after render.
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(ExternalChange)))
+          changeSqlDraft(update.state.doc.toString(), update.view);
+      }),
       Prec.high(
         // eslint-disable-next-line react-hooks/refs -- CodeMirror invokes run on Ctrl+Enter, after render.
         keymap.of([
@@ -100,7 +136,7 @@ function SqlEditor({
       ),
       ...EDITOR_EXTENSIONS,
     ],
-    [completionConfig, runQuery],
+    [completionConfig, runQuery, changeSqlDraft],
   );
 
   useEffect(() => {
@@ -150,14 +186,7 @@ function SqlEditor({
           </Button>
         </div>
       </div>
-      <CodeMirror
-        value={sqlDraft}
-        onChange={changeSqlDraft}
-        extensions={extensions}
-        theme={mode}
-        editable={!disabled}
-        readOnly={disabled}
-      />
+      <CodeMirror value={sqlDraft} extensions={extensions} theme={mode} editable={!disabled} readOnly={disabled} />
       {(runError || schemaError) && (
         <p role={runError ? "alert" : undefined}>
           {runError}

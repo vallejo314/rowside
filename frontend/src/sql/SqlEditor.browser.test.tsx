@@ -58,6 +58,8 @@ it("blocks editing commands while disabled and restores newline and Run afterwar
   await expect.poll(() => view.state.doc.toString()).toBe("SELECT 1\n");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await expect.poll(() => onRun.mock.calls).toEqual([["SELECT 1\n"]]);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect.poll(() => onRun.mock.calls).toEqual([["SELECT 1\n"], ["SELECT 1\n"]]);
 });
 
 it("inserts an escaped identifier from the real completion menu", async () => {

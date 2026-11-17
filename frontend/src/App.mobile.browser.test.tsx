@@ -1,10 +1,12 @@
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { commands, page } from "vitest/browser";
+import { afterAll, afterEach, beforeAll, expect, inject, it } from "vitest";
+import { commands, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { App } from "./App";
 import { createHostedApi } from "./api/hostedApi";
+import { queryRunResponseFactory } from "./api/testFactories";
+import type { QueryRunBody } from "./api/types";
 import { baselineRoutes } from "../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
@@ -14,6 +16,7 @@ import "./styles.css";
 const worker = setupWorker();
 
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
+afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
 
 it("wraps a long source error and keeps Retry Source reachable in short viewports", async () => {
@@ -43,5 +46,58 @@ it("wraps a long source error and keeps Retry Source reachable in short viewport
     const rect = retry.element().getBoundingClientRect();
     expect(rect.top).toBeGreaterThanOrEqual(0);
     expect(rect.bottom).toBeLessThanOrEqual(innerHeight);
+  }
+});
+
+it("retains the newer SQL draft and editing focus when a pending Run completes after reflow", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const first = queryRunResponseFactory.build({ result_id: "7".repeat(32) });
+  const next = queryRunResponseFactory.build({ result_id: "8".repeat(32), block: { rows: [[2]] } });
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const runs: QueryRunBody[] = [];
+  worker.use(
+    http.get("/api/viewer/schema", () => HttpResponse.json({ columns: first.block.columns })),
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      runs.push((await request.json()) as QueryRunBody);
+      if (runs.length === 1) return HttpResponse.json(first);
+      await pending;
+      return HttpResponse.json(next);
+    }),
+    ...mswFixtureHandlers(
+      baselineRoutes("file", "light", { fileShared: false }).filter((route) =>
+        ["/api/viewer/source", "/api/viewer/state"].includes(route.path),
+      ),
+    ),
+  );
+  try {
+    await render(<App api={createHostedApi("synthetic-pending-run")} />);
+    await expect.element(page.getByRole("gridcell", { name: "1", exact: true })).toBeVisible();
+    const editor = page.getByRole("textbox", { name: "SQL query", exact: true });
+    const grid = page.getByRole("grid", { name: "" }).element();
+    await commands.mobileTap(editor.selector);
+    await userEvent.keyboard("{Control>}a{/Control}SELECT 2 AS id LIMIT 1");
+    await commands.mobileTap(page.getByRole("button", { name: "Run", exact: true }).selector);
+    await expect.poll(() => runs.length).toBe(2);
+    await commands.mobileTap(editor.selector);
+    await userEvent.keyboard("{Control>}a{/Control}SELECT 3 AS id LIMIT 1");
+    await expect.element(editor).toHaveTextContent("SELECT 3 AS id LIMIT 1");
+    const input = editor.element();
+    await mobileViewport(900, 375);
+    expect(editor.element()).toBe(input);
+    await expect.element(editor).toHaveFocus();
+    expect(page.getByRole("grid", { name: "" }).element()).toBe(grid);
+    await expect.element(page.getByRole("gridcell", { name: "1", exact: true })).toBeVisible();
+    finish();
+    await expect.element(page.getByRole("gridcell", { name: "2", exact: true })).toBeVisible();
+    await expect.element(editor).toHaveTextContent("SELECT 3 AS id LIMIT 1");
+    await expect.element(editor).toHaveFocus();
+    expect(runs).toHaveLength(2);
+    expect(runs[1].sql).toBe("SELECT 2 AS id LIMIT 1");
+  } finally {
+    finish();
   }
 });

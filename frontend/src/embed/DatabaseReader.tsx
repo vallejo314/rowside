@@ -355,7 +355,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
           opened={controlsVisible}
           onClose={() => setControlsOpen(false)}
           title="Controls"
-          closeButtonProps={{ "aria-label": "Close Controls" }}
+          closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
           position="right"
           size="min(26rem, 92vw)"
           transitionProps={{ duration: 0 }}
@@ -395,7 +395,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
                 opened={drawerOpen}
                 onClose={() => setDrawerOpen(false)}
                 title="Database Explorer"
-                closeButtonProps={{ "aria-label": "Close Database Explorer" }}
+                closeButtonProps={{ "aria-label": "Close Database Explorer", className: "viewer__touch-close" }}
                 size="min(24rem, 90vw)"
                 keepMounted
               >

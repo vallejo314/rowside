@@ -62,6 +62,18 @@
   margin-left: auto;
 }
 
+@media (pointer: coarse) {
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .toolbar :global(.mantine-ActionIcon-root) {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+}
+
 .search {
   padding: 0.5rem;
 }

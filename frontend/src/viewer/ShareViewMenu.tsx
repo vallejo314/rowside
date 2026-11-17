@@ -38,12 +38,26 @@ function ShareViewMenu({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
+  const submit = useRef<HTMLButtonElement>(null);
+  const failedFocusTarget = useRef<HTMLElement | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const completedFocusRequest = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     nameInput.current?.focus();
     nameInput.current?.select();
   }, [open]);
+
+  useEffect(() => {
+    if (focusRequest === completedFocusRequest.current || sharing || disabled) return;
+    completedFocusRequest.current = focusRequest;
+    const target = failedFocusTarget.current;
+    failedFocusTarget.current = null;
+    // Restore focus lost to disabling the initiating control, without taking it back from another task.
+    if (open && document.activeElement === document.body && target?.isConnected && !target.matches(":disabled"))
+      target.focus();
+  }, [focusRequest, open, sharing, disabled]);
 
   function close() {
     const focusInside = nameInput.current?.closest('[role="dialog"]')?.contains(document.activeElement);
@@ -53,8 +67,12 @@ function ShareViewMenu({
 
   async function share() {
     if (disabled || !canShare || sharing || !name.trim()) return;
+    const focusTarget = document.activeElement === nameInput.current ? nameInput.current : submit.current;
     if (await onShare(name.trim())) {
       close();
+    } else if (focusTarget) {
+      failedFocusTarget.current = focusTarget;
+      setFocusRequest((request) => request + 1);
     }
   }
 
@@ -89,7 +107,7 @@ function ShareViewMenu({
         transitionProps={{ duration: 0 }}
         // Mantine checks the focused target before React can keep Escape inside Share.
         attributes={{ content: escapeTargetProps }}
-        closeButtonProps={{ ...escapeTargetProps, "aria-label": "Close Share View" }}
+        closeButtonProps={{ ...escapeTargetProps, "aria-label": "Close Share View", className: "viewer__touch-close" }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.nativeEvent.isComposing) {
             event.stopPropagation();
@@ -98,7 +116,7 @@ function ShareViewMenu({
         }}
       >
         <form
-          className={classes.form}
+          className={`${classes.form} viewer__touch-controls`}
           onSubmit={(event) => {
             event.preventDefault();
             void share();
@@ -126,6 +144,7 @@ function ShareViewMenu({
               Cancel
             </Button>
             <Button
+              ref={submit}
               {...escapeTargetProps}
               type="submit"
               loading={sharing}

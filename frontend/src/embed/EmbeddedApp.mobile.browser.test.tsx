@@ -219,6 +219,29 @@ it("shows a failed saved-view action in Controls and retains one notice after cl
   _expectRequests(requests, "/api/viewer/database/query/run", 1);
 });
 
+it("offers large primary controls and restores explorer focus on touch screens", async () => {
+  await _openReader("database");
+  for (const label of ["Run", "Reset", "Controls", "Browse Database"]) {
+    const bounds = page.getByRole("button", { name: label, exact: true }).element().getBoundingClientRect();
+    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+  }
+  const browse = page.getByRole("button", { name: "Browse Database", exact: true });
+  await commands.mobileTap(browse.selector);
+  const dialog = page.getByRole("dialog", { name: "Database Explorer", exact: true });
+  await expect.element(dialog).toBeVisible();
+  for (const label of ["Refresh Schema", "Collapse All", "Expand All", "Use Query", "Close Database Explorer"]) {
+    const bounds = dialog.getByRole("button", { name: label, exact: true }).element().getBoundingClientRect();
+    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+  }
+  const search = page.getByRole("textbox", { name: "Search Database", exact: true });
+  expect(search.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
+  await commands.mobileTap(page.getByRole("button", { name: "Close Database Explorer", exact: true }).selector);
+  await expect.element(browse).toHaveFocus();
+});
+
 async function _editDraft(editor: ReturnType<typeof page.getByRole>, draft: string): Promise<void> {
   await commands.mobileTap(editor.selector);
   await userEvent.keyboard("{Control>}a{/Control}");

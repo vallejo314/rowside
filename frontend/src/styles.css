@@ -171,8 +171,41 @@ body,
 }
 
 @media (pointer: coarse) {
-  .saved-views__controls button {
+  .viewer .mantine-Button-root,
+  .viewer__mobile-controls .mantine-Button-root,
+  .viewer__touch-controls .mantine-Button-root,
+  .string-filter .mantine-Button-root,
+  .viewer .mantine-Menu-item,
+  .viewer__mobile-controls .mantine-Menu-item {
+    min-inline-size: 2.75rem;
     min-block-size: 2.75rem;
+  }
+
+  .viewer__mobile-controls .mantine-Input-input,
+  .viewer__touch-controls .mantine-Input-input,
+  .string-filter .mantine-Input-input,
+  .workbook-picker .mantine-Input-input {
+    min-block-size: 2.75rem;
+  }
+
+  .viewer__touch-close {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+
+  .string-filter .mantine-Checkbox-body,
+  .workbook-checkbox .mantine-Checkbox-body {
+    align-items: center;
+  }
+
+  .string-filter .mantine-Checkbox-label,
+  .workbook-checkbox .mantine-Checkbox-label {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+
+  .workbook-picker .workbook-checkbox {
+    padding-block: 0;
   }
 }
 
@@ -539,6 +572,8 @@ body,
 .string-filter {
   inline-size: min(20rem, calc(100vw - 2rem));
   max-inline-size: 100%;
+  max-block-size: calc(100dvh - 1rem);
+  overflow-y: auto;
   padding: 0.75rem;
   color: var(--ag-foreground-color, var(--viewer-text, CanvasText));
   background: var(--ag-background-color, var(--viewer-surface, Canvas));

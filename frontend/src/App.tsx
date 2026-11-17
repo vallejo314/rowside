@@ -351,7 +351,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           opened={compact && controlsOpen}
           onClose={() => setControlsOpen(false)}
           title="Controls"
-          closeButtonProps={{ "aria-label": "Close Controls" }}
+          closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
           position="right"
           size="min(26rem, 92vw)"
           transitionProps={{ duration: 0 }}

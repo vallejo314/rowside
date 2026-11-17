@@ -24,7 +24,18 @@ import { createInitialGridState, readResultViewState, readColumnLayout } from ".
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 const EMPTY_LAYOUT: ColumnLayout[] = [];
 // Keep this reference stable while column resize events update the saved layout.
-const DEFAULT_COLUMN: ColDef<QueryRow> = { resizable: true, sortable: true, filter: false, cellDataType: false };
+const DEFAULT_COLUMN: ColDef<QueryRow> = {
+  resizable: true,
+  sortable: true,
+  filter: false,
+  cellDataType: false,
+  cellRendererParams: {
+    // A finger press may start a pan; compatibility mouse events still select on a tap.
+    suppressMouseEventHandling: ({ event }: { event: Event }) =>
+      event.type === "touchstart" ||
+      (event.type === "pointerdown" && "pointerType" in event && event.pointerType === "touch"),
+  },
+};
 
 const GRID_CACHE_BLOCKS = Math.ceil(MAX_COPY_ROWS / INITIAL_ROW_BLOCK_SIZE) + 1; // Allow a range to start partway through a block.
 const COPY_LIMIT_MESSAGE = `Select up to ${MAX_COPY_ROWS.toLocaleString()} rows to copy. Use Export Query Result for the full query result.`;
@@ -230,6 +241,7 @@ function ResultGrid({
           defaultColDef={DEFAULT_COLUMN}
           maintainColumnOrder
           enableFilterHandlers
+          popupParent={document.body}
           cellSelection
           suppressClipboardPaste
           suppressCutToClipboard

@@ -2,7 +2,7 @@ import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { coverageConfigDefaults, defineConfig } from "vitest/config";
 import { MOBILE_SMOKE_PROFILE_IDS, mobileContextOptions, mobileProfiles } from "./test-support/mobileProfiles.ts";
-import { mobileTap, resetMobilePageScale } from "./test-support/mobile/commands.ts";
+import { mobileTap, resetMobilePageScale, mobilePan } from "./test-support/mobile/commands.ts";
 
 export default defineConfig({
   plugins: [react()],
@@ -18,6 +18,7 @@ export default defineConfig({
       "@mantine/hooks",
       "@tanstack/react-query",
       "@uiw/react-codemirror",
+      "fishery",
       "react-virtuoso",
     ],
   },
@@ -66,7 +67,7 @@ export default defineConfig({
             viewport: mobileProfiles[id].viewport,
             instances: [{ browser: "chromium" as const }],
             headless: true,
-            commands: { mobileTap, resetMobilePageScale },
+            commands: { mobileTap, resetMobilePageScale, mobilePan },
           },
         },
       })),

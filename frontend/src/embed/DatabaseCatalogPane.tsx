@@ -54,7 +54,11 @@ function DatabaseCatalogPane({
   const [menuOpened, setMenuOpened] = useState(false);
 
   return (
-    <section className={classes.pane} aria-label="Database Explorer" data-collapsed={collapsed || undefined}>
+    <section
+      className={`${classes.pane} viewer__touch-controls`}
+      aria-label="Database Explorer"
+      data-collapsed={collapsed || undefined}
+    >
       <div className={classes.heading}>
         {!collapsed && <h2>Database</h2>}
         {onToggle && (

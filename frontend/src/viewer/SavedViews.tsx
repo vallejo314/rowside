@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button, Menu, NativeSelect, TextInput } from "@mantine/core";
 import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
@@ -35,8 +35,9 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
   const name = nameDraft?.key === key ? nameDraft.value : (selected?.name ?? "");
   const [shareNameDraft, setShareNameDraft] = useState<{ key: string; value: string } | null>(null);
   const shareName = shareNameDraft?.key === key ? shareNameDraft.value : (selected?.name ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [shareError, setShareError] = useState<{ key: string; message: string } | null>(null);
+  const [error, setError] = useState<{ message: string; shareKey?: string } | null>(null);
+  const [shareDialogKey, setShareDialogKey] = useState<string | null>(null);
+  const reportShareDialog = useCallback((open: boolean) => setShareDialogKey(open ? key : null), [key]);
   const [opening, setOpening] = useState(false);
   const [shareAttempt, setShareAttempt] = useState<{ signature: string; id: string } | null>(null);
   const selector = useRef<HTMLSelectElement>(null);
@@ -64,9 +65,10 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
       selector.current?.focus();
   }, [focusRequest, disabled, busy]);
 
-  function showOutcome(result: ViewOperationOutcome) {
-    if (result.status === "error") setError(result.message);
-    else if (result.status === "conflict") setError("The view changed. Open it again before continuing.");
+  function showOutcome(result: ViewOperationOutcome, shareKey?: string) {
+    if (result.status === "error") setError({ message: result.message, shareKey });
+    else if (result.status === "conflict")
+      setError({ message: "The view changed. Open it again before continuing.", shareKey });
   }
 
   async function save() {
@@ -103,7 +105,7 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
           : await viewer.applySavedView(target?.view ?? view, revision);
       showOutcome(result);
     } catch (cause) {
-      setError(_message(cause));
+      setError({ message: _message(cause) });
     } finally {
       setOpening(false);
     }
@@ -112,15 +114,11 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
   async function share(shareName: string): Promise<boolean> {
     if (!selected) return false;
     setError(null);
-    setShareError(null);
     const signature = JSON.stringify([selected.id, selected.revision, shareName.trim()]);
     const attempt = shareAttempt?.signature === signature ? shareAttempt : { signature, id: createShareOperationId() };
     setShareAttempt(attempt);
     const outcome = await viewer.shareView(stored.shareView.mutateAsync, shareName.trim(), attempt.id);
-    showOutcome(outcome);
-    if (outcome.status === "error") setShareError({ key, message: outcome.message });
-    else if (outcome.status === "conflict")
-      setShareError({ key, message: "The view changed. Open it again before continuing." });
+    showOutcome(outcome, key);
     if (outcome.status === "success") {
       setShareAttempt(null);
       setFocusRequest((request) => request + 1);
@@ -271,7 +269,8 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
             disabled={disabled || busy}
             canShare={stored.canShare}
             sharing={stored.shareView.isPending}
-            error={shareError?.key === key ? shareError.message : null}
+            error={error?.shareKey === key ? error.message : null}
+            onOpenChange={reportShareDialog}
             onShare={share}
             actionMenuTrigger={actionMenuTrigger}
             renderTrigger={actionMenu}
@@ -282,10 +281,13 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
       </div>
     </div>
   );
-  const feedback = (error || stored.error) && (
+  const dialogError = shareDialogKey === key && error?.shareKey === key ? error.message : null;
+  const actionError = dialogError === null ? error?.message : null;
+  const loadError = stored.error?.message === dialogError ? null : stored.error;
+  const feedback = (actionError || loadError) && (
     <p role="alert" className="viewer__error">
-      {error ?? stored.error?.message}
-      {stored.error && (
+      {actionError ?? loadError?.message}
+      {loadError && (
         <>
           {" "}
           <Button variant="subtle" size="xs" onClick={() => void stored.retry()}>

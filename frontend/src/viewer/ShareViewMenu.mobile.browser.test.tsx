@@ -8,7 +8,7 @@ import { App } from "../App";
 import { createHostedApi } from "../api/hostedApi";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { savedViewFactory } from "./testFactories";
-import type { ShareViewRequest } from "./types";
+import type { SavedView, ShareViewRequest } from "./types";
 import { baselineRoutes } from "../../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../../test-support/mobile/viewport";
@@ -79,6 +79,7 @@ it.each(["tap", "keyboard"] as const)(
     if (method === "keyboard") await userEvent.keyboard("{Enter}");
     else await commands.mobileTap(share.selector);
     await expect.element(dialog.getByRole("alert")).toHaveTextContent(SHARE_ERROR);
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
     const expected = initiating === name.element() ? name : share;
     await expect.element(expected).toHaveFocus();
     expect(shares).toHaveLength(1);
@@ -96,15 +97,74 @@ it.each(["tap", "keyboard"] as const)(
     expect(cancel.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
     await commands.mobileTap(cancel.selector);
     await expect.element(trigger).toHaveFocus();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(SHARE_ERROR);
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
+    await expect.element(page.getByRole("alert")).toHaveTextContent(SHARE_ERROR);
+    await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+    await _openShare(trigger);
+    await expect.element(name).toHaveValue("Name for retry");
+    await commands.mobileTap(page.getByRole("button", { name: "Share", exact: true }).selector);
+    await expect.poll(() => shares.length).toBe(2);
+    await expect
+      .element(page.getByRole("dialog", { name: "Share View", exact: true }).getByRole("alert"))
+      .toHaveTextContent(SHARE_ERROR);
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    expect(shares[1].operation_id).toBe(shares[0].operation_id);
+    await mobileViewport(1280, 800);
+    await expect.element(page.getByRole("dialog", { name: "Share View", exact: true })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(SHARE_ERROR);
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
   },
 );
+
+it("keeps newer authorization errors visible when Share reopens after a failed action", async () => {
+  const shared = savedViewFactory.build({ kind: "shared", name: "Team Orders" });
+  await _openPrivate(shared);
+  const authError = "The viewer session expired. Reopen the Rowside card in Slack.";
+  worker.use(
+    http.get(`/api/viewer/shared-views/${shared.id}`, () => HttpResponse.json({ detail: authError }, { status: 401 })),
+  );
+  await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+  const trigger = page.getByRole("button", { name: "View Actions", exact: true });
+  await _openShare(trigger);
+  await commands.mobileTap(page.getByRole("button", { name: "Share", exact: true }).selector);
+  await expect
+    .element(page.getByRole("dialog", { name: "Share View", exact: true }).getByRole("alert"))
+    .toHaveTextContent(SHARE_ERROR);
+  await commands.mobileTap(page.getByRole("button", { name: "Cancel", exact: true }).selector);
+  await userEvent.selectOptions(
+    page.getByRole("combobox", { name: "Saved Views", exact: true }),
+    `shared:${shared.id}`,
+  );
+  await expect.element(page.getByRole("alert")).toHaveTextContent(authError);
+  await _openShare(trigger);
+  expect(page.getByRole("dialog", { name: "Share View", exact: true }).getByRole("alert").query()).toBeNull();
+  await expect.element(page.getByRole("alert")).toHaveTextContent(authError);
+  expect(page.getByRole("alert").elements()).toHaveLength(1);
+
+  worker.use(http.get("/api/viewer/state", () => HttpResponse.json({ detail: authError }, { status: 401 })));
+  await commands.mobileTap(page.getByRole("button", { name: "Share", exact: true }).selector);
+  await expect
+    .element(page.getByRole("dialog", { name: "Share View", exact: true }).getByRole("alert"))
+    .toHaveTextContent(SHARE_ERROR);
+  await expect
+    .poll(() =>
+      page
+        .getByRole("alert")
+        .elements()
+        .map((element) => element.textContent),
+    )
+    .toEqual(expect.arrayContaining([SHARE_ERROR, expect.stringContaining(authError)]));
+  expect(page.getByRole("alert").elements()).toHaveLength(2);
+});
 
 async function _openShare(trigger: ReturnType<typeof page.getByRole>): Promise<void> {
   await commands.mobileTap(trigger.selector);
   await commands.mobileTap(page.getByRole("menuitem", { name: "Share View", exact: true }).selector);
 }
 
-async function _openPrivate() {
+async function _openPrivate(extraView?: SavedView) {
   const view = savedViewFactory.build({ name: "Mobile Orders" });
   const result = queryRunResponseFactory.build({ result_id: "6".repeat(32) });
   const shares: ShareViewRequest[] = [];
@@ -120,7 +180,7 @@ async function _openPrivate() {
       HttpResponse.json({
         scope: { team_id: "T1", user_id: "U1", file_id: view.definition.source.file_id },
         preferences: { theme: "light", revision: 0 },
-        views: [view],
+        views: [view, ...(extraView ? [extraView] : [])],
         launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
         initial_view: { source: view.definition.source, view },
       }),

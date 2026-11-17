@@ -86,6 +86,30 @@ describe("shared viewer operations", () => {
     expect(viewer.getSnapshot().activeView?.kind).toBe("shared");
   });
 
+  it("keeps reflow out of revision conflicts while preserving deliberate column resizes", async () => {
+    const { viewer } = setup();
+    const flexible = { ...definition, columns: [{ ...definition.columns[0], flex: 1, width: 120 }] };
+    const record = savedViewFactory.build({ definition: flexible });
+    await viewer.applySavedView(record);
+    const before = viewer.getSnapshot();
+    viewer.observeColumnLayout(
+      [{ ...flexible.columns[0], width: 500 }],
+      before.gridGeneration,
+      before.queryResult!.resultId,
+    );
+    expect(viewer.getSnapshot().revision).toBe(before.revision);
+    expect(viewer.getSnapshot().columns).toEqual(flexible.columns);
+    expect((await viewer.applySavedView(record, before.revision)).status).toBe("success");
+    const current = viewer.getSnapshot();
+    viewer.observeColumnLayout(
+      [{ ...flexible.columns[0], width: 240, flex: null }],
+      current.gridGeneration,
+      current.queryResult!.resultId,
+    );
+    expect(viewer.getSnapshot().columns[0]).toMatchObject({ width: 240, flex: null });
+    expect((await viewer.applySavedView(record, current.revision)).status).toBe("conflict");
+  });
+
   it.each([
     ["table", selection],
     ["range", { sheet_id: "1", rectangle: dataset.rectangle, has_headers: true }],

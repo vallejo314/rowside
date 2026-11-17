@@ -269,7 +269,13 @@ class ViewerController {
     } catch {
       return;
     }
-    if (!_.isEqual(columns, this._state.columns)) this._commit({ columns: structuredClone(columns) });
+    const previous = new Map(this._state.columns.map((column) => [column.column, column]));
+    const layout = columns.map((column) => {
+      const prior = previous.get(column.column);
+      // A flex width follows the viewport. A user resize clears flex and records its width.
+      return prior && (column.flex ?? 0) > 0 && (prior.flex ?? 0) > 0 ? { ...column, width: prior.width } : column;
+    });
+    if (!_.isEqual(layout, this._state.columns)) this._commit({ columns: structuredClone(layout) });
   };
 
   setDatasetChooser = (choosingDataset: boolean): ViewOperationOutcome => {

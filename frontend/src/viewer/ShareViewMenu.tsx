@@ -12,6 +12,8 @@ type ShareViewMenuProps = {
   canShare: boolean;
   sharing: boolean;
   error?: string | null;
+  /** Report visibility, including unmount, so the caller can place one error notice. */
+  onOpenChange?: (open: boolean) => void;
   /** Resolve true after sharing succeeds. Returning false keeps the dialog open for retry. */
   onShare: (name: string) => Promise<boolean>;
   /** Focus destination for renderTrigger. Use the visible trigger because its menu item disappears. */
@@ -31,6 +33,7 @@ function ShareViewMenu({
   canShare,
   sharing,
   error,
+  onOpenChange,
   onShare,
   actionMenuTrigger,
   renderTrigger,
@@ -42,6 +45,11 @@ function ShareViewMenu({
   const failedFocusTarget = useRef<HTMLElement | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const completedFocusRequest = useRef(0);
+
+  useEffect(() => {
+    onOpenChange?.(open);
+    return () => onOpenChange?.(false);
+  }, [open, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;

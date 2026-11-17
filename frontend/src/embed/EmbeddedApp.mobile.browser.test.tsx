@@ -8,6 +8,7 @@ import { baselineRoutes } from "../../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../../test-support/mobile/viewport";
 import { EmbeddedApp } from "./EmbeddedApp";
+import { COMPACT_QUERY } from "../viewer/compactReader";
 import "@mantine/core/styles.css";
 import "../styles.css";
 
@@ -22,9 +23,9 @@ beforeEach(async () => {
   expect({ width: innerWidth, height: innerHeight }).toEqual(profile.viewport);
   expect(devicePixelRatio).toBe(profile.deviceScaleFactor);
   expect(navigator.maxTouchPoints).toBeGreaterThan(0);
-  expect(navigator.userAgent).toContain("Android");
+  if (profile.device) expect(navigator.userAgent).toContain("Android");
   expect(matchMedia("(pointer: coarse)").matches).toBe(true);
-  expect(matchMedia("(max-width: 48rem)").matches).toBe(true);
+  expect(matchMedia(COMPACT_QUERY).matches).toBe(true);
 });
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());

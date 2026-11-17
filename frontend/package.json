@@ -9,7 +9,7 @@
     "test": "vitest run --project unit",
     "test:browser": "msw init .browser-public --no-save && vitest run --project browser",
     "test:mobile-baseline": "msw init .browser-public --no-save && vitest run --config vitest.mobile-baseline.config.ts",
-    "test:mobile": "msw init .browser-public --no-save && vitest run --project mobile-*",
+    "test:mobile": "msw init .browser-public --no-save && vitest run --project mobile-* --maxWorkers=2",
     "mobile-preview": "node scripts/mobile_preview.ts",
     "test:coverage": "msw init .browser-public --no-save && vitest run --coverage",
     "browser:install": "playwright install chromium",

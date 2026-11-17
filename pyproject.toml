@@ -63,7 +63,8 @@ _frontend-build = { cmd = "npm --prefix frontend run build", description = "Type
 frontend-test = { cmd = "npm --prefix frontend test", description = "Run frontend tests" }
 frontend-browser-test = { cmd = "npm --prefix frontend run test:browser", description = "Run frontend tests in Chromium with Vitest Browser Mode" }
 mobile-baseline = { cmd = "npm --prefix frontend run test:mobile-baseline", description = "Capture synthetic mobile baseline screenshots and geometry" }
-mobile-test = { cmd = "npm --prefix frontend run test:mobile", description = "Run focused reader tests in Android and narrow touch contexts" }
+mobile-test = { cmd = "npm --prefix frontend run test:mobile", env = { ROWSIDE_MOBILE_MATRIX = "0" }, description = "Run reader smoke tests in Android and narrow touch contexts" }
+mobile-test-all = { cmd = "npm --prefix frontend run test:mobile", env = { ROWSIDE_MOBILE_MATRIX = "1" }, description = "Run focused reader journeys across all five touch profiles" }
 mobile-preview = { cmd = "npm --prefix frontend run mobile-preview --", description = "Open a user-operated mobile preview of an existing local frontend" }
 _frontend-lint = { cmd = "npm --prefix frontend run lint", description = "Lint frontend source" }
 frontend-format = { cmd = "npm --prefix frontend run format", description = "Format frontend source" }
@@ -73,7 +74,7 @@ format = { cmd = "ruff format src tests scripts sql", description = "Format Pyth
 format-check = { cmd = "ruff format --check src tests scripts sql", description = "Check Python formatting" }
 typecheck = { cmd = "mypy src tests scripts sql", description = "Typecheck Python source and tests" }
 test = { cmd = "python -m pytest --basetemp .tools/pytest-check", depends-on = ["_worker-image-build"], description = "Run Python tests after building the worker image" }
-check = { depends-on = ["lint", "format-check", "typecheck", "test", "_pg-integration-test", "_starrocks-integration-test", "_frontend-lint", "_frontend-format-check", "_frontend-build", "frontend-test", "frontend-browser-test"], description = "Run all Python and frontend checks" }
+check = { depends-on = ["lint", "format-check", "typecheck", "test", "_pg-integration-test", "_starrocks-integration-test", "_frontend-lint", "_frontend-format-check", "_frontend-build", "frontend-test", "frontend-browser-test", "mobile-test"], description = "Run Python, desktop frontend and mobile smoke checks" }
 _python-coverage-run = { cmd = "coverage run -m pytest --basetemp .tools/pytest-coverage", env = { ROWSIDE_PG_INTEGRATION = "0", ROWSIDE_STARROCKS_INTEGRATION = "0" }, depends-on = ["_worker-image-build"], description = "Measure branch coverage in the host Python test process" }
 _python-coverage-html = { cmd = "coverage html", depends-on = ["_python-coverage-run"], description = "Write the host Python HTML coverage report" }
 _python-coverage-json = { cmd = "coverage json", depends-on = ["_python-coverage-run"], description = "Write the host Python JSON coverage report" }

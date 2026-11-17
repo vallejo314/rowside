@@ -12,7 +12,7 @@ All three worker builds use the root `.dockerignore`, which makes only `pyprojec
 
 ## Local web demo
 
-`demo` runs the local fixture API with Vite. `hosted-demo` runs the Slack API with its private Docker supervisor. Both use API port 8000 by default, so run one at a time. Use root `docker compose` for PostgreSQL and StarRocks.
+`demo` runs the local API with Vite. `hosted-demo` runs the Slack API with its private Docker supervisor. Both default to API port 8000. To run a local demo beside the hosted pilot, use separate ports as shown in the [mobile guide](docs/mobile-support.md#start-beside-an-existing-hosted-demo). Use root `docker compose` for PostgreSQL and StarRocks.
 
 Install [Pixi](https://pixi.sh) and Docker with Linux containers. Docker Desktop works on Windows with its WSL 2 engine. Then run:
 
@@ -27,15 +27,17 @@ After `setup-demo` prepares the local files and worker images, `demo` starts Fas
 
 AG Grid loads results in 50-row blocks and applies sorting and filtering. Picker values come from the stored result. The View dropdown displays the SQL result as a table or as formatted JSON pages with bounded row counts. JSON follows the grid's current sorts and filters. The worker keeps up to two results, expiring each after ten idle minutes or when LRU eviction removes it. Queries returning more than 100,000 rows need to be narrowed.
 
-The fixture in ignored `data/` contains 400 orders and 12 columns. The local demo has no Slack event or embed routes. Stop it before starting `hosted-demo`, which uses API port 8000 by default.
+The fixture in ignored `data/` contains 400 orders and 12 columns. The local demo has no Slack event or embed routes. Stop it before starting `hosted-demo` on the same API port.
 
 `setup-demo` builds the three worker images, installs the locked frontend packages and Chromium, builds the frontend, and generates synthetic Parquet, CSV, JSON, and Excel files under ignored `data/`. It also creates the two ignored reader password files that Compose mounts. It does not start services or contact Slack. Rerun it after changing frontend or worker code or dependencies, or when you need fresh fixtures. On Windows, stop the dev server first so npm can replace its native modules. Stop the Compose stack before changing database passwords.
 
 On an older checkout, `setup-demo` copies the existing database passwords into ignored `.env` without printing them. It refuses to overwrite a conflicting personal password. On Linux, it records your UID and GID so the Compose setup files remain readable to your account. If an earlier container made `.tools` root-owned, restore ownership before running setup. Before switching from the standalone StarRocks project, run `docker compose -f sql/starrocks_demo/compose.yaml down` once. This removes its container and network. Root Compose recreates the synthetic data. The PostgreSQL volume remains intact.
 
-`pixi run -e dev check` builds all three worker images, runs the Python checks and both disposable database integrations, runs frontend lint and formatting checks, builds the frontend, and runs both Vitest projects: unit tests and Chromium browser tests. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for setup, the demo, and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`.
+`pixi run -e dev check` builds all three worker images, runs the Python checks and both disposable database integrations, runs frontend lint and formatting checks, builds the frontend, and runs unit, desktop Chromium and two-profile mobile smoke tests. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for setup, the demo, and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`.
 
 `setup-demo` downloads Chromium to Playwright's user cache. Run `pixi run -e dev frontend-test` for the unit suite or `pixi run -e dev frontend-browser-test` for browser tests. The browser task generates MSW's worker in ignored `frontend/.browser-public/` and starts a temporary test server; it does not use the demo server. Browser tests live beside their components as `*.browser.test.tsx` and use the real grid and styles.
+
+The [mobile guide](docs/mobile-support.md) covers the user-started preview, connected and fixture modes, the five-profile `mobile-test-all` matrix, screenshots and the separate Pixel Chrome/Slack acceptance checklist. `mobile-test` runs the two-profile smoke set without starting the demo or requiring Docker.
 
 `demo` loads settings from root `.env`, with shell variables taking precedence, and passes them to both servers. `ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. To start one server separately, run `pixi run -e dev python -m scripts.web_demo api` or replace `api` with `frontend`.
 

@@ -1,8 +1,16 @@
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { coverageConfigDefaults, defineConfig } from "vitest/config";
-import { MOBILE_SMOKE_PROFILE_IDS, mobileContextOptions, mobileProfiles } from "./test-support/mobileProfiles.ts";
+import {
+  MOBILE_SMOKE_PROFILE_IDS,
+  MOBILE_MATRIX_PROFILE_IDS,
+  mobileContextOptions,
+  mobileProfiles,
+} from "./test-support/mobileProfiles.ts";
 import { mobileTap, resetMobilePageScale, mobilePan } from "./test-support/mobile/commands.ts";
+
+const mobileProfileIds =
+  process.env.ROWSIDE_MOBILE_MATRIX === "1" ? MOBILE_MATRIX_PROFILE_IDS : MOBILE_SMOKE_PROFILE_IDS;
 
 export default defineConfig({
   plugins: [react()],
@@ -54,7 +62,7 @@ export default defineConfig({
           },
         },
       },
-      ...MOBILE_SMOKE_PROFILE_IDS.map((id) => ({
+      ...mobileProfileIds.map((id) => ({
         extends: true as const,
         test: {
           name: `mobile-${id}`,

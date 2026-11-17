@@ -2,8 +2,14 @@ import { devices, type BrowserContextOptions } from "playwright";
 import mobileProfiles from "./mobileProfiles.json" with { type: "json" };
 
 type MobileProfileId = keyof typeof mobileProfiles;
-const BASELINE_PROFILE_IDS = ["android-reference", "narrow-stress", "phone-landscape", "desktop-control"] as const;
 const MOBILE_SMOKE_PROFILE_IDS = ["android-reference", "narrow-stress"] as const;
+const MOBILE_MATRIX_PROFILE_IDS = [
+  ...MOBILE_SMOKE_PROFILE_IDS,
+  "phone-landscape",
+  "short-height-stress",
+  "touch-tablet",
+] as const;
+const BASELINE_PROFILE_IDS = [...MOBILE_MATRIX_PROFILE_IDS, "desktop-control"] as const;
 
 /** Build Playwright context options from a shared device profile. */
 function mobileContextOptions(id: MobileProfileId): BrowserContextOptions {
@@ -17,4 +23,11 @@ function mobileContextOptions(id: MobileProfileId): BrowserContextOptions {
   return { ...context, ...options };
 }
 
-export { mobileProfiles, mobileContextOptions, BASELINE_PROFILE_IDS, MOBILE_SMOKE_PROFILE_IDS, type MobileProfileId };
+export {
+  mobileProfiles,
+  mobileContextOptions,
+  BASELINE_PROFILE_IDS,
+  MOBILE_SMOKE_PROFILE_IDS,
+  MOBILE_MATRIX_PROFILE_IDS,
+  type MobileProfileId,
+};

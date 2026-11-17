@@ -40,7 +40,7 @@ it("pans to distant columns and loads more rows without selecting cells or rerun
     { passive: true },
   );
   expect(api.getCellRanges()).toHaveLength(0);
-  for (let swipe = 0; swipe < 2; swipe++) {
+  for (let swipe = 0; swipe < 4 && viewport.scrollLeft < viewport.scrollWidth - viewport.clientWidth; swipe++) {
     const movement = await commands.mobilePan(target.selector, { x: 700, y: 0 });
     expect(movement.after.left).toBeGreaterThan(movement.before.left);
   }
@@ -77,13 +77,12 @@ it("opens the string filter with touch and retains its result state in short lan
   await commands.mobileTap(page.elementLocator(filter).selector);
   await commands.mobileTap(page.getByRole("button", { name: "Choose Values", exact: true }).selector);
   await expect.element(page.getByRole("button", { name: 'Show only "Review" in status', exact: true })).toBeVisible();
-  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   const popup = document.querySelector<HTMLElement>(".string-filter")!;
-  const bounds = popup.getBoundingClientRect();
-  expect(bounds.left).toBeGreaterThanOrEqual(0);
-  expect(bounds.right).toBeLessThanOrEqual(innerWidth);
-  expect(bounds.top).toBeGreaterThanOrEqual(0);
-  expect(bounds.bottom).toBeLessThanOrEqual(innerHeight);
+  // AG Grid repositions the popup after its choices resize.
+  await expect.poll(() => popup.getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => popup.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
+  await expect.poll(() => popup.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => popup.getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
   await commands.mobileTap(page.getByRole("button", { name: 'Show only "Review" in status', exact: true }).selector);
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("gridcell", { name: (FIRST_ID + 200n).toString(), exact: true })).toBeVisible();

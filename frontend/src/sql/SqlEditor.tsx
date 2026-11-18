@@ -2,7 +2,7 @@ import { insertNewlineKeepIndent } from "@codemirror/commands";
 import { type SQLConfig } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, ExternalChange, keymap, Prec } from "@uiw/react-codemirror";
 import { Button } from "@mantine/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { fetchDemoSchema } from "../api/demoApi";
 import { type ResultSchema } from "../api/types";
@@ -26,6 +26,7 @@ type SqlEditorProps = {
   disabled?: boolean;
   viewName?: string | null;
   sqlConfig?: SQLConfig;
+  actions?: ReactNode;
 };
 type SchemaRequest = { fetch: NonNullable<SqlEditorProps["fetchSchema"]>; external: boolean };
 type SchemaResponse = { request: SchemaRequest; config: SQLConfig | null };
@@ -44,6 +45,7 @@ function SqlEditor({
   disabled = false,
   viewName = null,
   sqlConfig,
+  actions,
 }: SqlEditorProps) {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -169,6 +171,7 @@ function SqlEditor({
           {viewName ? `Query · ${viewName}` : "Query"}
         </h2>
         <div className="viewer__query-actions">
+          {actions}
           <Button
             type="button"
             size="xs"

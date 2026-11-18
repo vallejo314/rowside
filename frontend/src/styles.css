@@ -102,7 +102,8 @@ body,
   letter-spacing: 0.08em;
 }
 
-.viewer h1 {
+.viewer h1,
+.viewer__mobile-controls .viewer__heading h1 {
   margin: 0;
   font-size: 1.5rem;
   line-height: 1.2;
@@ -338,6 +339,10 @@ body,
   font-size: var(--viewer-font-size);
 }
 
+.viewer__mobile-controls .viewer__heading h1 {
+  font-size: 1rem;
+}
+
 .viewer__mobile-controls .saved-views__controls {
   flex-direction: column;
   align-items: stretch;
@@ -426,8 +431,20 @@ body,
 }
 
 .viewer--compact > .viewer__result-pane {
-  flex: 1 0 18rem;
-  min-block-size: 18rem;
+  /* Give results the full content height so the heading and query can scroll offscreen. */
+  flex: 0 0 100%;
+  min-block-size: 0;
+}
+
+.viewer--embedded.viewer--compact .viewer__query-header {
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.viewer--embedded.viewer--compact .viewer__query-actions {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-inline-size: 100%;
 }
 
 .viewer__grid {

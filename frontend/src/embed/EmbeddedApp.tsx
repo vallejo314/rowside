@@ -51,7 +51,7 @@ function EmbeddedLaunch({ ticket }: { ticket: string | null }) {
     return () => clearTimeout(timer);
   }, [error, retryNow]);
 
-  if (api) return <App api={api} />;
+  if (api) return <App api={api} embedded />;
   if (launch?.source === "database") return <DatabaseReader token={launch.token} />;
   const launchError = ticket ? error?.message : "The Slack viewer link is missing. Reopen the Rowside card in Slack.";
   return (

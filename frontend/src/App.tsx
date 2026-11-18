@@ -24,23 +24,24 @@ import { COMPACT_QUERY } from "./viewer/compactReader";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
+type ViewerSessionProps = { api: ViewerApi; embedded: boolean };
 
 /** Render the selected file with SQL, result views, and export controls. */
-function App({ api = demoApi }: { api?: ViewerApi }) {
-  return <ViewerSession key={api.state?.sessionKey} api={api} />;
+function App({ api = demoApi, embedded = false }: { api?: ViewerApi; embedded?: boolean }) {
+  return <ViewerSession key={api.state?.sessionKey} api={api} embedded={embedded} />;
 }
 
-function ViewerSession({ api }: { api: ViewerApi }) {
+function ViewerSession({ api, embedded }: ViewerSessionProps) {
   const [client] = useState(() => new QueryClient());
   useEffect(() => () => client.clear(), [client]);
   return (
     <QueryClientProvider client={client}>
-      <ViewerApp key={api.state?.sessionKey} api={api} />
+      <ViewerApp key={api.state?.sessionKey} api={api} embedded={embedded} />
     </QueryClientProvider>
   );
 }
 
-function ViewerApp({ api }: { api: ViewerApi }) {
+function ViewerApp({ api, embedded }: ViewerSessionProps) {
   const viewer = useMemo(() => new ViewerController(api), [api]);
   const state = useSyncExternalStore(viewer.subscribe, viewer.getSnapshot);
   const {
@@ -61,6 +62,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     getInitialValueInEffect: false,
   });
   const [controlsOpen, setControlsOpen] = useState(false);
+  const compactEmbedded = compact && embedded;
   const [pendingFocus, setPendingFocus] = useState<"controls" | "query" | null>(null);
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
@@ -289,6 +291,27 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     },
   ) {
     const controlsVisible = compact && controlsOpen;
+    const queryAvailable = Boolean(sourceInfo && (!isWorkbook || dataset));
+    const queryVisible = queryAvailable && !selectingWorkbook;
+    const sourceDetails = (
+      <>
+        <p className="viewer__eyebrow">{sourceLabel}</p>
+        <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
+        <p className="viewer__description">{sourceDescription}</p>
+      </>
+    );
+    const openControls = (
+      <Button
+        ref={controlsButton}
+        variant="light"
+        size={compactEmbedded ? "xs" : undefined}
+        onClick={() => setControlsOpen(true)}
+        aria-expanded={controlsOpen}
+        aria-haspopup="dialog"
+      >
+        Controls
+      </Button>
+    );
     const viewFeedback = (
       <>
         {feedback}
@@ -321,31 +344,16 @@ function ViewerApp({ api }: { api: ViewerApi }) {
     );
     return (
       <main
-        className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
+        className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${embedded ? " viewer--embedded" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
         data-ag-theme-mode={mode}
+        aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
       >
-        <header className="viewer__header">
-          <div className="viewer__heading">
-            <p className="viewer__eyebrow">{sourceLabel}</p>
-            <h1>{sourceInfo?.filename ?? (sourceError ? "File Unavailable" : "Loading File…")}</h1>
-            <p className="viewer__description">{sourceDescription}</p>
-          </div>
-          <div className="viewer__controls">
-            {compact ? (
-              <Button
-                ref={controlsButton}
-                variant="light"
-                onClick={() => setControlsOpen(true)}
-                aria-expanded={controlsOpen}
-                aria-haspopup="dialog"
-              >
-                Controls
-              </Button>
-            ) : (
-              displayControls
-            )}
-          </div>
-        </header>
+        {(!compactEmbedded || !queryVisible) && (
+          <header className="viewer__header">
+            {!compactEmbedded && <div className="viewer__heading">{sourceDetails}</div>}
+            <div className="viewer__controls">{compact ? openControls : displayControls}</div>
+          </header>
+        )}
         {!compact && controls}
         <Drawer
           opened={compact && controlsOpen}
@@ -357,6 +365,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
           transitionProps={{ duration: 0 }}
         >
           <div className="viewer__mobile-controls">
+            {compactEmbedded && <div className="viewer__heading">{sourceDetails}</div>}
             {controls}
             {displayControls}
             {controlsVisible && viewFeedback}
@@ -428,7 +437,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
             )}
           </>
         )}
-        {sourceInfo && (!isWorkbook || dataset) && (
+        {queryAvailable && (
           <div className="viewer__sql-slot" hidden={selectingWorkbook}>
             <SqlEditor
               key={`${dataset?.dataset_id ?? "file"}:${selectionRevision}`}
@@ -441,6 +450,7 @@ function ViewerApp({ api }: { api: ViewerApi }) {
               onRun={runQuery}
               fetchSchema={fetchSchema}
               disabled={selectingWorkbook || !state.initialViewResolved || viewBusy}
+              actions={compactEmbedded && queryVisible ? openControls : undefined}
             />
           </div>
         )}

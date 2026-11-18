@@ -141,9 +141,10 @@ it.each(["file", "database"] as const)(
       const main = document.querySelector<HTMLElement>("main.viewer")!;
       const controls = page.getByRole("button", { name: "Controls", exact: true });
       await expect.element(controls).toBeVisible();
-      expect(document.querySelector(".viewer__query")!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        controls.element().getBoundingClientRect().bottom,
-      );
+      if (kind === "file") {
+        expect(controls.element().closest(".viewer__query-actions")).not.toBeNull();
+        expect(main.querySelector(".viewer__heading")).toBeNull();
+      }
       expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
       const cell = page.getByRole("gridcell", { name: "Awaiting International Reconciliation", exact: true });
@@ -153,6 +154,13 @@ it.each(["file", "database"] as const)(
       expect(row.getBoundingClientRect().height).toBeGreaterThan(0);
       expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(viewport.getBoundingClientRect().bottom);
       main.querySelector<HTMLElement>(".viewer__result-pane")!.scrollIntoView({ block: "start" });
+      if (kind === "file") {
+        const pane = main.querySelector<HTMLElement>(".viewer__result-pane")!.getBoundingClientRect();
+        const inset = parseFloat(getComputedStyle(main).paddingTop);
+        expect(Math.abs(pane.top - main.getBoundingClientRect().top - inset)).toBeLessThanOrEqual(1);
+        expect(Math.abs(pane.height - main.clientHeight + inset * 2)).toBeLessThanOrEqual(1);
+        expect(main.querySelector(".viewer__query")!.getBoundingClientRect().bottom).toBeLessThanOrEqual(pane.top);
+      }
       const rowRect = row.getBoundingClientRect();
       expect(rowRect.top).toBeGreaterThanOrEqual(main.getBoundingClientRect().top);
       expect(rowRect.bottom).toBeLessThanOrEqual(main.getBoundingClientRect().bottom);
@@ -160,6 +168,10 @@ it.each(["file", "database"] as const)(
       await commands.mobileTap(controls.selector);
       const dialog = page.getByRole("dialog", { name: "Controls", exact: true });
       await expect.element(dialog).toBeVisible();
+      if (kind === "file") {
+        await expect.element(dialog.getByRole("heading", { level: 1 })).toBeVisible();
+        expect(dialog.element().querySelector(".viewer__eyebrow")?.textContent).toBe("SLACK PARQUET");
+      }
       expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
       if (!exportUrl) {
         await userEvent.selectOptions(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");

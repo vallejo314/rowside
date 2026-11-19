@@ -1,16 +1,22 @@
 import { readLocalStorageValue, useLocalStorage } from "@mantine/hooks";
+import _ from "lodash";
 import { useEffect } from "react";
 import type { ViewerController } from "./ViewerController";
 import type { ViewerRecovery } from "./types";
 import { MAX_SQL_CHARACTERS } from "./validation";
+import { DRAFT_STORAGE_PREFIX, draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 
-const STORAGE_PREFIX = "rowside:viewer-draft:";
-type StoredDraft = { sql: string; expires_at: number };
-type ViewerDraftPersistenceProps = { viewer: ViewerController; recovery: ViewerRecovery; ready: boolean };
+type StoredDraft = { sql: string; expires_at: number; updated_at: number };
+type ViewerDraftPersistenceProps = {
+  viewer: ViewerController;
+  recovery: ViewerRecovery;
+  identity: ViewerDraftIdentity;
+  ready: boolean;
+};
 
-/** Restore a file draft after startup and retain edits only for the active launch. */
-function ViewerDraftPersistence({ viewer, recovery, ready }: ViewerDraftPersistenceProps) {
-  const key = `${STORAGE_PREFIX}${recovery.reference}`;
+/** Restore a verified reader's draft while keeping authenticated leases separate. */
+function ViewerDraftPersistence({ viewer, recovery, identity, ready }: ViewerDraftPersistenceProps) {
+  const { prefix, key } = draftStorageKeys(identity, recovery.reference);
   const [, setDraft, removeDraft] = useLocalStorage<StoredDraft | null>({
     key,
     defaultValue: null,
@@ -27,15 +33,14 @@ function ViewerDraftPersistence({ viewer, recovery, ready }: ViewerDraftPersiste
       removeDraft();
       return;
     }
-    const saved = readLocalStorageValue<StoredDraft | null>({ key, defaultValue: null, deserialize: _readDraft });
-    if (saved?.expires_at === expiresAt) viewer.restoreSqlDraft(saved.sql);
-    else if (saved) removeDraft();
-    const persist = (sql: string) => {
+    const saved = _newestDraft(prefix);
+    const restored = saved ? viewer.restoreSqlDraft(saved.sql) : null;
+    const persist = (sql: string, updatedAt = Date.now()) => {
       if (sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeDraft();
-      else setDraft({ sql, expires_at: expiresAt });
+      else setDraft({ sql, expires_at: expiresAt, updated_at: updatedAt });
     };
     let previous = viewer.getSnapshot().sqlDraft;
-    persist(previous);
+    persist(previous, saved && restored?.status === "success" ? saved.updated_at : Date.now());
     const unsubscribe = viewer.subscribe(() => {
       const sql = viewer.getSnapshot().sqlDraft;
       if (sql === previous) return;
@@ -53,7 +58,7 @@ function ViewerDraftPersistence({ viewer, recovery, ready }: ViewerDraftPersiste
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [key, expiresAt, ready, viewer, setDraft, removeDraft]);
+  }, [key, prefix, expiresAt, ready, viewer, setDraft, removeDraft]);
 
   return null;
 }
@@ -71,7 +76,16 @@ function _readDraft(raw: string | undefined): StoredDraft | null {
       value.expires_at <= 0
     )
       return null;
-    return { sql: value.sql, expires_at: value.expires_at };
+    if (
+      value.updated_at !== undefined &&
+      (typeof value.updated_at !== "number" || !Number.isSafeInteger(value.updated_at) || value.updated_at < 0)
+    )
+      return null;
+    return {
+      sql: value.sql,
+      expires_at: value.expires_at,
+      updated_at: typeof value.updated_at === "number" ? value.updated_at : 0,
+    };
   } catch {
     return null;
   }
@@ -81,13 +95,29 @@ function _pruneDrafts(): void {
   try {
     for (let index = localStorage.length - 1; index >= 0; index--) {
       const key = localStorage.key(index);
-      if (!key?.startsWith(STORAGE_PREFIX)) continue;
+      if (!key?.startsWith(DRAFT_STORAGE_PREFIX)) continue;
       const value = _readDraft(localStorage.getItem(key) ?? undefined);
       if (!value || value.expires_at <= Date.now() / 1000) localStorage.removeItem(key);
     }
   } catch {
     // Storage may be blocked; draft persistence must not prevent editing.
   }
+}
+
+function _newestDraft(prefix: string): StoredDraft | null {
+  const candidates: Array<StoredDraft & { key: string }> = [];
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      const draft = readLocalStorageValue<StoredDraft | null>({ key, defaultValue: null, deserialize: _readDraft });
+      if (!draft || draft.expires_at <= Date.now() / 1000) continue;
+      candidates.push({ ...draft, key });
+    }
+  } catch {
+    return null;
+  }
+  return _.orderBy(candidates, ["updated_at", "expires_at", "key"], ["desc", "desc", "desc"])[0] ?? null;
 }
 
 export { ViewerDraftPersistence };

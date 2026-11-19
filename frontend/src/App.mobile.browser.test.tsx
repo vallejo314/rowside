@@ -12,6 +12,7 @@ import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
 import { savedViewFactory } from "./viewer/testFactories";
 import type { StoredViewerState } from "./viewer/types";
+import { draftStorageKeys } from "./viewer/draftKeys";
 import "@mantine/core/styles.css";
 import "./styles.css";
 
@@ -21,11 +22,65 @@ beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
 
+it("keeps a run query's text when the same card receives a fresh signed launch", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const identity = {
+    ...state,
+    launch: {
+      thread: { channel_id: "C-MOBILE", thread_ts: "1700000000.000001" },
+      message: { channel_id: "C-MOBILE", message_ts: "1700000000.000001" },
+      shared_view_id: null,
+    },
+  };
+  const result = routes.find((route) => route.path === "/api/viewer/query/run")!.body;
+  const runs: string[] = [];
+  worker.use(
+    http.get("/api/viewer/state", () => HttpResponse.json(identity)),
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      runs.push(((await request.json()) as QueryRunBody).sql);
+      return Response.json(result);
+    }),
+    ...mswFixtureHandlers(
+      routes.filter((route) => !["/api/viewer/state", "/api/viewer/query/run"].includes(route.path)),
+    ),
+  );
+  const expires_at = Math.floor(Date.now() / 1000) + 600;
+  const firstRecovery = { reference: "e".repeat(64), expires_at };
+  const nextRecovery = { reference: "f".repeat(64), expires_at: expires_at + 1 };
+  onTestFinished(() => {
+    localStorage.removeItem(draftStorageKeys(identity, firstRecovery.reference).key);
+    localStorage.removeItem(draftStorageKeys(identity, nextRecovery.reference).key);
+  });
+  const first = await render(<App api={createHostedApi("synthetic-first-grant")} embedded recovery={firstRecovery} />);
+  await expect.element(page.getByRole("columnheader", { name: /^id\b/ })).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "SQL query", exact: true });
+  await commands.mobileTap(editor.selector);
+  await userEvent.keyboard("{Control>}a{/Control}SELECT * FROM data LIMIT 1");
+  await commands.mobileTap(page.getByRole("button", { name: "Run", exact: true }).selector);
+  await expect.poll(() => runs).toEqual(["SELECT * FROM data", "SELECT * FROM data LIMIT 1"]);
+  await first.unmount();
+  const next = await render(<App api={createHostedApi("synthetic-fresh-grant")} embedded recovery={nextRecovery} />);
+  try {
+    await expect
+      .element(page.getByRole("textbox", { name: "SQL query", exact: true }))
+      .toHaveTextContent("SELECT * FROM data LIMIT 1");
+    await expect.poll(() => runs.length).toBe(3);
+    expect(runs[2]).toBe("SELECT * FROM data");
+  } finally {
+    await next.unmount();
+  }
+});
+
 it("preserves a newer saved-view choice when source metadata arrives late", async () => {
   const { viewport } = inject("mobileProfile");
   await mobileViewport(viewport.width, viewport.height);
   const recovery = { reference: "d".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
-  const key = `rowside:viewer-draft:${recovery.reference}`;
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const key = draftStorageKeys(state, recovery.reference).key;
   localStorage.setItem(
     key,
     JSON.stringify({ sql: "SELECT stale_draft FROM data WHERE", expires_at: recovery.expires_at }),
@@ -35,8 +90,6 @@ it("preserves a newer saved-view choice when source metadata arrives late", asyn
     name: "New Selection",
     definition: { source: { file_id: "F-MOBILE" }, sql: "SELECT status FROM data" },
   });
-  const routes = baselineRoutes("file", "dark", { fileShared: false });
-  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
   const source = routes.find((route) => route.path === "/api/viewer/source")!.body;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -89,10 +142,11 @@ it("restores a file draft after remount without running the unfinished SQL", asy
   const { viewport } = inject("mobileProfile");
   await mobileViewport(viewport.width, viewport.height);
   const recovery = { reference: "c".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
-  const key = `rowside:viewer-draft:${recovery.reference}`;
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const key = draftStorageKeys(state, recovery.reference).key;
   onTestFinished(() => localStorage.removeItem(key));
   const runs: string[] = [];
-  const routes = baselineRoutes("file", "dark", { fileShared: false });
   const result = routes.find((route) => route.path === "/api/viewer/query/run")!.body;
   worker.use(
     http.post("/api/viewer/query/run", async ({ request }) => {

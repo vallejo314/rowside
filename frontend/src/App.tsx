@@ -357,8 +357,13 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
       >
-        {recovery && sourceInfo && !isWorkbook && (
-          <ViewerDraftPersistence viewer={viewer} recovery={recovery} ready={state.initialViewResolved} />
+        {recovery && stored.data && sourceInfo && !isWorkbook && (
+          <ViewerDraftPersistence
+            viewer={viewer}
+            recovery={recovery}
+            identity={stored.data}
+            ready={state.initialViewResolved}
+          />
         )}
         {(!compactEmbedded || !queryVisible) && (
           <header className="viewer__header">

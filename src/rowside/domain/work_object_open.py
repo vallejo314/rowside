@@ -7,6 +7,7 @@ from rowside.domain.viewer_launch import (
     SLACK_TIMESTAMP_PATTERN,
     SlackThread,
     ViewerLaunchContext,
+    ViewMessage,
 )
 
 
@@ -21,17 +22,24 @@ class WorkObjectOpen(BaseModel):
     entity_type: str = Field(min_length=1)
     entity_url: str = Field(min_length=1)
     channel_id: str | None = Field(default=None, min_length=1)
-    message_ts: str | None = Field(default=None, min_length=1)
+    message_ts: str | None = Field(
+        default=None, pattern=SLACK_TIMESTAMP_PATTERN, max_length=MAX_SLACK_TIMESTAMP_CHARACTERS
+    )
     thread_ts: str | None = Field(
         default=None, pattern=SLACK_TIMESTAMP_PATTERN, max_length=MAX_SLACK_TIMESTAMP_CHARACTERS
     )
     trigger_id: str = Field(min_length=1)
 
     def launch_context(self, *, shared_view_id: str | None = None) -> ViewerLaunchContext:
-        """Build viewer context from the click's optional thread coordinates."""
+        """Retain the clicked message separately from its sharing thread."""
         thread = (
             SlackThread(channel_id=self.channel_id, thread_ts=self.thread_ts or self.message_ts)
             if self.channel_id and self.message_ts
             else None
         )
-        return ViewerLaunchContext(thread=thread, shared_view_id=shared_view_id)
+        message = (
+            ViewMessage(channel_id=self.channel_id, message_ts=self.message_ts)
+            if self.channel_id and self.message_ts
+            else None
+        )
+        return ViewerLaunchContext(thread=thread, message=message, shared_view_id=shared_view_id)

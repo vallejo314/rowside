@@ -30,6 +30,7 @@ type SavedView<Definition = SavedViewDefinition> = ViewReference & {
 type SharedViewTarget = { source: SavedSource; view: SavedView | null };
 type ViewerLaunchContext = {
   thread: { channel_id: string; thread_ts: string } | null;
+  message?: { channel_id: string; message_ts: string } | null;
   shared_view_id: string | null;
 };
 type Preferences = { theme: "dark" | "light"; revision: number };

@@ -17,7 +17,7 @@ class SlackThread(BaseModel):
 
 
 class ViewMessage(BaseModel):
-    """Locate one app-owned shared-view reply."""
+    """Identify a Slack message by its channel and timestamp."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     channel_id: str = Field(min_length=1, max_length=256)
@@ -29,6 +29,7 @@ class ViewerLaunchContext(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     thread: SlackThread | None = None
+    message: ViewMessage | None = None
     shared_view_id: ViewId | None = None
 
 

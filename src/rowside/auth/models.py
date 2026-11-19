@@ -20,6 +20,7 @@ class ViewerSessionCredentials(BaseModel):
 
     token: str = Field(min_length=1, repr=False)
     expires_at: int = Field(gt=0)
+    launch_reference: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class LaunchCapacityResponse(BaseModel):

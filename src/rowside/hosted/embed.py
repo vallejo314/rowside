@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -47,7 +47,7 @@ class _CspReport(BaseModel):
 
 
 def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_origin: str) -> APIRouter:
-    """Serve the viewer only while its one-time launch ticket is pending."""
+    """Serve viewer navigation without consuming its one-time launch ticket."""
     index = frontend_dist / "index.html"
     if not index.is_file():
         raise FileNotFoundError("Build the frontend before serving the Slack iframe")
@@ -91,12 +91,13 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
         )
 
     @router.get("/embed/viewer")
-    async def embed(ticket: str = Query(min_length=1, max_length=256)) -> FileResponse:
-        """Validate the pending ticket without consuming its browser exchange."""
+    async def embed(ticket: str | None = None) -> FileResponse:
+        """Serve the viewer or its recovery UI without consuming a launch ticket."""
+        status_code = 200
         try:
-            sessions.inspect_launch(ticket)
-        except InvalidLaunchTicket as error:
-            raise HTTPException(status_code=403, detail="Invalid or expired viewer launch") from error
+            sessions.inspect_launch(ticket or "")
+        except InvalidLaunchTicket:
+            status_code = 403
         policy = (
             "default-src 'none'; "
             f"script-src {viewer_origin}; "
@@ -111,6 +112,7 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
         return FileResponse(
             index,
             media_type="text/html",
+            status_code=status_code,
             headers={
                 "Cache-Control": "no-store",
                 "Referrer-Policy": "no-referrer",

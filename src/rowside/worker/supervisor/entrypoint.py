@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[4]
 
 def create_app_from_env() -> FastAPI:
     """Start a supervisor with no Slack credentials or public file routes."""
-    configure_console_logging()
+    configure_console_logging("Supervisor")
     root = Path(os.environ.get("ROWSIDE_PRIVATE_FILE_ROOT", DEFAULT_PRIVATE_FILE_ROOT))
     image = os.environ.get("ROWSIDE_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)
     limits = worker_limits_from_env(os.environ)

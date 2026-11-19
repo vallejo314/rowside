@@ -19,6 +19,6 @@ def create_app_from_env() -> FastAPI:
     The launcher supplies fresh local signing and supervisor secrets. No
     development credentials are read from a repository file here.
     """
-    configure_console_logging()
+    configure_console_logging("API")
     config = hosted_config_from_env(os.environ, workspace_root=ROOT)
     return create_hosted_app(config, frontend_dist=Path(os.environ.get("ROWSIDE_FRONTEND_DIST", DEFAULT_FRONTEND_DIST)))

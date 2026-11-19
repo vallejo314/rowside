@@ -1,9 +1,76 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { LaunchError, LaunchExchange } from "./LaunchExchange";
+
+const REFERENCE = createHash("sha256").update("used-ticket").digest("hex");
+const RESUMED = { token: "resumed-token", expires_at: 9999999999, launch_reference: REFERENCE };
+const RECOVERED_VIEWER = {
+  token: RESUMED.token,
+  recovery: { reference: REFERENCE, expires_at: RESUMED.expires_at },
+};
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("opens a cookie-backed launch without posting another ticket", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(RESUMED))
+    .mockResolvedValueOnce(Response.json({ team_id: "T1", user_id: "U1", file_id: "F1" }));
+  vi.stubGlobal("fetch", fetchMock);
+  const exchange = new LaunchExchange(null, REFERENCE);
+  await expect(exchange.open()).resolves.toEqual({ ...RECOVERED_VIEWER, source: "file" });
+  expect(fetchMock.mock.calls[0][0]).toBe(`/api/viewer/session/${REFERENCE}/resume`);
+  expect(fetchMock.mock.calls).toHaveLength(2);
+});
+
+it("recovers a consumed ticket only through its matching launch reference", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json(RESUMED))
+    .mockResolvedValueOnce(Response.json({ kind: "database", team_id: "T1", user_id: "U1" }));
+  vi.stubGlobal("fetch", fetchMock);
+  const exchange = new LaunchExchange("used-ticket", REFERENCE);
+  await expect(exchange.open()).resolves.toEqual({ ...RECOVERED_VIEWER, source: "database" });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/api/viewer/session",
+    `/api/viewer/session/${REFERENCE}/resume`,
+    "/api/viewer/session",
+  ]);
+});
+
+it("rejects a mismatched ticket/reference without selecting another card's cookie", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const exchange = new LaunchExchange("another-ticket", REFERENCE);
+  await expect(exchange.open()).rejects.toMatchObject({ retryAt: null });
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it("rejects exchanged credentials for another launch reference", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({ ...RESUMED, launch_reference: "b".repeat(64) }));
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(new LaunchExchange("used-ticket", REFERENCE).open()).rejects.toMatchObject({ retryAt: null });
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it("retries cookie recovery without reposting a rejected ticket", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(RESUMED))
+    .mockResolvedValueOnce(Response.json({ team_id: "T1", user_id: "U1", file_id: "F1" }));
+  vi.stubGlobal("fetch", fetchMock);
+  const exchange = new LaunchExchange("used-ticket", REFERENCE);
+  await expect(exchange.open()).rejects.toBeInstanceOf(LaunchError);
+  await expect(exchange.retry()).resolves.toEqual({ ...RECOVERED_VIEWER, source: "file" });
+  expect(
+    fetchMock.mock.calls.filter(([url, init]) => url === "/api/viewer/session" && init.method === "POST"),
+  ).toHaveLength(1);
 });
 
 it("shares a capacity retry across callers and honors Retry-After", async () => {

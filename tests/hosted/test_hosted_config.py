@@ -67,7 +67,7 @@ def test_entrypoint_preserves_environment_values_and_path_defaults(
 
     monkeypatch.setattr(entrypoint, "os", SimpleNamespace(environ=env))
     monkeypatch.setattr(entrypoint, "ROOT", tmp_path)
-    monkeypatch.setattr(entrypoint, "configure_console_logging", lambda: None)
+    monkeypatch.setattr(entrypoint, "configure_console_logging", lambda _service: None)
     monkeypatch.setattr(entrypoint, "create_hosted_app", create)
     assert entrypoint.create_app_from_env() is app
     config, dist = calls[0]

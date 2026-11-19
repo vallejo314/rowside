@@ -10,6 +10,7 @@
     },
     "rich_previews": {
       "is_active": true,
+      "allow_same_origin": true,
       "entity_types": ["slack#/entities/file", "slack#/entities/item"]
     }
   },

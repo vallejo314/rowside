@@ -3,6 +3,7 @@
 from typing import Any
 from urllib.parse import quote
 
+from rowside.auth.viewer_sessions import launch_reference
 from rowside.domain.authorized_file import AuthorizedSlackFile
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.embed_metadata import embed_attributes
@@ -30,7 +31,10 @@ def embed_preview_url(viewer_origin: str, ticket: str) -> str:
     """Place one short-lived launch ticket in the per-click iframe URL."""
     if not ticket or len(ticket) > 256:
         raise ValueError("Viewer launch ticket is invalid")
-    return f"{validate_viewer_origin(viewer_origin)}/embed/viewer?ticket={quote(ticket, safe='')}"
+    return (
+        f"{validate_viewer_origin(viewer_origin)}/embed/viewer?ticket={quote(ticket, safe='')}"
+        f"&launch={launch_reference(ticket)}"
+    )
 
 
 def require_file_card(opened: WorkObjectOpen, viewer_origin: str) -> str:

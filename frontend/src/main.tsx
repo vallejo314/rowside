@@ -15,6 +15,7 @@ if (!root) {
 }
 
 const embedded = window.location.pathname === "/embed/viewer";
+const reference = embedded ? new URL(window.location.href).searchParams.get("launch") : null;
 const ticket = embedded
   ? takeLaunchTicket(window.location.href, (path) => window.history.replaceState(null, "", path))
   : null;
@@ -22,7 +23,7 @@ const ticket = embedded
 createRoot(root).render(
   <StrictMode>
     {embedded ? (
-      <EmbeddedApp ticket={ticket} />
+      <EmbeddedApp ticket={ticket} reference={reference} />
     ) : window.location.pathname === "/reader" ? (
       <ReaderLanding />
     ) : window.location.pathname === "/demo-thread" ? (

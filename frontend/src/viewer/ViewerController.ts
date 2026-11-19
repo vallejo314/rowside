@@ -66,6 +66,8 @@ class ViewerController {
   private _listeners = new Set<() => void>();
   private _request: AbortController | null = null;
   private _attempt = 0;
+  private _draftRevision = 0;
+  private _initialDraftRevision = 0;
 
   constructor(private readonly _api: ViewerApi) {
     this._state.initialViewResolved = !_api.state;
@@ -173,11 +175,13 @@ class ViewerController {
     let outcome: ViewOperationOutcome = this._success();
     if (target?.view) outcome = await this.applySavedView(target.view);
     else if (target) outcome = await this.openDeletedView(target.source);
-    if (outcome.status !== "cancelled")
+    if (outcome.status !== "cancelled") {
+      this._initialDraftRevision = this._draftRevision;
       this._publish({
         initialViewResolved: true,
         ...(outcome.status === "error" ? { startupError: outcome.message } : {}),
       });
+    }
   };
 
   openDeletedView = async (source: SavedSource, expectedRevision?: number): Promise<ViewOperationOutcome> => {
@@ -214,6 +218,13 @@ class ViewerController {
     if (this._exclusive()) return this._busy();
     if (sql !== this._state.sqlDraft) this._commit(viewerQueryReducer(this._state, { type: "setSqlDraft", sql }));
     return this._success();
+  };
+
+  /** Restore a cached draft only if no draft or view choice changed after startup. */
+  restoreSqlDraft = (sql: string): ViewOperationOutcome => {
+    if (!this._state.initialViewResolved) return this._busy();
+    if (this._draftRevision !== this._initialDraftRevision) return this._conflict();
+    return this.setSqlDraft(sql);
   };
 
   setResultView = (resultView: "table" | "json", expectedRevision?: number): ViewOperationOutcome => {
@@ -516,7 +527,14 @@ class ViewerController {
     }
   }
   private _commit(next: Partial<ViewerSnapshot>) {
-    this._publish({ ...next, revision: this._state.revision + 1 });
+    const revision = this._state.revision + 1;
+    // Background query and grid updates must not invalidate an untouched draft.
+    if (
+      (next.sqlDraft !== undefined && next.sqlDraft !== this._state.sqlDraft) ||
+      (next.activeView !== undefined && next.activeView !== this._state.activeView)
+    )
+      this._draftRevision = revision;
+    this._publish({ ...next, revision });
   }
   private _definitionMatches(definition: SavedViewDefinition): boolean {
     const saved = structuredClone(definition);

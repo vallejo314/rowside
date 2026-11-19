@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from rowside.auth.viewer_sessions import ViewerSessions
+from rowside.auth.viewer_sessions import ViewerSessions, launch_reference
 from rowside.domain.authorized_file import AuthorizedSlackFile
 from rowside.domain.source_reader import ParquetReader
 from rowside.domain.viewer_scope import ViewerScope
@@ -43,7 +43,7 @@ def test_details_bind_authorized_file_to_clicked_card_and_ticket() -> None:
     assert metadata["url"] == opened.entity_url
     preview = metadata["entity_payload"]["attributes"]["full_size_preview"]["preview_url"]
     assert urlsplit(preview).path == "/embed/viewer"
-    assert parse_qs(urlsplit(preview).query) == {"ticket": [ticket]}
+    assert parse_qs(urlsplit(preview).query) == {"ticket": [ticket], "launch": [launch_reference(ticket)]}
     assert ticket not in str(metadata["external_ref"])
 
 

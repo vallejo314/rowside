@@ -3,6 +3,8 @@ import type { ColumnLayout, SavedViewDefinition } from "./types";
 import type { WorkbookSelection } from "../workbook/types";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS } from "../workbook/ranges";
 
+const MAX_SQL_CHARACTERS = 32_768;
+
 /** Validate commands before they change local state or send a request. */
 function validateDefinition(value: SavedViewDefinition): void {
   _requireFields(value, ["version", "source", "sql", "grid", "columns", "result_view"]);
@@ -40,7 +42,7 @@ function validateWorkbookSelection(selection: WorkbookSelection): void {
 }
 
 function validateSql(sql: string): void {
-  _requireText(sql, 32_768, "SQL");
+  _requireText(sql, MAX_SQL_CHARACTERS, "SQL");
   _requireValue(Boolean(sql.trim()), "Enter SQL before running the query.");
 }
 
@@ -130,4 +132,11 @@ function _requireValue(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-export { validateDefinition, validateWorkbookSelection, validateSql, validateGridState, validateColumnLayout };
+export {
+  MAX_SQL_CHARACTERS,
+  validateDefinition,
+  validateWorkbookSelection,
+  validateSql,
+  validateGridState,
+  validateColumnLayout,
+};

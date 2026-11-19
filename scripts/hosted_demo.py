@@ -78,6 +78,14 @@ def main() -> int:
 
     processes: list[subprocess.Popen[bytes]] = []
     try:
+        print(f"[API] Starting hosted API: http://127.0.0.1:{api_port}/ (Slack, OAuth, viewer)", flush=True)
+        print(
+            f"[Supervisor] Starting private worker supervisor: http://127.0.0.1:{supervisor_port}/ "
+            "(Docker query workers)",
+            flush=True,
+        )
+        print(f"[API] Slack HTTPS origin: {env['ROWSIDE_PUBLIC_ORIGIN']}", flush=True)
+        print("OAuth and ticket query strings are omitted from local Uvicorn access logs.", flush=True)
         processes.append(
             _start_service(
                 "rowside.worker.supervisor.entrypoint:create_app_from_env",
@@ -86,9 +94,6 @@ def main() -> int:
             )
         )
         processes.append(_start_service("rowside.hosted.entrypoint:create_app_from_env", api_port, env))
-        print(f"Hosted pilot API: http://127.0.0.1:{api_port}/", flush=True)
-        print(f"Slack HTTPS origin: {env['ROWSIDE_PUBLIC_ORIGIN']}", flush=True)
-        print("OAuth and ticket query strings are omitted from local Uvicorn access logs.", flush=True)
         while True:
             for process in processes:
                 status = process.poll()

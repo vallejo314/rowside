@@ -50,6 +50,19 @@ def test_embed_requires_a_live_ticket_and_reports_slack_frame_policy(
     sessions.exchange(ticket)
     reused = client.get("/embed/viewer", params={"ticket": ticket})
     assert reused.status_code == 403
+    assert reused.headers["content-type"].startswith("text/html")
+    assert reused.text == page.text
+
+
+@pytest.mark.parametrize("ticket", [None, "", "invalid-ticket", "x" * 257])
+def test_invalid_launch_navigation_returns_html_for_recovery(client: TestClient, ticket: str | None) -> None:
+    page = client.get("/embed/viewer", params={"ticket": ticket} if ticket is not None else {})
+    assert page.status_code == 403
+    assert page.headers["content-type"].startswith("text/html")
+    assert page.text == "<html>viewer</html>"
+    assert page.headers["cache-control"] == "no-store"
+    assert page.headers["referrer-policy"] == "no-referrer"
+    assert "default-src 'none'" in page.headers["content-security-policy"]
 
 
 def test_assets_allow_only_the_opaque_origin_in_cors(client: TestClient) -> None:

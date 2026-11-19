@@ -31,6 +31,35 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
+it("retires a resumed viewer when its public launch reference changes", async () => {
+  const first = "a".repeat(64);
+  const second = "b".repeat(64);
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  server.use(
+    http.post("*/api/viewer/session/:reference/resume", ({ params }) =>
+      params.reference === first
+        ? HttpResponse.json({ token: "first-resume", expires_at: 9999999999, launch_reference: first })
+        : pending,
+    ),
+    http.get("*/api/viewer/session", () => HttpResponse.json({ kind: "database", team_id: "T1", user_id: "U1" })),
+  );
+  const ui = render(<EmbeddedApp ticket={null} reference={first} />);
+  try {
+    await screen.findByText("Database viewer: first-resume");
+    ui.rerender(<EmbeddedApp ticket={null} reference={second} />);
+    expect(screen.queryByText("Database viewer: first-resume")).toBeNull();
+    await act(async () =>
+      finish(HttpResponse.json({ token: "second-resume", expires_at: 9999999999, launch_reference: second })),
+    );
+    await screen.findByText("Database viewer: second-resume");
+  } finally {
+    finish(new Response(null, { status: 401 }));
+  }
+});
+
 it("enables capacity retry only after the server's delay", async () => {
   vi.useFakeTimers();
   const fetchMock = vi

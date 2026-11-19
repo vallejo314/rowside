@@ -213,7 +213,7 @@ def create_hosted_app(
         allow_headers=["Authorization", "Content-Type"],
         allow_credentials=False,
     )
-    viewer_api.include_router(create_viewer_auth_router(sessions, prefix=""))
+    viewer_api.include_router(create_viewer_auth_router(sessions, prefix="", viewer_origin=config.viewer_origin))
     viewer_api.include_router(create_database_resource_router(sessions, db_resources, prefix="", store=state_store))
     viewer_api.include_router(
         create_state_router(
@@ -279,6 +279,8 @@ def _viewer_route_category(path: str) -> str | None:
         return "embed"
     if path == "/api/viewer/session":
         return "session"
+    if path.startswith("/api/viewer/session/") and path.endswith("/resume"):
+        return "resume"
     for format in EXPORT_FILE_SPECS:
         if path == f"/api/viewer/query/export/{format}":
             return f"{format}_export"

@@ -1,8 +1,12 @@
-type ViewerCredentials = { token: string; expires_at: number };
-type ViewerLaunch = { token: string; source: "file" | "database" };
+import type { ViewerRecovery } from "../viewer/types";
+
+type ViewerCredentials = { token: string; expires_at: number; launch_reference?: string };
+type ViewerLaunch = { token: string; source: "file" | "database"; recovery?: ViewerRecovery };
 
 const OPEN_FAILED = "The viewer could not be opened. Reopen the Rowside card in Slack.";
 const CONFIRM_FAILED = "The viewer session could not be confirmed. Try again.";
+const SESSION_UNAVAILABLE = "The viewer session expired or cannot be restored. Reopen the Rowside card in Slack.";
+const LAUNCH_REFERENCE_PATTERN = /^[a-f0-9]{64}$/;
 
 class LaunchError extends Error {
   constructor(
@@ -19,7 +23,10 @@ class LaunchExchange {
   private _credentials: ViewerCredentials | null = null;
   private _failure: LaunchError | null = null;
 
-  constructor(private readonly _ticket: string) {}
+  constructor(
+    private _ticket: string | null,
+    private readonly _reference: string | null = null,
+  ) {}
 
   open(): Promise<ViewerLaunch> {
     return this._attempt ?? this._start();
@@ -44,23 +51,7 @@ class LaunchExchange {
 
   private async _open(): Promise<ViewerLaunch> {
     if (!this._credentials) {
-      let response: Response;
-      try {
-        response = await fetch("/api/viewer/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ticket: this._ticket }),
-        });
-      } catch {
-        throw new LaunchError(OPEN_FAILED);
-      }
-      if (response.status === 401)
-        throw new LaunchError("The Slack viewer link expired. Reopen the Rowside card in Slack.");
-      const body: unknown = await response.json().catch(() => null);
-      if (response.status === 503 && _record(body) && body.code === "viewer_capacity")
-        throw new LaunchError("Rowside is at capacity. Try opening the viewer again shortly.", _retryAt(response, 1));
-      if (!response.ok || !_credentials(body)) throw new LaunchError(OPEN_FAILED);
-      this._credentials = body;
+      this._credentials = await this._openCredentials();
     }
 
     let response: Response;
@@ -77,10 +68,65 @@ class LaunchExchange {
     const scope: unknown = await response.json().catch(() => null);
     if (!_record(scope) || !_text(scope.team_id) || !_text(scope.user_id))
       throw new LaunchError(CONFIRM_FAILED, Date.now());
-    if (scope.kind === "database") return { token: this._credentials.token, source: "database" };
-    if (scope.kind === undefined && _text(scope.file_id)) return { token: this._credentials.token, source: "file" };
+    const session = {
+      token: this._credentials.token,
+      ...(this._credentials.launch_reference
+        ? { recovery: { reference: this._credentials.launch_reference, expires_at: this._credentials.expires_at } }
+        : {}),
+    };
+    if (scope.kind === "database") return { ...session, source: "database" };
+    if (scope.kind === undefined && _text(scope.file_id)) return { ...session, source: "file" };
     throw new LaunchError(CONFIRM_FAILED, Date.now());
   }
+
+  private async _openCredentials(): Promise<ViewerCredentials> {
+    if (this._ticket) {
+      let response: Response;
+      try {
+        response = await fetch("/api/viewer/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ticket: this._ticket }),
+        });
+      } catch {
+        throw new LaunchError(OPEN_FAILED);
+      }
+      if (response.status === 401) {
+        if (!this._reference) throw new LaunchError("The Slack viewer link expired. Reopen the Rowside card in Slack.");
+        if ((await _launchReference(this._ticket)) !== this._reference) throw new LaunchError(OPEN_FAILED);
+        // Once rejected, retries recover the bound session instead of posting this ticket again.
+        this._ticket = null;
+        return this._resume();
+      }
+      const body: unknown = await response.json().catch(() => null);
+      if (response.status === 503 && _record(body) && body.code === "viewer_capacity")
+        throw new LaunchError("Rowside is at capacity. Try opening the viewer again shortly.", _retryAt(response, 1));
+      if (!response.ok || !_credentials(body)) throw new LaunchError(OPEN_FAILED);
+      if (this._reference && body.launch_reference !== this._reference) throw new LaunchError(OPEN_FAILED);
+      return body;
+    }
+    return this._resume();
+  }
+
+  private async _resume(): Promise<ViewerCredentials> {
+    if (!this._reference || !LAUNCH_REFERENCE_PATTERN.test(this._reference)) throw new LaunchError(OPEN_FAILED);
+    let response: Response;
+    try {
+      response = await fetch(`/api/viewer/session/${this._reference}/resume`, { method: "POST" });
+    } catch {
+      throw new LaunchError(CONFIRM_FAILED, Date.now());
+    }
+    if (response.status >= 500 || response.status === 429) throw new LaunchError(CONFIRM_FAILED, _retryAt(response, 0));
+    if (!response.ok) throw new LaunchError(SESSION_UNAVAILABLE);
+    const body: unknown = await response.json().catch(() => null);
+    if (!_credentials(body) || body.launch_reference !== this._reference) throw new LaunchError(OPEN_FAILED);
+    return body;
+  }
+}
+
+async function _launchReference(ticket: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ticket));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function _record(value: unknown): value is Record<string, unknown> {
@@ -99,7 +145,9 @@ function _credentials(value: unknown): value is ViewerCredentials {
     /^[\x21-\x7e]+$/.test(value.token) &&
     typeof value.expires_at === "number" &&
     Number.isSafeInteger(value.expires_at) &&
-    value.expires_at > 0
+    value.expires_at > 0 &&
+    (value.launch_reference === undefined ||
+      (typeof value.launch_reference === "string" && LAUNCH_REFERENCE_PATTERN.test(value.launch_reference)))
   );
 }
 

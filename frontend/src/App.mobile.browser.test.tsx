@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
-import { afterAll, afterEach, beforeAll, expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, inject, it, onTestFinished } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { App } from "./App";
@@ -10,6 +10,8 @@ import type { QueryRunBody } from "./api/types";
 import { baselineRoutes } from "../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
+import { savedViewFactory } from "./viewer/testFactories";
+import type { StoredViewerState } from "./viewer/types";
 import "@mantine/core/styles.css";
 import "./styles.css";
 
@@ -18,6 +20,106 @@ const worker = setupWorker();
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
+
+it("preserves a newer saved-view choice when source metadata arrives late", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const recovery = { reference: "d".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const key = `rowside:viewer-draft:${recovery.reference}`;
+  localStorage.setItem(
+    key,
+    JSON.stringify({ sql: "SELECT stale_draft FROM data WHERE", expires_at: recovery.expires_at }),
+  );
+  const view = savedViewFactory.build({
+    id: "a".repeat(32),
+    name: "New Selection",
+    definition: { source: { file_id: "F-MOBILE" }, sql: "SELECT status FROM data" },
+  });
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const source = routes.find((route) => route.path === "/api/viewer/source")!.body;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  onTestFinished(() => {
+    release();
+    localStorage.removeItem(key);
+  });
+  worker.use(
+    http.get("/api/viewer/source", async () => {
+      await pending;
+      return Response.json(source);
+    }),
+    http.get("/api/viewer/state", () => HttpResponse.json({ ...state, views: [view] })),
+    http.post("/api/viewer/query/apply", () =>
+      HttpResponse.json({
+        ...queryRunResponseFactory.build({
+          block: { columns: [{ name: "status", data_type: "VARCHAR" }], rows: [["active"]] },
+        }),
+        dataset: null,
+      }),
+    ),
+    ...mswFixtureHandlers(
+      routes.filter(
+        (route) => !["/api/viewer/source", "/api/viewer/state", "/api/viewer/query/apply"].includes(route.path),
+      ),
+    ),
+  );
+  const ui = await render(<App api={createHostedApi("synthetic-late-source")} embedded recovery={recovery} />);
+  try {
+    await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+    const views = page.getByRole("combobox", { name: "Saved Views", exact: true });
+    await expect.element(views).toBeEnabled();
+    await userEvent.selectOptions(views, `private:${view.id}`);
+    await expect.element(views).toHaveValue(`private:${view.id}`);
+    await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
+    release();
+    await expect
+      .element(page.getByRole("textbox", { name: "SQL query", exact: true }))
+      .toHaveTextContent(view.definition.sql);
+    await expect.poll(() => JSON.parse(localStorage.getItem(key) ?? "null")?.sql).toBe(view.definition.sql);
+  } finally {
+    release();
+    await ui.unmount();
+  }
+});
+
+it("restores a file draft after remount without running the unfinished SQL", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const recovery = { reference: "c".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const key = `rowside:viewer-draft:${recovery.reference}`;
+  onTestFinished(() => localStorage.removeItem(key));
+  const runs: string[] = [];
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const result = routes.find((route) => route.path === "/api/viewer/query/run")!.body;
+  worker.use(
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      runs.push(((await request.json()) as QueryRunBody).sql);
+      return Response.json(result);
+    }),
+    ...mswFixtureHandlers(routes.filter((route) => route.path !== "/api/viewer/query/run")),
+  );
+  const api = createHostedApi("synthetic-draft-session");
+  const first = await render(<App api={api} embedded recovery={recovery} />);
+  await expect.element(page.getByRole("columnheader", { name: /^id\b/ })).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "SQL query", exact: true });
+  await commands.mobileTap(editor.selector);
+  await userEvent.keyboard("{Control>}a{/Control}SELECT status FROM data WHERE");
+  await expect.poll(() => JSON.parse(localStorage.getItem(key) ?? "null")?.sql).toBe("SELECT status FROM data WHERE");
+  await first.unmount();
+  const second = await render(<App api={api} embedded recovery={recovery} />);
+  try {
+    await expect
+      .element(page.getByRole("textbox", { name: "SQL query", exact: true }))
+      .toHaveTextContent("SELECT status FROM data WHERE");
+    await expect.element(page.getByRole("columnheader", { name: /^id\b/ })).toBeVisible();
+    expect(runs).toEqual(["SELECT * FROM data", "SELECT * FROM data"]);
+  } finally {
+    await second.unmount();
+  }
+});
 
 it("wraps a long source error and keeps Retry Source reachable in short viewports", async () => {
   let attempts = 0;

@@ -63,6 +63,7 @@ class _PendingLaunch:
 class _ActiveSession:
     scope: ViewerScope | DatabaseViewerScope
     expires_at: int
+    launch_reference: str
     launch: ViewerLaunchContext = ViewerLaunchContext()
 
 
@@ -167,9 +168,12 @@ class ViewerSessions:
             while _token_digest(session_token) in self._sessions:
                 session_token = secrets.token_urlsafe(32)
             expires_at = int(now) + self._session_ttl
-            credentials = ViewerSessionCredentials(token=session_token, expires_at=expires_at)
+            reference = launch_reference(ticket)
+            credentials = ViewerSessionCredentials(
+                token=session_token, expires_at=expires_at, launch_reference=reference
+            )
             self._sessions[_token_digest(session_token)] = _ActiveSession(
-                scope=pending.scope, expires_at=expires_at, launch=pending.launch
+                scope=pending.scope, expires_at=expires_at, launch_reference=reference, launch=pending.launch
             )
             self._pending.pop(nonce, None)
             return credentials
@@ -197,22 +201,41 @@ class ViewerSessions:
 
     def authenticate_identity(self, session_token: str) -> ViewerSessionIdentity | DatabaseSessionIdentity:
         """Return a live launch's ID and its checked worker scope."""
-        if not session_token or len(session_token) > 128:
-            raise InvalidViewerSession("Invalid or expired viewer session")
-        key = _token_digest(session_token)
         with self._lock:
-            session = self._sessions.get(key)
-            if session is None or self._wall_clock() >= session.expires_at:
-                self._sessions.pop(key, None)
-                raise InvalidViewerSession("Invalid or expired viewer session")
+            key, session = self._active_session(session_token)
             if isinstance(session.scope, DatabaseViewerScope):
                 return DatabaseSessionIdentity(session_id=key, scope=session.scope, launch=session.launch)
             return ViewerSessionIdentity(session_id=key, scope=session.scope, launch=session.launch)
+
+    def resume(self, reference: str, session_token: str) -> ViewerSessionCredentials:
+        """Recover the same launch's bearer without extending its original expiry.
+
+        Raises:
+            InvalidViewerSession: If the credential is expired, revoked, or belongs to another launch.
+        """
+        with self._lock:
+            _, session = self._active_session(session_token)
+            if session.launch_reference != reference:
+                raise InvalidViewerSession("Invalid or expired viewer session")
+            return ViewerSessionCredentials(
+                token=session_token, expires_at=session.expires_at, launch_reference=reference
+            )
 
     def revoke(self, session_token: str) -> None:
         """Forget one bearer credential when its viewer session closes."""
         with self._lock:
             self._sessions.pop(_token_digest(session_token), None)
+
+    def _active_session(self, session_token: str) -> tuple[str, _ActiveSession]:
+        """Look up and prune a session while the caller holds the store lock."""
+        if not session_token or len(session_token) > 128:
+            raise InvalidViewerSession("Invalid or expired viewer session")
+        key = _token_digest(session_token)
+        session = self._sessions.get(key)
+        if session is None or self._wall_clock() >= session.expires_at:
+            self._sessions.pop(key, None)
+            raise InvalidViewerSession("Invalid or expired viewer session")
+        return key, session
 
     def _pending_launch(self, nonce: str, expiration: int, now: float) -> _PendingLaunch:
         """Check expiry under the lock and remove expired launches."""
@@ -244,6 +267,11 @@ class ViewerSessions:
         if not hmac.compare_digest(expected, signature):
             raise InvalidLaunchTicket("Invalid or expired viewer launch")
         return nonce, int(expiration)
+
+
+def launch_reference(ticket: str) -> str:
+    """Identify a launch without exposing a credential that grants access."""
+    return _token_digest(ticket)
 
 
 def _prune_expired[Credential: _PendingLaunch | _ActiveSession](cache: TTLCache[str, Credential], now: float) -> None:

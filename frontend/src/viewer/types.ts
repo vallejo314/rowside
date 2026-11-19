@@ -20,6 +20,7 @@ type SavedViewDefinition = {
   result_view: "table" | "json";
 };
 type ViewKind = "private" | "shared";
+type ViewerRecovery = { reference: string; expires_at: number };
 type ViewReference = { kind: ViewKind; id: string; revision: number };
 type SavedView<Definition = SavedViewDefinition> = ViewReference & {
   name: string;
@@ -85,6 +86,7 @@ export {
   type SavedSource,
   type SavedViewDefinition,
   type ViewKind,
+  type ViewerRecovery,
   type ViewReference,
   type SavedView,
   type SharedViewTarget,

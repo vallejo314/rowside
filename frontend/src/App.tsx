@@ -18,30 +18,39 @@ import { rangeAddress } from "./workbook/ranges";
 import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
-import type { ColumnLayout } from "./viewer/types";
+import type { ColumnLayout, ViewerRecovery } from "./viewer/types";
+import { ViewerDraftPersistence } from "./viewer/ViewerDraftPersistence";
 import { mantineTheme } from "./theme";
 import { COMPACT_QUERY } from "./viewer/compactReader";
 
 type ThemeMode = "light" | "dark";
 type ResultView = "table" | "json";
-type ViewerSessionProps = { api: ViewerApi; embedded: boolean };
+type ViewerSessionProps = { api: ViewerApi; embedded: boolean; recovery?: ViewerRecovery };
 
 /** Render the selected file with SQL, result views, and export controls. */
-function App({ api = demoApi, embedded = false }: { api?: ViewerApi; embedded?: boolean }) {
-  return <ViewerSession key={api.state?.sessionKey} api={api} embedded={embedded} />;
+function App({
+  api = demoApi,
+  embedded = false,
+  recovery,
+}: {
+  api?: ViewerApi;
+  embedded?: boolean;
+  recovery?: ViewerRecovery;
+}) {
+  return <ViewerSession key={api.state?.sessionKey} api={api} embedded={embedded} recovery={recovery} />;
 }
 
-function ViewerSession({ api, embedded }: ViewerSessionProps) {
+function ViewerSession({ api, embedded, recovery }: ViewerSessionProps) {
   const [client] = useState(() => new QueryClient());
   useEffect(() => () => client.clear(), [client]);
   return (
     <QueryClientProvider client={client}>
-      <ViewerApp key={api.state?.sessionKey} api={api} embedded={embedded} />
+      <ViewerApp key={api.state?.sessionKey} api={api} embedded={embedded} recovery={recovery} />
     </QueryClientProvider>
   );
 }
 
-function ViewerApp({ api, embedded }: ViewerSessionProps) {
+function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   const viewer = useMemo(() => new ViewerController(api), [api]);
   const state = useSyncExternalStore(viewer.subscribe, viewer.getSnapshot);
   const {
@@ -348,6 +357,9 @@ function ViewerApp({ api, embedded }: ViewerSessionProps) {
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
       >
+        {recovery && sourceInfo && !isWorkbook && (
+          <ViewerDraftPersistence viewer={viewer} recovery={recovery} ready={state.initialViewResolved} />
+        )}
         {(!compactEmbedded || !queryVisible) && (
           <header className="viewer__header">
             {!compactEmbedded && <div className="viewer__heading">{sourceDetails}</div>}

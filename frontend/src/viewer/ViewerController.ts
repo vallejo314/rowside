@@ -68,6 +68,7 @@ class ViewerController {
   private _attempt = 0;
   private _draftRevision = 0;
   private _initialDraftRevision = 0;
+  private _initialAttempt = 0;
 
   constructor(private readonly _api: ViewerApi) {
     this._state.initialViewResolved = !_api.state;
@@ -177,6 +178,7 @@ class ViewerController {
     else if (target) outcome = await this.openDeletedView(target.source);
     if (outcome.status !== "cancelled") {
       this._initialDraftRevision = this._draftRevision;
+      this._initialAttempt = this._attempt;
       this._publish({
         initialViewResolved: true,
         ...(outcome.status === "error" ? { startupError: outcome.message } : {}),
@@ -220,10 +222,11 @@ class ViewerController {
     return this._success();
   };
 
-  /** Restore a cached draft only if no draft or view choice changed after startup. */
+  /** Restore a cached draft before any new edit, Run, or view choice. */
   restoreSqlDraft = (sql: string): ViewOperationOutcome => {
     if (!this._state.initialViewResolved) return this._busy();
-    if (this._draftRevision !== this._initialDraftRevision) return this._conflict();
+    if (this._draftRevision !== this._initialDraftRevision || this._attempt !== this._initialAttempt)
+      return this._conflict();
     return this.setSqlDraft(sql);
   };
 
@@ -334,12 +337,26 @@ class ViewerController {
   };
 
   /** Abort requests when this viewer session is unmounted. */
-  disconnect = () => this._cancel();
+  disconnect = () => {
+    const initial = this._attempt === this._initialAttempt;
+    this._cancel();
+    // Effect replay may reconnect this controller; only startup requests may restart.
+    if (initial) this._initialAttempt = this._attempt;
+  };
 
-  loadDefaultQuery = async (signal?: AbortSignal) => {
+  /** Recover a file result unless a newer user operation has started. */
+  recoverFileQuery = async (sql?: string, signal?: AbortSignal): Promise<ViewOperationOutcome> => {
+    if (this._attempt !== this._initialAttempt) return this._conflict();
+    if (this._state.startupError) return { status: "error", message: this._state.startupError };
+    if (this._state.queryResult && (sql === undefined || sql === this._state.queryResult.sql)) return this._success();
+    return this.loadInitialQuery(sql, signal);
+  };
+
+  loadInitialQuery = async (sql = DEFAULT_SQL, signal?: AbortSignal): Promise<ViewOperationOutcome> => {
     if (this._exclusive()) return this._busy();
-    const pending = this.runQuery(DEFAULT_SQL, undefined, signal);
+    const pending = this.runQuery(sql, undefined, signal);
     const attempt = this._attempt;
+    this._initialAttempt = attempt;
     const outcome = await pending;
     if (attempt === this._attempt && outcome.status === "error" && !signal?.aborted)
       this._publish({ startupError: outcome.message });

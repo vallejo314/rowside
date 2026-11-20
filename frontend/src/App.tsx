@@ -19,7 +19,7 @@ import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
 import type { ColumnLayout, ViewerRecovery } from "./viewer/types";
-import { ViewerDraftPersistence } from "./viewer/ViewerDraftPersistence";
+import { FileViewerRecovery } from "./viewer/FileViewerRecovery";
 import { mantineTheme } from "./theme";
 import { COMPACT_QUERY } from "./viewer/compactReader";
 
@@ -116,6 +116,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     sourceInfo?.kind === "viewer_file"
       ? sourceInfo.reader.format === "xlsx"
       : Boolean(sourceInfo?.filename.toLowerCase().endsWith(".xlsx"));
+  const recoverFile = Boolean(recovery && api.state && !isWorkbook);
   const selectingWorkbook = isWorkbook && state.initialViewResolved && (choosing || !dataset);
   const startupLoading =
     !queryResult &&
@@ -187,6 +188,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   useEffect(() => {
     if (
       !sourceInfo ||
+      recoverFile ||
       !state.initialViewResolved ||
       viewer.getSnapshot().startupError ||
       (isWorkbook && (!dataset || dataset.row_count > 100_000)) ||
@@ -195,9 +197,9 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     )
       return;
     const controller = new AbortController();
-    void viewer.loadDefaultQuery(controller.signal);
+    void viewer.loadInitialQuery(undefined, controller.signal);
     return () => controller.abort();
-  }, [viewer, sourceInfo, isWorkbook, dataset, state.initialViewResolved]);
+  }, [viewer, sourceInfo, isWorkbook, dataset, state.initialViewResolved, recoverFile]);
 
   useEffect(() => () => viewer.disconnect(), [viewer]);
 
@@ -357,8 +359,8 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
       >
-        {recovery && stored.data && sourceInfo && !isWorkbook && (
-          <ViewerDraftPersistence
+        {recoverFile && recovery && stored.data && sourceInfo && (
+          <FileViewerRecovery
             viewer={viewer}
             recovery={recovery}
             identity={stored.data}

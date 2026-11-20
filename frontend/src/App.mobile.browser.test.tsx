@@ -22,7 +22,7 @@ beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
 
-it("keeps a run query's text when the same card receives a fresh signed launch", async () => {
+it("recovers the executed result and a newer draft when the same card receives a fresh launch", async () => {
   const { viewport } = inject("mobileProfile");
   await mobileViewport(viewport.width, viewport.height);
   const routes = baselineRoutes("file", "dark", { fileShared: false });
@@ -36,12 +36,14 @@ it("keeps a run query's text when the same card receives a fresh signed launch",
     },
   };
   const result = routes.find((route) => route.path === "/api/viewer/query/run")!.body;
+  const executed = queryRunResponseFactory.build({ result_id: "9".repeat(32), block: { rows: [[73]] } });
   const runs: string[] = [];
   worker.use(
     http.get("/api/viewer/state", () => HttpResponse.json(identity)),
     http.post("/api/viewer/query/run", async ({ request }) => {
-      runs.push(((await request.json()) as QueryRunBody).sql);
-      return Response.json(result);
+      const { sql } = (await request.json()) as QueryRunBody;
+      runs.push(sql);
+      return Response.json(sql === "SELECT * FROM data LIMIT 1" ? executed : result);
     }),
     ...mswFixtureHandlers(
       routes.filter((route) => !["/api/viewer/state", "/api/viewer/query/run"].includes(route.path)),
@@ -61,14 +63,21 @@ it("keeps a run query's text when the same card receives a fresh signed launch",
   await userEvent.keyboard("{Control>}a{/Control}SELECT * FROM data LIMIT 1");
   await commands.mobileTap(page.getByRole("button", { name: "Run", exact: true }).selector);
   await expect.poll(() => runs).toEqual(["SELECT * FROM data", "SELECT * FROM data LIMIT 1"]);
+  await expect.element(page.getByRole("gridcell", { name: "73", exact: true })).toBeVisible();
+  await commands.mobileTap(editor.selector);
+  await userEvent.keyboard("{Control>}a{/Control}SELECT status FROM data WHERE");
+  await expect
+    .poll(() => JSON.parse(localStorage.getItem(draftStorageKeys(identity, firstRecovery.reference).key)!)?.sql)
+    .toBe("SELECT status FROM data WHERE");
   await first.unmount();
   const next = await render(<App api={createHostedApi("synthetic-fresh-grant")} embedded recovery={nextRecovery} />);
   try {
     await expect
       .element(page.getByRole("textbox", { name: "SQL query", exact: true }))
-      .toHaveTextContent("SELECT * FROM data LIMIT 1");
+      .toHaveTextContent("SELECT status FROM data WHERE");
+    await expect.element(page.getByRole("gridcell", { name: "73", exact: true })).toBeVisible();
     await expect.poll(() => runs.length).toBe(3);
-    expect(runs[2]).toBe("SELECT * FROM data");
+    expect(runs[2]).toBe("SELECT * FROM data LIMIT 1");
   } finally {
     await next.unmount();
   }

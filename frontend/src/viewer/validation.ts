@@ -1,5 +1,5 @@
 import { MAX_DISTINCT_VALUES, type ResultSchema, type ResultViewState } from "../api/types";
-import type { ColumnLayout, SavedViewDefinition } from "./types";
+import type { ColumnLayout, ResultSettings, SavedViewDefinition } from "./types";
 import type { WorkbookSelection } from "../workbook/types";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS } from "../workbook/ranges";
 
@@ -44,6 +44,12 @@ function validateWorkbookSelection(selection: WorkbookSelection): void {
 function validateSql(sql: string): void {
   _requireText(sql, MAX_SQL_CHARACTERS, "SQL");
   _requireValue(Boolean(sql.trim()), "Enter SQL before running the query.");
+}
+
+function validateResultSettings(settings: ResultSettings): void {
+  _requireFields(settings, ["grid", "columns"]);
+  validateGridState(settings.grid);
+  validateColumnLayout(settings.columns);
 }
 
 function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
@@ -137,6 +143,7 @@ export {
   validateDefinition,
   validateWorkbookSelection,
   validateSql,
+  validateResultSettings,
   validateGridState,
   validateColumnLayout,
 };

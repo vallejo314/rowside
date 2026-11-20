@@ -1,3 +1,4 @@
+import { getGridApi } from "ag-grid-community";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, expect, inject, it, onTestFinished } from "vitest";
@@ -6,7 +7,7 @@ import { render } from "vitest-browser-react";
 import { App } from "./App";
 import { createHostedApi } from "./api/hostedApi";
 import { queryRunResponseFactory } from "./api/testFactories";
-import type { QueryRunBody } from "./api/types";
+import type { QueryRowsRequest, QueryRunBody, ResultViewState } from "./api/types";
 import { baselineRoutes } from "../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
@@ -78,6 +79,107 @@ it("recovers the executed result and a newer draft when the same card receives a
     await expect.element(page.getByRole("gridcell", { name: "73", exact: true })).toBeVisible();
     await expect.poll(() => runs.length).toBe(3);
     expect(runs[2]).toBe("SELECT * FROM data LIMIT 1");
+  } finally {
+    await next.unmount();
+  }
+});
+
+it("restores the filtered and sorted first page plus column settings on a fresh launch", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const identity = {
+    ...state,
+    launch: {
+      thread: { channel_id: "C-GRID", thread_ts: "1700000000.000001" },
+      message: { channel_id: "C-GRID", message_ts: "1700000000.000001" },
+      shared_view_id: null,
+    },
+  };
+  const runs: QueryRunBody[] = [];
+  const reads: QueryRowsRequest[] = [];
+  worker.use(
+    http.get("/api/viewer/state", () => HttpResponse.json(identity)),
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      const body = (await request.json()) as QueryRunBody;
+      runs.push(body);
+      return HttpResponse.json({ result_id: "8".repeat(32), block: _gridRecoveryBlock(body) });
+    }),
+    http.post("/api/viewer/query/rows", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      reads.push(body);
+      return HttpResponse.json(_gridRecoveryBlock(body));
+    }),
+    http.post("/api/viewer/query/values", () => HttpResponse.json({ kind: "values", values: ["active", "pending"] })),
+    ...mswFixtureHandlers(
+      routes.filter(
+        (route) =>
+          ![
+            "/api/viewer/state",
+            "/api/viewer/query/run",
+            "/api/viewer/query/rows",
+            "/api/viewer/query/values",
+          ].includes(route.path),
+      ),
+    ),
+  );
+  const expires_at = Math.floor(Date.now() / 1000) + 600;
+  const firstRecovery = { reference: "1".repeat(64), expires_at };
+  const nextRecovery = { reference: "2".repeat(64), expires_at };
+  const firstKey = draftStorageKeys(identity, firstRecovery.reference).key;
+  onTestFinished(() => {
+    localStorage.removeItem(firstKey);
+    localStorage.removeItem(draftStorageKeys(identity, nextRecovery.reference).key);
+  });
+  const first = await render(<App api={createHostedApi("synthetic-grid-first")} embedded recovery={firstRecovery} />);
+  await expect.element(page.getByRole("gridcell", { name: "active", exact: true })).toBeVisible();
+  const filter = document.querySelector<HTMLElement>('.ag-header-cell[col-id="status"] .ag-header-cell-filter-button')!;
+  await commands.mobileTap(page.elementLocator(filter).selector);
+  await commands.mobileTap(page.getByRole("button", { name: "Choose Values", exact: true }).selector);
+  await commands.mobileTap(page.getByRole("button", { name: 'Show only "pending" in status', exact: true }).selector);
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => reads.at(-1)?.filters).toEqual({ status: { kind: "values", values: ["pending"] } });
+  const idHeader = page.getByRole("columnheader", { name: /^id\b/ });
+  await commands.mobileTap(idHeader.selector);
+  await expect.poll(() => reads.at(-1)?.sorts).toEqual([{ column: "id", direction: "asc" }]);
+  await commands.mobileTap(idHeader.selector);
+  await expect.poll(() => reads.at(-1)?.sorts).toEqual([{ column: "id", direction: "desc" }]);
+  const api = getGridApi(page.getByRole("grid", { name: "" }).element())!;
+  api.applyColumnState({
+    state: [
+      { colId: "status", width: 180, flex: null, pinned: "left" },
+      { colId: "id", width: 160, flex: null },
+      { colId: "amount", hide: true },
+    ],
+    applyOrder: true,
+  });
+  await expect
+    .poll(() => JSON.parse(localStorage.getItem(firstKey)!)?.result_settings.columns[0])
+    .toMatchObject({
+      column: "status",
+      width: 180,
+      flex: null,
+      pinned: "left",
+    });
+  await first.unmount();
+  const next = await render(<App api={createHostedApi("synthetic-grid-fresh")} embedded recovery={nextRecovery} />);
+  try {
+    await expect.poll(() => runs.length).toBe(2);
+    expect(runs[1]).toMatchObject({
+      sorts: [{ column: "id", direction: "desc" }],
+      filters: { status: { kind: "values", values: ["pending"] } },
+    });
+    await expect.element(page.getByRole("gridcell", { name: "3", exact: true })).toBeVisible();
+    const restored = getGridApi(page.getByRole("grid", { name: "" }).element())!;
+    expect(restored.getFilterModel()).toEqual({ status: { kind: "values", values: ["pending"] } });
+    expect(restored.getColumnState()).toEqual([
+      expect.objectContaining({ colId: "status", width: 180, flex: null, pinned: "left" }),
+      expect.objectContaining({ colId: "id", width: 160, flex: null, sort: "desc" }),
+      expect.objectContaining({ colId: "amount", hide: true }),
+    ]);
+    await expect.poll(() => restored.getDisplayedRowAtIndex(0)?.data?.c0).toBe(3);
+    expect(reads).toHaveLength(3);
   } finally {
     await next.unmount();
   }
@@ -266,3 +368,23 @@ it("retains the newer SQL draft and editing focus when a pending Run completes a
     finish();
   }
 });
+
+function _gridRecoveryBlock(state: ResultViewState) {
+  let rows: Array<[number, string, number]> = [
+    [1, "active", 10],
+    [2, "pending", 20],
+    [3, "pending", 30],
+  ];
+  if (state.filters.status) rows = rows.filter((row) => row[1] === "pending");
+  if (state.sorts[0]?.direction === "desc") rows.reverse();
+  return {
+    columns: [
+      { name: "id", data_type: "INTEGER" },
+      { name: "status", data_type: "VARCHAR" },
+      { name: "amount", data_type: "DOUBLE" },
+    ],
+    rows,
+    start_row: 0,
+    end_of_result: true,
+  };
+}

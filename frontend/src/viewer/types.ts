@@ -11,12 +11,11 @@ type ColumnLayout = {
 };
 
 type SavedSource = { kind?: "file"; file_id: string; workbook: WorkbookSelection | null };
-type SavedViewDefinition = {
+type ResultSettings = { grid: ResultViewState; columns: ColumnLayout[] };
+type SavedViewDefinition = ResultSettings & {
   version: 1;
   source: SavedSource;
   sql: string;
-  grid: ResultViewState;
-  columns: ColumnLayout[];
   result_view: "table" | "json";
 };
 type ViewKind = "private" | "shared";
@@ -84,6 +83,7 @@ type ViewOperationOutcome =
 
 export {
   type ColumnLayout,
+  type ResultSettings,
   type SavedSource,
   type SavedViewDefinition,
   type ViewKind,

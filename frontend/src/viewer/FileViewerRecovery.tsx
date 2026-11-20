@@ -2,12 +2,24 @@ import { readLocalStorageValue, useLocalStorage } from "@mantine/hooks";
 import _ from "lodash";
 import { useEffect, useRef } from "react";
 import type { ViewerController } from "./ViewerController";
-import type { ViewerRecovery } from "./types";
-import { MAX_SQL_CHARACTERS, validateSql } from "./validation";
+import type { ResultSettings, ViewerRecovery } from "./types";
+import { MAX_SQL_CHARACTERS, validateResultSettings, validateSql } from "./validation";
 import { DRAFT_STORAGE_PREFIX, draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 
-type FileCheckpoint = { sql: string; executed_sql: string | null; expires_at: number; updated_at: number };
-type RecoveryStart = { viewer: ViewerController; key: string; executedSql: string | null; updatedAt: number };
+type FileCheckpoint = {
+  sql: string;
+  executed_sql: string | null;
+  result_settings: ResultSettings | null;
+  expires_at: number;
+  updated_at: number;
+};
+type RecoveryStart = {
+  viewer: ViewerController;
+  key: string;
+  executedSql: string | null;
+  settings: ResultSettings | null;
+  updatedAt: number;
+};
 type FileViewerRecoveryProps = {
   viewer: ViewerController;
   recovery: ViewerRecovery;
@@ -15,7 +27,7 @@ type FileViewerRecoveryProps = {
   ready: boolean;
 };
 
-/** Recover a file's draft and executed SQL, with storage scoped to each authenticated lease. */
+/** Recover a file's draft, executed SQL and grid settings within its authenticated lease. */
 function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRecoveryProps) {
   const { prefix, key } = draftStorageKeys(identity, recovery.reference);
   const [, setCheckpoint, removeCheckpoint] = useLocalStorage<FileCheckpoint | null>({
@@ -43,30 +55,53 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
       const saved = _newestCheckpoint(prefix);
       const outcome = saved ? viewer.restoreSqlDraft(saved.sql) : null;
       const accepted = outcome?.status === "success" ? saved : null;
+      const current = viewer.getSnapshot();
+      const executedSql = accepted?.executed_sql ?? current.queryResult?.sql ?? null;
       start = {
         viewer,
         key,
-        executedSql: accepted?.executed_sql ?? viewer.getSnapshot().queryResult?.sql ?? null,
+        executedSql,
+        settings:
+          accepted?.result_settings ??
+          (current.queryResult?.sql === executedSql ? { grid: current.grid, columns: current.columns } : null),
         updatedAt: accepted ? accepted.updated_at : Date.now(),
       };
       restored.current = start;
     }
-    const persist = (sql: string, executedSql: string | null, updatedAt = Date.now()) => {
+    const persist = (
+      sql: string,
+      executedSql: string | null,
+      settings: ResultSettings | null,
+      updatedAt = Date.now(),
+    ) => {
       if (sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeCheckpoint();
-      else setCheckpoint({ sql, executed_sql: executedSql, expires_at: expiresAt, updated_at: updatedAt });
+      else
+        setCheckpoint({
+          sql,
+          executed_sql: executedSql,
+          result_settings: executedSql ? settings : null,
+          expires_at: expiresAt,
+          updated_at: updatedAt,
+        });
     };
     let previous = viewer.getSnapshot();
     let executedSql = start.executedSql;
-    persist(previous.sqlDraft, executedSql, start.updatedAt);
+    let settings = start.settings;
+    persist(previous.sqlDraft, executedSql, settings, start.updatedAt);
     const unsubscribe = viewer.subscribe(() => {
       const next = viewer.getSnapshot();
-      const nextExecuted = next.queryResult !== previous.queryResult ? (next.queryResult?.sql ?? null) : executedSql;
-      const changed = next.sqlDraft !== previous.sqlDraft || nextExecuted !== executedSql;
+      const resultChanged = next.queryResult !== previous.queryResult;
+      const settingsChanged = next.grid !== previous.grid || next.columns !== previous.columns;
+      const nextExecuted = resultChanged || settingsChanged ? (next.queryResult?.sql ?? null) : executedSql;
+      const nextSettings = resultChanged || settingsChanged ? { grid: next.grid, columns: next.columns } : settings;
+      const changed =
+        next.sqlDraft !== previous.sqlDraft || nextExecuted !== executedSql || !_.isEqual(nextSettings, settings);
       previous = next;
       executedSql = nextExecuted;
-      if (changed) persist(next.sqlDraft, executedSql);
+      settings = nextSettings;
+      if (changed) persist(next.sqlDraft, executedSql, settings);
     });
-    void viewer.recoverFileQuery(start.executedSql ?? undefined, controller.signal);
+    void viewer.recoverFileQuery(start.executedSql ?? undefined, controller.signal, start.settings ?? undefined);
     const timer = setTimeout(
       () => {
         unsubscribe();
@@ -105,9 +140,12 @@ function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
     const executedSql = value.executed_sql ?? null;
     if (executedSql !== null && typeof executedSql !== "string") return null;
     if (executedSql !== null) validateSql(executedSql);
+    const resultSettings = value.result_settings as ResultSettings | null | undefined;
+    if (resultSettings != null) validateResultSettings(resultSettings);
     return {
       sql: value.sql,
       executed_sql: executedSql,
+      result_settings: executedSql ? (resultSettings ?? null) : null,
       expires_at: value.expires_at,
       updated_at: typeof value.updated_at === "number" ? value.updated_at : 0,
     };

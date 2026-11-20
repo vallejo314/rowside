@@ -6,7 +6,7 @@ import { demoApi } from "../api/demoApi";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
 import { FileViewerRecovery } from "./FileViewerRecovery";
-import type { ViewerRecovery } from "./types";
+import type { ResultSettings, ViewerRecovery } from "./types";
 import { draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 import { savedViewFactory } from "./testFactories";
 
@@ -24,6 +24,23 @@ const OTHER_IDENTITY = {
   launch: { ...IDENTITY.launch, message: { channel_id: "C1", message_ts: "1700000000.000002" } },
 } satisfies ViewerDraftIdentity;
 const KEY = draftStorageKeys(IDENTITY, REFERENCE).key;
+const SETTINGS: ResultSettings = {
+  grid: {
+    sorts: [{ column: "id", direction: "desc" }],
+    filters: { status: { kind: "values", values: ["pending"] } },
+  },
+  columns: [
+    { column: "status", data_type: "VARCHAR", width: 240, flex: null, hidden: false, pinned: "left" },
+    { column: "id", data_type: "INTEGER", width: 160, flex: null, hidden: true, pinned: null },
+  ],
+};
+const FILTERED_RESULT = {
+  columns: [
+    { name: "id", data_type: "INTEGER" },
+    { name: "status", data_type: "VARCHAR" },
+  ],
+  rows: [[9, "pending"]],
+};
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -47,6 +64,7 @@ it("restores an unfinished draft after bootstrap without executing it", async ()
   expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({
     sql: "SELECT status FROM data WHERE",
     executed_sql: DEFAULT_SQL,
+    result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
   });
@@ -182,6 +200,7 @@ it("reruns the last successful SQL while preserving a separate unfinished draft"
   expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({
     sql: "SELECT status FROM data WHERE",
     executed_sql: "SELECT id FROM data LIMIT 1",
+    result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
   });
@@ -224,6 +243,161 @@ it("retains the previous successful query when a newer Run fails", async () => {
     "SELECT missing FROM data",
     DEFAULT_SQL,
   ]);
+});
+
+it("restores filters, sort priority and column layout across grants and retains a later filter reset", async () => {
+  vi.mocked(demoApi.fetchRun).mockResolvedValue(queryRunResponseFactory.build({ block: FILTERED_RESULT }));
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const first = _readyViewer();
+  const initial = render(<FileViewerRecovery viewer={first} identity={IDENTITY} recovery={recovery} ready />);
+  await waitFor(() => expect(first.getSnapshot().queryResult).not.toBeNull());
+  await act(async () => {
+    expect(first.setGridState(SETTINGS.grid).status).toBe("success");
+    expect(first.setColumnLayout(SETTINGS.columns).status).toBe("success");
+    first.setSqlDraft("SELECT unfinished WHERE");
+  });
+  expect(JSON.parse(localStorage.getItem(KEY)!).result_settings).toEqual(SETTINGS);
+  initial.unmount();
+  const next = _readyViewer();
+  const restored = render(
+    <FileViewerRecovery
+      viewer={next}
+      identity={IDENTITY}
+      recovery={{ ...recovery, reference: "b".repeat(64) }}
+      ready
+    />,
+  );
+  await waitFor(() => expect(next.getSnapshot().queryResult).not.toBeNull());
+  expect(vi.mocked(demoApi.fetchRun).mock.calls.at(-1)?.[0]).toMatchObject({ sql: DEFAULT_SQL, state: SETTINGS.grid });
+  expect(next.getSnapshot()).toMatchObject({
+    sqlDraft: "SELECT unfinished WHERE",
+    grid: SETTINGS.grid,
+    firstBlockState: SETTINGS.grid,
+    columns: SETTINGS.columns,
+  });
+  await act(async () => next.setGridState({ sorts: [], filters: {} }));
+  restored.unmount();
+  const third = _readyViewer();
+  render(
+    <FileViewerRecovery
+      viewer={third}
+      identity={IDENTITY}
+      recovery={{ ...recovery, reference: "c".repeat(64) }}
+      ready
+    />,
+  );
+  await waitFor(() => expect(third.getSnapshot().queryResult).not.toBeNull());
+  expect(third.getSnapshot().grid).toEqual({ sorts: [], filters: {} });
+  expect(third.getSnapshot().columns).toEqual(SETTINGS.columns);
+});
+
+it("keeps grid changes made before persistence mounts instead of applying an older checkpoint", async () => {
+  vi.mocked(demoApi.fetchRun).mockResolvedValue(queryRunResponseFactory.build({ block: FILTERED_RESULT }));
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const viewer = _readyViewer();
+  await viewer.loadInitialQuery();
+  const currentGrid = { sorts: [], filters: { status: { kind: "values" as const, values: ["active"] } } };
+  viewer.setGridState(currentGrid);
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: "SELECT old", executed_sql: "SELECT old", result_settings: SETTINGS, ...recovery }),
+  );
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().grid).toEqual(currentGrid);
+  expect(viewer.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
+  expect(JSON.parse(localStorage.getItem(KEY)!).result_settings.grid).toEqual(currentGrid);
+  expect(demoApi.fetchRun).toHaveBeenCalledOnce();
+});
+
+it("keeps the visible result and its newer filter when a recovery response arrives late", async () => {
+  const response = queryRunResponseFactory.build({ block: FILTERED_RESULT });
+  vi.mocked(demoApi.fetchRun).mockResolvedValue(response);
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const viewer = _readyViewer();
+  await viewer.loadInitialQuery();
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({
+      sql: "SELECT unfinished WHERE",
+      executed_sql: "SELECT id, status FROM data",
+      result_settings: SETTINGS,
+      ...recovery,
+    }),
+  );
+  let finish!: (result: typeof response) => void;
+  vi.mocked(demoApi.fetchRun).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  const currentGrid = { sorts: [], filters: { status: { kind: "values" as const, values: ["active"] } } };
+  await act(async () => {
+    viewer.setGridState(currentGrid);
+    finish(response);
+  });
+  await waitFor(() => expect(viewer.getSnapshot().operation).toBeNull());
+  expect(viewer.getSnapshot().queryResult?.sql).toBe(DEFAULT_SQL);
+  expect(viewer.getSnapshot().grid).toEqual(currentGrid);
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+    executed_sql: DEFAULT_SQL,
+    result_settings: { grid: currentGrid },
+  });
+});
+
+it("preserves edits to the unfinished draft while restoring the query's saved grid", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: "SELECT old draft", executed_sql: DEFAULT_SQL, result_settings: SETTINGS, ...recovery }),
+  );
+  const response = queryRunResponseFactory.build({ block: FILTERED_RESULT });
+  let finish!: (result: typeof response) => void;
+  vi.mocked(demoApi.fetchRun).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  await act(async () => {
+    viewer.setSqlDraft("SELECT newer draft WHERE");
+    finish(response);
+  });
+  await waitFor(() => expect(viewer.getSnapshot().queryResult).not.toBeNull());
+  expect(viewer.getSnapshot().sqlDraft).toBe("SELECT newer draft WHERE");
+  expect(viewer.getSnapshot().grid).toEqual(SETTINGS.grid);
+  expect(demoApi.fetchRun).toHaveBeenCalledOnce();
+});
+
+it("captures shared bootstrap settings when a legacy checkpoint has SQL but no grid", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const view = savedViewFactory.build({
+    definition: { source: { file_id: "F1" }, sql: DEFAULT_SQL, ...SETTINGS },
+  });
+  localStorage.setItem(KEY, JSON.stringify({ sql: "SELECT unfinished WHERE", executed_sql: DEFAULT_SQL, ...recovery }));
+  const viewer = new ViewerController({
+    ...demoApi,
+    fetchApply: vi
+      .fn()
+      .mockResolvedValue({ ...queryRunResponseFactory.build({ block: FILTERED_RESULT }), dataset: null }),
+  });
+  viewer.bindSource("F1");
+  await viewer.initializeView({ source: view.definition.source, view });
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(JSON.parse(localStorage.getItem(KEY)!).result_settings).toEqual(SETTINGS);
+  expect(demoApi.fetchRun).not.toHaveBeenCalled();
+});
+
+it.each([
+  {
+    name: "sort direction",
+    settings: { ...SETTINGS, grid: { sorts: [{ column: "id", direction: "sideways" }], filters: {} } },
+  },
+  { name: "column width", settings: { ...SETTINGS, columns: [{ ...SETTINGS.columns[0], width: -1 }] } },
+  { name: "extra fields", settings: { ...SETTINGS, rows: [[1, "private"]] } },
+])("ignores a checkpoint with invalid $name settings", ({ settings }) => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: "SELECT old", executed_sql: "SELECT old", result_settings: settings, ...recovery }),
+  );
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
+  expect(vi.mocked(demoApi.fetchRun).mock.calls.map(([request]) => request.sql)).toEqual([DEFAULT_SQL]);
 });
 
 it("retains a successful shared-view query when restoring a legacy draft-only checkpoint", async () => {

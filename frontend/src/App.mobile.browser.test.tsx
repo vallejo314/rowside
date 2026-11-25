@@ -413,8 +413,10 @@ it("restores a distant row, horizontal column and outer page position after a fr
     await expect.poll(() => JSON.parse(localStorage.getItem(nextKey)!)?.position?.column).not.toBe(saved.column);
     const moved = JSON.parse(localStorage.getItem(nextKey)!).position;
     await mobileViewport(900, 375);
+    expect(JSON.parse(localStorage.getItem(nextKey)!).position.column).toBe(moved.column);
     await mobileViewport(viewport.width, viewport.height);
     await expect.poll(() => _leadingColumn(api)).toBe(moved.column);
+    expect(JSON.parse(localStorage.getItem(nextKey)!).position).toMatchObject({ row: moved.row, column: moved.column });
   } finally {
     await next.unmount();
   }

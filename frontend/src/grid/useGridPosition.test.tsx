@@ -130,8 +130,96 @@ it("resets the row anchor when the grid's filter or sorting changes", () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
+it.each(["width", "height"] as const)(
+  "keeps the anchor when a %s change reports clamping before resize",
+  (dimension) => {
+    const { api, loaded, viewport } = _grid(125);
+    loaded.add(120);
+    loaded.add(100);
+    const changed = vi.fn();
+    const { result } = renderHook(() => useGridPosition({ onPositionChange: changed }));
+    act(() => result.current.firstDataRendered(api));
+    act(() => result.current.interrupt(api));
+    viewport.top = 2400;
+    viewport.left = 100;
+    act(() => result.current.reportPosition(api));
+    expect(changed).toHaveBeenLastCalledWith({ row: 120, column: "note" });
+    changed.mockClear();
+
+    viewport[dimension] = dimension === "width" ? 250 : 500;
+    if (dimension === "width") viewport.left = 50;
+    else viewport.top = 2000;
+    act(() => result.current.reportPosition(api));
+    expect(changed).not.toHaveBeenCalled();
+    act(() => result.current.resize(api));
+    expect(api.ensureIndexVisible).toHaveBeenLastCalledWith(120, "top");
+    expect(api.ensureColumnVisible).toHaveBeenLastCalledWith("note", "start");
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+it("accepts a new pan after the viewport changes before its resize callback", () => {
+  const { api, loaded, viewport } = _grid();
+  loaded.add(120);
+  const changed = vi.fn();
+  const { result } = renderHook(() =>
+    useGridPosition({ initialPosition: { row: 120, column: "note" }, onPositionChange: changed }),
+  );
+  act(() => result.current.firstDataRendered(api));
+  viewport.width = 250;
+  act(() => result.current.interrupt(api));
+  viewport.left = 0;
+  act(() => result.current.reportPosition(api));
+  expect(changed).toHaveBeenLastCalledWith({ row: 120, column: null });
+  act(() => result.current.resize(api));
+  expect(api.ensureColumnVisible).toHaveBeenCalledOnce();
+});
+
+it("recovers after a completed pan and a resize round trip with no grid resize callback", () => {
+  const { api, viewport } = _grid();
+  const changed = vi.fn();
+  const { result } = renderHook(() => useGridPosition({ onPositionChange: changed }));
+  act(() => result.current.firstDataRendered(api));
+  act(() => result.current.interrupt(api));
+  viewport.left = 120;
+  act(() => result.current.reportPosition(api));
+  viewport.left = 150;
+  act(() => result.current.scrollEnded(api));
+  expect(api.ensureColumnVisible).not.toHaveBeenCalled();
+  expect(changed).toHaveBeenLastCalledWith({ row: 0, column: "note" });
+  changed.mockClear();
+
+  viewport.left = 50;
+  act(() => result.current.reportPosition(api));
+  act(() => result.current.scrollEnded(api));
+  expect(changed).not.toHaveBeenCalled();
+  expect(api.ensureColumnVisible).toHaveBeenLastCalledWith("note", "start");
+});
+
+it("waits for the last scrolled-to row before preserving a completed pan", () => {
+  const { api, loaded, viewport } = _grid();
+  const changed = vi.fn();
+  const { result } = renderHook(() => useGridPosition({ onPositionChange: changed }));
+  act(() => result.current.firstDataRendered(api));
+  act(() => result.current.interrupt(api));
+  viewport.top = 2400;
+  viewport.left = 100;
+  act(() => result.current.scrollEnded(api));
+  expect(changed).not.toHaveBeenCalled();
+  loaded.add(120);
+  act(() => result.current.reportPosition(api));
+  expect(changed).toHaveBeenLastCalledWith({ row: 120, column: "note" });
+  changed.mockClear();
+
+  loaded.add(100);
+  viewport.top = 2000;
+  act(() => result.current.scrollEnded(api));
+  expect(changed).not.toHaveBeenCalled();
+  expect(api.ensureIndexVisible).toHaveBeenLastCalledWith(120, "top");
+});
+
 function _grid(count = 300) {
-  const viewport = { top: 0, left: 0 };
+  const viewport = { top: 0, left: 0, width: 100, height: 100 };
   const loaded = new Set([0]);
   const api = {
     getDisplayedRowCount: () => count,
@@ -141,8 +229,8 @@ function _grid(count = 300) {
     }),
     getFirstDisplayedRowIndex: () => Math.max(0, Math.floor(viewport.top / 20) - 10),
     getDisplayedRowAtIndex: (row: number) => ({ rowHeight: 20, data: loaded.has(row) ? { c0: row } : undefined }),
-    getVerticalPixelRange: () => ({ top: viewport.top, bottom: viewport.top + 100 }),
-    getHorizontalPixelRange: () => ({ left: viewport.left, right: viewport.left + 100 }),
+    getVerticalPixelRange: () => ({ top: viewport.top, bottom: viewport.top + viewport.height }),
+    getHorizontalPixelRange: () => ({ left: viewport.left, right: viewport.left + viewport.width }),
     getDisplayedCenterColumns: () => [
       { getColId: () => "id", getLeft: () => 0, getActualWidth: () => 100 },
       { getColId: () => "note", getLeft: () => 100, getActualWidth: () => 200 },

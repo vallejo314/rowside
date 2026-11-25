@@ -237,11 +237,14 @@ function ResultGrid({
       <section
         className="viewer__grid"
         aria-label="SQL query result"
-        onPointerDownCapture={position.interrupt}
-        onTouchMoveCapture={position.interrupt}
-        onWheelCapture={position.interrupt}
+        onPointerDownCapture={() => position.interrupt(gridRef.current?.api)}
+        onPointerMoveCapture={(event) => {
+          if (event.buttons !== 0) position.interrupt(gridRef.current?.api);
+        }}
+        onTouchMoveCapture={() => position.interrupt(gridRef.current?.api)}
+        onWheelCapture={() => position.interrupt(gridRef.current?.api)}
         onKeyDownCapture={(event) => {
-          position.interrupt();
+          position.interrupt(gridRef.current?.api);
           _guardCopy(event);
         }}
       >
@@ -255,6 +258,7 @@ function ResultGrid({
           onFirstDataRendered={({ api }) => position.firstDataRendered(api)}
           onModelUpdated={({ api }) => position.reportPosition(api)}
           onBodyScroll={({ api }) => position.reportPosition(api)}
+          onBodyScrollEnd={({ api }) => position.scrollEnded(api)}
           onGridSizeChanged={({ api }) => position.resize(api)}
           onSortChanged={position.resetRow}
           onFilterChanged={position.resetRow}

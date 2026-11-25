@@ -9,6 +9,8 @@ type GridPositionOptions = {
   onPositionChange?: (position: GridPosition) => void;
   onViewportReady?: () => void;
 };
+type GridViewportSize = { width: number; height: number };
+type PositionTracking = "following" | "settling" | "preserving";
 
 /** Restore an infinite grid by row and column, then report changes after rows load. */
 function useGridPosition({ initialPosition, onPositionChange, onViewportReady }: GridPositionOptions) {
@@ -18,8 +20,9 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
   const rendered = useRef(false);
   const ready = useRef(false);
   const interrupted = useRef(false);
-  const preserveAnchor = useRef(Boolean(target));
+  const tracking = useRef<PositionTracking>(target ? "preserving" : "following");
   const previous = useRef<GridPosition>(target ?? { row: 0, column: null });
+  const viewportSize = useRef<GridViewportSize | null>(null);
   const enabled = Boolean(initialPosition || onPositionChange || onViewportReady);
 
   function firstDataRendered(api: GridApi<QueryRow>) {
@@ -34,41 +37,63 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
 
   function reportPosition(api: GridApi<QueryRow>) {
     if (!enabled) return;
+    const size = _readViewportSize(api);
+    // Scroll clamping can arrive before AG Grid's resize callback.
+    if (viewportSize.current && !_.isEqual(viewportSize.current, size)) tracking.current = "preserving";
+    viewportSize.current = size;
     const empty = api.getDisplayedRowCount() === 0;
     if (!rendered.current && !empty) return;
     const actual = empty ? { row: 0, column: null } : _readPosition(api);
     if (!actual) return;
-    const position = !empty && preserveAnchor.current ? _availablePosition(api, previous.current) : actual;
+    const position = !empty && tracking.current === "preserving" ? _availablePosition(api, previous.current) : actual;
     if (!_.isEqual(previous.current, position)) {
       previous.current = position;
       onPositionChange?.(position);
     }
+    if (tracking.current === "settling") tracking.current = "preserving";
     if (!ready.current) {
       ready.current = true;
       onViewportReady?.();
     }
   }
 
-  function interrupt() {
+  function interrupt(api?: GridApi<QueryRow>) {
     interrupted.current = true;
-    preserveAnchor.current = false;
+    tracking.current = "following";
+    if (enabled && api) viewportSize.current = _readViewportSize(api);
   }
 
   function resize(api: GridApi<QueryRow>) {
     if (enabled && rendered.current && api.getDisplayedRowCount() > 0) {
-      preserveAnchor.current = true;
+      tracking.current = "preserving";
       _navigate(api, _availablePosition(api, previous.current));
       reportPosition(api);
     }
   }
 
+  function scrollEnded(api: GridApi<QueryRow>) {
+    if (!enabled) return;
+    // The final row may still be loading when scrolling ends.
+    if (tracking.current === "following") tracking.current = "settling";
+    reportPosition(api);
+    const actual = _readPosition(api);
+    if (tracking.current === "preserving" && actual && !_.isEqual(actual, previous.current))
+      _navigate(api, _availablePosition(api, previous.current));
+  }
+
   function resetRow() {
     if (!rendered.current) return;
     previous.current = { ...previous.current, row: 0 };
-    preserveAnchor.current = true;
+    tracking.current = "preserving";
   }
 
-  return { firstDataRendered, reportPosition, interrupt, resize, resetRow };
+  return { firstDataRendered, reportPosition, interrupt, resize, scrollEnded, resetRow };
+}
+
+function _readViewportSize(api: GridApi<QueryRow>): GridViewportSize {
+  const { left, right } = api.getHorizontalPixelRange();
+  const { top, bottom } = api.getVerticalPixelRange();
+  return { width: right - left, height: bottom - top };
 }
 
 function _availablePosition(api: GridApi<QueryRow>, target: GridPosition): GridPosition {

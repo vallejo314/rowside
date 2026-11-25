@@ -8,6 +8,7 @@ import {
   GridStateModule,
   ModuleRegistry,
   RowApiModule,
+  ScrollApiModule,
   themeQuartz,
 } from "ag-grid-community";
 
@@ -18,6 +19,7 @@ ModuleRegistry.registerModules([
   CustomFilterModule,
   ColumnApiModule,
   RowApiModule,
+  ScrollApiModule,
   CellSelectionModule,
   ClipboardModule,
 ]);

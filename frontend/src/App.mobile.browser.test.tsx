@@ -11,6 +11,7 @@ import type { QueryRowsRequest, QueryRunBody, ResultViewState } from "./api/type
 import { baselineRoutes } from "../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
+import { FIRST_ID, TABLE_COLUMNS, readingRows } from "../test-support/mobile/readingFixtures";
 import { savedViewFactory } from "./viewer/testFactories";
 import type { StoredViewerState } from "./viewer/types";
 import { draftStorageKeys } from "./viewer/draftKeys";
@@ -249,6 +250,158 @@ it("preserves a newer saved-view choice when source metadata arrives late", asyn
   }
 });
 
+it("restores a distant row, horizontal column and outer page position after a fresh landscape launch", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const identity = {
+    ...state,
+    launch: {
+      thread: { channel_id: "C-SCROLL", thread_ts: "1700000000.000001" },
+      message: { channel_id: "C-SCROLL", message_ts: "1700000000.000001" },
+      shared_view_id: null,
+    },
+  };
+  const reads: QueryRowsRequest[] = [];
+  const runs: QueryRunBody[] = [];
+  worker.use(
+    http.get("/api/viewer/state", () => HttpResponse.json(identity)),
+    http.get("/api/viewer/schema", () => HttpResponse.json({ columns: TABLE_COLUMNS })),
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      const body = (await request.json()) as QueryRunBody;
+      runs.push(body);
+      return HttpResponse.json({ result_id: "6".repeat(32), block: readingRows(body.start_row, body.end_row) });
+    }),
+    http.post("/api/viewer/query/rows", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      reads.push(body);
+      return HttpResponse.json(readingRows(body.start_row, body.end_row));
+    }),
+    ...mswFixtureHandlers(routes.filter((route) => ["/api/viewer/source"].includes(route.path))),
+  );
+  const expires_at = Math.floor(Date.now() / 1000) + 600;
+  const firstRecovery = { reference: "3".repeat(64), expires_at };
+  const nextRecovery = { reference: "4".repeat(64), expires_at };
+  const key = draftStorageKeys(identity, firstRecovery.reference).key;
+  onTestFinished(() => {
+    localStorage.removeItem(key);
+    localStorage.removeItem(draftStorageKeys(identity, nextRecovery.reference).key);
+  });
+  const first = await render(<App api={createHostedApi("synthetic-scroll-first")} embedded recovery={firstRecovery} />);
+  await expect.element(page.getByRole("gridcell", { name: FIRST_ID.toString(), exact: true })).toBeVisible();
+  const main = document.querySelector<HTMLElement>("main.viewer")!;
+  main.scrollTop = main.scrollHeight;
+  await expect.poll(() => JSON.parse(localStorage.getItem(key)!)?.position?.page).toBeGreaterThan(0.98);
+  const scroller = document.querySelector<HTMLElement>(".ag-grid-viewport")!;
+  const target = page.elementLocator(scroller);
+  for (let swipe = 0; swipe < 4 && scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth; swipe++)
+    await commands.mobilePan(target.selector, { x: 700, y: 0 });
+  await expect.poll(() => JSON.parse(localStorage.getItem(key)!)?.position?.column).toBeTypeOf("string");
+  for (let swipe = 0; swipe < 10 && (JSON.parse(localStorage.getItem(key)!)?.position?.row ?? 0) < 80; swipe++) {
+    const before = JSON.parse(localStorage.getItem(key)!)?.position?.row ?? 0;
+    await commands.mobilePan(target.selector, { x: 0, y: 500 });
+    await expect.poll(() => JSON.parse(localStorage.getItem(key)!)?.position?.row).toBeGreaterThan(before);
+  }
+  const saved = JSON.parse(localStorage.getItem(key)!).position as { row: number; column: string; page: number };
+  expect(saved.row).toBeGreaterThanOrEqual(80);
+  expect(reads.some((request) => request.start_row >= 50)).toBe(true);
+  const priorReads = reads.length;
+  await first.unmount();
+  await mobileViewport(900, 375);
+  const next = await render(<App api={createHostedApi("synthetic-scroll-fresh")} embedded recovery={nextRecovery} />);
+  try {
+    await expect.element(page.getByRole("columnheader", { name: saved.column, exact: true })).toBeVisible();
+    const api = getGridApi(page.getByRole("grid", { name: "" }).element())!;
+    await expect
+      .poll(() => api.getDisplayedRowAtIndex(saved.row)?.data?.c0)
+      .toBe((FIRST_ID + BigInt(saved.row)).toString());
+    await expect
+      .poll(() => {
+        const rendered = api.getDisplayedRowAtIndex(api.getFirstDisplayedRowIndex());
+        return Math.floor(api.getVerticalPixelRange().top / (rendered?.rowHeight ?? 1));
+      })
+      .toBe(saved.row);
+    const restoredMain = document.querySelector<HTMLElement>("main.viewer")!;
+    await expect
+      .poll(() => restoredMain.scrollTop / (restoredMain.scrollHeight - restoredMain.clientHeight))
+      .toBeGreaterThan(0.98);
+    const preflightRow = Math.floor(saved.row / 50) * 50;
+    expect(runs).toHaveLength(2);
+    expect(runs[1].start_row).toBe(preflightRow);
+    expect(reads.slice(priorReads).some((request) => request.start_row === preflightRow)).toBe(false);
+    await mobileViewport(viewport.width, viewport.height);
+    await expect.poll(() => _leadingColumn(api)).toBe(saved.column);
+    const nextKey = draftStorageKeys(identity, nextRecovery.reference).key;
+    expect(JSON.parse(localStorage.getItem(nextKey)!).position).toMatchObject({ row: saved.row, column: saved.column });
+    const nextScroller = document.querySelector<HTMLElement>(".ag-grid-viewport")!;
+    await commands.mobilePan(page.elementLocator(nextScroller).selector, { x: -400, y: 0 });
+    await expect.poll(() => JSON.parse(localStorage.getItem(nextKey)!)?.position?.column).not.toBe(saved.column);
+    const moved = JSON.parse(localStorage.getItem(nextKey)!).position;
+    await mobileViewport(900, 375);
+    await mobileViewport(viewport.width, viewport.height);
+    await expect.poll(() => _leadingColumn(api)).toBe(moved.column);
+  } finally {
+    await next.unmount();
+  }
+});
+
+it.each([
+  { row: 900, expected: 0 },
+  { row: 85, expected: 59 },
+])("bounds reads when saved row $row exceeds an unknown new result end", async ({ row, expected }) => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const recovery = { reference: "5".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const key = draftStorageKeys(state, recovery.reference).key;
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      sql: "SELECT * FROM data",
+      executed_sql: "SELECT * FROM data",
+      position: { row, column: null, page: 1 },
+      ...recovery,
+    }),
+  );
+  onTestFinished(() => localStorage.removeItem(key));
+  const runs: QueryRunBody[] = [];
+  const reads: QueryRowsRequest[] = [];
+  const block = (start: number, end: number) => ({
+    ...readingRows(start, Math.min(end, 60)),
+    end_of_result: end >= 60,
+  });
+  worker.use(
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      const body = (await request.json()) as QueryRunBody;
+      runs.push(body);
+      return HttpResponse.json({ result_id: "7".repeat(32), block: block(body.start_row, body.end_row) });
+    }),
+    http.post("/api/viewer/query/rows", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      reads.push(body);
+      return HttpResponse.json(block(body.start_row, body.end_row));
+    }),
+    ...mswFixtureHandlers(
+      routes.filter((route) => !["/api/viewer/query/run", "/api/viewer/query/rows"].includes(route.path)),
+    ),
+  );
+  const ui = await render(<App api={createHostedApi("synthetic-shorter-scroll")} embedded recovery={recovery} />);
+  try {
+    await expect
+      .element(page.getByRole("gridcell", { name: (FIRST_ID + BigInt(expected)).toString(), exact: true }))
+      .toBeVisible();
+    await expect.poll(() => JSON.parse(localStorage.getItem(key)!).position.row).toBe(expected);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].start_row).toBe(Math.floor(row / 50) * 50);
+    expect(reads.length).toBeLessThanOrEqual(1);
+    expect(reads.every((request) => request.start_row === 0)).toBe(true);
+  } finally {
+    await ui.unmount();
+  }
+});
+
 it("restores a file draft after remount without running the unfinished SQL", async () => {
   const { viewport } = inject("mobileProfile");
   await mobileViewport(viewport.width, viewport.height);
@@ -387,4 +540,15 @@ function _gridRecoveryBlock(state: ResultViewState) {
     start_row: 0,
     end_of_result: true,
   };
+}
+
+function _leadingColumn(api: NonNullable<ReturnType<typeof getGridApi>>): string | null {
+  const left = api.getHorizontalPixelRange().left;
+  if (left <= 0) return null;
+  return (
+    api
+      .getDisplayedCenterColumns()
+      .find((column) => (column.getLeft() ?? 0) + column.getActualWidth() > left + 1)
+      ?.getColId() ?? null
+  );
 }

@@ -1,9 +1,10 @@
 import _ from "lodash";
-import type { QueryRunResponse, ResultViewState, ViewerApi } from "../api/types";
+import { INITIAL_ROW_BLOCK_SIZE, type QueryRunResponse, type ResultViewState, type ViewerApi } from "../api/types";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/types";
 import type {
   ColumnLayout,
-  ResultSettings,
+  ReaderPosition,
+  QueryRecovery,
   CopyToPrivateRequest,
   DeletedView,
   SavedSource,
@@ -20,6 +21,7 @@ import {
   validateDefinition,
   validateGridState,
   validateResultSettings,
+  validateReaderPosition,
   validateSql,
   validateWorkbookSelection,
 } from "./validation";
@@ -35,6 +37,7 @@ type ViewerSnapshot = ViewerQueryState & {
   grid: ResultViewState;
   columns: ColumnLayout[];
   resultView: "table" | "json";
+  position: ReaderPosition | null;
   operation: "run" | "restore" | "select" | "save" | "share" | "copy" | "delete" | null;
   gridGeneration: number;
   firstBlockState: ResultViewState;
@@ -56,6 +59,7 @@ class ViewerController {
     grid: EMPTY_GRID,
     columns: [],
     resultView: "table",
+    position: null,
     operation: null,
     gridGeneration: 0,
     firstBlockState: EMPTY_GRID,
@@ -203,6 +207,7 @@ class ViewerController {
       columns: [],
       firstBlockState: EMPTY_GRID,
       resultView: "table",
+      position: null,
       choosingDataset: false,
       viewNotice: "This shared view was deleted.",
     });
@@ -294,6 +299,18 @@ class ViewerController {
     if (!_.isEqual(layout, this._state.columns)) this._commit({ columns: structuredClone(layout) });
   };
 
+  observePosition = (position: ReaderPosition, generation: number, resultId: string) => {
+    if (!this._observing(generation, resultId)) return;
+    try {
+      validateReaderPosition(position);
+    } catch {
+      return;
+    }
+    if (_.isEqual(position, this._state.position)) return;
+    this._recoveryRevision += 1;
+    this._publish({ position: structuredClone(position) });
+  };
+
   setDatasetChooser = (choosingDataset: boolean): ViewOperationOutcome => {
     if (this._exclusive()) return this._busy();
     this._publish({ choosingDataset });
@@ -347,15 +364,13 @@ class ViewerController {
   };
 
   /** Recover a file result unless a newer user operation has started. */
-  recoverFileQuery = async (
-    sql?: string,
-    signal?: AbortSignal,
-    settings?: ResultSettings,
-  ): Promise<ViewOperationOutcome> => {
+  recoverFileQuery = async (recovery: QueryRecovery = {}, signal?: AbortSignal): Promise<ViewOperationOutcome> => {
+    const { sql, settings, position } = recovery;
     if (this._attempt !== this._initialAttempt) return this._conflict();
     if (this._state.startupError) return { status: "error", message: this._state.startupError };
     try {
       if (settings) validateResultSettings(settings);
+      if (position) validateReaderPosition(position);
     } catch (error) {
       return { status: "error", message: _errorMessage(error) };
     }
@@ -368,19 +383,17 @@ class ViewerController {
         settings &&
         !_.isEqual(reconcileColumnLayout(settings.columns, this._state.queryResult.firstBlock), this._state.columns)
       )
-        return this.setColumnLayout(settings.columns);
+        this.setColumnLayout(settings.columns);
+      if (position && !_.isEqual(position, this._state.position))
+        this._publish({ position: structuredClone(position), gridGeneration: this._state.gridGeneration + 1 });
       return this._success();
     }
-    return this.loadInitialQuery(sql, signal, settings);
+    return this.loadInitialQuery(recovery, signal);
   };
 
-  loadInitialQuery = async (
-    sql = DEFAULT_SQL,
-    signal?: AbortSignal,
-    settings?: ResultSettings,
-  ): Promise<ViewOperationOutcome> => {
+  loadInitialQuery = async (recovery: QueryRecovery = {}, signal?: AbortSignal): Promise<ViewOperationOutcome> => {
     if (this._exclusive()) return this._busy();
-    const pending = this._executeQuery(sql, signal, settings);
+    const pending = this._executeQuery(recovery.sql ?? DEFAULT_SQL, signal, recovery);
     const attempt = this._attempt;
     this._initialAttempt = attempt;
     const outcome = await pending;
@@ -444,32 +457,74 @@ class ViewerController {
   private async _executeQuery(
     sql: string,
     signal?: AbortSignal,
-    settings?: ResultSettings,
+    recovery?: QueryRecovery,
   ): Promise<ViewOperationOutcome> {
     if (this._exclusive()) return this._busy();
+    let settings = recovery?.settings;
+    let position = recovery?.position;
     try {
       validateSql(sql);
       if (settings) {
         settings = structuredClone(settings);
         validateResultSettings(settings);
       }
+      if (position) {
+        position = structuredClone(position);
+        validateReaderPosition(position);
+      }
     } catch (error) {
       return { status: "error", message: _errorMessage(error) };
     }
-    const { dataset, grid, columns } = this._state;
+    const { dataset, grid, columns, position: previousPosition } = this._state;
     const request = this._begin("run");
     const abort = () => request.controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     try {
-      const response = await this._api.fetchRun(
-        { sql, datasetId: dataset?.dataset_id, ...(settings ? { state: settings.grid } : {}) },
+      const startRow = position ? Math.floor(position.row / INITIAL_ROW_BLOCK_SIZE) * INITIAL_ROW_BLOCK_SIZE : 0;
+      let response = await this._api.fetchRun(
+        {
+          sql,
+          datasetId: dataset?.dataset_id,
+          ...(settings ? { state: settings.grid } : {}),
+          ...(startRow ? { startRow } : {}),
+        },
         request.controller.signal,
       );
       if (!this._current(request)) return { status: "cancelled" };
-      if (settings && (grid !== this._state.grid || columns !== this._state.columns)) return { status: "cancelled" };
+      if (position && response.block.end_of_result) {
+        if (response.block.rows.length === 0 && startRow > 0) {
+          const block = await this._api.fetchRows(
+            {
+              result_id: response.result_id,
+              start_row: 0,
+              end_row: INITIAL_ROW_BLOCK_SIZE,
+              ...(settings?.grid ?? EMPTY_GRID),
+            },
+            request.controller.signal,
+          );
+          response = { ...response, block };
+          position = { ...position, row: 0 };
+        } else {
+          position = {
+            ...position,
+            row: Math.min(position.row, Math.max(0, response.block.start_row + response.block.rows.length - 1)),
+          };
+        }
+      }
+      if (!this._current(request)) return { status: "cancelled" };
+      if (recovery && (grid !== this._state.grid || columns !== this._state.columns)) return { status: "cancelled" };
+      if (recovery && previousPosition !== this._state.position && this._state.queryResult)
+        return { status: "cancelled" };
       if (settings) validateGridState(settings.grid, response.block);
-      this._accept(response, sql, dataset, settings?.grid ?? EMPTY_GRID, settings?.columns ?? this._state.columns);
+      this._accept(
+        response,
+        sql,
+        dataset,
+        settings?.grid ?? EMPTY_GRID,
+        settings?.columns ?? this._state.columns,
+        position ? { position: previousPosition === this._state.position ? position : this._state.position } : {},
+      );
       return this._success();
     } catch (error) {
       return this._current(request) ? { status: "error", message: _errorMessage(error) } : { status: "cancelled" };
@@ -536,6 +591,7 @@ class ViewerController {
       grid: structuredClone(grid),
       columns: reconcileColumnLayout(columns, response.block),
       firstBlockState: structuredClone(grid),
+      position: this._state.position ? { ...this._state.position, row: 0, column: null } : null,
       startupError: null,
       gridGeneration: this._state.gridGeneration + 1,
       ...extra,
@@ -549,6 +605,7 @@ class ViewerController {
       grid: EMPTY_GRID,
       columns: [],
       resultView: "table",
+      position: null,
       firstBlockState: EMPTY_GRID,
       choosingDataset: false,
       startupError: null,
@@ -587,6 +644,8 @@ class ViewerController {
   }
   private _commit(next: Partial<ViewerSnapshot>) {
     const revision = this._state.revision + 1;
+    if (next.queryResult === undefined && next.grid !== undefined && !_.isEqual(next.grid, this._state.grid))
+      next = { ...next, position: this._state.position ? { ...this._state.position, row: 0 } : null };
     // Successful background queries may update settings without a new user interaction.
     if (
       (next.sqlDraft !== undefined && next.sqlDraft !== this._state.sqlDraft) ||
@@ -595,7 +654,7 @@ class ViewerController {
         ((next.grid !== undefined && !_.isEqual(next.grid, this._state.grid)) ||
           (next.columns !== undefined && !_.isEqual(next.columns, this._state.columns))))
     )
-      this._recoveryRevision = revision;
+      this._recoveryRevision += 1;
     this._publish({ ...next, revision });
   }
   private _definitionMatches(definition: SavedViewDefinition): boolean {

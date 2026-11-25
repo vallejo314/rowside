@@ -44,6 +44,7 @@ function createQueryDatasource({
   let terminalError: string | null = null;
   let firstBlockUsable = true;
   const initialState = structuredClone(firstBlockState);
+  const initialLastRow = _knownLastRow(firstBlock);
   const pending = new Map<string, PendingRead>();
   const failures = new Map<string, string>();
 
@@ -95,8 +96,8 @@ function createQueryDatasource({
       const useFirstBlock =
         firstBlockUsable &&
         _.isEqual(state, initialState) &&
-        params.startRow === 0 &&
-        params.endRow === INITIAL_ROW_BLOCK_SIZE;
+        params.startRow === firstBlock.start_row &&
+        params.endRow === firstBlock.start_row + INITIAL_ROW_BLOCK_SIZE;
       void Promise.resolve()
         .then(() => (current() ? (useFirstBlock ? firstBlock : fetchRows(request, controller.signal)) : undefined))
         .then((block) => {
@@ -122,7 +123,8 @@ function createQueryDatasource({
             return;
           }
           settled = true;
-          params.successCallback(page.rows, page.lastRow);
+          const lastRow = page.lastRow ?? (_.isEqual(state, initialState) ? initialLastRow : undefined);
+          params.successCallback(page.rows, lastRow);
         })
         .catch((error: unknown) => {
           // Expiry applies to the result even when an older filter request reports it.
@@ -168,6 +170,19 @@ function createQueryDatasource({
       _retire(reads);
     },
   };
+}
+
+function _knownLastRow(firstBlock: QueryRowBlock): number | undefined {
+  if (!firstBlock?.end_of_result) return undefined;
+  try {
+    return readRowPage(firstBlock, {
+      columns: firstBlock.columns,
+      startRow: firstBlock.start_row,
+      endRow: firstBlock.start_row + INITIAL_ROW_BLOCK_SIZE,
+    }).lastRow;
+  } catch {
+    return undefined;
+  }
 }
 
 function _retire(reads: readonly PendingRead[]): void {

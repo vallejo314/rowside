@@ -7,6 +7,18 @@ import { stubJsonResponse } from "./testFactories";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("requests the saved row's bounded page without changing the query context", async () => {
+  const fetcher = stubJsonResponse({});
+  const state: ResultViewState = { sorts: [{ column: "id", direction: "desc" }], filters: {} };
+  await createHostedApi("session-token").fetchRun({ sql: "SELECT * FROM data", startRow: 900, state });
+  expect(JSON.parse(fetcher.mock.calls[0][1]!.body as string)).toEqual({
+    sql: "SELECT * FROM data",
+    start_row: 900,
+    end_row: 950,
+    ...state,
+  });
+});
+
 it.each([
   { name: "demo", api: demoApi, prefix: "/api/example", headers: {} },
   {

@@ -31,7 +31,7 @@ type QueryRunResponse = {
 };
 
 type QueryRunRequest = { sql: string; state?: ResultViewState };
-type FileQueryRunRequest = QueryRunRequest & { datasetId?: string };
+type FileQueryRunRequest = QueryRunRequest & { datasetId?: string; startRow?: number };
 type QueryRunBody = Omit<QueryRowsRequest, "result_id"> & { sql: string; dataset_id?: string };
 type FileSchemaRequest = { datasetId?: string };
 type ExportRequest = { format: ExportFormat; resultId: string; state: ResultViewState };
@@ -98,6 +98,7 @@ type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
 type ExportLink = { download_path: string; expires_in_seconds: number };
 
 const INITIAL_ROW_BLOCK_SIZE = 50;
+const MAX_QUERY_ROWS = 100_000;
 const MAX_DISTINCT_VALUES = 25;
 
 export {
@@ -132,5 +133,6 @@ export {
   type ExportFormat,
   type ExportLink,
   INITIAL_ROW_BLOCK_SIZE,
+  MAX_QUERY_ROWS,
   MAX_DISTINCT_VALUES,
 };

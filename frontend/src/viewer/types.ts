@@ -12,6 +12,9 @@ type ColumnLayout = {
 
 type SavedSource = { kind?: "file"; file_id: string; workbook: WorkbookSelection | null };
 type ResultSettings = { grid: ResultViewState; columns: ColumnLayout[] };
+type GridPosition = { row: number; column: string | null };
+type ReaderPosition = GridPosition & { page: number };
+type QueryRecovery = { sql?: string; settings?: ResultSettings; position?: ReaderPosition };
 type SavedViewDefinition = ResultSettings & {
   version: 1;
   source: SavedSource;
@@ -84,6 +87,9 @@ type ViewOperationOutcome =
 export {
   type ColumnLayout,
   type ResultSettings,
+  type GridPosition,
+  type ReaderPosition,
+  type QueryRecovery,
   type SavedSource,
   type SavedViewDefinition,
   type ViewKind,

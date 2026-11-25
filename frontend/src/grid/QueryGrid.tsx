@@ -18,8 +18,9 @@ import {
 } from "../api/types";
 import { copyIssue, MAX_COPY_ROWS, noticeAfterRangeChange, selectedRowCount, type CopyIssue } from "./rangeCopy";
 import { copyGridText, spreadsheetSafeClipboardValue } from "./clipboard";
-import type { ColumnLayout } from "../viewer/types";
+import type { ColumnLayout, GridPosition } from "../viewer/types";
 import { createInitialGridState, readResultViewState, readColumnLayout } from "./gridState";
+import { useGridPosition } from "./useGridPosition";
 
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 const EMPTY_LAYOUT: ColumnLayout[] = [];
@@ -55,6 +56,9 @@ type QueryGridProps = {
   firstBlockState?: ResultViewState;
   columnLayout?: ColumnLayout[];
   onColumnLayoutChange?: (columns: ColumnLayout[]) => void;
+  initialPosition?: GridPosition | null;
+  onPositionChange?: (position: GridPosition) => void;
+  onViewportReady?: () => void;
 };
 
 /** Give each SQL result its own grid, initial view state, and feedback. */
@@ -74,7 +78,11 @@ function ResultGrid({
   firstBlockState = EMPTY_GRID,
   columnLayout = EMPTY_LAYOUT,
   onColumnLayoutChange,
+  initialPosition,
+  onPositionChange,
+  onViewportReady,
 }: QueryGridProps) {
+  const position = useGridPosition({ initialPosition, onPositionChange, onViewportReady });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copyNoticeKind, setCopyNoticeKind] = useState<CopyIssue>(null);
@@ -226,7 +234,17 @@ function ResultGrid({
           {COPY_BLOCKED_MESSAGE}
         </p>
       )}
-      <section className="viewer__grid" aria-label="SQL query result" onKeyDownCapture={_guardCopy}>
+      <section
+        className="viewer__grid"
+        aria-label="SQL query result"
+        onPointerDownCapture={position.interrupt}
+        onTouchMoveCapture={position.interrupt}
+        onWheelCapture={position.interrupt}
+        onKeyDownCapture={(event) => {
+          position.interrupt();
+          _guardCopy(event);
+        }}
+      >
         <AgGridReact<QueryRow>
           ref={gridRef}
           theme={theme}
@@ -234,6 +252,12 @@ function ResultGrid({
           datasource={datasource}
           initialState={initialState}
           onStateUpdated={({ api }) => captureGridState(api)}
+          onFirstDataRendered={({ api }) => position.firstDataRendered(api)}
+          onModelUpdated={({ api }) => position.reportPosition(api)}
+          onBodyScroll={({ api }) => position.reportPosition(api)}
+          onGridSizeChanged={({ api }) => position.resize(api)}
+          onSortChanged={position.resetRow}
+          onFilterChanged={position.resetRow}
           loading={loading}
           cacheBlockSize={INITIAL_ROW_BLOCK_SIZE}
           maxBlocksInCache={GRID_CACHE_BLOCKS}

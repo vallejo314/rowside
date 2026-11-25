@@ -1,5 +1,5 @@
-import { MAX_DISTINCT_VALUES, type ResultSchema, type ResultViewState } from "../api/types";
-import type { ColumnLayout, ResultSettings, SavedViewDefinition } from "./types";
+import { MAX_DISTINCT_VALUES, MAX_QUERY_ROWS, type ResultSchema, type ResultViewState } from "../api/types";
+import type { ColumnLayout, ReaderPosition, ResultSettings, SavedViewDefinition } from "./types";
 import type { WorkbookSelection } from "../workbook/types";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS } from "../workbook/ranges";
 
@@ -50,6 +50,16 @@ function validateResultSettings(settings: ResultSettings): void {
   _requireFields(settings, ["grid", "columns"]);
   validateGridState(settings.grid);
   validateColumnLayout(settings.columns);
+}
+
+function validateReaderPosition(position: ReaderPosition): void {
+  _requireFields(position, ["row", "column", "page"]);
+  _requireValue(
+    Number.isSafeInteger(position.row) && position.row >= 0 && position.row < MAX_QUERY_ROWS,
+    "Invalid scroll row.",
+  );
+  _requireValue(Number.isFinite(position.page) && position.page >= 0 && position.page <= 1, "Invalid page position.");
+  if (position.column !== null) _requireText(position.column, 1024, "Scroll column");
 }
 
 function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
@@ -144,6 +154,7 @@ export {
   validateWorkbookSelection,
   validateSql,
   validateResultSettings,
+  validateReaderPosition,
   validateGridState,
   validateColumnLayout,
 };

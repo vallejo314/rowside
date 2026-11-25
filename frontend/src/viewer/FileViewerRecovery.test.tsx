@@ -65,6 +65,7 @@ it("restores an unfinished draft after bootstrap without executing it", async ()
     sql: "SELECT status FROM data WHERE",
     executed_sql: DEFAULT_SQL,
     result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
+    position: null,
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
   });
@@ -201,6 +202,7 @@ it("reruns the last successful SQL while preserving a separate unfinished draft"
     sql: "SELECT status FROM data WHERE",
     executed_sql: "SELECT id FROM data LIMIT 1",
     result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
+    position: null,
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
   });
@@ -307,6 +309,105 @@ it("keeps grid changes made before persistence mounts instead of applying an old
   expect(viewer.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
   expect(JSON.parse(localStorage.getItem(KEY)!).result_settings.grid).toEqual(currentGrid);
   expect(demoApi.fetchRun).toHaveBeenCalledOnce();
+});
+
+it("keeps the row and page anchor with the executed query across fresh grants", async () => {
+  vi.mocked(demoApi.fetchRun).mockImplementation(async ({ startRow = 0 }) =>
+    queryRunResponseFactory.build({
+      block: { start_row: startRow, rows: Array.from({ length: 50 }, () => [1]), end_of_result: false },
+    }),
+  );
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const position = { row: 85, column: "id", page: 1 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: "SELECT unfinished WHERE", executed_sql: DEFAULT_SQL, position, ...recovery }),
+  );
+  const viewer = _readyViewer();
+  render(
+    <FileViewerRecovery
+      viewer={viewer}
+      identity={IDENTITY}
+      recovery={{ ...recovery, reference: "b".repeat(64) }}
+      ready
+    />,
+  );
+  await waitFor(() => expect(viewer.getSnapshot().queryResult).not.toBeNull());
+  expect(viewer.getSnapshot().position).toEqual(position);
+  expect(viewer.getSnapshot().sqlDraft).toBe("SELECT unfinished WHERE");
+  expect(JSON.parse(localStorage.getItem(draftStorageKeys(IDENTITY, "b".repeat(64)).key)!).position).toEqual(position);
+});
+
+it("resets row anchors for a new filter or query while retaining the outer page position", async () => {
+  vi.mocked(demoApi.fetchRun).mockResolvedValue(queryRunResponseFactory.build({ block: FILTERED_RESULT }));
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  await waitFor(() => expect(viewer.getSnapshot().queryResult).not.toBeNull());
+  await act(async () => {
+    const state = viewer.getSnapshot();
+    viewer.observePosition({ row: 85, column: "status", page: 1 }, state.gridGeneration, state.queryResult!.resultId);
+    viewer.setGridState(SETTINGS.grid);
+  });
+  expect(viewer.getSnapshot().position).toEqual({ row: 0, column: "status", page: 1 });
+  await act(async () => viewer.runQuery("SELECT id, status FROM data"));
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+    executed_sql: "SELECT id, status FROM data",
+    position: { row: 0, column: null, page: 1 },
+  });
+});
+
+it.each([true, false])("keeps a newer pan ahead of recovery with stored position %s", async (hasPosition) => {
+  const response = queryRunResponseFactory.build({ block: FILTERED_RESULT });
+  vi.mocked(demoApi.fetchRun).mockResolvedValue(response);
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const viewer = _readyViewer();
+  await viewer.loadInitialQuery();
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({
+      sql: "SELECT old draft",
+      executed_sql: "SELECT id, status FROM data",
+      position: hasPosition ? { row: 85, column: "status", page: 1 } : undefined,
+      ...recovery,
+    }),
+  );
+  let finish!: (result: typeof response) => void;
+  vi.mocked(demoApi.fetchRun).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  await act(async () => {
+    const state = viewer.getSnapshot();
+    viewer.observePosition({ row: 12, column: null, page: 0.5 }, state.gridGeneration, state.queryResult!.resultId);
+    finish(response);
+  });
+  await waitFor(() => expect(viewer.getSnapshot().operation).toBeNull());
+  expect(viewer.getSnapshot().queryResult?.sql).toBe(DEFAULT_SQL);
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+    executed_sql: DEFAULT_SQL,
+    position: { row: 12, column: null, page: 0.5 },
+  });
+});
+
+it("ignores viewport callbacks from an earlier result generation", async () => {
+  const viewer = _readyViewer();
+  await viewer.loadInitialQuery();
+  const first = viewer.getSnapshot();
+  await viewer.runQuery("SELECT id FROM data");
+  viewer.observePosition({ row: 20, column: null, page: 1 }, first.gridGeneration, first.queryResult!.resultId);
+  expect(viewer.getSnapshot().position).toBeNull();
+});
+
+it.each([
+  { name: "negative row", position: { row: -1, column: null, page: 0 } },
+  { name: "unbounded row", position: { row: 100_000, column: null, page: 0 } },
+  { name: "invalid page", position: { row: 0, column: null, page: 2 } },
+])("ignores a $name checkpoint position", ({ position }) => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(KEY, JSON.stringify({ sql: "SELECT old", executed_sql: "SELECT old", position, ...recovery }));
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
+  expect(viewer.getSnapshot().position).toBeNull();
 });
 
 it("keeps the visible result and its newer filter when a recovery response arrives late", async () => {

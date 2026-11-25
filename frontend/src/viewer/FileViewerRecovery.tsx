@@ -2,14 +2,15 @@ import { readLocalStorageValue, useLocalStorage } from "@mantine/hooks";
 import _ from "lodash";
 import { useEffect, useRef } from "react";
 import type { ViewerController } from "./ViewerController";
-import type { ResultSettings, ViewerRecovery } from "./types";
-import { MAX_SQL_CHARACTERS, validateResultSettings, validateSql } from "./validation";
+import type { ReaderPosition, ResultSettings, ViewerRecovery } from "./types";
+import { MAX_SQL_CHARACTERS, validateReaderPosition, validateResultSettings, validateSql } from "./validation";
 import { DRAFT_STORAGE_PREFIX, draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 
 type FileCheckpoint = {
   sql: string;
   executed_sql: string | null;
   result_settings: ResultSettings | null;
+  position: ReaderPosition | null;
   expires_at: number;
   updated_at: number;
 };
@@ -18,6 +19,7 @@ type RecoveryStart = {
   key: string;
   executedSql: string | null;
   settings: ResultSettings | null;
+  position: ReaderPosition | null;
   updatedAt: number;
 };
 type FileViewerRecoveryProps = {
@@ -47,7 +49,7 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
     const controller = new AbortController();
     if (expiresAt <= Date.now() / 1000) {
       removeCheckpoint();
-      void viewer.recoverFileQuery(undefined, controller.signal);
+      void viewer.recoverFileQuery({}, controller.signal);
       return () => controller.abort();
     }
     let start = restored.current;
@@ -64,6 +66,7 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
         settings:
           accepted?.result_settings ??
           (current.queryResult?.sql === executedSql ? { grid: current.grid, columns: current.columns } : null),
+        position: accepted?.position ?? (current.queryResult?.sql === executedSql ? current.position : null),
         updatedAt: accepted ? accepted.updated_at : Date.now(),
       };
       restored.current = start;
@@ -72,6 +75,7 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
       sql: string,
       executedSql: string | null,
       settings: ResultSettings | null,
+      position: ReaderPosition | null,
       updatedAt = Date.now(),
     ) => {
       if (sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeCheckpoint();
@@ -80,6 +84,7 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
           sql,
           executed_sql: executedSql,
           result_settings: executedSql ? settings : null,
+          position: executedSql ? position : null,
           expires_at: expiresAt,
           updated_at: updatedAt,
         });
@@ -87,21 +92,36 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
     let previous = viewer.getSnapshot();
     let executedSql = start.executedSql;
     let settings = start.settings;
-    persist(previous.sqlDraft, executedSql, settings, start.updatedAt);
+    let position = start.position;
+    persist(previous.sqlDraft, executedSql, settings, position, start.updatedAt);
     const unsubscribe = viewer.subscribe(() => {
       const next = viewer.getSnapshot();
       const resultChanged = next.queryResult !== previous.queryResult;
       const settingsChanged = next.grid !== previous.grid || next.columns !== previous.columns;
-      const nextExecuted = resultChanged || settingsChanged ? (next.queryResult?.sql ?? null) : executedSql;
-      const nextSettings = resultChanged || settingsChanged ? { grid: next.grid, columns: next.columns } : settings;
+      const positionChanged = next.position !== previous.position;
+      const visibleChanged = resultChanged || settingsChanged || (positionChanged && next.queryResult !== null);
+      const nextExecuted = visibleChanged ? (next.queryResult?.sql ?? null) : executedSql;
+      const nextSettings = visibleChanged ? { grid: next.grid, columns: next.columns } : settings;
+      const nextPosition = visibleChanged || positionChanged ? next.position : position;
       const changed =
-        next.sqlDraft !== previous.sqlDraft || nextExecuted !== executedSql || !_.isEqual(nextSettings, settings);
+        next.sqlDraft !== previous.sqlDraft ||
+        nextExecuted !== executedSql ||
+        !_.isEqual(nextSettings, settings) ||
+        !_.isEqual(nextPosition, position);
       previous = next;
       executedSql = nextExecuted;
       settings = nextSettings;
-      if (changed) persist(next.sqlDraft, executedSql, settings);
+      position = nextPosition;
+      if (changed) persist(next.sqlDraft, executedSql, settings, position);
     });
-    void viewer.recoverFileQuery(start.executedSql ?? undefined, controller.signal, start.settings ?? undefined);
+    void viewer.recoverFileQuery(
+      {
+        sql: start.executedSql ?? undefined,
+        settings: start.settings ?? undefined,
+        position: start.position ?? undefined,
+      },
+      controller.signal,
+    );
     const timer = setTimeout(
       () => {
         unsubscribe();
@@ -142,10 +162,13 @@ function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
     if (executedSql !== null) validateSql(executedSql);
     const resultSettings = value.result_settings as ResultSettings | null | undefined;
     if (resultSettings != null) validateResultSettings(resultSettings);
+    const position = value.position as ReaderPosition | null | undefined;
+    if (position != null) validateReaderPosition(position);
     return {
       sql: value.sql,
       executed_sql: executedSql,
       result_settings: executedSql ? (resultSettings ?? null) : null,
+      position: executedSql ? (position ?? null) : null,
       expires_at: value.expires_at,
       updated_at: typeof value.updated_at === "number" ? value.updated_at : 0,
     };

@@ -11,7 +11,7 @@ import { ResultArea } from "./ResultArea";
 import { formatFileSize } from "./formatFileSize";
 import { usePreparedExport } from "./export/usePreparedExport";
 import { demoApi } from "./api/demoApi";
-import { EXPORT_FORMATS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/types";
+import { EXPORT_FORMATS, MAX_QUERY_ROWS, type ExportFormat, type ViewerApi, type ViewerSourceInfo } from "./api/types";
 import { WorkbookPicker } from "./workbook/WorkbookPicker";
 import type { WorkbookDataset } from "./workbook/types";
 import { rangeAddress } from "./workbook/ranges";
@@ -20,6 +20,7 @@ import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
 import type { ColumnLayout, ViewerRecovery } from "./viewer/types";
 import { FileViewerRecovery } from "./viewer/FileViewerRecovery";
+import { useViewerPosition } from "./viewer/useViewerPosition";
 import { mantineTheme } from "./theme";
 import { COMPACT_QUERY } from "./viewer/compactReader";
 
@@ -117,6 +118,12 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       ? sourceInfo.reader.format === "xlsx"
       : Boolean(sourceInfo?.filename.toLowerCase().endsWith(".xlsx"));
   const recoverFile = Boolean(recovery && api.state && !isWorkbook);
+  const position = useViewerPosition({
+    viewer,
+    generation: state.gridGeneration,
+    resultId: queryResult?.resultId,
+    enabled: recoverFile,
+  });
   const selectingWorkbook = isWorkbook && state.initialViewResolved && (choosing || !dataset);
   const startupLoading =
     !queryResult &&
@@ -138,7 +145,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     [api, dataset?.dataset_id],
   );
   const finishWorkbookSelection = useCallback((selectedDataset: WorkbookDataset) => {
-    const needsQuery = selectedDataset.row_count > 100_000;
+    const needsQuery = selectedDataset.row_count > MAX_QUERY_ROWS;
     setPendingFocus(window.matchMedia(COMPACT_QUERY).matches ? (needsQuery ? "query" : "controls") : null);
     setSelectionRevision((current) => current + 1);
     setJsonOpened(false);
@@ -191,13 +198,13 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       recoverFile ||
       !state.initialViewResolved ||
       viewer.getSnapshot().startupError ||
-      (isWorkbook && (!dataset || dataset.row_count > 100_000)) ||
+      (isWorkbook && (!dataset || dataset.row_count > MAX_QUERY_ROWS)) ||
       viewer.getSnapshot().queryResult ||
       (viewer.getSnapshot().operation !== null && viewer.getSnapshot().operation !== "run")
     )
       return;
     const controller = new AbortController();
-    void viewer.loadInitialQuery(undefined, controller.signal);
+    void viewer.loadInitialQuery({}, controller.signal);
     return () => controller.abort();
   }, [viewer, sourceInfo, isWorkbook, dataset, state.initialViewResolved, recoverFile]);
 
@@ -355,6 +362,8 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     );
     return (
       <main
+        ref={position.mainRef}
+        onScroll={position.onPageScroll}
         className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${embedded ? " viewer--embedded" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
@@ -448,7 +457,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
                 {warning}
               </p>
             ))}
-            {dataset.row_count > 100_000 && !queryResult && (
+            {dataset.row_count > MAX_QUERY_ROWS && !queryResult && (
               <p role="status">
                 Selection imported. Add WHERE, an aggregation, or LIMIT to return at most 100,000 rows, then run the
                 query.
@@ -505,6 +514,9 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
                 firstBlockState={state.firstBlockState}
                 columnLayout={state.columns}
                 onColumnLayoutChange={observeColumnLayout}
+                initialPosition={recoverFile ? state.position : null}
+                onPositionChange={recoverFile ? position.onGridPositionChange : undefined}
+                onViewportReady={recoverFile ? position.restorePage : undefined}
               />
             </div>
             {(jsonOpened || resultView === "json") && (

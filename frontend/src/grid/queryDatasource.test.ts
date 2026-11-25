@@ -20,6 +20,30 @@ const firstBlock: QueryRowBlock = {
 describe("SQL datasource", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("reuses a preflighted nonzero page and applies its terminal count only to the same grid context", async () => {
+    const cached = {
+      ...firstBlock,
+      start_row: 50,
+      rows: Array.from({ length: 10 }, () => [4, "active"]),
+      end_of_result: true,
+    };
+    const fetchRows = vi.fn(async (request: QueryRowsRequest) => ({ ...firstBlock, start_row: request.start_row }));
+    const datasource = createQueryDatasource({
+      resultId: RESULT_ID,
+      firstBlock: cached,
+      onError: vi.fn(),
+      onLoading: vi.fn(),
+      fetchRows,
+    });
+    expect((await _load(datasource, 0, 50)).lastRow).toBe(60);
+    expect((await _load(datasource, 50, 100)).lastRow).toBe(60);
+    expect(fetchRows).toHaveBeenCalledOnce();
+    const changed = await _load(datasource, 0, 50, [], { status: { kind: "values", values: ["other"] } });
+    expect(changed.lastRow).toBeUndefined();
+    expect(fetchRows).toHaveBeenCalledTimes(2);
+    datasource.destroy!();
+  });
+
   it("fails an in-flight read only once when it is destroyed", async () => {
     const reply = _deferred<QueryRowBlock>();
     const fetchRows = vi.fn(() => reply.promise);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, StrictMode } from "react";
-import { cleanup, render, type RenderResult } from "@testing-library/react";
+import { cleanup, render, within, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/types";
@@ -31,6 +31,15 @@ const selected = workbookDatasetFactory.build({
   warnings: ["Uses saved formula results."],
 });
 beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
     media: query,
@@ -457,17 +466,11 @@ describe("SQL draft and result lifecycle", () => {
       expect(drawer.textContent).toContain("Save unavailable");
       expect(ui.container.textContent).not.toContain("Save unavailable");
 
-      const exportSelect = drawer.querySelector<HTMLSelectElement>('select[aria-label="Export Query Result"]')!;
-      await act(async () => {
-        exportSelect.value = "csv";
-        exportSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const exportSelect = drawer.querySelector<HTMLInputElement>('input[aria-label="Export Query Result"]')!;
+      await _chooseControlOption(exportSelect, "csv");
       expect(drawer.textContent).toContain("Export unavailable");
       expect(ui.container.textContent).not.toContain("Export unavailable");
-      await act(async () => {
-        exportSelect.value = "csv";
-        exportSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      await _chooseControlOption(exportSelect, "csv");
       expect(drawer.querySelector<HTMLInputElement>('[aria-label="CSV download link"]')?.value).toContain(
         "/api/export/ready",
       );
@@ -601,11 +604,8 @@ describe("private saved views", () => {
       await flushMetadata();
       await click(ui.container, "Controls");
       const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
-      const views = drawer.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
-      await act(async () => {
-        views.value = `private:${view.id}`;
-        views.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const views = drawer.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
+      await _chooseControlOption(views, `private:${view.id}`);
       await click(drawer, "View Actions");
       await click(drawer, "Share View");
       const name = document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')!;
@@ -693,12 +693,12 @@ describe("private saved views", () => {
     const ui = await mount(api);
     try {
       await flushMetadata();
-      const dropdown = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
-      expect([...dropdown.options].map((option) => option.value)).toContain(`private:${original.id}`);
-      await act(async () => {
-        dropdown.value = `private:${original.id}`;
-        dropdown.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const dropdown = ui.container.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
+      await act(async () => dropdown.click());
+      expect(
+        [...ui.container.querySelectorAll('[role="option"]')].map((option) => option.getAttribute("value")),
+      ).toContain(`private:${original.id}`);
+      await _chooseControlOption(dropdown, `private:${original.id}`);
       await click(ui.container, "View Actions");
       expect(ui.container.textContent).toContain("Share View");
       await click(ui.container, "Share View");
@@ -707,7 +707,7 @@ describe("private saved views", () => {
           .querySelector("[role=dialog] form")!
           .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
-      const otherControl = ui.container.querySelector<HTMLOptionElement>('option[value="dark"]')!.parentElement!;
+      const otherControl = ui.container.querySelector<HTMLInputElement>('[aria-label="Theme"]')!;
       if (focusMoved) await act(async () => otherControl.focus());
       await act(async () => finishShare());
       await flushMetadata();
@@ -717,12 +717,23 @@ describe("private saved views", () => {
         name: "Orders",
         operation_id: expect.stringMatching(/^[a-f0-9]{32}$/),
       });
-      expect(dropdown.value).toBe(`shared:${"b".repeat(32)}`);
+      expect(dropdown.value).toBe("Orders");
       expect(document.activeElement).toBe(focusMoved ? otherControl : dropdown);
       expect(button(ui.container, "Update Shared View")).toBeDefined();
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Orders · Shared");
-      expect(ui.container.querySelectorAll('optgroup[label="Private Views"] option')).toHaveLength(1);
-      expect(ui.container.querySelectorAll('optgroup[label="Shared Views"] option')).toHaveLength(1);
+      await act(async () => dropdown.click());
+      expect(
+        within(within(ui.container).getByRole("group", { name: "Private Views", hidden: true })).getAllByRole(
+          "option",
+          { hidden: true },
+        ),
+      ).toHaveLength(1);
+      expect(
+        within(within(ui.container).getByRole("group", { name: "Shared Views", hidden: true })).getAllByRole("option", {
+          hidden: true,
+        }),
+      ).toHaveLength(1);
+      await act(async () => dropdown.click());
       await click(ui.container, "Update Shared View");
       await flushMetadata();
       expect(api.state.updateShared).toHaveBeenCalledWith(
@@ -735,7 +746,7 @@ describe("private saved views", () => {
       await click(ui.container, "Copy to Private");
       await flushMetadata();
       expect(api.state.copyToPrivate).toHaveBeenCalledWith({ shared_view_id: "b".repeat(32), expected_revision: 2 });
-      expect(dropdown.value).toBe(`private:${original.id}`);
+      expect(dropdown.value).toBe("Orders");
       expect(document.activeElement).toBe(dropdown);
       expect(button(ui.container, "Update Private View")).toBeDefined();
       expect(ui.container.querySelector<HTMLTextAreaElement>('[aria-label="SQL query"]')?.value).toBe(
@@ -879,9 +890,7 @@ describe("private saved views", () => {
         pending = viewer.applyView(definition);
       });
       expect(
-        ui.container
-          .querySelector<HTMLSelectElement>('.viewer__select-control select option[value="table"]')
-          ?.parentElement?.hasAttribute("disabled"),
+        ui.container.querySelector<HTMLInputElement>('[role="combobox"][aria-label="View"]')?.hasAttribute("disabled"),
       ).toBe(true);
       await act(async () => {
         finish({
@@ -932,12 +941,9 @@ describe("private saved views", () => {
     const ui = await mount(api, true);
     try {
       await flushMetadata();
-      const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
+      const views = ui.container.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
       expect(views.disabled).toBe(false);
-      await act(async () => {
-        views.value = `private:${view.id}`;
-        views.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      await _chooseControlOption(views, `private:${view.id}`);
       expect(button(ui.container, "Open View")).toBeUndefined();
       expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(view.definition, expect.any(AbortSignal));
       await act(async () => identify({ kind: "generated", filename: "orders.parquet" }));
@@ -1007,11 +1013,8 @@ describe("private saved views", () => {
       ui = await mount(api);
       await flushMetadata();
       expect(api.fetchRun).not.toHaveBeenCalled();
-      const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
-      await act(async () => {
-        views.value = `private:${records[0].id}`;
-        views.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const views = ui.container.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
+      await _chooseControlOption(views, `private:${records[0].id}`);
       expect(api.workbook!.select).not.toHaveBeenCalled();
       expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(records[0].definition, expect.any(AbortSignal));
       expect(api.fetchRun).not.toHaveBeenCalled();
@@ -1020,26 +1023,20 @@ describe("private saved views", () => {
       );
       expect(ui.container.querySelector("main")?.classList.contains("viewer--light")).toBe(true);
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Orders View · Private");
-      const activeViews = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
-      expect(activeViews.value).toBe(`private:${records[0].id}`);
+      const activeViews = ui.container.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
+      expect(activeViews.value).toBe(records[0].name);
 
       const result = ui.container.querySelector(".viewer__result-pane");
-      await act(async () => {
-        activeViews.value = "";
-        activeViews.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      await _chooseControlOption(activeViews, "");
       expect(api.fetchApply).toHaveBeenCalledOnce();
       expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
 
       vi.mocked(api.fetchApply).mockRejectedValueOnce(new Error("Saved filter column is missing"));
-      await act(async () => {
-        activeViews.value = `private:${records[0].id}`;
-        activeViews.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      await _chooseControlOption(activeViews, `private:${records[0].id}`);
       expect(ui.container.textContent).toContain("Saved filter column is missing");
-      expect(activeViews.value).toBe("");
+      expect(activeViews.value).toBe("New View");
       expect(ui.container.querySelector<HTMLInputElement>('[aria-label="View Name"]')?.value).toBe("");
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(button(ui.container, "Save View")).toBeDefined();
@@ -1072,11 +1069,8 @@ describe("private saved views", () => {
     try {
       await flushMetadata();
       expect(button(ui.container, "Delete Private View")).toBeUndefined();
-      const views = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')!;
-      await act(async () => {
-        views.value = `private:${view.id}`;
-        views.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      const views = ui.container.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
+      await _chooseControlOption(views, `private:${view.id}`);
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders · Private");
       expect(ui.container.textContent).not.toContain("Opened “Active Orders”.");
       expect(button(ui.container, "Update Private View")).toBeDefined();
@@ -1089,9 +1083,7 @@ describe("private saved views", () => {
       await act(async () => deleteButton.click());
       expect(api.state!.deleteView).not.toHaveBeenCalled();
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Active Orders · Private");
-      expect(ui.container.querySelector<HTMLSelectElement>('select[aria-label="Saved Views"]')?.value).toBe(
-        `private:${view.id}`,
-      );
+      expect(ui.container.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')?.value).toBe(view.name);
       expect(ui.container.querySelector(".viewer__result-pane")).toBe(result);
       expect(records).toEqual([view]);
 
@@ -1256,4 +1248,15 @@ function inspectionFor(dataset: WorkbookDataset): WorkbookInspection {
     row_count: dataset.row_count,
     warnings: dataset.warnings,
   };
+}
+
+async function _chooseControlOption(control: HTMLInputElement, value: string): Promise<void> {
+  expect(control).not.toBeNull();
+  expect(control.disabled).toBe(false);
+  if (control.getAttribute("aria-expanded") !== "true") await act(async () => control.click());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (item) => item.getAttribute("value") === value,
+  );
+  expect(option).toBeDefined();
+  await act(async () => option!.click());
 }

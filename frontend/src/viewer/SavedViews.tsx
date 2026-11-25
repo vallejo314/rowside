@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button, Menu, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Menu, TextInput } from "@mantine/core";
 import type { ViewerController } from "./ViewerController";
 import type { useStoredViewer } from "./useStoredViewer";
 import type { SavedView, ViewOperationOutcome } from "./types";
 import { ShareViewMenu } from "./ShareViewMenu";
 import { createShareOperationId } from "./shareOperation";
+import { ControlSelect } from "./ControlSelect";
 import classes from "./SavedViews.module.css";
 
 type SavedViewRenderContext = {
@@ -40,7 +41,7 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
   const reportShareDialog = useCallback((open: boolean) => setShareDialogKey(open ? key : null), [key]);
   const [opening, setOpening] = useState(false);
   const [shareAttempt, setShareAttempt] = useState<{ signature: string; id: string } | null>(null);
-  const selector = useRef<HTMLSelectElement>(null);
+  const selector = useRef<HTMLInputElement>(null);
   const actionMenuTrigger = useRef<HTMLButtonElement>(null);
   const actionMenuDropdown = useRef<HTMLDivElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -199,16 +200,16 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
   const controls = (
     <div className="saved-views__controls" role="group" aria-label="Saved Views">
       <div className="saved-views__group">
-        <label className={classes.field}>
+        <div className={`saved-views__field ${classes.field}`}>
           <span className={classes.label}>Saved Views</span>
-          <NativeSelect
+          <ControlSelect
             className={classes.control}
             ref={selector}
             aria-label="Saved Views"
             value={selected ? `${selected.kind}:${selected.id}` : ""}
             disabled={!stored.data || disabled || busy}
-            onChange={(event) => {
-              const value = event.target.value;
+            onChange={(value) => {
+              if (value === null) return;
               const view = stored.data?.views.find((item) => `${item.kind}:${item.id}` === value);
               if (view) {
                 void open(view);
@@ -218,27 +219,26 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
               setNameDraft(null);
               setError(null);
             }}
-          >
-            <option value="">New View</option>
-            {selected && !stored.data?.views.some((item) => item.id === selected.id && item.kind === selected.kind) && (
-              <option value={`${selected.kind}:${selected.id}`}>{selected.name}</option>
-            )}
-            {(["private", "shared"] as const).map((kind) => (
-              <optgroup key={kind} label={kind === "private" ? "Private Views" : "Shared Views"}>
-                {stored.data?.views
+            data={[
+              { value: "", label: "New View" },
+              ...(selected && !stored.data?.views.some((item) => item.id === selected.id && item.kind === selected.kind)
+                ? [{ value: `${selected.kind}:${selected.id}`, label: selected.name }]
+                : []),
+              ...(["private", "shared"] as const).map((kind) => ({
+                group: kind === "private" ? "Private Views" : "Shared Views",
+                items: (stored.data?.views ?? [])
                   .filter((view) => view.kind === kind)
-                  .map((view) => (
-                    <option key={view.id} value={`${kind}:${view.id}`}>
-                      {view.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </NativeSelect>
-        </label>
+                  .map((view) => ({
+                    value: `${kind}:${view.id}`,
+                    label: selected?.kind === kind && selected.id === view.id ? selected.name : view.name,
+                  })),
+              })),
+            ]}
+          />
+        </div>
       </div>
       <div className="saved-views__group">
-        <label className={classes.field}>
+        <label className={`saved-views__field ${classes.field}`}>
           <span className={classes.label}>View Name</span>
           <TextInput
             className={classes.control}

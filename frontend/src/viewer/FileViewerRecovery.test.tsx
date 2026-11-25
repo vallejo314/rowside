@@ -66,6 +66,7 @@ it("restores an unfinished draft after bootstrap without executing it", async ()
     executed_sql: DEFAULT_SQL,
     result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
     position: null,
+    result_view: "table",
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
   });
@@ -76,6 +77,70 @@ it("restores an unfinished draft after bootstrap without executing it", async ()
   reloaded.rerender(<FileViewerRecovery viewer={next} identity={IDENTITY} recovery={recovery} ready />);
   expect(next.getSnapshot().sqlDraft).toBe("SELECT status FROM data WHERE");
   expect(run.mock.calls.map(([request]) => request.sql)).toEqual([DEFAULT_SQL, DEFAULT_SQL]);
+});
+
+it("restores JSON selection across grants while keeping a newer draft separate", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const first = _readyViewer();
+  const initial = render(<FileViewerRecovery viewer={first} identity={IDENTITY} recovery={recovery} ready />);
+  await waitFor(() => expect(first.getSnapshot().queryResult).not.toBeNull());
+  await act(async () => {
+    first.setResultView("json");
+    first.setSqlDraft("SELECT unfinished WHERE");
+  });
+  expect(JSON.parse(localStorage.getItem(KEY)!).result_view).toBe("json");
+  initial.unmount();
+  const next = _readyViewer();
+  render(
+    <FileViewerRecovery
+      viewer={next}
+      identity={IDENTITY}
+      recovery={{ ...recovery, reference: "b".repeat(64) }}
+      ready
+    />,
+  );
+  await waitFor(() => expect(next.getSnapshot().queryResult).not.toBeNull());
+  expect(next.getSnapshot().resultView).toBe("json");
+  expect(next.getSnapshot().sqlDraft).toBe("SELECT unfinished WHERE");
+});
+
+it("keeps a view selected while a recovered query is pending", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: DEFAULT_SQL, executed_sql: DEFAULT_SQL, result_view: "json", ...recovery }),
+  );
+  let finish!: (response: ReturnType<typeof queryRunResponseFactory.build>) => void;
+  vi.mocked(demoApi.fetchRun).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().resultView).toBe("json");
+  await act(async () => {
+    viewer.setResultView("table");
+    finish(queryRunResponseFactory.build());
+  });
+  await waitFor(() => expect(viewer.getSnapshot().queryResult).not.toBeNull());
+  expect(viewer.getSnapshot().resultView).toBe("table");
+  expect(JSON.parse(localStorage.getItem(KEY)!).result_view).toBe("table");
+});
+
+it("keeps a newer view choice when persistence mounts after source metadata", () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: "SELECT old", executed_sql: "SELECT old", result_view: "table", ...recovery }),
+  );
+  const viewer = _readyViewer();
+  viewer.setResultView("json");
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().resultView).toBe("json");
+  expect(viewer.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
+  expect(JSON.parse(localStorage.getItem(KEY)!).result_view).toBe("json");
 });
 
 it("keeps simultaneous launches separate and preserves an empty draft", async () => {
@@ -203,6 +268,7 @@ it("reruns the last successful SQL while preserving a separate unfinished draft"
     executed_sql: "SELECT id FROM data LIMIT 1",
     result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
     position: null,
+    result_view: "table",
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
   });

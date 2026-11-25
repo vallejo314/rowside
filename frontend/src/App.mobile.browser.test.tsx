@@ -1,3 +1,4 @@
+import { chooseControl } from "../test-support/chooseControl";
 import { getGridApi } from "ag-grid-community";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
@@ -11,7 +12,7 @@ import type { QueryRowsRequest, QueryRunBody, ResultViewState } from "./api/type
 import { baselineRoutes } from "../test-support/mobile/baselineFixtures";
 import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
-import { FIRST_ID, TABLE_COLUMNS, readingRows } from "../test-support/mobile/readingFixtures";
+import { FIRST_ID, TABLE_COLUMNS, readingJsonPage, readingRows } from "../test-support/mobile/readingFixtures";
 import { savedViewFactory } from "./viewer/testFactories";
 import type { StoredViewerState } from "./viewer/types";
 import { draftStorageKeys } from "./viewer/draftKeys";
@@ -23,6 +24,79 @@ const worker = setupWorker();
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
+
+it("reopens the selected JSON view after a fresh grant and retains a later Table choice", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const identity = {
+    ...state,
+    launch: {
+      thread: { channel_id: "C-JSON-VIEW", thread_ts: "1700000000.000001" },
+      message: { channel_id: "C-JSON-VIEW", message_ts: "1700000000.000001" },
+      shared_view_id: null,
+    },
+  };
+  worker.use(
+    http.get("/api/viewer/state", () => HttpResponse.json(identity)),
+    http.post("/api/viewer/query/json", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      return HttpResponse.json(readingJsonPage(body.start_row, body.end_row));
+    }),
+    http.post("/api/viewer/preferences", async ({ request }) => {
+      const body = (await request.json()) as { theme: string; expected_revision: number };
+      return HttpResponse.json({ theme: body.theme, revision: body.expected_revision + 1 });
+    }),
+    ...mswFixtureHandlers(
+      routes.filter((route) => !["/api/viewer/state", "/api/viewer/query/json"].includes(route.path)),
+    ),
+  );
+  const expires_at = Math.floor(Date.now() / 1000) + 600;
+  const firstRecovery = { reference: "6".repeat(64), expires_at };
+  const nextRecovery = { reference: "7".repeat(64), expires_at };
+  onTestFinished(() => {
+    localStorage.removeItem(draftStorageKeys(identity, firstRecovery.reference).key);
+    localStorage.removeItem(draftStorageKeys(identity, nextRecovery.reference).key);
+  });
+  const first = await render(
+    <App api={createHostedApi("synthetic-json-view-first")} embedded recovery={firstRecovery} />,
+  );
+  await expect.element(page.getByRole("columnheader", { name: /^id\b/ })).toBeVisible();
+  await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+  const picker = page.getByRole("combobox", { name: "View", exact: true });
+  await commands.mobileTap(picker.selector);
+  await expect.element(page.getByRole("option", { name: "JSON", exact: true })).toBeVisible();
+  expect(page.getByRole("option", { name: "JSON", exact: true }).element().closest('[role="dialog"]')).not.toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog", { name: "Controls", exact: true })).toBeVisible();
+  await commands.mobileTap(picker.selector);
+  await commands.mobileTap(page.getByRole("option", { name: "JSON", exact: true }).selector);
+  await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
+  await expect.poll(() => document.querySelector(".viewer__json-record")?.textContent).toContain('"End of row 1"');
+  await first.unmount();
+  const next = await render(
+    <App api={createHostedApi("synthetic-json-view-fresh")} embedded recovery={nextRecovery} />,
+  );
+  try {
+    await expect.poll(() => document.querySelector(".viewer__json-record")?.textContent).toContain('"End of row 1"');
+    await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
+    await expect.element(page.getByRole("combobox", { name: "View", exact: true })).toHaveValue("JSON");
+    await commands.mobileTap(page.getByRole("combobox", { name: "Theme", exact: true }).selector);
+    await commands.mobileTap(page.getByRole("option", { name: "Light", exact: true }).selector);
+    expect(document.querySelector("main.viewer")?.classList.contains("viewer--light")).toBe(true);
+    await chooseControl(page.getByRole("combobox", { name: "View", exact: true }), "table");
+    await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
+    await expect.element(page.getByRole("columnheader", { name: /^id\b/ })).toBeVisible();
+    await expect
+      .poll(
+        () => JSON.parse(localStorage.getItem(draftStorageKeys(identity, nextRecovery.reference).key)!)?.result_view,
+      )
+      .toBe("table");
+  } finally {
+    await next.unmount();
+  }
+});
 
 it("recovers the executed result and a newer draft when the same card receives a fresh launch", async () => {
   const { viewport } = inject("mobileProfile");
@@ -236,8 +310,8 @@ it("preserves a newer saved-view choice when source metadata arrives late", asyn
     await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
     const views = page.getByRole("combobox", { name: "Saved Views", exact: true });
     await expect.element(views).toBeEnabled();
-    await userEvent.selectOptions(views, `private:${view.id}`);
-    await expect.element(views).toHaveValue(`private:${view.id}`);
+    await chooseControl(views, `private:${view.id}`);
+    await expect.element(views).toHaveValue(view.name);
     await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
     release();
     await expect

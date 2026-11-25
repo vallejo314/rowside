@@ -14,12 +14,13 @@ type SavedSource = { kind?: "file"; file_id: string; workbook: WorkbookSelection
 type ResultSettings = { grid: ResultViewState; columns: ColumnLayout[] };
 type GridPosition = { row: number; column: string | null };
 type ReaderPosition = GridPosition & { page: number };
-type QueryRecovery = { sql?: string; settings?: ResultSettings; position?: ReaderPosition };
+type ResultView = "table" | "json";
+type QueryRecovery = { sql?: string; settings?: ResultSettings; position?: ReaderPosition; resultView?: ResultView };
 type SavedViewDefinition = ResultSettings & {
   version: 1;
   source: SavedSource;
   sql: string;
-  result_view: "table" | "json";
+  result_view: ResultView;
 };
 type ViewKind = "private" | "shared";
 type ViewerRecovery = { reference: string; expires_at: number };
@@ -89,6 +90,7 @@ export {
   type ResultSettings,
   type GridPosition,
   type ReaderPosition,
+  type ResultView,
   type QueryRecovery,
   type SavedSource,
   type SavedViewDefinition,

@@ -1,3 +1,4 @@
+import { chooseControl } from "../../test-support/chooseControl";
 /**
  * Exercise saved-view menus and file-source contracts through the real App.
  * In-memory responses keep the tests independent of Slack and the backend.
@@ -88,8 +89,8 @@ it("saves, shares, and reopens tagged file definitions through the hosted API", 
   });
   expect(apply).not.toHaveBeenCalled();
   const selector = page.getByRole("combobox", { name: "Saved Views", exact: true });
-  await userEvent.selectOptions(selector, "");
-  await userEvent.selectOptions(selector, `shared:${sharedView!.id}`);
+  await chooseControl(selector, "");
+  await chooseControl(selector, `shared:${sharedView!.id}`);
   await expect.element(page.getByRole("heading", { name: "Query · Team Orders · Shared" })).toBeVisible();
   expect(apply).toHaveBeenCalledExactlyOnceWith(sharedView!.definition);
 });

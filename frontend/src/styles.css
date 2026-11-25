@@ -354,7 +354,7 @@ body,
   inline-size: 100%;
 }
 
-.viewer__mobile-controls .saved-views__group > label {
+.viewer__mobile-controls .saved-views__field {
   flex: 1 1 10rem;
   inline-size: auto;
 }
@@ -375,6 +375,11 @@ body,
 
 .viewer__query .cm-editor {
   font-size: 0.875rem;
+}
+
+/* Keep editor suggestions below modal controls. */
+.viewer .cm-editor .cm-tooltip {
+  z-index: 100;
 }
 
 .viewer__query .cm-scroller {

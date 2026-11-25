@@ -11,6 +11,14 @@ vi.mock("./grid/gridSetup", () => ({ viewerTheme: {} }));
 vi.mock("./grid/QueryGrid", () => ({ QueryGrid: () => <div>Query result</div> }));
 
 it("resets the real editor after editing and saving a view", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,

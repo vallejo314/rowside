@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Button, Drawer, MantineProvider, NativeSelect } from "@mantine/core";
+import { Button, Drawer, MantineProvider } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { viewerTheme } from "./grid/gridSetup";
 import { SqlEditor } from "./sql/SqlEditor";
@@ -18,14 +18,14 @@ import { rangeAddress } from "./workbook/ranges";
 import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
-import type { ColumnLayout, ViewerRecovery } from "./viewer/types";
+import type { ColumnLayout, ResultView, ViewerRecovery } from "./viewer/types";
 import { FileViewerRecovery } from "./viewer/FileViewerRecovery";
+import { ControlSelect } from "./viewer/ControlSelect";
 import { useViewerPosition } from "./viewer/useViewerPosition";
 import { mantineTheme } from "./theme";
 import { COMPACT_QUERY } from "./viewer/compactReader";
 
 type ThemeMode = "light" | "dark";
-type ResultView = "table" | "json";
 type ViewerSessionProps = { api: ViewerApi; embedded: boolean; recovery?: ViewerRecovery };
 
 /** Render the selected file with SQL, result views, and export controls. */
@@ -68,6 +68,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   const [themeDraft, setThemeDraft] = useState<ThemeMode | null>(null);
   const mode = themeDraft ?? stored.data?.preferences.theme ?? "dark";
   const [jsonOpened, setJsonOpened] = useState(false);
+  if (resultView === "json" && !jsonOpened) setJsonOpened(true);
   const compact = useMediaQuery(COMPACT_QUERY, window.matchMedia(COMPACT_QUERY).matches, {
     getInitialValueInEffect: false,
   });
@@ -259,45 +260,47 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
 
   const displayControls = (
     <div className="viewer__display-controls">
-      <label className="viewer__select-control viewer__select-control--export">
-        <NativeSelect
+      <div className="viewer__select-control viewer__select-control--export">
+        <ControlSelect
           aria-label="Export Query Result"
-          value=""
+          value={null}
+          placeholder={exportFlow.exporting ? "Exporting…" : "Export Query Result"}
+          data={EXPORT_FORMATS}
           disabled={selectingWorkbook || !queryResult || exportFlow.exporting || state.operation !== null}
-          onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
-        >
-          <option value="" disabled>
-            {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
-          </option>
-          {EXPORT_FORMATS.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <label className="viewer__select-control">
+          onChange={(value) => {
+            if (value) void exportFlow.prepare(value as ExportFormat);
+          }}
+        />
+      </div>
+      <div className="viewer__select-control">
         <span className="viewer__control-label">View</span>
-        <NativeSelect
+        <ControlSelect
+          aria-label="View"
+          data={[
+            { value: "table", label: "Table" },
+            { value: "json", label: "JSON" },
+          ]}
           value={resultView}
           disabled={!queryResult || viewBusy || !state.initialViewResolved}
-          onChange={(event) => {
-            const next = event.target.value as ResultView;
-            viewer.setResultView(next);
-            if (next === "json") setJsonOpened(true);
+          onChange={(value) => {
+            if (value) viewer.setResultView(value as ResultView);
           }}
-        >
-          <option value="table">Table</option>
-          <option value="json">JSON</option>
-        </NativeSelect>
-      </label>
-      <label className="viewer__select-control">
+        />
+      </div>
+      <div className="viewer__select-control">
         <span className="viewer__control-label">Theme</span>
-        <NativeSelect value={mode} onChange={(event) => setThemeDraft(event.target.value as ThemeMode)}>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </NativeSelect>
-      </label>
+        <ControlSelect
+          aria-label="Theme"
+          value={mode}
+          data={[
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+          ]}
+          onChange={(value) => {
+            if (value) setThemeDraft(value as ThemeMode);
+          }}
+        />
+      </div>
     </div>
   );
 

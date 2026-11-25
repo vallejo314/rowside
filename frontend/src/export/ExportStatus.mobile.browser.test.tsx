@@ -1,8 +1,9 @@
+import { chooseControl } from "../../test-support/chooseControl";
 import { StrictMode } from "react";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, inject, it, onTestFinished, vi } from "vitest";
-import { commands, page, userEvent } from "vitest/browser";
+import { commands, page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { EmbeddedApp } from "../embed/EmbeddedApp";
 import { EXPIRED_EXPORT_MESSAGE } from "./usePreparedExport";
@@ -35,7 +36,7 @@ it.each(["file", "database"] as const)(
     const controls = page.getByRole("button", { name: "Controls", exact: true });
     await commands.mobileTap(controls.selector);
     const format = page.getByRole("combobox", { name: "Export Query Result", exact: true });
-    await userEvent.selectOptions(format, "csv");
+    await chooseControl(format, "csv");
     const link = page.getByRole("textbox", { name: "CSV download link", exact: true });
     await expect.element(link).toBeVisible();
     const input = link.element() as HTMLInputElement;
@@ -61,7 +62,7 @@ it.each(["file", "database"] as const)(
     await expect.element(page.getByRole("alert")).toHaveTextContent(EXPIRED_EXPORT_MESSAGE);
     expect(page.getByRole("textbox", { name: "CSV download link", exact: true }).query()).toBeNull();
     expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    await userEvent.selectOptions(format, "csv");
+    await chooseControl(format, "csv");
     await expect.element(link).toBeVisible();
     expect((link.element() as HTMLInputElement).value).not.toBe(url);
     const expectedExport = {

@@ -1,3 +1,4 @@
+import { chooseControl } from "../../test-support/chooseControl";
 import { StrictMode } from "react";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
@@ -25,6 +26,26 @@ beforeEach(async () => {
 });
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
+
+it("keeps a long Saved Views picker bounded, full-width and selectable with touch", async () => {
+  const fixture = await _openViews(80);
+  await _controls();
+  const selector = page.getByRole("combobox", { name: "Saved Views", exact: true });
+  const field = selector.element().closest<HTMLElement>(".saved-views__field")!;
+  const group = field.parentElement!;
+  expect(field.getBoundingClientRect().width).toBeGreaterThan(group.getBoundingClientRect().width * 0.95);
+  await commands.mobileTap(selector.selector);
+  const list = page.getByRole("listbox", { name: "Saved Views", exact: true });
+  await expect.element(list).toBeVisible();
+  expect(list.element().getBoundingClientRect().height).toBeLessThanOrEqual(240);
+  expect(list.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
+  const last = fixture.extraViews.at(-1)!;
+  await commands.mobileTap(page.getByRole("option", { name: last.name, exact: true }).selector);
+  await expect.element(selector).toHaveValue(last.name);
+  await commands.mobileTap(selector.selector);
+  await commands.mobileTap(page.getByRole("option", { name: last.name, exact: true }).selector);
+  expect(fixture.applies).toHaveLength(2);
+});
 
 it("keeps private drafts through reflow, opens the current shared revision, and recovers a deleted view", async () => {
   const response = _deferred<SharedViewTarget>();
@@ -56,7 +77,7 @@ it("keeps private drafts through reflow, opens the current shared revision, and 
     expect(fixture.runs).toEqual([]);
 
     const selector = page.getByRole("combobox", { name: "Saved Views", exact: true });
-    await userEvent.selectOptions(selector, `shared:${fixture.shared.id}`);
+    await chooseControl(selector, `shared:${fixture.shared.id}`);
     await expect.poll(() => sharedReads).toBe(1);
     const { viewport } = inject("mobileProfile");
     await mobileViewport(viewport.width, viewport.height);
@@ -67,16 +88,16 @@ it("keeps private drafts through reflow, opens the current shared revision, and 
       definition: { ...fixture.shared.definition, sql: "SELECT 2 AS id FROM data" },
     };
     response.resolve({ source: current.definition.source, view: current });
-    await expect.element(selector).toHaveValue(`shared:${current.id}`);
+    await expect.element(selector).toHaveValue(current.name);
     await expect.element(name).toHaveValue(current.name);
     await expect.element(editor).toHaveTextContent(current.definition.sql);
     expect(fixture.applies).toEqual([fixture.privateView.definition, current.definition]);
     await _closeControls();
     await expect.element(page.getByRole("gridcell", { name: "2", exact: true })).toBeVisible();
     await _controls();
-    await userEvent.selectOptions(selector, "");
-    await userEvent.selectOptions(selector, `shared:${current.id}`);
-    await expect.element(selector).toHaveValue("");
+    await chooseControl(selector, "");
+    await chooseControl(selector, `shared:${current.id}`);
+    await expect.element(selector).toHaveValue("New View");
     await expect.element(page.getByRole("alert")).toHaveTextContent("This shared view was deleted.");
     expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
     await _closeControls();
@@ -125,10 +146,7 @@ it.each([
   await _controls();
   const name = page.getByRole("textbox", { name: "View Name", exact: true });
   await name.fill("Keep this name draft");
-  await userEvent.selectOptions(
-    page.getByRole("combobox", { name: "Saved Views", exact: true }),
-    `shared:${fixture.shared.id}`,
-  );
+  await chooseControl(page.getByRole("combobox", { name: "Saved Views", exact: true }), `shared:${fixture.shared.id}`);
   await expect.element(page.getByRole("alert")).toHaveTextContent(message);
   expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
   await expect.element(name).toHaveValue("Keep this name draft");
@@ -143,9 +161,12 @@ it.each([
   expect(fixture.runs).toEqual([]);
 });
 
-async function _openViews() {
+async function _openViews(extraCount = 0) {
   const privateView = savedViewFactory.build({ name: "Private Orders" });
   const shared = savedViewFactory.build({ kind: "shared", name: "Cached Team Orders" });
+  const extraViews = Array.from({ length: extraCount }, (_, index) =>
+    savedViewFactory.build({ name: `Saved Orders ${index + 1}` }),
+  );
   const result = queryRunResponseFactory.build({ result_id: "9".repeat(32) });
   const applies: SavedViewDefinition[] = [];
   const runs: string[] = [];
@@ -163,7 +184,7 @@ async function _openViews() {
       HttpResponse.json({
         scope: { team_id: "T1", user_id: "U1", file_id: privateView.definition.source.file_id },
         preferences: { theme: "light", revision: 0 },
-        views: [privateView, shared],
+        views: [privateView, shared, ...extraViews],
         launch: { thread: null, shared_view_id: null },
         initial_view: { source: privateView.definition.source, view: privateView },
       }),
@@ -193,7 +214,7 @@ async function _openViews() {
     </StrictMode>,
   );
   await expect.element(page.getByRole("gridcell", { name: "1", exact: true })).toBeVisible();
-  return { privateView, shared, applies, runs, requests };
+  return { privateView, shared, extraViews, applies, runs, requests };
 }
 
 async function _controls(): Promise<void> {

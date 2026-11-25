@@ -1,3 +1,5 @@
+import { chooseControl } from "../../test-support/chooseControl";
+import type { StoredViewerState } from "../viewer/types";
 import { StrictMode } from "react";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
@@ -34,6 +36,10 @@ it.each([
   { label: "a file", shared: false },
   { label: "a shared file", shared: true },
 ])("preserves $label across Controls and viewport changes", async ({ shared }) => {
+  const state = baselineRoutes("file", "dark", { fileShared: shared }).find(
+    (route) => route.path === "/api/viewer/state",
+  )!.body as StoredViewerState;
+  const selectedName = state.views[0]?.name ?? "New View";
   const requests = await _openReader("file", shared);
   const editor = page.getByRole("textbox", { name: "SQL query", exact: true });
   await expect.element(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
@@ -46,10 +52,8 @@ it.each([
   await expect.poll(() => requests.filter((request) => request.endsWith("/query/rows")).length).toBe(1);
 
   await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
-  await expect
-    .element(page.getByRole("combobox", { name: "Saved Views", exact: true }))
-    .toHaveValue(shared ? SHARED_ID : "");
-  await userEvent.selectOptions(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
+  await expect.element(page.getByRole("combobox", { name: "Saved Views", exact: true })).toHaveValue(selectedName);
+  await chooseControl(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
   const link = page.getByRole("textbox", { name: "CSV download link", exact: true });
   await expect.element(link).toBeVisible();
   const url = (link.element() as HTMLInputElement).value;
@@ -64,13 +68,11 @@ it.each([
   await expect.element(link).toHaveValue(url);
   await mobileViewport(viewport.width, viewport.height);
   await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
-  await expect
-    .element(page.getByRole("combobox", { name: "Saved Views", exact: true }))
-    .toHaveValue(shared ? SHARED_ID : "");
+  await expect.element(page.getByRole("combobox", { name: "Saved Views", exact: true })).toHaveValue(selectedName);
   await expect.element(link).toHaveValue(url);
   expect(requests).toEqual(stableRequests);
 
-  await userEvent.selectOptions(page.getByRole("combobox", { name: "View", exact: true }), "json");
+  await chooseControl(page.getByRole("combobox", { name: "View", exact: true }), "json");
   await userEvent.keyboard("{Escape}");
   await expect.poll(() => document.querySelector(".viewer__json-scroll")?.textContent).toContain("9007199254740993");
   expect(document.querySelector(".viewer__json-scroll")?.textContent).toContain('"customer_delivery_instructions"');
@@ -109,7 +111,7 @@ it("preserves a restored database result and explorer search across viewport cha
   await userEvent.keyboard("{Escape}");
   expect(requests).toEqual(stableRequests);
   await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
-  await userEvent.selectOptions(page.getByRole("combobox", { name: "Result View", exact: true }), "json");
+  await chooseControl(page.getByRole("combobox", { name: "Result View", exact: true }), "json");
   await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
   await expect.poll(() => document.querySelector(".viewer__json-scroll")?.textContent).toContain("9007199254740993");
   await expect.element(editor).toHaveTextContent(draft);
@@ -174,7 +176,7 @@ it.each(["file", "database"] as const)(
       }
       expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
       if (!exportUrl) {
-        await userEvent.selectOptions(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
+        await chooseControl(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
         const link = page.getByRole("textbox", { name: "CSV download link", exact: true });
         await expect.element(link).toBeVisible();
         exportUrl = (link.element() as HTMLInputElement).value;
@@ -193,7 +195,7 @@ it.each(["file", "database"] as const)(
       expect(currentRow.bottom).toBeLessThanOrEqual(viewport.getBoundingClientRect().bottom);
     }
     await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
-    await userEvent.selectOptions(
+    await chooseControl(
       page.getByRole("combobox", { name: kind === "file" ? "View" : "Result View", exact: true }),
       "json",
     );

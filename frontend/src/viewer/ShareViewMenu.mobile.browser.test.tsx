@@ -1,3 +1,4 @@
+import { chooseControl } from "../../test-support/chooseControl";
 import { StrictMode } from "react";
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
@@ -133,10 +134,7 @@ it("keeps newer authorization errors visible when Share reopens after a failed a
     .element(page.getByRole("dialog", { name: "Share View", exact: true }).getByRole("alert"))
     .toHaveTextContent(SHARE_ERROR);
   await commands.mobileTap(page.getByRole("button", { name: "Cancel", exact: true }).selector);
-  await userEvent.selectOptions(
-    page.getByRole("combobox", { name: "Saved Views", exact: true }),
-    `shared:${shared.id}`,
-  );
+  await chooseControl(page.getByRole("combobox", { name: "Saved Views", exact: true }), `shared:${shared.id}`);
   await expect.element(page.getByRole("alert")).toHaveTextContent(authError);
   await _openShare(trigger);
   expect(page.getByRole("dialog", { name: "Share View", exact: true }).getByRole("alert").query()).toBeNull();

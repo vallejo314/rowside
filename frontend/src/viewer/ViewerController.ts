@@ -5,6 +5,7 @@ import type {
   ColumnLayout,
   ReaderPosition,
   QueryRecovery,
+  ResultView,
   CopyToPrivateRequest,
   DeletedView,
   SavedSource,
@@ -36,7 +37,7 @@ type ViewerSnapshot = ViewerQueryState & {
   selection: WorkbookSelection | null;
   grid: ResultViewState;
   columns: ColumnLayout[];
-  resultView: "table" | "json";
+  resultView: ResultView;
   position: ReaderPosition | null;
   operation: "run" | "restore" | "select" | "save" | "share" | "copy" | "delete" | null;
   gridGeneration: number;
@@ -237,7 +238,7 @@ class ViewerController {
     return this.setSqlDraft(sql);
   };
 
-  setResultView = (resultView: "table" | "json", expectedRevision?: number): ViewOperationOutcome => {
+  setResultView = (resultView: ResultView, expectedRevision?: number): ViewOperationOutcome => {
     if (!this._matches(expectedRevision)) return this._conflict();
     if (this._exclusive()) return this._busy();
     if (resultView !== "table" && resultView !== "json") return { status: "error", message: "Invalid result view." };
@@ -365,15 +366,18 @@ class ViewerController {
 
   /** Recover a file result unless a newer user operation has started. */
   recoverFileQuery = async (recovery: QueryRecovery = {}, signal?: AbortSignal): Promise<ViewOperationOutcome> => {
-    const { sql, settings, position } = recovery;
+    const { sql, settings, position, resultView } = recovery;
     if (this._attempt !== this._initialAttempt) return this._conflict();
     if (this._state.startupError) return { status: "error", message: this._state.startupError };
+    if (resultView !== undefined && resultView !== "table" && resultView !== "json")
+      return { status: "error", message: "Invalid result view." };
     try {
       if (settings) validateResultSettings(settings);
       if (position) validateReaderPosition(position);
     } catch (error) {
       return { status: "error", message: _errorMessage(error) };
     }
+    if (resultView !== undefined && resultView !== this._state.resultView) this._publish({ resultView });
     if (
       this._state.queryResult &&
       (sql === undefined || sql === this._state.queryResult.sql) &&
@@ -650,6 +654,7 @@ class ViewerController {
     if (
       (next.sqlDraft !== undefined && next.sqlDraft !== this._state.sqlDraft) ||
       (next.activeView !== undefined && next.activeView !== this._state.activeView) ||
+      (next.queryResult === undefined && next.resultView !== undefined && next.resultView !== this._state.resultView) ||
       (next.queryResult === undefined &&
         ((next.grid !== undefined && !_.isEqual(next.grid, this._state.grid)) ||
           (next.columns !== undefined && !_.isEqual(next.columns, this._state.columns))))

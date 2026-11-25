@@ -21,7 +21,7 @@ def test_public_landing_page_disallows_connections_and_framing(client: TestClien
     assert "frame-ancestors 'none'" in landing.headers["content-security-policy"]
 
 
-def test_embed_requires_a_live_ticket_and_reports_slack_frame_policy(
+def test_embed_requires_a_live_ticket_and_enforces_slack_frame_policy(
     client: TestClient, sessions: ViewerSessions
 ) -> None:
     scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
@@ -31,12 +31,12 @@ def test_embed_requires_a_live_ticket_and_reports_slack_frame_policy(
     assert page.text == "<html>viewer</html>"
     assert page.headers["cache-control"] == "no-store"
     assert page.headers["referrer-policy"] == "no-referrer"
-    assert "frame-ancestors" not in page.headers["content-security-policy"]
+    assert "content-security-policy-report-only" not in page.headers
     assert "default-src 'none'" in page.headers["content-security-policy"]
     assert "connect-src https://viewer.example.com" in page.headers["content-security-policy"]
     ancestors = next(
         directive.strip().split()
-        for directive in page.headers["content-security-policy-report-only"].split(";")
+        for directive in page.headers["content-security-policy"].split(";")
         if directive.strip().startswith("frame-ancestors ")
     )
     assert ancestors == [
@@ -52,6 +52,7 @@ def test_embed_requires_a_live_ticket_and_reports_slack_frame_policy(
     assert reused.status_code == 403
     assert reused.headers["content-type"].startswith("text/html")
     assert reused.text == page.text
+    assert reused.headers["content-security-policy"] == page.headers["content-security-policy"]
 
 
 @pytest.mark.parametrize("ticket", [None, "", "invalid-ticket", "x" * 257])
@@ -63,6 +64,8 @@ def test_invalid_launch_navigation_returns_html_for_recovery(client: TestClient,
     assert page.headers["cache-control"] == "no-store"
     assert page.headers["referrer-policy"] == "no-referrer"
     assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert "frame-ancestors https://*.slack.com" in page.headers["content-security-policy"]
+    assert "content-security-policy-report-only" not in page.headers
 
 
 def test_assets_allow_only_the_opaque_origin_in_cors(client: TestClient) -> None:
@@ -73,8 +76,9 @@ def test_assets_allow_only_the_opaque_origin_in_cors(client: TestClient) -> None
     assert "access-control-allow-origin" not in other_origin.headers
 
 
+@pytest.mark.parametrize("disposition", ["enforce", "report"])
 def test_csp_reports_log_only_directive_and_blocked_origin(
-    client: TestClient, caplog: pytest.LogCaptureFixture
+    client: TestClient, caplog: pytest.LogCaptureFixture, disposition: str
 ) -> None:
     report = {
         "csp-report": {
@@ -82,14 +86,14 @@ def test_csp_reports_log_only_directive_and_blocked_origin(
             "blocked-uri": "https://user:private-password@mobile.example/frame?ticket=private-ticket",
             "document-uri": "https://viewer.example.com/embed/viewer?ticket=private-ticket",
             "original-policy": "private-policy",
-            "disposition": "report",
+            "disposition": disposition,
         }
     }
     with caplog.at_level(logging.INFO, logger="rowside.hosted.embed"):
         response = client.post("/embed/csp-report", json=report, headers={"Content-Type": "application/csp-report"})
     assert response.status_code == 204
     assert 'viewer_csp_violation directive="frame-ancestors" blocked_origin="https://mobile.example"' in caplog.text
-    assert "disposition=report" in caplog.text
+    assert f"disposition={disposition}" in caplog.text
     assert "private-" not in caplog.text
     assert "ticket=" not in caplog.text
 

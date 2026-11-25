@@ -105,10 +105,9 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
             f"connect-src {viewer_origin}; "
             f"img-src {viewer_origin} data:; "
             f"font-src {viewer_origin} data:; "
-            "base-uri 'none'; form-action 'none'; report-uri /embed/csp-report"
+            "base-uri 'none'; form-action 'none'; "
+            f"frame-ancestors {SLACK_FRAME_ANCESTORS}; report-uri /embed/csp-report"
         )
-        # Temporarily report framing violations while investigating Slack's mobile frame origins.
-        framing_report = f"frame-ancestors {SLACK_FRAME_ANCESTORS}; report-uri /embed/csp-report"
         return FileResponse(
             index,
             media_type="text/html",
@@ -117,7 +116,6 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
                 "Cache-Control": "no-store",
                 "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": policy,
-                "Content-Security-Policy-Report-Only": framing_report,
             },
         )
 

@@ -1,10 +1,11 @@
 import { StrictMode, useCallback, useMemo, useState } from "react";
 import { MantineProvider } from "@mantine/core";
+import { getGridApi } from "ag-grid-community";
 import { expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { FetchQueryRows, QueryRowBlock, ResultViewState } from "../api/types";
-import type { ColumnLayout } from "../viewer/types";
+import type { ColumnLayout, GridPosition } from "../viewer/types";
 import { viewerTheme } from "./gridSetup";
 import { QueryGrid } from "./QueryGrid";
 import "@mantine/core/styles.css";
@@ -20,6 +21,80 @@ const fetchRows = async () => block;
 const observedWidths: number[] = [];
 const observedFlex: Array<number | null> = [];
 const observedStates: Array<{ revision: number; state: ResultViewState }> = [];
+
+it("preserves a wheel pan through a resize round trip before the grid scroll-end callback", async () => {
+  await page.viewport(600, 700);
+  const observed: GridPosition[] = [];
+  let ready = false;
+  await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <QueryGrid
+          resultId="fast-resize"
+          firstBlock={block}
+          theme={viewerTheme}
+          fetchRows={fetchRows}
+          onPositionChange={(position) => observed.push(position)}
+          onViewportReady={() => {
+            ready = true;
+          }}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  await expect.poll(() => ready).toBe(true);
+  const viewport = document.querySelector<HTMLElement>(".ag-grid-viewport")!;
+  const geometry = await commands.resizeGridAfterWheel(page.elementLocator(viewport).selector);
+  expect(geometry.before.left).toBeGreaterThan(700);
+  expect(geometry.expanded.width).toBeGreaterThan(geometry.before.width);
+  expect(geometry.expanded.left).toBeLessThan(geometry.before.left);
+  expect(geometry.restored.width).toBe(geometry.before.width);
+  expect(observed.some((position) => position.column === "column_6")).toBe(true);
+  await expect.poll(() => viewport.scrollLeft).toBeGreaterThanOrEqual(720);
+  expect(observed.at(-1)?.column).toBe("column_6");
+  expect(observed.some((position) => position.column === "column_3")).toBe(false);
+});
+
+it("follows an animated native scrollbar click without preserving its first copied frame", async () => {
+  await page.viewport(600, 700);
+  const observed: GridPosition[] = [];
+  let ready = false;
+  const rows = (start: number, end: number): QueryRowBlock => ({
+    ...block,
+    start_row: start,
+    rows: Array.from({ length: Math.max(0, Math.min(end, 200) - start) }, (_, row) =>
+      Array.from({ length: 12 }, () => start + row),
+    ),
+    end_of_result: end >= 200,
+  });
+  await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <QueryGrid
+          resultId="scrollbar"
+          firstBlock={rows(0, 50)}
+          fetchRows={async (request) => rows(request.start_row, request.end_row)}
+          theme={viewerTheme}
+          initialPosition={{ row: 9, column: null }}
+          onPositionChange={(position) => observed.push(position)}
+          onViewportReady={() => {
+            ready = true;
+          }}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  await expect.poll(() => ready).toBe(true);
+  const viewport = document.querySelector<HTMLElement>(".ag-grid-viewport")!;
+  const scrollbar = document.querySelector<HTMLElement>(".ag-body-vertical-scroll-viewport")!;
+  await expect.poll(() => scrollbar.scrollTop).toBe(viewport.scrollTop);
+  const position = await commands.clickGridScrollbar(page.elementLocator(scrollbar).selector);
+  expect(position.top).toBeGreaterThan(position.before + 50);
+  await expect.poll(() => viewport.scrollTop).toBe(position.top);
+  const api = getGridApi(page.getByRole("grid", { name: "" }).element())!;
+  const row = Math.floor(position.top / api.getDisplayedRowAtIndex(0)!.rowHeight!);
+  await expect.poll(() => observed.at(-1)?.row).toBe(row);
+});
 
 function ResizeHarness() {
   const [layout, setLayout] = useState<ColumnLayout[]>([]);

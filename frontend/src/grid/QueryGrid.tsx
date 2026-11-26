@@ -83,11 +83,13 @@ function ResultGrid({
   onViewportReady,
 }: QueryGridProps) {
   const position = useGridPosition({ initialPosition, onPositionChange, onViewportReady });
+  const nativeScrollEnd = "onscrollend" in document.documentElement;
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copyNoticeKind, setCopyNoticeKind] = useState<CopyIssue>(null);
   const [copyBlocked, setCopyBlocked] = useState(false);
   const gridRef = useRef<AgGridReact<QueryRow>>(null);
+  const scrollTarget = useRef<HTMLElement | null>(null);
   const selectionKeyRef = useRef<string | null>(null);
   const copyAttemptRef = useRef(0);
   const columns = useMemo<ColDef<QueryRow>[]>(
@@ -137,6 +139,19 @@ function ResultGrid({
     onResultViewStateChange?.(readResultViewState(api, columnState));
     if (!onColumnLayoutChange) return;
     onColumnLayoutChange(readColumnLayout(columnState, firstBlock));
+  }
+
+  function interruptPosition(target: EventTarget | null) {
+    const api = gridRef.current?.api;
+    scrollTarget.current =
+      (target instanceof Element
+        ? target.closest<HTMLElement>(
+            ".ag-grid-viewport, .ag-body-horizontal-scroll-viewport, .ag-body-vertical-scroll-viewport",
+          )
+        : null) ??
+      api?.getGridElement()?.querySelector<HTMLElement>(".ag-grid-viewport") ??
+      null;
+    position.interrupt(api);
   }
 
   function _selectionKey() {
@@ -237,14 +252,19 @@ function ResultGrid({
       <section
         className="viewer__grid"
         aria-label="SQL query result"
-        onPointerDownCapture={() => position.interrupt(gridRef.current?.api)}
+        onPointerDownCapture={(event) => interruptPosition(event.target)}
         onPointerMoveCapture={(event) => {
-          if (event.buttons !== 0) position.interrupt(gridRef.current?.api);
+          if (event.buttons !== 0) interruptPosition(event.target);
         }}
-        onTouchMoveCapture={() => position.interrupt(gridRef.current?.api)}
-        onWheelCapture={() => position.interrupt(gridRef.current?.api)}
+        onTouchMoveCapture={(event) => interruptPosition(event.target)}
+        onWheelCapture={(event) => interruptPosition(event.target)}
+        onScrollEndCapture={(event) => {
+          // Synchronized scrollbar copies can finish before the user's scroll source.
+          const api = gridRef.current?.api;
+          if (api && event.target === scrollTarget.current) position.scrollEnded(api);
+        }}
         onKeyDownCapture={(event) => {
-          position.interrupt(gridRef.current?.api);
+          interruptPosition(event.target);
           _guardCopy(event);
         }}
       >
@@ -258,7 +278,11 @@ function ResultGrid({
           onFirstDataRendered={({ api }) => position.firstDataRendered(api)}
           onModelUpdated={({ api }) => position.reportPosition(api)}
           onBodyScroll={({ api }) => position.reportPosition(api)}
-          onBodyScrollEnd={({ api }) => position.scrollEnded(api)}
+          onBodyScrollEnd={({ api }) => {
+            // A delayed callback must not settle a newer gesture.
+            if (nativeScrollEnd) position.recoverPosition(api);
+            else position.scrollEnded(api);
+          }}
           onGridSizeChanged={({ api }) => position.resize(api)}
           onSortChanged={position.resetRow}
           onFilterChanged={position.resetRow}

@@ -9,7 +9,7 @@ type GridPositionOptions = {
   onPositionChange?: (position: GridPosition) => void;
   onViewportReady?: () => void;
 };
-type GridViewportSize = { width: number; height: number };
+type GridSize = { width: number; height: number };
 type PositionTracking = "following" | "settling" | "preserving";
 
 /** Restore an infinite grid by row and column, then report changes after rows load. */
@@ -22,7 +22,7 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
   const interrupted = useRef(false);
   const tracking = useRef<PositionTracking>(target ? "preserving" : "following");
   const previous = useRef<GridPosition>(target ?? { row: 0, column: null });
-  const viewportSize = useRef<GridViewportSize | null>(null);
+  const gridSize = useRef<GridSize | null>(null);
   const enabled = Boolean(initialPosition || onPositionChange || onViewportReady);
 
   function firstDataRendered(api: GridApi<QueryRow>) {
@@ -37,10 +37,10 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
 
   function reportPosition(api: GridApi<QueryRow>) {
     if (!enabled) return;
-    const size = _readViewportSize(api);
+    const size = _readGridSize(api);
     // Scroll clamping can arrive before AG Grid's resize callback.
-    if (viewportSize.current && !_.isEqual(viewportSize.current, size)) tracking.current = "preserving";
-    viewportSize.current = size;
+    if (size && gridSize.current && !_.isEqual(gridSize.current, size)) tracking.current = "preserving";
+    gridSize.current = size;
     const empty = api.getDisplayedRowCount() === 0;
     if (!rendered.current && !empty) return;
     const actual = empty ? { row: 0, column: null } : _readPosition(api);
@@ -60,7 +60,7 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
   function interrupt(api?: GridApi<QueryRow>) {
     interrupted.current = true;
     tracking.current = "following";
-    if (enabled && api) viewportSize.current = _readViewportSize(api);
+    if (enabled && api) gridSize.current = _readGridSize(api);
   }
 
   function resize(api: GridApi<QueryRow>) {
@@ -76,9 +76,13 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
     // The final row may still be loading when scrolling ends.
     if (tracking.current === "following") tracking.current = "settling";
     reportPosition(api);
+    recoverPosition(api);
+  }
+
+  function recoverPosition(api: GridApi<QueryRow>) {
+    if (!enabled || tracking.current !== "preserving") return;
     const actual = _readPosition(api);
-    if (tracking.current === "preserving" && actual && !_.isEqual(actual, previous.current))
-      _navigate(api, _availablePosition(api, previous.current));
+    if (actual && !_.isEqual(actual, previous.current)) _navigate(api, _availablePosition(api, previous.current));
   }
 
   function resetRow() {
@@ -87,13 +91,12 @@ function useGridPosition({ initialPosition, onPositionChange, onViewportReady }:
     tracking.current = "preserving";
   }
 
-  return { firstDataRendered, reportPosition, interrupt, resize, scrollEnded, resetRow };
+  return { firstDataRendered, reportPosition, interrupt, resize, scrollEnded, recoverPosition, resetRow };
 }
 
-function _readViewportSize(api: GridApi<QueryRow>): GridViewportSize {
-  const { left, right } = api.getHorizontalPixelRange();
-  const { top, bottom } = api.getVerticalPixelRange();
-  return { width: right - left, height: bottom - top };
+function _readGridSize(api: GridApi<QueryRow>): GridSize | null {
+  const grid = api.getGridElement();
+  return grid ? { width: grid.clientWidth, height: grid.clientHeight } : null;
 }
 
 function _availablePosition(api: GridApi<QueryRow>, target: GridPosition): GridPosition {

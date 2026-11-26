@@ -130,6 +130,20 @@ it("resets the row anchor when the grid's filter or sorting changes", () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
+it("records a pan when cached pixel-range height changes without a grid resize", () => {
+  const { api, loaded, viewport } = _grid();
+  const changed = vi.fn();
+  const { result } = renderHook(() => useGridPosition({ onPositionChange: changed }));
+  act(() => result.current.firstDataRendered(api));
+  act(() => result.current.interrupt(api));
+  viewport.top = 2400;
+  viewport.left = 100;
+  loaded.add(120);
+  vi.spyOn(api, "getVerticalPixelRange").mockReturnValue({ top: 2400, bottom: 2485 });
+  act(() => result.current.reportPosition(api));
+  expect(changed).toHaveBeenLastCalledWith({ row: 120, column: "note" });
+});
+
 it.each(["width", "height"] as const)(
   "keeps the anchor when a %s change reports clamping before resize",
   (dimension) => {
@@ -196,6 +210,23 @@ it("recovers after a completed pan and a resize round trip with no grid resize c
   expect(api.ensureColumnVisible).toHaveBeenLastCalledWith("note", "start");
 });
 
+it("ignores delayed layout recovery after newer user input", () => {
+  const { api, viewport } = _grid();
+  const changed = vi.fn();
+  const { result } = renderHook(() => useGridPosition({ onPositionChange: changed }));
+  act(() => result.current.firstDataRendered(api));
+  act(() => result.current.interrupt(api));
+  viewport.left = 150;
+  act(() => result.current.scrollEnded(api));
+  act(() => result.current.interrupt(api));
+  act(() => result.current.recoverPosition(api));
+  viewport.left = 0;
+  act(() => result.current.reportPosition(api));
+  act(() => result.current.scrollEnded(api));
+  expect(changed).toHaveBeenLastCalledWith({ row: 0, column: null });
+  expect(api.ensureColumnVisible).not.toHaveBeenCalled();
+});
+
 it("waits for the last scrolled-to row before preserving a completed pan", () => {
   const { api, loaded, viewport } = _grid();
   const changed = vi.fn();
@@ -222,6 +253,7 @@ function _grid(count = 300) {
   const viewport = { top: 0, left: 0, width: 100, height: 100 };
   const loaded = new Set([0]);
   const api = {
+    getGridElement: () => ({ clientWidth: viewport.width, clientHeight: viewport.height }),
     getDisplayedRowCount: () => count,
     isLastRowIndexKnown: () => true,
     setRowCount: vi.fn((value: number) => {

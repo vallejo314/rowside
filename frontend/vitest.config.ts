@@ -8,6 +8,7 @@ import {
   mobileProfiles,
 } from "./test-support/mobileProfiles.ts";
 import { mobileTap, resetMobilePageScale, mobilePan } from "./test-support/mobile/commands.ts";
+import { resizeGridAfterWheel, clickGridScrollbar } from "./test-support/gridCommands.ts";
 
 const mobileProfileIds =
   process.env.ROWSIDE_MOBILE_MATRIX === "1" ? MOBILE_MATRIX_PROFILE_IDS : MOBILE_SMOKE_PROFILE_IDS;
@@ -56,9 +57,10 @@ export default defineConfig({
           testTimeout: 15_000,
           browser: {
             enabled: true,
-            provider: playwright(),
+            provider: playwright({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } }),
             instances: [{ browser: "chromium" }],
             headless: true,
+            commands: { resizeGridAfterWheel, clickGridScrollbar },
           },
         },
       },

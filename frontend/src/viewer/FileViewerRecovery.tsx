@@ -2,8 +2,14 @@ import { readLocalStorageValue, useLocalStorage } from "@mantine/hooks";
 import _ from "lodash";
 import { useEffect, useRef } from "react";
 import type { ViewerController } from "./ViewerController";
-import type { ReaderPosition, ResultSettings, ResultView, ViewerRecovery } from "./types";
-import { MAX_SQL_CHARACTERS, validateReaderPosition, validateResultSettings, validateSql } from "./validation";
+import type { JsonPosition, ReaderPosition, ResultSettings, ResultView, ViewerRecovery } from "./types";
+import {
+  MAX_SQL_CHARACTERS,
+  validateJsonPosition,
+  validateReaderPosition,
+  validateResultSettings,
+  validateSql,
+} from "./validation";
 import { DRAFT_STORAGE_PREFIX, draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 
 type FileCheckpoint = {
@@ -11,6 +17,7 @@ type FileCheckpoint = {
   executed_sql: string | null;
   result_settings: ResultSettings | null;
   position: ReaderPosition | null;
+  json_position: JsonPosition | null;
   result_view: ResultView | null;
   expires_at: number;
   updated_at: number;
@@ -21,6 +28,7 @@ type RecoveryStart = {
   executedSql: string | null;
   settings: ResultSettings | null;
   position: ReaderPosition | null;
+  jsonPosition: JsonPosition | null;
   resultView: ResultView;
   updatedAt: number;
 };
@@ -69,65 +77,68 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
           accepted?.result_settings ??
           (current.queryResult?.sql === executedSql ? { grid: current.grid, columns: current.columns } : null),
         position: accepted?.position ?? (current.queryResult?.sql === executedSql ? current.position : null),
+        jsonPosition:
+          accepted?.json_position ?? (current.queryResult?.sql === executedSql ? current.jsonPosition : null),
         resultView: accepted?.result_view ?? current.resultView,
         updatedAt: accepted ? accepted.updated_at : Date.now(),
       };
       restored.current = start;
     }
-    const persist = (
-      sql: string,
-      executedSql: string | null,
-      settings: ResultSettings | null,
-      position: ReaderPosition | null,
-      resultView: ResultView,
-      updatedAt = Date.now(),
-    ) => {
-      if (sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeCheckpoint();
+    const persist = (checkpoint: FileCheckpoint) => {
+      if (checkpoint.sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeCheckpoint();
       else
         setCheckpoint({
-          sql,
-          executed_sql: executedSql,
-          result_settings: executedSql ? settings : null,
-          position: executedSql ? position : null,
-          result_view: resultView,
-          expires_at: expiresAt,
-          updated_at: updatedAt,
+          ...checkpoint,
+          result_settings: checkpoint.executed_sql ? checkpoint.result_settings : null,
+          position: checkpoint.executed_sql ? checkpoint.position : null,
+          json_position: checkpoint.executed_sql ? checkpoint.json_position : null,
         });
     };
     let previous = viewer.getSnapshot();
-    let executedSql = start.executedSql;
-    let settings = start.settings;
-    let position = start.position;
-    let resultView = start.resultView;
-    persist(previous.sqlDraft, executedSql, settings, position, resultView, start.updatedAt);
+    let checkpoint: FileCheckpoint = {
+      sql: previous.sqlDraft,
+      executed_sql: start.executedSql,
+      result_settings: start.settings,
+      position: start.position,
+      json_position: start.jsonPosition,
+      result_view: start.resultView,
+      expires_at: expiresAt,
+      updated_at: start.updatedAt,
+    };
+    persist(checkpoint);
     const unsubscribe = viewer.subscribe(() => {
       const next = viewer.getSnapshot();
       const resultChanged = next.queryResult !== previous.queryResult;
       const settingsChanged = next.grid !== previous.grid || next.columns !== previous.columns;
       const positionChanged = next.position !== previous.position;
-      const visibleChanged = resultChanged || settingsChanged || (positionChanged && next.queryResult !== null);
-      const nextExecuted = visibleChanged ? (next.queryResult?.sql ?? null) : executedSql;
-      const nextSettings = visibleChanged ? { grid: next.grid, columns: next.columns } : settings;
-      const nextPosition = visibleChanged || positionChanged ? next.position : position;
-      const nextResultView = next.resultView !== previous.resultView ? next.resultView : resultView;
-      const changed =
-        next.sqlDraft !== previous.sqlDraft ||
-        nextExecuted !== executedSql ||
-        !_.isEqual(nextSettings, settings) ||
-        !_.isEqual(nextPosition, position) ||
-        nextResultView !== resultView;
+      const jsonPositionChanged = next.jsonPosition !== previous.jsonPosition;
+      const visibleChanged =
+        resultChanged || settingsChanged || ((positionChanged || jsonPositionChanged) && next.queryResult !== null);
+      const updated: FileCheckpoint = {
+        ...checkpoint,
+        sql: next.sqlDraft,
+        executed_sql: visibleChanged ? (next.queryResult?.sql ?? null) : checkpoint.executed_sql,
+        result_settings: visibleChanged ? { grid: next.grid, columns: next.columns } : checkpoint.result_settings,
+        position: visibleChanged || positionChanged ? next.position : checkpoint.position,
+        json_position:
+          resultChanged || jsonPositionChanged || !_.isEqual(next.grid, previous.grid)
+            ? next.jsonPosition
+            : checkpoint.json_position,
+        result_view: next.resultView !== previous.resultView ? next.resultView : checkpoint.result_view,
+      };
+      const changed = !_.isEqual(updated, checkpoint);
       previous = next;
-      executedSql = nextExecuted;
-      settings = nextSettings;
-      position = nextPosition;
-      resultView = nextResultView;
-      if (changed) persist(next.sqlDraft, executedSql, settings, position, resultView);
+      if (changed) {
+        checkpoint = { ...updated, updated_at: Date.now() };
+        persist(checkpoint);
+      }
     });
     void viewer.recoverFileQuery(
       {
         sql: start.executedSql ?? undefined,
         settings: start.settings ?? undefined,
         position: start.position ?? undefined,
+        jsonPosition: start.jsonPosition,
         resultView: start.resultView,
       },
       controller.signal,
@@ -174,6 +185,8 @@ function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
     if (resultSettings != null) validateResultSettings(resultSettings);
     const position = value.position as ReaderPosition | null | undefined;
     if (position != null) validateReaderPosition(position);
+    const jsonPosition = value.json_position as JsonPosition | null | undefined;
+    if (jsonPosition != null) validateJsonPosition(jsonPosition);
     const resultView = value.result_view ?? null;
     if (resultView !== null && resultView !== "table" && resultView !== "json") return null;
     return {
@@ -181,6 +194,7 @@ function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
       executed_sql: executedSql,
       result_settings: executedSql ? (resultSettings ?? null) : null,
       position: executedSql ? (position ?? null) : null,
+      json_position: executedSql ? (jsonPosition ?? null) : null,
       result_view: resultView,
       expires_at: value.expires_at,
       updated_at: typeof value.updated_at === "number" ? value.updated_at : 0,

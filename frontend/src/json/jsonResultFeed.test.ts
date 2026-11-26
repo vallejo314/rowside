@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   appendJsonPage,
+  createJsonFeed,
   EMPTY_JSON_FEED,
   JSON_PAGE_SIZE,
   jsonLineAt,
@@ -21,6 +22,57 @@ function page(startRow: number, endOfResult: boolean) {
 }
 
 describe("JSON result feed", () => {
+  it("loads a resumed window directly and numbers its lines locally", () => {
+    const empty = createJsonFeed(75);
+    expect(nextJsonPageStart(empty, 75, 75, 10)).toBe(75);
+    const first = appendJsonPage(empty, page(75, false));
+    expect(jsonRecordAt(first, 75)).toMatchObject({ row: 76, firstLine: 2 });
+    expect(jsonLineAt(first, 86)).toBe(19);
+    expect(nextJsonPageStart(first, 75, 99, 10)).toBe(100);
+    const last = appendJsonPage(first, {
+      start_row: 100,
+      records: ['{\n  "id": 101\n}'],
+      end_of_result: true,
+    });
+    expect(last.startRow).toBe(75);
+    expect(jsonRecordAt(last, 100)).toMatchObject({ row: 101, firstLine: 37 });
+    expect(last.nextLine).toBe(40);
+    expect(nextJsonPageStart(last, 100, 100, 10)).toBeNull();
+  });
+
+  it("accepts an empty first page when the resumed window is past the result end", () => {
+    const feed = appendJsonPage(createJsonFeed(75), { start_row: 75, records: [], end_of_result: true });
+    expect(feed.nextRow - feed.startRow).toBe(0);
+    expect(feed.nextLine).toBe(2);
+    expect(nextJsonPageStart(feed, 75, 75, 10)).toBeNull();
+  });
+
+  it("refetches evicted resumed pages without requesting preceding objects", () => {
+    let feed = createJsonFeed(100);
+    for (let index = 0; index < 12; index++) {
+      feed = appendJsonPage(feed, page(100 + index * JSON_PAGE_SIZE, index === 11));
+      expect(feed.pages.size).toBeLessThanOrEqual(MAX_CACHED_JSON_PAGES);
+    }
+    expect(feed.pages.has(100)).toBe(false);
+    expect(nextJsonPageStart(feed, 100, 102, 10)).toBe(100);
+    feed = restoreJsonPage(feed, page(100, false));
+    expect(jsonRecordAt(feed, 100)).toMatchObject({ row: 101, firstLine: 2 });
+    expect(jsonLineAt(feed, 111)).toBe(19);
+    expect(nextJsonPageStart(feed, 100, 102, 10)).toBeNull();
+    expect(() => restoreJsonPage(feed, page(0, false))).toThrow("rows changed");
+    expect(() => restoreJsonPage(feed, page(400, true))).toThrow("rows changed");
+  });
+
+  it("rejects a skipped page inside a resumed window", () => {
+    const feed = appendJsonPage(createJsonFeed(100), page(100, false));
+    expect(() => appendJsonPage(feed, page(150, false))).toThrow("rows changed");
+    expect(() => appendJsonPage(feed, { start_row: 125, records: [], end_of_result: true })).toThrow("rows changed");
+  });
+
+  it.each([-25, 1, 25.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])("rejects invalid window start %s", (start) => {
+    expect(() => createJsonFeed(start)).toThrow(RangeError);
+  });
+
   it("rejects an empty tail after a page already promised more rows", () => {
     const first = appendJsonPage(EMPTY_JSON_FEED, page(0, false));
     expect(() => appendJsonPage(first, { start_row: 25, records: [], end_of_result: true })).toThrow("rows changed");

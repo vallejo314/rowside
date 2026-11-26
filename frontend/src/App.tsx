@@ -18,7 +18,7 @@ import { rangeAddress } from "./workbook/ranges";
 import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
-import type { ColumnLayout, ResultView, ViewerRecovery } from "./viewer/types";
+import type { ColumnLayout, JsonPosition, ResultView, ViewerRecovery } from "./viewer/types";
 import { FileViewerRecovery } from "./viewer/FileViewerRecovery";
 import { ControlSelect } from "./viewer/ControlSelect";
 import { useViewerPosition } from "./viewer/useViewerPosition";
@@ -140,6 +140,11 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   const observeColumnLayout = useCallback(
     (columns: ColumnLayout[]) => viewer.observeColumnLayout(columns, state.gridGeneration, queryResult!.resultId),
     [viewer, state.gridGeneration, queryResult],
+  );
+  const observeJsonPosition = useCallback(
+    (position: JsonPosition) =>
+      viewer.observeJsonPosition(position, state.jsonGeneration, queryResult!.resultId, gridState),
+    [viewer, state.jsonGeneration, queryResult, gridState],
   );
   const fetchSchema = useCallback(
     (signal?: AbortSignal) => api.fetchSchema({ datasetId: dataset?.dataset_id }, signal),
@@ -523,12 +528,16 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
               />
             </div>
             {(jsonOpened || resultView === "json") && (
-              <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "json"}>
+              <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "json"} inert={viewBusy}>
                 <JsonResultView
                   resultId={queryResult.resultId}
                   gridState={gridState}
                   visible={!selectingWorkbook && resultView === "json"}
                   fetchJson={api.fetchJson}
+                  initialPosition={recoverFile ? state.jsonPosition : null}
+                  restoreKey={state.jsonGeneration}
+                  onPositionChange={recoverFile ? observeJsonPosition : undefined}
+                  onViewportReady={recoverFile ? position.restorePage : undefined}
                 />
               </div>
             )}

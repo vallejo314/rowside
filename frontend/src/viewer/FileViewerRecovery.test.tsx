@@ -6,7 +6,7 @@ import { demoApi } from "../api/demoApi";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
 import { FileViewerRecovery } from "./FileViewerRecovery";
-import type { ResultSettings, ViewerRecovery } from "./types";
+import type { JsonPosition, ResultSettings, ViewerRecovery } from "./types";
 import { draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 import { savedViewFactory } from "./testFactories";
 
@@ -66,6 +66,7 @@ it("restores an unfinished draft after bootstrap without executing it", async ()
     executed_sql: DEFAULT_SQL,
     result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
     position: null,
+    json_position: null,
     result_view: "table",
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
@@ -268,6 +269,7 @@ it("reruns the last successful SQL while preserving a separate unfinished draft"
     executed_sql: "SELECT id FROM data LIMIT 1",
     result_settings: { grid: { sorts: [], filters: {} }, columns: expect.any(Array) },
     position: null,
+    json_position: null,
     result_view: "table",
     expires_at: recovery.expires_at,
     updated_at: expect.any(Number),
@@ -746,9 +748,146 @@ it.each([
   expect(other.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
 });
 
+it("recovers a JSON object offset across grants independently of the table anchor and draft", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const first = _readyViewer();
+  const ui = render(<FileViewerRecovery viewer={first} identity={IDENTITY} recovery={recovery} ready />);
+  await waitFor(() => expect(first.getSnapshot().queryResult).not.toBeNull());
+  await act(async () => {
+    const state = first.getSnapshot();
+    first.observePosition({ row: 12, column: "id", page: 0.6 }, state.gridGeneration, state.queryResult!.resultId);
+    first.setResultView("json");
+    _reportJson(first, { row: 87, offset: 0.42 });
+    first.setSqlDraft("SELECT unfinished WHERE");
+  });
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+    json_position: { row: 87, offset: 0.42 },
+    position: { row: 12, column: "id", page: 0.6 },
+    result_view: "json",
+  });
+  expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!).json_position).sort()).toEqual(["offset", "row"]);
+  ui.unmount();
+  const next = _readyViewer();
+  render(
+    <FileViewerRecovery
+      viewer={next}
+      identity={IDENTITY}
+      recovery={{ ...recovery, reference: "c".repeat(64) }}
+      ready
+    />,
+  );
+  await waitFor(() => expect(next.getSnapshot().queryResult).not.toBeNull());
+  expect(next.getSnapshot()).toMatchObject({
+    jsonPosition: { row: 87, offset: 0.42 },
+    resultView: "json",
+    sqlDraft: "SELECT unfinished WHERE",
+  });
+});
+
+it("keeps a JSON pan ahead of a late recovery response", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const viewer = _readyViewer();
+  await viewer.loadInitialQuery();
+  await viewer.recoverFileQuery({ resultView: "json" });
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({
+      sql: "SELECT old draft",
+      executed_sql: "SELECT id FROM data",
+      json_position: { row: 80, offset: 0.4 },
+      result_view: "json",
+      ...recovery,
+    }),
+  );
+  let finish!: (response: ReturnType<typeof queryRunResponseFactory.build>) => void;
+  vi.mocked(demoApi.fetchRun).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  await act(async () => {
+    _reportJson(viewer, { row: 15, offset: 0.2 });
+    finish(queryRunResponseFactory.build());
+  });
+  await waitFor(() => expect(viewer.getSnapshot().operation).toBeNull());
+  expect(viewer.getSnapshot().queryResult?.sql).toBe(DEFAULT_SQL);
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+    executed_sql: DEFAULT_SQL,
+    json_position: { row: 15, offset: 0.2 },
+  });
+});
+
+it("keeps a JSON choice made before persistence mounts", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const viewer = _readyViewer();
+  await viewer.loadInitialQuery();
+  viewer.setResultView("json");
+  _reportJson(viewer, { row: 15, offset: 0.2 });
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({
+      sql: "SELECT old",
+      executed_sql: "SELECT old",
+      json_position: { row: 80, offset: 0.4 },
+      result_view: "json",
+      ...recovery,
+    }),
+  );
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().jsonPosition).toEqual({ row: 15, offset: 0.2 });
+  expect(JSON.parse(localStorage.getItem(KEY)!).json_position).toEqual({ row: 15, offset: 0.2 });
+});
+
+it("replaces a failed recovery's pending JSON anchor when the user runs a new query", async () => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({
+      sql: DEFAULT_SQL,
+      executed_sql: "SELECT old",
+      json_position: { row: 80, offset: 0.4 },
+      result_view: "json",
+      ...recovery,
+    }),
+  );
+  vi.mocked(demoApi.fetchRun).mockRejectedValueOnce(new Error("File is unavailable"));
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  await waitFor(() => expect(viewer.getSnapshot().startupError).toBe("File is unavailable"));
+  expect(JSON.parse(localStorage.getItem(KEY)!).json_position).toEqual({ row: 80, offset: 0.4 });
+  await act(async () => viewer.runQuery(DEFAULT_SQL));
+  expect(JSON.parse(localStorage.getItem(KEY)!).json_position).toBeNull();
+});
+
+it.each([
+  { row: -1, offset: 0 },
+  { row: 100_000, offset: 0 },
+  { row: 2, offset: 1 },
+  { row: 2, offset: -0.1 },
+  { row: 2, offset: "0.5" },
+  { row: 2, offset: 0.5, rows: ["private"] },
+])("rejects an invalid JSON checkpoint position %j", (json_position) => {
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ sql: "SELECT old", executed_sql: "SELECT old", json_position, ...recovery }),
+  );
+  const viewer = _readyViewer();
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />);
+  expect(viewer.getSnapshot().sqlDraft).toBe(DEFAULT_SQL);
+  expect(viewer.getSnapshot().jsonPosition).toBeNull();
+});
+
 function RecoveryHost({ viewer, recovery }: { viewer: ViewerController; recovery: ViewerRecovery }) {
   useEffect(() => () => viewer.disconnect(), [viewer]);
   return <FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready />;
+}
+
+function _reportJson(viewer: ViewerController, position: JsonPosition) {
+  const state = viewer.getSnapshot();
+  viewer.observeJsonPosition(position, state.jsonGeneration, state.queryResult!.resultId, state.grid);
 }
 
 function _readyViewer(fileId = IDENTITY.scope.file_id): ViewerController {

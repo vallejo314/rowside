@@ -12,6 +12,7 @@ type JsonFeedRecord = {
 };
 
 type JsonFeed = {
+  startRow: number;
   pages: ReadonlyMap<number, readonly JsonFeedRecord[]>;
   pageFirstLines: readonly number[];
   pageLineCounts: readonly (readonly number[])[];
@@ -21,6 +22,7 @@ type JsonFeed = {
 };
 
 const EMPTY_JSON_FEED: JsonFeed = {
+  startRow: 0,
   pages: new Map(),
   pageFirstLines: [],
   pageLineCounts: [],
@@ -29,6 +31,13 @@ const EMPTY_JSON_FEED: JsonFeed = {
   endOfResult: false,
 };
 
+/** Start at a page boundary and count lines from the window's opening bracket. */
+function createJsonFeed(startRow = 0): JsonFeed {
+  if (!Number.isSafeInteger(startRow) || startRow < 0 || startRow % JSON_PAGE_SIZE !== 0)
+    throw new RangeError("A JSON window must start at a nonnegative page boundary.");
+  return { ...EMPTY_JSON_FEED, startRow, nextRow: startRow };
+}
+
 /** Add the next server page and retain its line counts after its text is evicted. */
 function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   if (
@@ -36,7 +45,7 @@ function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
     page.start_row !== current.nextRow ||
     page.start_row % JSON_PAGE_SIZE !== 0 ||
     page.records.length > JSON_PAGE_SIZE ||
-    (current.nextRow > 0 && page.records.length === 0) ||
+    (current.nextRow > current.startRow && page.records.length === 0) ||
     (!page.end_of_result && page.records.length !== JSON_PAGE_SIZE)
   ) {
     throw new Error(JSON_ROWS_CHANGED_MESSAGE);
@@ -49,6 +58,7 @@ function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
     return record;
   });
   return {
+    startRow: current.startRow,
     pages: _cachePage(current.pages, page.start_row, records),
     pageFirstLines: [...current.pageFirstLines, current.nextLine],
     pageLineCounts: [...current.pageLineCounts, records.map(({ lineCount }) => lineCount)],
@@ -60,7 +70,7 @@ function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
 
 /** Restore an evicted page at its original row and physical line numbers. */
 function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
-  const pageIndex = page.start_row / JSON_PAGE_SIZE;
+  const pageIndex = (page.start_row - current.startRow) / JSON_PAGE_SIZE;
   const lineCounts = current.pageLineCounts[pageIndex];
   const expectedEnd = current.endOfResult && page.start_row + page.records.length === current.nextRow;
   if (
@@ -82,11 +92,11 @@ function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   return { ...current, pages: _cachePage(current.pages, page.start_row, records) };
 }
 
-/** Choose a missing viewport page before fetching ahead at the result tail. */
+/** Refill missing pages near the viewport before loading more rows at the end. */
 function nextJsonPageStart(feed: JsonFeed, startIndex: number, endIndex: number, prefetchRows: number): number | null {
-  if (feed.nextRow === 0) return feed.endOfResult ? null : 0;
-  const firstRow = Math.max(0, Math.min(startIndex, feed.nextRow - 1) - prefetchRows);
-  const lastRow = Math.min(feed.nextRow - 1, Math.max(endIndex, 0) + prefetchRows);
+  if (feed.nextRow === feed.startRow) return feed.endOfResult ? null : feed.startRow;
+  const firstRow = Math.max(feed.startRow, Math.min(startIndex, feed.nextRow - 1) - prefetchRows);
+  const lastRow = Math.min(feed.nextRow - 1, Math.max(endIndex, feed.startRow) + prefetchRows);
   for (
     let pageStart = Math.floor(firstRow / JSON_PAGE_SIZE) * JSON_PAGE_SIZE;
     pageStart <= lastRow;
@@ -98,16 +108,18 @@ function nextJsonPageStart(feed: JsonFeed, startIndex: number, endIndex: number,
   return null;
 }
 
+/** Read a record by its zero-based row index in the query result. */
 function jsonRecordAt(feed: JsonFeed, index: number): JsonFeedRecord | undefined {
   const pageStart = Math.floor(index / JSON_PAGE_SIZE) * JSON_PAGE_SIZE;
   return feed.pages.get(pageStart)?.[index - pageStart];
 }
 
+/** Convert an absolute row index to the object's first line within this window. */
 function jsonLineAt(feed: JsonFeed, index: number): number {
-  const pageIndex = Math.floor(index / JSON_PAGE_SIZE);
+  const pageIndex = Math.floor((index - feed.startRow) / JSON_PAGE_SIZE);
   const lineCounts = feed.pageLineCounts[pageIndex];
   let line = feed.pageFirstLines[pageIndex];
-  for (let offset = 0; offset < index % JSON_PAGE_SIZE; offset += 1) line += lineCounts[offset];
+  for (let offset = 0; offset < (index - feed.startRow) % JSON_PAGE_SIZE; offset += 1) line += lineCounts[offset];
   return line;
 }
 
@@ -130,6 +142,7 @@ export {
   type JsonFeedRecord,
   type JsonFeed,
   EMPTY_JSON_FEED,
+  createJsonFeed,
   appendJsonPage,
   restoreJsonPage,
   nextJsonPageStart,

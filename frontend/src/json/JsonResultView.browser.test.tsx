@@ -1,13 +1,153 @@
 import { MantineProvider } from "@mantine/core";
 import { expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { FetchJsonPage, ResultViewState } from "../api/types";
 import { JsonResultView } from "./JsonResultView";
+import type { JsonPosition } from "../viewer/types";
 import "@mantine/core/styles.css";
 import "../styles.css";
 
 const GRID: ResultViewState = { sorts: [{ column: "id", direction: "asc" }], filters: {} };
+
+it("resumes a wrapped object directly, keeps later reading through toggles and resize, and can start over", async () => {
+  await page.viewport(1280, 800);
+  const records = _records(180);
+  const observed: JsonPosition[] = [];
+  const fetchJson = vi.fn<FetchJsonPage>(async (request) => ({
+    start_row: request.start_row,
+    records: records.slice(request.start_row, request.end_row),
+    end_of_result: request.end_row >= records.length,
+  }));
+  const observe = (position: JsonPosition) => observed.push(position);
+  const contents = (visible = true) => (
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <div className="viewer__result-pane" hidden={!visible}>
+          <JsonResultView
+            resultId="resumed"
+            gridState={GRID}
+            visible={visible}
+            fetchJson={fetchJson}
+            initialPosition={{ row: 87, offset: 0.45 }}
+            onPositionChange={observe}
+          />
+        </div>
+      </main>
+    </MantineProvider>
+  );
+  const ui = await render(contents());
+  await expect.poll(() => observed.at(-1)?.row).toBe(87);
+  expect(fetchJson.mock.calls[0][0].start_row).toBe(75);
+  expect(fetchJson.mock.calls.every(([request]) => request.start_row >= 75)).toBe(true);
+  const scroller = document.querySelector<HTMLElement>(".viewer__json-scroll")!;
+  await expect.poll(() => Math.abs(_anchorDelta(scroller, { row: 87, offset: 0.45 }))).toBeLessThan(2);
+  expect(scroller.querySelector('[data-json-row="87"] .viewer__json-line-number')?.textContent).toBe("50");
+  await userEvent.click(page.elementLocator(scroller));
+  for (let pageDown = 0; pageDown < 4 && (observed.at(-1)?.row ?? 0) <= 87; pageDown++) {
+    const top = scroller.scrollTop;
+    await userEvent.keyboard("{PageDown}");
+    await expect.poll(() => scroller.scrollTop).toBeGreaterThan(top);
+  }
+  await expect.poll(() => observed.at(-1)?.row).toBeGreaterThan(87);
+  const moved = observed.at(-1)!;
+  await ui.rerender(contents(false));
+  await ui.rerender(contents());
+  expect(document.querySelector(".viewer__json-scroll")).toBe(scroller);
+  await expect.poll(() => Math.abs(_anchorDelta(scroller, moved))).toBeLessThan(2);
+  await page.viewport(360, 800);
+  await expect.poll(() => Math.abs(_anchorDelta(scroller, moved))).toBeLessThan(2);
+  expect(fetchJson.mock.calls.every(([request]) => request.start_row >= 75)).toBe(true);
+  await userEvent.click(page.elementLocator(scroller));
+  await userEvent.keyboard("{End}");
+  await expect.poll(() => observed.at(-1)?.row).toBeGreaterThan(moved.row + 5);
+  await page.getByRole("button", { name: "Start From Beginning", exact: true }).click();
+  await expect.poll(() => fetchJson.mock.calls.some(([request]) => request.start_row === 0)).toBe(true);
+  await expect
+    .poll(() => document.querySelector('[data-json-row="0"] .viewer__json-line-number')?.textContent)
+    .toBe("2");
+  await expect.poll(() => observed.at(-1)).toEqual({ row: 0, offset: 0 });
+  await expect.element(page.elementLocator(document.querySelector(".viewer__json-scroll")!)).toHaveFocus();
+  expect(page.getByRole("button", { name: "Start From Beginning" }).query()).toBeNull();
+});
+
+it.each([0, 60, 80])("bounds a saved position when the new JSON result has %s objects", async (count) => {
+  await page.viewport(600, 700);
+  const records = _records(count);
+  const observed: JsonPosition[] = [];
+  const fetchJson = vi.fn<FetchJsonPage>(async (request) => ({
+    start_row: request.start_row,
+    records: records.slice(request.start_row, request.end_row),
+    end_of_result: request.end_row >= count,
+  }));
+  await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <JsonResultView
+          resultId="shortened"
+          gridState={GRID}
+          visible
+          fetchJson={fetchJson}
+          initialPosition={{ row: 87, offset: 0.7 }}
+          onPositionChange={(position) => observed.push(position)}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  await expect.poll(() => observed.at(-1)?.row).toBe(count < 75 ? 0 : count - 1);
+  expect(observed.at(-1)?.offset).toBe(0);
+  expect(fetchJson.mock.calls[0][0].start_row).toBe(75);
+  if (count < 75) {
+    expect(fetchJson.mock.calls.some(([request]) => request.start_row === 0)).toBe(true);
+    await expect
+      .element(page.getByText("This result ends before your saved position. Showing the beginning."))
+      .toBeVisible();
+  } else {
+    expect(fetchJson.mock.calls.some(([request]) => request.start_row < 75)).toBe(false);
+    await expect.element(page.elementLocator(document.querySelector('[data-json-row="79"]')!)).toBeVisible();
+  }
+  expect(page.getByRole("alert").query()).toBeNull();
+});
+
+it("discards a late resume response after a different result opens", async () => {
+  await page.viewport(600, 700);
+  let finish!: (value: Awaited<ReturnType<FetchJsonPage>>) => void;
+  const pending = new Promise<Awaited<ReturnType<FetchJsonPage>>>((resolve) => {
+    finish = resolve;
+  });
+  const fetchJson = vi.fn<FetchJsonPage>(async (request) =>
+    request.result_id === "old"
+      ? pending
+      : { start_row: request.start_row, records: ['{"new":true}'], end_of_result: true },
+  );
+  const ui = await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <JsonResultView
+          resultId="old"
+          gridState={GRID}
+          visible
+          fetchJson={fetchJson}
+          initialPosition={{ row: 87, offset: 0.4 }}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  await expect.poll(() => fetchJson.mock.calls.length).toBe(1);
+  const signal = fetchJson.mock.calls[0][1]!;
+  await ui.rerender(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <JsonResultView resultId="new" gridState={GRID} visible fetchJson={fetchJson} />
+      </main>
+    </MantineProvider>,
+  );
+  await expect.poll(() => document.querySelector(".viewer__json-record")?.textContent).toContain('"new"');
+  expect(signal.aborted).toBe(true);
+  finish({ start_row: 75, records: Array(25).fill('{"old":"private"}'), end_of_result: false });
+  await expect.poll(() => document.querySelector(".viewer__json-record")?.textContent).toContain('"new"');
+  expect(document.querySelector("main")?.textContent).not.toContain("private");
+});
 
 it.each([1280, 360])(
   "restores evicted JSON pages with exact digits and stable line numbers at %s pixels",
@@ -64,3 +204,18 @@ it.each([1280, 360])(
     expect(document.querySelector('[role="alert"]')).toBeNull();
   },
 );
+
+function _records(count: number): string[] {
+  return Array.from(
+    { length: count },
+    (_, row) =>
+      `{\n  "id": ${9007199254740993n + BigInt(row)},\n  "notes": ${JSON.stringify(`Delivery instructions for object ${row}. `.repeat(14))}\n}`,
+  );
+}
+
+function _anchorDelta(scroller: HTMLElement, position: JsonPosition): number {
+  const record = scroller.querySelector<HTMLElement>(`[data-json-row="${position.row}"]`);
+  if (!record) return Infinity;
+  const bounds = record.getBoundingClientRect();
+  return bounds.top + bounds.height * position.offset - scroller.getBoundingClientRect().top;
+}

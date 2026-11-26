@@ -14,7 +14,7 @@ import { mswFixtureHandlers } from "../test-support/mobile/mswFixtures";
 import { mobileViewport } from "../test-support/mobile/viewport";
 import { FIRST_ID, TABLE_COLUMNS, readingJsonPage, readingRows } from "../test-support/mobile/readingFixtures";
 import { savedViewFactory } from "./viewer/testFactories";
-import type { StoredViewerState } from "./viewer/types";
+import type { JsonPosition, StoredViewerState } from "./viewer/types";
 import { draftStorageKeys } from "./viewer/draftKeys";
 import "@mantine/core/styles.css";
 import "./styles.css";
@@ -24,6 +24,92 @@ const worker = setupWorker();
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
+
+it("recovers the JSON object offset after touch reading and a fresh grant", async () => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("file", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const identity = {
+    ...state,
+    launch: {
+      thread: { channel_id: "C-JSON-POSITION", thread_ts: "1700000000.000001" },
+      message: { channel_id: "C-JSON-POSITION", message_ts: "1700000000.000001" },
+      shared_view_id: null,
+    },
+  };
+  const jsonReads: QueryRowsRequest[] = [];
+  worker.use(
+    http.get("/api/viewer/state", () => HttpResponse.json(identity)),
+    http.post("/api/viewer/query/json", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      jsonReads.push(body);
+      return HttpResponse.json(readingJsonPage(body.start_row, body.end_row));
+    }),
+    ...mswFixtureHandlers(
+      routes.filter((route) => !["/api/viewer/state", "/api/viewer/query/json"].includes(route.path)),
+    ),
+  );
+  const expires_at = Math.floor(Date.now() / 1000) + 600;
+  const firstRecovery = { reference: "8".repeat(64), expires_at };
+  const nextRecovery = { reference: "9".repeat(64), expires_at };
+  const firstKey = draftStorageKeys(identity, firstRecovery.reference).key;
+  const nextKey = draftStorageKeys(identity, nextRecovery.reference).key;
+  localStorage.setItem(
+    firstKey,
+    JSON.stringify({
+      sql: "SELECT unfinished WHERE",
+      executed_sql: "SELECT * FROM data",
+      result_view: "json",
+      json_position: { row: 32, offset: 0.35 },
+      position: { row: 0, column: null, page: 1 },
+      ...firstRecovery,
+    }),
+  );
+  onTestFinished(() => {
+    localStorage.removeItem(firstKey);
+    localStorage.removeItem(nextKey);
+  });
+  const first = await render(
+    <App api={createHostedApi("synthetic-json-position-first")} embedded recovery={firstRecovery} />,
+  );
+  await expect.poll(() => JSON.parse(localStorage.getItem(firstKey)!)?.json_position?.row).toBe(32);
+  await expect.poll(() => document.querySelector('[data-json-row="32"]')).not.toBeNull();
+  const scroller = document.querySelector<HTMLElement>(".viewer__json-scroll")!;
+  await expect.poll(() => Math.abs(_jsonAnchorDelta(scroller, { row: 32, offset: 0.35 }))).toBeLessThan(2);
+  expect(jsonReads[0].start_row).toBe(25);
+  expect(jsonReads.every((request) => request.start_row >= 25)).toBe(true);
+  const touch = page.elementLocator(scroller);
+  await commands.mobilePan(touch.selector, { x: 0, y: 500 });
+  await expect.poll(() => JSON.parse(localStorage.getItem(firstKey)!)?.json_position?.row).toBeGreaterThan(32);
+  const moved = JSON.parse(localStorage.getItem(firstKey)!).json_position as JsonPosition;
+  await first.unmount();
+  const priorReads = jsonReads.length;
+  await mobileViewport(900, 375);
+  const next = await render(
+    <App api={createHostedApi("synthetic-json-position-next")} embedded recovery={nextRecovery} />,
+  );
+  try {
+    await expect.poll(() => document.querySelector(`[data-json-row="${moved.row}"]`)).not.toBeNull();
+    const restored = document.querySelector<HTMLElement>(".viewer__json-scroll")!;
+    await expect.poll(() => Math.abs(_jsonAnchorDelta(restored, moved))).toBeLessThan(2);
+    expect(jsonReads[priorReads].start_row).toBe(Math.floor(moved.row / 25) * 25);
+    await expect
+      .element(page.getByRole("textbox", { name: "SQL query", exact: true }))
+      .toHaveTextContent("SELECT unfinished WHERE");
+    await mobileViewport(viewport.width, viewport.height);
+    await expect.poll(() => Math.abs(_jsonAnchorDelta(restored, moved))).toBeLessThan(2);
+    expect(JSON.parse(localStorage.getItem(nextKey)!).json_position).toEqual(moved);
+    const header = document.querySelector<HTMLElement>(".viewer__json-header")!;
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    const stored = localStorage.getItem(nextKey)!;
+    expect(stored).not.toContain("End of row");
+    expect(stored).not.toContain("Delivery instructions for row");
+    expect(Object.keys(JSON.parse(stored).json_position).sort()).toEqual(["offset", "row"]);
+  } finally {
+    await next.unmount();
+  }
+});
 
 it("reopens the selected JSON view after a fresh grant and retains a later Table choice", async () => {
   const { viewport } = inject("mobileProfile");
@@ -616,6 +702,13 @@ function _gridRecoveryBlock(state: ResultViewState) {
     start_row: 0,
     end_of_result: true,
   };
+}
+
+function _jsonAnchorDelta(scroller: HTMLElement, position: JsonPosition): number {
+  const record = scroller.querySelector<HTMLElement>(`[data-json-row="${position.row}"]`);
+  if (!record) return Infinity;
+  const bounds = record.getBoundingClientRect();
+  return bounds.top + bounds.height * position.offset - scroller.getBoundingClientRect().top;
 }
 
 function _leadingColumn(api: NonNullable<ReturnType<typeof getGridApi>>): string | null {

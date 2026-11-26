@@ -3,7 +3,7 @@ import type { QueryRunResponse, ViewerApi } from "../api/types";
 import { queryRunResponseFactory } from "../api/testFactories";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/types";
 import { workbookDatasetFactory } from "../workbook/testFactories";
-import type { SavedView, SavedViewDefinition, ViewOperationOutcome } from "./types";
+import type { JsonPosition, SavedView, SavedViewDefinition, ViewOperationOutcome } from "./types";
 import { DEFAULT_SQL, ViewerController } from "./ViewerController";
 import { savedViewFactory } from "./testFactories";
 
@@ -33,6 +33,56 @@ const definition: SavedViewDefinition = {
   columns: [{ column: "status", data_type: "VARCHAR", width: 240, flex: null, hidden: false, pinned: "left" }],
   result_view: "json",
 };
+
+describe("JSON reading position", () => {
+  it.each([0, false, ""])("rejects falsy non-object JSON recovery position %j", async (value) => {
+    const { api, viewer } = setup();
+    await viewer.loadInitialQuery();
+    const snapshot = viewer.getSnapshot();
+    expect((await viewer.recoverFileQuery({ jsonPosition: value as unknown as JsonPosition })).status).toBe("error");
+    expect(viewer.getSnapshot()).toBe(snapshot);
+    expect(api.fetchRun).toHaveBeenCalledOnce();
+  });
+
+  it("retains position across Table toggles and failed runs, then resets it for new queries and filters", async () => {
+    const { viewer, api } = setup();
+    await viewer.runQuery();
+    viewer.setResultView("json");
+    let state = viewer.getSnapshot();
+    viewer.observeJsonPosition({ row: 20, offset: 0.5 }, state.jsonGeneration, state.queryResult!.resultId, state.grid);
+    viewer.setResultView("table");
+    viewer.setResultView("json");
+    expect(viewer.getSnapshot().jsonPosition).toEqual({ row: 20, offset: 0.5 });
+    vi.mocked(api.fetchRun).mockRejectedValueOnce(new Error("Invalid SQL"));
+    await viewer.runQuery("SELECT bad");
+    expect(viewer.getSnapshot().jsonPosition).toEqual({ row: 20, offset: 0.5 });
+    await viewer.runQuery();
+    expect(viewer.getSnapshot().jsonPosition).toBeNull();
+    state = viewer.getSnapshot();
+    viewer.observeJsonPosition({ row: 20, offset: 0.5 }, state.jsonGeneration, state.queryResult!.resultId, state.grid);
+    viewer.setGridState({ sorts: [{ column: "status", direction: "desc" }], filters: {} });
+    expect(viewer.getSnapshot().jsonPosition).toBeNull();
+  });
+
+  it("ignores observations from a prior JSON session, hidden view or old filter", async () => {
+    const { viewer } = setup();
+    await viewer.runQuery();
+    viewer.setResultView("json");
+    const old = viewer.getSnapshot();
+    await viewer.runQuery();
+    viewer.observeJsonPosition({ row: 20, offset: 0.5 }, old.jsonGeneration, old.queryResult!.resultId, old.grid);
+    expect(viewer.getSnapshot().jsonPosition).toBeNull();
+    let state = viewer.getSnapshot();
+    viewer.setResultView("table");
+    viewer.observeJsonPosition({ row: 20, offset: 0.5 }, state.jsonGeneration, state.queryResult!.resultId, state.grid);
+    expect(viewer.getSnapshot().jsonPosition).toBeNull();
+    viewer.setResultView("json");
+    viewer.setGridState({ sorts: [{ column: "status", direction: "desc" }], filters: {} });
+    state = viewer.getSnapshot();
+    viewer.observeJsonPosition({ row: 20, offset: 0.5 }, state.jsonGeneration, state.queryResult!.resultId, old.grid);
+    expect(viewer.getSnapshot().jsonPosition).toBeNull();
+  });
+});
 
 describe("shared viewer operations", () => {
   it.each(["file", undefined] as const)("shares an unchanged file view with source kind %s", async (kind) => {

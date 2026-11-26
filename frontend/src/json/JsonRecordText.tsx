@@ -8,7 +8,7 @@ type JsonDisplayContext = { endOfResult: boolean; nextLine: number };
 function JsonRecordText({ record, last }: { record: JsonFeedRecord; last: boolean }) {
   const lines = useMemo(() => highlightJsonLines(record.text), [record.text]);
   return (
-    <div className="viewer__json-record">
+    <div className="viewer__json-record" data-json-row={record.row - 1}>
       {lines.map((tokens, index) => (
         <JsonLine
           key={index}

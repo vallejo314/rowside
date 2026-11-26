@@ -497,11 +497,18 @@ body,
 
 .viewer__json-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--viewer-gap);
   padding: 0.5rem 0.75rem;
   border-bottom: 0.0625rem solid var(--viewer-border);
+}
+
+.viewer__json-notice {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  color: var(--viewer-muted);
 }
 
 .viewer__json-scroll {

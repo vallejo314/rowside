@@ -6,27 +6,26 @@ type JsonPositionOptions = {
   initialPosition: JsonPosition | null;
   startRow: number;
   visible: boolean;
-  focusOnReady?: boolean;
   onPositionChange?: (position: JsonPosition) => void;
-  onViewportReady?: () => void;
+  onViewportReady?: (element: HTMLElement) => void;
 };
+type PendingPosition = "restore" | "restore-after-scroll" | "capture" | null;
 
 /** Keep the same fraction of an object in view when its text wraps differently. */
 function useJsonPosition({
   initialPosition,
   startRow,
   visible,
-  focusOnReady = false,
   onPositionChange,
   onViewportReady,
 }: JsonPositionOptions) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const scroller = useRef<HTMLElement | null>(null);
   const anchor = useRef<JsonPosition>(initialPosition ?? { row: startRow, offset: 0 });
-  const following = useRef(false);
-  const settling = useRef(false);
+  const pending = useRef<PendingPosition>("restore");
+  const restoredTop = useRef<number | null>(null);
+  const scrolling = useRef(false);
   const viewportReady = useRef(false);
-  const focusPending = useRef(focusOnReady);
   const reported = useRef<JsonPosition | null>(null);
   const frame = useRef<number | null>(null);
   const task = useRef<() => void>(() => {});
@@ -51,11 +50,17 @@ function useJsonPosition({
   );
 
   const interrupt = useCallback(() => {
-    following.current = true;
-    settling.current = false;
+    pending.current = null;
+    restoredTop.current = null;
     const element = scroller.current;
     if (element) size.current = `${element.clientWidth}:${element.clientHeight}`;
   }, []);
+
+  const restoreAfterLayout = useCallback(() => {
+    // A keyboard or touch scroll can keep moving after the viewport changes size.
+    pending.current = scrolling.current ? "restore-after-scroll" : "restore";
+    refresh();
+  }, [refresh]);
 
   useLayoutEffect(() => {
     const emit = (position: JsonPosition) => {
@@ -65,17 +70,15 @@ function useJsonPosition({
     };
     task.current = () => {
       const element = scroller.current;
-      if (!enabled || !visible || !element || element.clientHeight === 0) return;
-      if (following.current) {
+      if (!enabled || !visible || !element || element.clientHeight === 0 || pending.current === "restore-after-scroll")
+        return;
+      if (pending.current === "capture") {
         const current = readJsonPosition(element);
         if (!current) return;
         anchor.current = current;
+        pending.current = null;
         emit(current);
-        if (settling.current) {
-          following.current = false;
-          settling.current = false;
-        }
-      } else {
+      } else if (pending.current === "restore") {
         const target = anchor.current;
         const record = element.querySelector<HTMLElement>(`[data-json-row="${target.row}"]`);
         if (!record) {
@@ -89,15 +92,13 @@ function useJsonPosition({
           const delta = bounds.top - element.getBoundingClientRect().top + target.offset * bounds.height;
           if (Math.abs(delta) > 1) element.scrollTop += delta;
         }
+        restoredTop.current = element.scrollTop;
+        pending.current = null;
         if (initialPosition) emit(target);
       }
       if (!viewportReady.current) {
         viewportReady.current = true;
-        if (focusPending.current) {
-          focusPending.current = false;
-          element.focus({ preventScroll: true });
-        }
-        onViewportReady?.();
+        onViewportReady?.(element);
       }
     };
   }, [enabled, visible, initialPosition, startRow, onPositionChange, onViewportReady]);
@@ -105,8 +106,7 @@ function useJsonPosition({
   useLayoutEffect(() => {
     if (!visible) {
       viewportReady.current = false;
-      following.current = false;
-      settling.current = false;
+      restoreAfterLayout();
       return;
     }
     refresh();
@@ -114,16 +114,13 @@ function useJsonPosition({
     if (!enabled || !element) return;
     const observer = new ResizeObserver(() => {
       const nextSize = `${element.clientWidth}:${element.clientHeight}`;
-      if (size.current !== nextSize) {
-        following.current = false;
-        settling.current = false;
-      }
+      if (size.current === nextSize) return;
       size.current = nextSize;
-      refresh();
+      restoreAfterLayout();
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [enabled, visible, refresh]);
+  }, [enabled, visible, refresh, restoreAfterLayout]);
 
   useLayoutEffect(
     () => () => {
@@ -133,15 +130,39 @@ function useJsonPosition({
     [],
   );
 
-  const onScroll = useCallback(() => refresh(), [refresh]);
-  const onScrollEnd = useCallback((event: UIEvent<HTMLElement>) => {
-    if (event.target !== scroller.current) return;
-    // Virtuoso may still be rendering the destination after a large jump.
-    if (following.current) settling.current = true;
-    task.current();
-  }, []);
+  const onScroll = useCallback(
+    (event: UIEvent<HTMLElement>) => {
+      const element = scroller.current;
+      if (!enabled || !visible || !element || event.target !== element) return;
+      const nextSize = `${element.clientWidth}:${element.clientHeight}`;
+      if (size.current !== nextSize) {
+        size.current = nextSize;
+        restoreAfterLayout();
+        return;
+      }
+      if (pending.current === null || pending.current === "capture") {
+        // A scroll event from our own correction must not replace the saved anchor.
+        if (element.scrollTop === restoredTop.current) return;
+        restoredTop.current = null;
+        pending.current = "capture";
+      }
+      refresh();
+    },
+    [enabled, visible, refresh, restoreAfterLayout],
+  );
 
-  return { virtuosoRef, scrollerRef, interrupt, onScroll, onScrollEnd, refresh };
+  const onScrollingChange = useCallback(
+    (active: boolean) => {
+      scrolling.current = active;
+      if (!active && pending.current === "restore-after-scroll") {
+        pending.current = "restore";
+        refresh();
+      }
+    },
+    [refresh],
+  );
+
+  return { virtuosoRef, scrollerRef, interrupt, onScroll, onScrollingChange, refresh };
 }
 
 /** Measure the first visible object, excluding Virtuoso's buffered rows. */

@@ -10,6 +10,85 @@ import "../styles.css";
 
 const GRID: ResultViewState = { sorts: [{ column: "id", direction: "asc" }], filters: {} };
 
+it("keeps focus on a control chosen while the restart loads", async () => {
+  await page.viewport(800, 650);
+  const records = _records(100);
+  let restart!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    restart = resolve;
+  });
+  const fetchJson: FetchJsonPage = async ({ start_row, end_row }) => {
+    if (start_row === 0) await pending;
+    return { start_row, records: records.slice(start_row, end_row), end_of_result: end_row >= records.length };
+  };
+  await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <button>Other Control</button>
+        <JsonResultView
+          resultId="restart"
+          gridState={GRID}
+          visible
+          fetchJson={fetchJson}
+          initialPosition={{ row: 54, offset: 0.4 }}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  await page.getByRole("button", { name: "Start From Beginning" }).click();
+  await expect.element(page.getByRole("region", { name: "SQL result as JSON" })).toHaveFocus();
+  const other = page.getByRole("button", { name: "Other Control" });
+  await other.click();
+  await expect.element(other).toHaveFocus();
+  restart();
+  await expect.element(page.getByLabelText("JSON result", { exact: true })).toBeVisible();
+  await _afterPaint();
+  expect(document.activeElement).toBe(other.element());
+});
+
+it("keeps and records scrollIntoView movements without a preceding gesture", async () => {
+  await page.viewport(600, 470);
+  const records = _records(100);
+  const fetchJson: FetchJsonPage = async ({ start_row, end_row }) => ({
+    start_row,
+    records: records.slice(start_row, end_row),
+    end_of_result: end_row >= records.length,
+  });
+  const observed: JsonPosition[] = [];
+  let ready = false;
+  await render(
+    <MantineProvider>
+      <main className="viewer viewer--dark">
+        <JsonResultView
+          resultId="scroll-into-view"
+          gridState={GRID}
+          visible
+          fetchJson={fetchJson}
+          onPositionChange={(position) => observed.push(position)}
+          onViewportReady={() => {
+            ready = true;
+          }}
+        />
+      </main>
+    </MantineProvider>,
+  );
+  const reader = page.getByLabelText("JSON result", { exact: true });
+  await expect.poll(() => ready).toBe(true);
+  const scroller = reader.element() as HTMLElement;
+  const nextRecord = () =>
+    [...scroller.querySelectorAll<HTMLElement>("[data-json-row]")].find(
+      (row) => row.getBoundingClientRect().top > scroller.getBoundingClientRect().bottom,
+    );
+  await expect.poll(nextRecord).toBeDefined();
+  const record = nextRecord()!;
+  record.scrollIntoView({ block: "nearest" });
+  const top = scroller.scrollTop;
+  expect(top).toBeGreaterThan(0);
+  await _afterPaint();
+  expect(scroller.scrollTop).toBe(top);
+  await expect.poll(() => observed.at(-1)?.row).toBeGreaterThan(0);
+});
+
 it("resumes a wrapped object directly, keeps later reading through toggles and resize, and can start over", async () => {
   await page.viewport(1280, 800);
   const records = _records(180);
@@ -218,4 +297,8 @@ function _anchorDelta(scroller: HTMLElement, position: JsonPosition): number {
   if (!record) return Infinity;
   const bounds = record.getBoundingClientRect();
   return bounds.top + bounds.height * position.offset - scroller.getBoundingClientRect().top;
+}
+
+function _afterPaint(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }

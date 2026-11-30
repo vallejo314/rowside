@@ -44,10 +44,10 @@ type JsonWindowProps = JsonResultViewProps & {
   onStartBeginning: () => void;
   onPastEnd: () => void;
 };
-type JsonReaderProps = Pick<JsonResultViewProps, "visible" | "onPositionChange" | "onViewportReady"> & {
+type JsonReaderProps = Pick<JsonResultViewProps, "visible" | "onPositionChange"> & {
   feed: JsonFeed;
-  focusOnLoad: boolean;
   initialPosition: JsonPosition | null;
+  onViewportReady?: (element: HTMLElement) => void;
   onRangeChanged: (range: ListRange) => void;
   pump: () => void;
 };
@@ -100,7 +100,16 @@ function JsonWindow({
   onPastEnd,
 }: JsonWindowProps) {
   const section = useRef<HTMLElement>(null);
-  const focusEmpty = useRef(focusOnLoad);
+  useLayoutEffect(() => {
+    if (focusOnLoad && document.activeElement === document.body) section.current?.focus({ preventScroll: true });
+  }, [focusOnLoad]);
+  const onReaderReady = useCallback(
+    (element: HTMLElement) => {
+      if (focusOnLoad && document.activeElement === section.current) element.focus({ preventScroll: true });
+      onViewportReady?.();
+    },
+    [focusOnLoad, onViewportReady],
+  );
   const startRow = Math.floor((initialPosition?.row ?? 0) / JSON_PAGE_SIZE) * JSON_PAGE_SIZE;
   const [feed, setFeed] = useState(() => createJsonFeed(startRow));
   const [loading, setLoading] = useState(false);
@@ -223,10 +232,6 @@ function JsonWindow({
   useEffect(() => {
     if (!visible || !feed.endOfResult || feed.nextRow !== feed.startRow) return;
     if (initialPosition) onPositionChange?.({ row: 0, offset: 0 });
-    if (focusEmpty.current) {
-      focusEmpty.current = false;
-      section.current?.focus({ preventScroll: true });
-    }
     onViewportReady?.();
   }, [visible, feed.endOfResult, feed.nextRow, feed.startRow, initialPosition, onPositionChange, onViewportReady]);
 
@@ -261,11 +266,10 @@ function JsonWindow({
       ) : feed.nextRow > feed.startRow ? (
         <JsonReader
           feed={feed}
-          focusOnLoad={focusOnLoad}
           initialPosition={target}
           visible={visible}
           onPositionChange={onPositionChange}
-          onViewportReady={onViewportReady}
+          onViewportReady={focusOnLoad || onViewportReady ? onReaderReady : undefined}
           onRangeChanged={onRangeChanged}
           pump={pump}
         />
@@ -276,7 +280,6 @@ function JsonWindow({
 
 function JsonReader({
   feed,
-  focusOnLoad,
   initialPosition,
   visible,
   onPositionChange,
@@ -284,11 +287,10 @@ function JsonReader({
   onRangeChanged,
   pump,
 }: JsonReaderProps) {
-  const { virtuosoRef, scrollerRef, interrupt, onScroll, onScrollEnd, refresh } = useJsonPosition({
+  const { virtuosoRef, scrollerRef, interrupt, onScroll, onScrollingChange, refresh } = useJsonPosition({
     initialPosition,
     startRow: feed.startRow,
     visible,
-    focusOnReady: focusOnLoad,
     onPositionChange,
     onViewportReady,
   });
@@ -342,7 +344,7 @@ function JsonReader({
       endReached={pump}
       increaseViewportBy={{ bottom: 320, top: 64 }}
       onScroll={onScroll}
-      onScrollEnd={onScrollEnd}
+      isScrolling={onScrollingChange}
       onPointerDownCapture={interrupt}
       onTouchMoveCapture={interrupt}
       onWheelCapture={interrupt}

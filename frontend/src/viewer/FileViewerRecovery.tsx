@@ -1,14 +1,17 @@
 import { readLocalStorageValue, useLocalStorage } from "@mantine/hooks";
 import _ from "lodash";
-import { useEffect, useRef } from "react";
-import type { ViewerController } from "./ViewerController";
-import type { JsonPosition, ReaderPosition, ResultSettings, ResultView, ViewerRecovery } from "./types";
+import { useEffect, useRef, type RefObject } from "react";
+import { DEFAULT_SQL, type ViewerController } from "./ViewerController";
+import { MAX_QUERY_ROWS } from "../api/types";
+import type { JsonPosition, QueryRecovery, ReaderPosition, ResultSettings, ResultView, ViewerRecovery } from "./types";
+import type { WorkbookSelection } from "../workbook/types";
 import {
   MAX_SQL_CHARACTERS,
   validateJsonPosition,
   validateReaderPosition,
   validateResultSettings,
   validateSql,
+  validateWorkbookSelection,
 } from "./validation";
 import { DRAFT_STORAGE_PREFIX, draftStorageKeys, type ViewerDraftIdentity } from "./draftKeys";
 
@@ -19,6 +22,7 @@ type FileCheckpoint = {
   position: ReaderPosition | null;
   json_position: JsonPosition | null;
   result_view: ResultView | null;
+  workbook_selection?: WorkbookSelection;
   expires_at: number;
   updated_at: number;
 };
@@ -37,10 +41,20 @@ type FileViewerRecoveryProps = {
   recovery: ViewerRecovery;
   identity: ViewerDraftIdentity;
   ready: boolean;
+  onWorkbookRecoveryComplete?: (status: WorkbookRecoveryStatus) => void;
+  workbookInputAt?: RefObject<number>;
 };
+type WorkbookRecoveryStatus = "ready" | "recovered" | "failed";
 
-/** Recover a file's draft, executed SQL and grid settings within its authenticated lease. */
-function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRecoveryProps) {
+/** Restore the local checkpoint within its authenticated reader lease. */
+function FileViewerRecovery({
+  viewer,
+  recovery,
+  identity,
+  ready,
+  onWorkbookRecoveryComplete,
+  workbookInputAt,
+}: FileViewerRecoveryProps) {
   const { prefix, key } = draftStorageKeys(identity, recovery.reference);
   const [, setCheckpoint, removeCheckpoint] = useLocalStorage<FileCheckpoint | null>({
     key,
@@ -59,12 +73,74 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
     const controller = new AbortController();
     if (expiresAt <= Date.now() / 1000) {
       removeCheckpoint();
-      void viewer.recoverFileQuery({}, controller.signal);
+      if (onWorkbookRecoveryComplete) onWorkbookRecoveryComplete("ready");
+      else void viewer.recoverFileQuery({}, controller.signal);
       return () => controller.abort();
+    }
+    let unsubscribe = () => {};
+    const timer = setTimeout(
+      () => {
+        unsubscribe();
+        removeCheckpoint();
+      },
+      expiresAt * 1000 - Date.now(),
+    );
+    const cleanup = () => {
+      controller.abort();
+      clearTimeout(timer);
+      unsubscribe();
+    };
+    const persist = (checkpoint: FileCheckpoint) => {
+      if (checkpoint.sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeCheckpoint();
+      else
+        setCheckpoint({
+          ...checkpoint,
+          result_settings: checkpoint.executed_sql ? checkpoint.result_settings : null,
+          position: checkpoint.executed_sql ? checkpoint.position : null,
+          json_position: checkpoint.executed_sql ? checkpoint.json_position : null,
+        });
+    };
+    if (onWorkbookRecoveryComplete) {
+      const saved = _newestCheckpoint(prefix, "workbook");
+      const snapshot = viewer.getSnapshot();
+      const watchWorkbook = (checkpoint: FileCheckpoint) => {
+        if (expiresAt <= Date.now() / 1000) return;
+        unsubscribe = _watchCheckpoint(
+          viewer,
+          { ...checkpoint, expires_at: expiresAt },
+          persist,
+          "workbook",
+          workbookInputAt,
+        );
+      };
+      if (saved?.workbook_selection && !snapshot.selection && !snapshot.operation) {
+        void viewer.importDataset(saved.workbook_selection, controller.signal).then((outcome) => {
+          if (controller.signal.aborted) return;
+          if (outcome.status !== "success") {
+            watchWorkbook(_captureWorkbook(viewer, expiresAt));
+            onWorkbookRecoveryComplete("failed");
+            return;
+          }
+          const dataset = viewer.getSnapshot().dataset!;
+          // Old selection-only checkpoints used an empty draft and no result view.
+          viewer.setSqlDraft(saved.result_view === null && saved.sql === "" ? DEFAULT_SQL : saved.sql);
+          if (saved.result_view) viewer.setResultView(saved.result_view);
+          watchWorkbook({ ...saved, sql: viewer.getSnapshot().sqlDraft, result_view: viewer.getSnapshot().resultView });
+          const hasCustomQuery = saved.executed_sql !== null && saved.executed_sql !== DEFAULT_SQL;
+          if (hasCustomQuery || dataset.row_count <= MAX_QUERY_ROWS) {
+            void viewer.loadInitialQuery(_queryRecovery(saved), controller.signal);
+          }
+          onWorkbookRecoveryComplete("recovered");
+        });
+      } else {
+        watchWorkbook(_captureWorkbook(viewer, expiresAt));
+        onWorkbookRecoveryComplete("ready");
+      }
+      return cleanup;
     }
     let start = restored.current;
     if (!start || start.viewer !== viewer || start.key !== key) {
-      const saved = _newestCheckpoint(prefix);
+      const saved = _newestCheckpoint(prefix, "file");
       const outcome = saved ? viewer.restoreSqlDraft(saved.sql) : null;
       const accepted = outcome?.status === "success" ? saved : null;
       const current = viewer.getSnapshot();
@@ -84,19 +160,8 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
       };
       restored.current = start;
     }
-    const persist = (checkpoint: FileCheckpoint) => {
-      if (checkpoint.sql.length > MAX_SQL_CHARACTERS || expiresAt <= Date.now() / 1000) removeCheckpoint();
-      else
-        setCheckpoint({
-          ...checkpoint,
-          result_settings: checkpoint.executed_sql ? checkpoint.result_settings : null,
-          position: checkpoint.executed_sql ? checkpoint.position : null,
-          json_position: checkpoint.executed_sql ? checkpoint.json_position : null,
-        });
-    };
-    let previous = viewer.getSnapshot();
-    let checkpoint: FileCheckpoint = {
-      sql: previous.sqlDraft,
+    const checkpoint: FileCheckpoint = {
+      sql: viewer.getSnapshot().sqlDraft,
       executed_sql: start.executedSql,
       result_settings: start.settings,
       position: start.position,
@@ -105,59 +170,94 @@ function FileViewerRecovery({ viewer, recovery, identity, ready }: FileViewerRec
       expires_at: expiresAt,
       updated_at: start.updatedAt,
     };
-    persist(checkpoint);
-    const unsubscribe = viewer.subscribe(() => {
-      const next = viewer.getSnapshot();
-      const resultChanged = next.queryResult !== previous.queryResult;
-      const settingsChanged = next.grid !== previous.grid || next.columns !== previous.columns;
-      const positionChanged = next.position !== previous.position;
-      const jsonPositionChanged = next.jsonPosition !== previous.jsonPosition;
-      const visibleChanged =
-        resultChanged || settingsChanged || ((positionChanged || jsonPositionChanged) && next.queryResult !== null);
-      const updated: FileCheckpoint = {
-        ...checkpoint,
-        sql: next.sqlDraft,
-        executed_sql: visibleChanged ? (next.queryResult?.sql ?? null) : checkpoint.executed_sql,
-        result_settings: visibleChanged ? { grid: next.grid, columns: next.columns } : checkpoint.result_settings,
-        position: visibleChanged || positionChanged ? next.position : checkpoint.position,
-        json_position:
-          resultChanged || jsonPositionChanged || !_.isEqual(next.grid, previous.grid)
-            ? next.jsonPosition
-            : checkpoint.json_position,
-        result_view: next.resultView !== previous.resultView ? next.resultView : checkpoint.result_view,
-      };
-      const changed = !_.isEqual(updated, checkpoint);
-      previous = next;
-      if (changed) {
-        checkpoint = { ...updated, updated_at: Date.now() };
-        persist(checkpoint);
-      }
-    });
-    void viewer.recoverFileQuery(
-      {
-        sql: start.executedSql ?? undefined,
-        settings: start.settings ?? undefined,
-        position: start.position ?? undefined,
-        jsonPosition: start.jsonPosition,
-        resultView: start.resultView,
-      },
-      controller.signal,
-    );
-    const timer = setTimeout(
-      () => {
-        unsubscribe();
-        removeCheckpoint();
-      },
-      Math.max(0, expiresAt * 1000 - Date.now()),
-    );
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      unsubscribe();
-    };
-  }, [key, prefix, expiresAt, ready, viewer, setCheckpoint, removeCheckpoint]);
+    unsubscribe = _watchCheckpoint(viewer, checkpoint, persist, "file");
+    void viewer.recoverFileQuery(_queryRecovery(checkpoint), controller.signal);
+    return cleanup;
+  }, [
+    key,
+    prefix,
+    expiresAt,
+    ready,
+    viewer,
+    setCheckpoint,
+    removeCheckpoint,
+    onWorkbookRecoveryComplete,
+    workbookInputAt,
+  ]);
 
   return null;
+}
+
+function _queryRecovery(checkpoint: FileCheckpoint): QueryRecovery {
+  return {
+    sql: checkpoint.executed_sql ?? undefined,
+    settings: checkpoint.result_settings ?? undefined,
+    position: checkpoint.position ?? undefined,
+    jsonPosition: checkpoint.json_position,
+    resultView: checkpoint.result_view ?? undefined,
+  };
+}
+
+function _captureWorkbook(viewer: ViewerController, expiresAt: number): FileCheckpoint {
+  const current = viewer.getSnapshot();
+  return {
+    sql: current.sqlDraft,
+    executed_sql: current.queryResult?.sql ?? null,
+    result_settings: { grid: current.grid, columns: current.columns },
+    position: current.position,
+    json_position: current.jsonPosition,
+    result_view: current.resultView,
+    workbook_selection: current.selection ?? undefined,
+    expires_at: expiresAt,
+    updated_at: Date.now(),
+  };
+}
+
+function _watchCheckpoint(
+  viewer: ViewerController,
+  initial: FileCheckpoint,
+  persist: (checkpoint: FileCheckpoint) => void,
+  kind: "file" | "workbook",
+  workbookInputAt?: RefObject<number>,
+) {
+  let previous = viewer.getSnapshot();
+  let checkpoint = initial;
+  if (kind === "file" || checkpoint.workbook_selection) persist(checkpoint);
+  return viewer.subscribe(() => {
+    const next = viewer.getSnapshot();
+    const selectionChanged = kind === "workbook" && next.selection !== previous.selection;
+    const edited = selectionChanged || next.sqlDraft !== previous.sqlDraft || next.resultView !== previous.resultView;
+    const resultChanged = next.queryResult !== previous.queryResult;
+    const settingsChanged = next.grid !== previous.grid || next.columns !== previous.columns;
+    const positionChanged = next.position !== previous.position;
+    const jsonPositionChanged = next.jsonPosition !== previous.jsonPosition;
+    const visibleChanged =
+      selectionChanged ||
+      resultChanged ||
+      settingsChanged ||
+      ((positionChanged || jsonPositionChanged) && next.queryResult !== null);
+    const updated: FileCheckpoint = {
+      ...checkpoint,
+      sql: next.sqlDraft,
+      executed_sql: visibleChanged ? (next.queryResult?.sql ?? null) : checkpoint.executed_sql,
+      result_settings: visibleChanged ? { grid: next.grid, columns: next.columns } : checkpoint.result_settings,
+      position: visibleChanged || positionChanged ? next.position : checkpoint.position,
+      json_position:
+        selectionChanged || resultChanged || jsonPositionChanged || !_.isEqual(next.grid, previous.grid)
+          ? next.jsonPosition
+          : checkpoint.json_position,
+      result_view: next.resultView !== previous.resultView ? next.resultView : checkpoint.result_view,
+      ...(selectionChanged ? { workbook_selection: next.selection ?? undefined } : {}),
+    };
+    previous = next;
+    if ((kind === "file" || updated.workbook_selection) && !_.isEqual(updated, checkpoint)) {
+      // Query results and viewport measurements can arrive after another grant records a newer edit.
+      const updatedAt =
+        kind === "file" || edited ? Date.now() : Math.max(workbookInputAt?.current ?? 0, checkpoint.updated_at);
+      checkpoint = { ...updated, updated_at: updatedAt };
+      persist(checkpoint);
+    }
+  });
 }
 
 function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
@@ -189,6 +289,8 @@ function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
     if (jsonPosition != null) validateJsonPosition(jsonPosition);
     const resultView = value.result_view ?? null;
     if (resultView !== null && resultView !== "table" && resultView !== "json") return null;
+    const selection = value.workbook_selection as WorkbookSelection | undefined;
+    if (selection !== undefined) validateWorkbookSelection(selection);
     return {
       sql: value.sql,
       executed_sql: executedSql,
@@ -196,6 +298,7 @@ function _readCheckpoint(raw: string | undefined): FileCheckpoint | null {
       position: executedSql ? (position ?? null) : null,
       json_position: executedSql ? (jsonPosition ?? null) : null,
       result_view: resultView,
+      ...(selection ? { workbook_selection: selection } : {}),
       expires_at: value.expires_at,
       updated_at: typeof value.updated_at === "number" ? value.updated_at : 0,
     };
@@ -217,7 +320,7 @@ function _pruneCheckpoints(): void {
   }
 }
 
-function _newestCheckpoint(prefix: string): FileCheckpoint | null {
+function _newestCheckpoint(prefix: string, kind: "file" | "workbook"): FileCheckpoint | null {
   const candidates: Array<FileCheckpoint & { key: string }> = [];
   try {
     for (let index = 0; index < localStorage.length; index++) {
@@ -228,7 +331,12 @@ function _newestCheckpoint(prefix: string): FileCheckpoint | null {
         defaultValue: null,
         deserialize: _readCheckpoint,
       });
-      if (!draft || draft.expires_at <= Date.now() / 1000) continue;
+      if (
+        !draft ||
+        draft.expires_at <= Date.now() / 1000 ||
+        Boolean(draft.workbook_selection) !== (kind === "workbook")
+      )
+        continue;
       candidates.push({ ...draft, key });
     }
   } catch {
@@ -237,4 +345,4 @@ function _newestCheckpoint(prefix: string): FileCheckpoint | null {
   return _.orderBy(candidates, ["updated_at", "expires_at", "key"], ["desc", "desc", "desc"])[0] ?? null;
 }
 
-export { FileViewerRecovery };
+export { FileViewerRecovery, type WorkbookRecoveryStatus };

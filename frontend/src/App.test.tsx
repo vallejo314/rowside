@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, StrictMode } from "react";
-import { cleanup, render, within, type RenderResult } from "@testing-library/react";
+import { cleanup, render, waitFor, within, type RenderResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ViewerApi } from "./api/types";
 import { queryRunResponseFactory } from "./api/testFactories";
 import type { WorkbookCatalog, WorkbookDataset, WorkbookInspection } from "./workbook/types";
 import { workbookDatasetFactory } from "./workbook/testFactories";
-import type { SavedView, StoredViewerState, ViewerStateApi } from "./viewer/types";
+import type { SavedView, StoredViewerState, ViewerRecovery, ViewerStateApi } from "./viewer/types";
+import { draftStorageKeys } from "./viewer/draftKeys";
 import { savedViewFactory } from "./viewer/testFactories";
 import { COMPACT_QUERY } from "./viewer/compactReader";
 import type { EditorView, ReactCodeMirrorProps, ViewUpdate } from "@uiw/react-codemirror";
@@ -30,6 +31,12 @@ const selected = workbookDatasetFactory.build({
   rectangle: { top: 4, left: 2, bottom: 6, right: 2 },
   warnings: ["Uses saved formula results."],
 });
+const workbookCard: StoredViewerState = {
+  scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
+  preferences: { theme: "dark", revision: 0 },
+  views: [],
+  launch: { thread: null, message: { channel_id: "C1", message_ts: "123.456" }, shared_view_id: null },
+};
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -107,6 +114,265 @@ afterEach(() => {
 });
 
 describe("workbook startup", () => {
+  it("keeps a newer workbook selection and draft ahead of a delayed automatic query", async () => {
+    const now = Date.now();
+    let time = now;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => time);
+    const expires_at = Math.floor(now / 1000) + 600;
+    const recovery = (digit: string) => ({ reference: digit.repeat(64), expires_at });
+    const key = (grant: ViewerRecovery) => draftStorageKeys(workbookCard, grant.reference).key;
+    const old = recovery("a");
+    const slow = recovery("b");
+    const newer = recovery("c");
+    const last = recovery("d");
+    const updated_at = now - 5_000;
+    const oldSelection = { sheet_id: "1", table_name: "OldTable", has_headers: true };
+    const newSelection = { sheet_id: "1", table_name: "NewTable", has_headers: true };
+    const sql = "SELECT id FROM data";
+    localStorage.setItem(
+      key(old),
+      JSON.stringify({
+        sql,
+        executed_sql: sql,
+        workbook_selection: oldSelection,
+        result_settings: { grid: { sorts: [], filters: {} }, columns: [] },
+        result_view: "table",
+        expires_at,
+        updated_at,
+      }),
+    );
+    try {
+      const api = fakeApi();
+      api.state = fakeStateApi({ sessionKey: "slow-workbook-lease", load: async () => workbookCard });
+      const result = await api.fetchRun({ sql });
+      let finishRun!: (value: typeof result) => void;
+      vi.mocked(api.fetchRun)
+        .mockClear()
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishRun = resolve;
+          }),
+        );
+      const slowUi = await mount(api, false, slow);
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+
+      const peer = fakeApi(tallDataset());
+      peer.state = fakeStateApi({ sessionKey: "newer-workbook-lease", load: async () => workbookCard });
+      const peerUi = await mount(peer, false, newer);
+      time += 1_000;
+      await act(async () => captured.viewer!.importDataset(newSelection));
+      const draft = "SELECT new_id FROM data WHERE";
+      await editSql(peerUi.container, draft);
+
+      time += 1_000;
+      await act(async () => finishRun(result));
+      const replayed = JSON.parse(localStorage.getItem(key(slow))!);
+      expect(replayed.result_settings.columns).not.toHaveLength(0);
+      expect(replayed.updated_at).toBe(updated_at);
+      slowUi.unmount();
+
+      const reopened = fakeApi();
+      reopened.state = fakeStateApi({ sessionKey: "final-workbook-lease", load: async () => workbookCard });
+      const final = await mount(reopened, false, last);
+      expect(reopened.workbook!.select).toHaveBeenCalledExactlyOnceWith(newSelection, expect.any(AbortSignal));
+      expect(within(final.container).getByRole("textbox", { name: "SQL query" })).toHaveProperty("value", draft);
+    } finally {
+      cleanup();
+      clock.mockRestore();
+      for (const grant of [old, slow, newer, last]) localStorage.removeItem(key(grant));
+    }
+  });
+
+  it("restores the draft and runs the last successful SQL with the fresh dataset ID", async () => {
+    const first = fakeApi();
+    first.state = fakeStateApi({ sessionKey: "first-workbook-grant", load: async () => workbookCard });
+    const recovery = { reference: "1".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+    const nextRecovery = { ...recovery, reference: "2".repeat(64) };
+    const firstKey = draftStorageKeys(workbookCard, recovery.reference).key;
+    const nextKey = draftStorageKeys(workbookCard, nextRecovery.reference).key;
+    const ui = await mount(first, true, recovery);
+    try {
+      await confirmSelection(ui.container);
+      const executedSql = "SELECT id FROM data LIMIT 5";
+      const draft = "SELECT id FROM data WHERE";
+      await editSql(ui.container, executedSql);
+      await click(ui.container, "Run");
+      await editSql(ui.container, draft);
+      const [selection] = vi.mocked(first.workbook!.select).mock.lastCall!;
+      const checkpoint = JSON.parse(localStorage.getItem(firstKey)!);
+      expect(checkpoint).toMatchObject({ sql: draft, executed_sql: executedSql, workbook_selection: selection });
+      expect(localStorage.getItem(firstKey)).not.toContain(selected.dataset_id);
+      ui.unmount();
+
+      const freshDataset = { ...selected, dataset_id: "f".repeat(32) };
+      const next = fakeApi(freshDataset);
+      next.state = fakeStateApi({ sessionKey: "next-workbook-grant", load: async () => workbookCard });
+      let finishImport!: (dataset: WorkbookDataset) => void;
+      vi.mocked(next.workbook!.select).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishImport = resolve;
+        }),
+      );
+      const reopened = await mount(next, true, nextRecovery);
+      expect(next.workbook!.select).toHaveBeenCalledExactlyOnceWith(selection, expect.any(AbortSignal));
+      expect(reopened.container.querySelector(".workbook-picker")).toBeNull();
+      expect(next.workbook!.catalog).not.toHaveBeenCalled();
+      expect(next.fetchRun).not.toHaveBeenCalled();
+      await act(async () => finishImport(freshDataset));
+      expect(next.fetchRun).toHaveBeenCalledExactlyOnceWith(
+        { sql: executedSql, datasetId: freshDataset.dataset_id, state: { sorts: [], filters: {} } },
+        expect.any(AbortSignal),
+      );
+      expect(reopened.getByRole("textbox", { name: "SQL query" })).toHaveProperty("value", draft);
+      expect(JSON.parse(localStorage.getItem(nextKey)!)).toMatchObject({
+        sql: draft,
+        executed_sql: executedSql,
+        workbook_selection: selection,
+        updated_at: checkpoint.updated_at,
+      });
+    } finally {
+      localStorage.removeItem(firstKey);
+      localStorage.removeItem(nextKey);
+    }
+  });
+
+  it.each([null, "SELECT * FROM data", "SELECT id FROM data LIMIT 5"])(
+    "recovers a tall range with executed SQL %s",
+    async (executedSql) => {
+      const api = fakeApi(tallDataset());
+      api.state = fakeStateApi({ sessionKey: "tall-range-grant", load: async () => workbookCard });
+      const recovery = { reference: "3".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+      const key = draftStorageKeys(workbookCard, recovery.reference).key;
+      const selection = { sheet_id: "1", rectangle: tallDataset().rectangle, has_headers: false };
+      const draft = executedSql ? "" : "SELECT id FROM data WHERE";
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          sql: draft,
+          executed_sql: executedSql,
+          result_view: "table",
+          expires_at: recovery.expires_at,
+          workbook_selection: selection,
+        }),
+      );
+      try {
+        const ui = await mount(api, false, recovery);
+        expect(api.workbook!.select).toHaveBeenCalledExactlyOnceWith(selection, expect.any(AbortSignal));
+        if (executedSql && executedSql !== "SELECT * FROM data") {
+          expect(api.fetchRun).toHaveBeenCalledExactlyOnceWith(
+            { sql: executedSql, datasetId: selected.dataset_id },
+            expect.any(AbortSignal),
+          );
+        } else {
+          expect(api.fetchRun).not.toHaveBeenCalled();
+          expect(ui.container.textContent).toContain("Selection imported.");
+        }
+        expect(ui.container.querySelector(".workbook-picker")).toBeNull();
+        expect(ui.getByRole("textbox", { name: "SQL query" })).toHaveProperty("value", draft);
+      } finally {
+        localStorage.removeItem(key);
+      }
+    },
+  );
+
+  it("replaces the saved draft and result state when a different range is imported", async () => {
+    const api = fakeApi(tallDataset());
+    api.state = fakeStateApi({ sessionKey: "workbook-replace-after-recovery", load: async () => workbookCard });
+    const recovery = { reference: "9".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+    const key = draftStorageKeys(workbookCard, recovery.reference).key;
+    const selection = { sheet_id: "1", table_name: "OrdersData", has_headers: true };
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        sql: "SELECT id FROM data WHERE",
+        executed_sql: "SELECT id FROM data LIMIT 5",
+        result_view: "json",
+        json_position: { row: 12, offset: 0.2 },
+        workbook_selection: selection,
+        expires_at: recovery.expires_at,
+      }),
+    );
+    try {
+      const ui = await mount(api, false, recovery);
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+      const nextRange = { sheet_id: "1", rectangle: tallDataset().rectangle, has_headers: false };
+      await act(async () => captured.viewer!.importDataset(nextRange));
+      expect(ui.getByRole("textbox", { name: "SQL query" })).toHaveProperty("value", "SELECT * FROM data");
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+      expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+        sql: "SELECT * FROM data",
+        executed_sql: null,
+        result_view: "table",
+        position: null,
+        json_position: null,
+        result_settings: null,
+        workbook_selection: nextRange,
+      });
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("keeps the imported dataset and draft when the last query fails to reopen", async () => {
+    const api = fakeApi();
+    api.state = fakeStateApi({ sessionKey: "workbook-query-retry", load: async () => workbookCard });
+    vi.mocked(api.fetchRun).mockRejectedValueOnce(new Error("Column not found"));
+    const recovery = { reference: "8".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+    const key = draftStorageKeys(workbookCard, recovery.reference).key;
+    const draft = "SELECT id FROM data LIMIT 1";
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        sql: draft,
+        executed_sql: "SELECT old_id FROM data",
+        result_view: "table",
+        expires_at: recovery.expires_at,
+        workbook_selection: { sheet_id: "1", table_name: "OrdersData", has_headers: true },
+      }),
+    );
+    try {
+      const ui = await mount(api, false, recovery);
+      expect(ui.container.querySelector(".workbook-picker")).toBeNull();
+      expect(ui.container.textContent).toContain("Column not found Run the query to retry.");
+      expect(ui.getByRole("textbox", { name: "SQL query" })).toHaveProperty("value", draft);
+      expect(api.fetchRun).toHaveBeenCalledOnce();
+      expect(JSON.parse(localStorage.getItem(key)!).executed_sql).toBe("SELECT old_id FROM data");
+      await click(ui.container, "Run");
+      expect(api.fetchRun).toHaveBeenLastCalledWith(
+        { sql: draft, datasetId: selected.dataset_id },
+        expect.any(AbortSignal),
+      );
+      expect(ui.container.textContent).not.toContain("Column not found");
+      expect(JSON.parse(localStorage.getItem(key)!).executed_sql).toBe(draft);
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("offers the workbook picker when the saved selection can no longer be imported", async () => {
+    const api = fakeApi();
+    api.state = fakeStateApi({ sessionKey: "stale-workbook-grant", load: async () => workbookCard });
+    vi.mocked(api.workbook!.select).mockRejectedValueOnce(new Error("Table not found"));
+    const recovery = { reference: "4".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+    const key = draftStorageKeys(workbookCard, recovery.reference).key;
+    const selection = { sheet_id: "1", table_name: "OldTable", has_headers: true };
+    localStorage.setItem(
+      key,
+      JSON.stringify({ sql: "", expires_at: recovery.expires_at, workbook_selection: selection }),
+    );
+    try {
+      const ui = await mount(api, false, recovery);
+      await waitFor(() => expect(ui.container.querySelector(".workbook-picker")).not.toBeNull());
+      expect(ui.container.textContent).toContain("Could not reopen the previous workbook selection.");
+      expect(api.fetchRun).not.toHaveBeenCalled();
+      await confirmSelection(ui.container);
+      expect(ui.container.textContent).not.toContain("Could not reopen the previous workbook selection.");
+      expect(JSON.parse(localStorage.getItem(key)!).workbook_selection.table_name).toBe("OrdersData");
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
   it("waits for a saved workbook view to restore without showing the workbook chooser", async () => {
     const api = fakeApi();
     const view: SavedView = {
@@ -123,18 +389,29 @@ describe("workbook startup", () => {
         result_view: "table",
       },
     };
+    const identity: StoredViewerState = {
+      ...workbookCard,
+      launch: { ...workbookCard.launch!, shared_view_id: view.id },
+      views: [view],
+      initial_view: { source: view.definition.source, view },
+    };
     api.state = fakeStateApi({
       sessionKey: "saved-workbook-startup",
-      load: vi.fn(async () => ({
-        scope: { team_id: "T1", user_id: "U1", file_id: "F1" },
-        preferences: { theme: "dark" as const, revision: 0 },
-        views: [view],
-        initial_view: { source: view.definition.source, view },
-      })),
+      load: vi.fn(async () => identity),
     });
+    const recovery = { reference: "5".repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+    const key = draftStorageKeys(identity, recovery.reference).key;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        sql: "",
+        expires_at: recovery.expires_at,
+        workbook_selection: { sheet_id: "1", table_name: "DifferentTable", has_headers: true },
+      }),
+    );
     let finishApply!: (response: Awaited<ReturnType<ViewerApi["fetchApply"]>>) => void;
     vi.mocked(api.fetchApply).mockReturnValueOnce(new Promise((resolve) => (finishApply = resolve)));
-    const ui = await mount(api);
+    const ui = await mount(api, false, recovery);
     try {
       await flushMetadata();
       expect(api.fetchApply).toHaveBeenCalledWith(view.definition, expect.any(AbortSignal));
@@ -152,10 +429,51 @@ describe("workbook startup", () => {
       expect(ui.container.querySelector(".workbook-picker")).toBeNull();
       expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query · Saved Workbook · Shared");
       expect(ui.container.querySelector(".viewer__result-pane")).not.toBeNull();
+      expect(api.workbook!.select).not.toHaveBeenCalled();
     } finally {
       ui.unmount();
+      localStorage.removeItem(key);
     }
   });
+
+  it.each(["another card", "an expired grant", "an invalid selection"])(
+    "requires a fresh import for a workbook checkpoint from %s",
+    async (caseName) => {
+      const api = fakeApi();
+      api.state = fakeStateApi({ sessionKey: `ignored-workbook-${caseName}`, load: async () => workbookCard });
+      const now = Math.floor(Date.now() / 1000);
+      const recovery = { reference: "6".repeat(64), expires_at: now + 600 };
+      const old = { ...recovery, reference: "7".repeat(64) };
+      const identity =
+        caseName === "another card"
+          ? {
+              ...workbookCard,
+              launch: { ...workbookCard.launch!, message: { channel_id: "C1", message_ts: "123.457" } },
+            }
+          : workbookCard;
+      const key = draftStorageKeys(identity, old.reference).key;
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          sql: "",
+          expires_at: caseName === "an expired grant" ? now - 1 : old.expires_at,
+          workbook_selection: {
+            sheet_id: caseName === "an invalid selection" ? "invalid" : "1",
+            table_name: "OrdersData",
+            has_headers: true,
+          },
+        }),
+      );
+      try {
+        const ui = await mount(api, false, recovery);
+        await waitFor(() => expect(ui.container.querySelector(".workbook-picker")).not.toBeNull());
+        expect(api.workbook!.select).not.toHaveBeenCalled();
+        expect(api.fetchRun).not.toHaveBeenCalled();
+      } finally {
+        localStorage.removeItem(key);
+      }
+    },
+  );
 
   it("waits for selection before schema or SQL and binds both to its ID", async () => {
     const api = fakeApi();
@@ -1181,17 +1499,17 @@ function fakeStateApi(options: Pick<ViewerStateApi, "sessionKey" | "load"> & Par
   };
 }
 
-async function mount(api: ViewerApi, strict = false): Promise<RenderResult> {
+async function mount(api: ViewerApi, strict = false, recovery?: ViewerRecovery): Promise<RenderResult> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let ui!: RenderResult;
   await act(async () => {
     ui = render(
       strict ? (
         <StrictMode>
-          <App api={api} />
+          <App api={api} recovery={recovery} />
         </StrictMode>
       ) : (
-        <App api={api} />
+        <App api={api} recovery={recovery} />
       ),
     );
   });

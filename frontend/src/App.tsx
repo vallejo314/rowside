@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Button, Drawer, MantineProvider } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -19,7 +19,7 @@ import { DEFAULT_SQL, ViewerController } from "./viewer/ViewerController";
 import { useStoredViewer } from "./viewer/useStoredViewer";
 import { SavedViews, type SavedViewRenderContext } from "./viewer/SavedViews";
 import type { ColumnLayout, JsonPosition, ResultView, ViewerRecovery } from "./viewer/types";
-import { FileViewerRecovery } from "./viewer/FileViewerRecovery";
+import { FileViewerRecovery, type WorkbookRecoveryStatus } from "./viewer/FileViewerRecovery";
 import { ControlSelect } from "./viewer/ControlSelect";
 import { useViewerPosition } from "./viewer/useViewerPosition";
 import { mantineTheme } from "./theme";
@@ -78,10 +78,13 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   const [sourceInfo, setSourceInfo] = useState<ViewerSourceInfo | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [selectionRevision, setSelectionRevision] = useState(0);
+  const [workbookRecovery, setWorkbookRecovery] = useState<WorkbookRecoveryStatus | null>(null);
   const sourceRequest = useRef<AbortController | null>(null);
   const controlsButton = useRef<HTMLButtonElement>(null);
   const changeDatasetButton = useRef<HTMLButtonElement>(null);
+  const resultPane = useRef<HTMLDivElement>(null);
   const restoreDatasetFocus = useRef(false);
+  const workbookInputAt = useRef(0);
   const exportFlow = usePreparedExport(api, queryResult?.resultId, gridState);
   const invalidateExport = exportFlow.invalidate;
   const fileId = stored.data?.scope.file_id;
@@ -119,13 +122,24 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       ? sourceInfo.reader.format === "xlsx"
       : Boolean(sourceInfo?.filename.toLowerCase().endsWith(".xlsx"));
   const recoverFile = Boolean(recovery && api.state && !isWorkbook);
+  const recoverWorkbook = Boolean(recovery && api.workbook && isWorkbook && stored.data && !stored.data.initial_view);
+  const restoringWorkbook = recoverWorkbook && state.initialViewResolved && workbookRecovery === null;
+  const workbookOwnsStartup = restoringWorkbook || (recoverWorkbook && workbookRecovery === "recovered");
+  const recoverPosition = recoverFile || recoverWorkbook;
+  const selectingWorkbook = isWorkbook && state.initialViewResolved && !restoringWorkbook && (choosing || !dataset);
+  const recordWorkbookInput =
+    recoverWorkbook && queryResult && !selectingWorkbook
+      ? () => {
+          workbookInputAt.current = Date.now();
+        }
+      : undefined;
   const position = useViewerPosition({
     viewer,
     generation: state.gridGeneration,
     resultId: queryResult?.resultId,
-    enabled: recoverFile,
+    enabled: recoverPosition && !selectingWorkbook,
   });
-  const selectingWorkbook = isWorkbook && state.initialViewResolved && (choosing || !dataset);
+  const restoreReaderPage = position.restorePage;
   const startupLoading =
     !queryResult &&
     !sourceError &&
@@ -155,6 +169,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     setPendingFocus(window.matchMedia(COMPACT_QUERY).matches ? (needsQuery ? "query" : "controls") : null);
     setSelectionRevision((current) => current + 1);
     setJsonOpened(false);
+    setWorkbookRecovery("ready");
   }, []);
   const workbookApi = useMemo(
     () =>
@@ -202,6 +217,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     if (
       !sourceInfo ||
       recoverFile ||
+      workbookOwnsStartup ||
       !state.initialViewResolved ||
       viewer.getSnapshot().startupError ||
       (isWorkbook && (!dataset || dataset.row_count > MAX_QUERY_ROWS)) ||
@@ -212,16 +228,26 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
     const controller = new AbortController();
     void viewer.loadInitialQuery({}, controller.signal);
     return () => controller.abort();
-  }, [viewer, sourceInfo, isWorkbook, dataset, state.initialViewResolved, recoverFile]);
+  }, [viewer, sourceInfo, isWorkbook, dataset, state.initialViewResolved, recoverFile, workbookOwnsStartup]);
 
   useEffect(() => () => viewer.disconnect(), [viewer]);
 
-  useEffect(() => {
-    if (!selectingWorkbook && restoreDatasetFocus.current) {
-      restoreDatasetFocus.current = false;
-      changeDatasetButton.current?.focus();
+  useLayoutEffect(() => {
+    if (selectingWorkbook || !restoreDatasetFocus.current) return;
+    restoreDatasetFocus.current = false;
+    const trigger = changeDatasetButton.current;
+    const main = position.mainRef.current;
+    if (!recoverWorkbook || !main || !trigger || !viewer.getSnapshot().position) {
+      trigger?.focus();
+      return;
     }
-  }, [selectingWorkbook]);
+    restoreReaderPage();
+    const button = trigger.getBoundingClientRect();
+    const viewport = main.getBoundingClientRect();
+    const target =
+      button.top >= viewport.top && button.bottom <= viewport.bottom ? trigger : (resultPane.current ?? trigger);
+    target.focus({ preventScroll: true });
+  }, [selectingWorkbook, recoverWorkbook, position.mainRef, restoreReaderPage, viewer]);
 
   useEffect(() => {
     if (selectingWorkbook || !pendingFocus) return;
@@ -236,6 +262,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   /** Replace the active result only after Run succeeds. */
   const runQuery = useCallback(
     async (sql: string) => {
+      if (recoverWorkbook) workbookInputAt.current = Date.now();
       if (!sourceInfo) {
         setSourceError(null);
         refreshSource();
@@ -244,7 +271,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       const outcome = await viewer.runQuery(sql);
       if (outcome.status === "error") throw new Error(outcome.message);
     },
-    [viewer, invalidateExport, refreshSource, sourceInfo],
+    [viewer, invalidateExport, refreshSource, sourceInfo, recoverWorkbook],
   );
 
   let sourceLabel = "FILE VIEWER";
@@ -372,16 +399,23 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       <main
         ref={position.mainRef}
         onScroll={position.onPageScroll}
+        onClickCapture={recordWorkbookInput}
+        onKeyDownCapture={recordWorkbookInput}
+        onPointerDownCapture={recordWorkbookInput}
+        onTouchMoveCapture={recordWorkbookInput}
+        onWheelCapture={recordWorkbookInput}
         className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${embedded ? " viewer--embedded" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
       >
-        {recoverFile && recovery && stored.data && sourceInfo && (
+        {(recoverFile || recoverWorkbook) && recovery && stored.data && sourceInfo && (
           <FileViewerRecovery
             viewer={viewer}
             recovery={recovery}
             identity={stored.data}
             ready={state.initialViewResolved}
+            onWorkbookRecoveryComplete={recoverWorkbook ? setWorkbookRecovery : undefined}
+            workbookInputAt={recoverWorkbook ? workbookInputAt : undefined}
           />
         )}
         {(!compactEmbedded || !queryVisible) && (
@@ -424,8 +458,14 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
             </Button>
           </p>
         )}
+        {restoringWorkbook && <p role="status">Reopening workbook selection…</p>}
         {selectingWorkbook && workbookApi && (
           <div className="viewer__workbook-slot" inert={viewBusy && state.operation !== "select"}>
+            {workbookRecovery === "failed" && (
+              <p className="viewer__error" role="alert">
+                Could not reopen the previous workbook selection. Choose a dataset to continue.
+              </p>
+            )}
             <WorkbookPicker
               api={workbookApi}
               onCancel={
@@ -509,7 +549,13 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
         </ResultArea>
         {queryResult && (
           <>
-            <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "table"} inert={viewBusy}>
+            <div
+              ref={resultView === "table" ? resultPane : undefined}
+              tabIndex={recoverWorkbook ? -1 : undefined}
+              className="viewer__result-pane"
+              hidden={selectingWorkbook || resultView !== "table"}
+              inert={viewBusy}
+            >
               <QueryGrid
                 key={state.gridGeneration}
                 resultId={queryResult.resultId}
@@ -522,22 +568,28 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
                 firstBlockState={state.firstBlockState}
                 columnLayout={state.columns}
                 onColumnLayoutChange={observeColumnLayout}
-                initialPosition={recoverFile ? state.position : null}
-                onPositionChange={recoverFile ? position.onGridPositionChange : undefined}
-                onViewportReady={recoverFile ? position.restorePage : undefined}
+                initialPosition={recoverPosition ? state.position : null}
+                onPositionChange={recoverPosition ? position.onGridPositionChange : undefined}
+                onViewportReady={recoverPosition ? position.restorePage : undefined}
               />
             </div>
             {(jsonOpened || resultView === "json") && (
-              <div className="viewer__result-pane" hidden={selectingWorkbook || resultView !== "json"} inert={viewBusy}>
+              <div
+                ref={resultView === "json" ? resultPane : undefined}
+                tabIndex={recoverWorkbook ? -1 : undefined}
+                className="viewer__result-pane"
+                hidden={selectingWorkbook || resultView !== "json"}
+                inert={viewBusy}
+              >
                 <JsonResultView
                   resultId={queryResult.resultId}
                   gridState={gridState}
                   visible={!selectingWorkbook && resultView === "json"}
                   fetchJson={api.fetchJson}
-                  initialPosition={recoverFile ? state.jsonPosition : null}
+                  initialPosition={recoverPosition ? state.jsonPosition : null}
                   restoreKey={state.jsonGeneration}
-                  onPositionChange={recoverFile ? observeJsonPosition : undefined}
-                  onViewportReady={recoverFile ? position.restorePage : undefined}
+                  onPositionChange={recoverPosition ? observeJsonPosition : undefined}
+                  onViewportReady={recoverPosition ? position.restorePage : undefined}
                 />
               </div>
             )}

@@ -16,6 +16,7 @@ import { FIRST_ID, TABLE_COLUMNS, readingJsonPage, readingRows } from "../test-s
 import { savedViewFactory } from "./viewer/testFactories";
 import type { JsonPosition, StoredViewerState } from "./viewer/types";
 import { draftStorageKeys } from "./viewer/draftKeys";
+import type { WorkbookDataset, WorkbookSelection } from "./workbook/types";
 import "@mantine/core/styles.css";
 import "./styles.css";
 
@@ -24,6 +25,149 @@ const worker = setupWorker();
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 afterEach(() => worker.resetHandlers());
 afterAll(() => worker.stop());
+
+it.each(["table", "json"])("reopens the workbook %s result and draft on a fresh grant", async (result_view) => {
+  const { viewport } = inject("mobileProfile");
+  await mobileViewport(viewport.width, viewport.height);
+  const routes = baselineRoutes("workbook", "dark", { fileShared: false });
+  const state = routes.find((route) => route.path === "/api/viewer/state")!.body as StoredViewerState;
+  const identity = {
+    ...state,
+    launch: {
+      thread: null,
+      message: { channel_id: "C-WORKBOOK-RECOVERY", message_ts: "1700000000.000001" },
+      shared_view_id: null,
+    },
+  };
+  const selection: WorkbookSelection = { sheet_id: "1", table_name: "Orders", has_headers: true };
+  const dataset = routes.find((route) => route.path === "/api/viewer/workbook/select")!.body as WorkbookDataset;
+  const datasetId = "f".repeat(32);
+  const resultId = "e".repeat(32);
+  const draft = "SELECT id FROM data WHERE";
+  const sql = "SELECT * FROM data LIMIT 300";
+  const sorts = [{ column: "id", direction: "asc" }] satisfies ResultViewState["sorts"];
+  const grid = { sorts, filters: {} };
+  const tablePosition = { row: 80, column: null, page: 1 };
+  const jsonPosition = { row: 32, offset: 0.35 };
+  const calls: Array<"select" | "run"> = [];
+  const jsonReads: QueryRowsRequest[] = [];
+  const catalogRequests: string[] = [];
+  worker.use(
+    http.get("/api/viewer/state", () => HttpResponse.json(identity)),
+    http.post("/api/viewer/workbook/select", async ({ request }) => {
+      calls.push("select");
+      expect(await request.json()).toEqual(selection);
+      return HttpResponse.json({ ...dataset, dataset_id: datasetId, row_count: 300, columns: TABLE_COLUMNS });
+    }),
+    http.post("/api/viewer/query/run", async ({ request }) => {
+      calls.push("run");
+      const body = (await request.json()) as QueryRunBody;
+      expect(body).toEqual({ sql, dataset_id: datasetId, start_row: 50, end_row: 100, ...grid });
+      return HttpResponse.json({ result_id: resultId, block: readingRows(body.start_row, body.end_row) });
+    }),
+    http.post("/api/viewer/query/rows", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      expect(body.result_id).toBe(resultId);
+      return HttpResponse.json(readingRows(body.start_row, body.end_row));
+    }),
+    http.post("/api/viewer/query/json", async ({ request }) => {
+      const body = (await request.json()) as QueryRowsRequest;
+      jsonReads.push(body);
+      expect(body.result_id).toBe(resultId);
+      return HttpResponse.json(readingJsonPage(body.start_row, body.end_row));
+    }),
+    ...mswFixtureHandlers(
+      routes.filter(
+        (route) =>
+          ![
+            "/api/viewer/state",
+            "/api/viewer/workbook/select",
+            "/api/viewer/query/run",
+            "/api/viewer/query/rows",
+            "/api/viewer/query/json",
+          ].includes(route.path),
+      ),
+      (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/viewer/workbook") catalogRequests.push(path);
+      },
+    ),
+  );
+  const expires_at = Math.floor(Date.now() / 1000) + 600;
+  const recovery = { reference: "c".repeat(64), expires_at };
+  const priorKey = draftStorageKeys(identity, "b".repeat(64)).key;
+  const key = draftStorageKeys(identity, recovery.reference).key;
+  localStorage.setItem(
+    priorKey,
+    JSON.stringify({
+      sql: draft,
+      executed_sql: sql,
+      workbook_selection: selection,
+      result_settings: { grid, columns: [] },
+      result_view,
+      position: tablePosition,
+      json_position: jsonPosition,
+      expires_at,
+    }),
+  );
+  onTestFinished(() => {
+    localStorage.removeItem(priorKey);
+    localStorage.removeItem(key);
+  });
+  await render(<App api={createHostedApi(`synthetic-workbook-${result_view}`)} embedded recovery={recovery} />);
+  await expect.element(page.getByRole("textbox", { name: "SQL query", exact: true })).toHaveTextContent(draft);
+  if (result_view === "json") {
+    await expect
+      .poll(() => {
+        const scroller = document.querySelector<HTMLElement>(".viewer__json-scroll");
+        return scroller ? Math.abs(_jsonAnchorDelta(scroller, jsonPosition)) : Infinity;
+      })
+      .toBeLessThan(2);
+    expect(jsonReads[0].start_row).toBe(25);
+  } else {
+    const result = page.getByRole("grid", { name: "" });
+    await expect.element(result).toBeVisible();
+    const api = getGridApi(result.element())!;
+    await expect
+      .poll(() => {
+        const rowHeight = api.getDisplayedRowAtIndex(api.getFirstDisplayedRowIndex())?.rowHeight;
+        return rowHeight ? Math.floor(api.getVerticalPixelRange().top / rowHeight) : null;
+      })
+      .toBe(tablePosition.row);
+  }
+  expect(calls).toEqual(["select", "run"]);
+  expect(catalogRequests).toHaveLength(0);
+  const saved = localStorage.getItem(key)!;
+  expect(JSON.parse(saved)).toMatchObject({
+    sql: draft,
+    executed_sql: sql,
+    workbook_selection: selection,
+    result_view,
+  });
+  expect(saved).not.toContain(datasetId);
+  expect(saved).not.toContain(resultId);
+
+  const main = document.querySelector<HTMLElement>("main.viewer")!;
+  const getPage = () => JSON.parse(localStorage.getItem(key)!).position?.page;
+  await expect.poll(getPage).toBeGreaterThan(0.98);
+  // Activate the button without Playwright first scrolling the reader to it.
+  const changeDataset = page.getByRole("button", { name: "Change Dataset" });
+  (changeDataset.element() as HTMLButtonElement).click();
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  await expect.element(cancel).toBeVisible();
+  main.scrollTop = 0;
+  main.dispatchEvent(new Event("scroll"));
+  await expect.poll(() => main.scrollTop).toBe(0);
+  expect(getPage()).toBeGreaterThan(0.98);
+  await commands.mobileTap(cancel.selector);
+  await expect.poll(() => main.scrollTop / (main.scrollHeight - main.clientHeight)).toBeGreaterThan(0.98);
+  expect(getPage()).toBeGreaterThan(0.98);
+  const focus = document.activeElement!;
+  expect([changeDataset.element(), main.querySelector(".viewer__result-pane:not([hidden])")]).toContain(focus);
+  expect(focus.getBoundingClientRect().bottom).toBeGreaterThan(main.getBoundingClientRect().top);
+  expect(focus.getBoundingClientRect().top).toBeLessThan(main.getBoundingClientRect().bottom);
+  expect(calls).toEqual(["select", "run"]);
+});
 
 it("recovers the JSON object offset after touch reading and a fresh grant", async () => {
   const { viewport } = inject("mobileProfile");

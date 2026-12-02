@@ -10,7 +10,7 @@ from rowside.domain.saved_view import SavedSource, SavedView, SavedViewDefinitio
 from rowside.domain.viewer_launch import SlackThread, ViewMessage, ViewPublication
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.viewer_state.publishing import PublicationError, ViewPublisher, ViewSharing
-from rowside.viewer_state.store import StateConflict, ViewerStateStore
+from rowside.viewer_state.store import StateConflictError, ViewerStateStore
 
 _SCOPE = ViewerScope(team_id="T1", user_id="U1", file_id="F1")
 _THREAD = SlackThread(channel_id="C1", thread_ts="123.456")
@@ -90,7 +90,7 @@ def test_cancellation_during_failure_recording_preserves_retry_classification(
             with pytest.raises(asyncio.CancelledError):
                 await task
             if uncertain:
-                with pytest.raises(StateConflict, match="may already"):
+                with pytest.raises(StateConflictError, match="may already"):
                     await sharing.share(_SCOPE, request, _THREAD)
                 assert publisher.post.await_count == 1
             else:
@@ -143,7 +143,7 @@ def test_repeated_cancellation_waits_for_uncertain_post_bookkeeping(
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
-            with pytest.raises(StateConflict, match="may already"):
+            with pytest.raises(StateConflictError, match="may already"):
                 await sharing.share(_SCOPE, request, _THREAD)
             publisher.post.assert_awaited_once()
         finally:
@@ -216,8 +216,8 @@ def test_cancelled_duplicate_cannot_release_another_publication(
             task.cancel()
             release.set()
             outcome = (await asyncio.gather(task, return_exceptions=True))[0]
-            assert isinstance(outcome, StateConflict)
-            with pytest.raises(StateConflict, match="may already"):
+            assert isinstance(outcome, StateConflictError)
+            with pytest.raises(StateConflictError, match="may already"):
                 await reserve(_SCOPE, request, _THREAD)
             publisher.post.assert_not_awaited()
         finally:

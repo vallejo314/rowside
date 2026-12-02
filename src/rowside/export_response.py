@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from fastapi import HTTPException, Response
 
 from rowside.domain.export import EXPORT_FILE_SPECS, ExportFormat
-from rowside.domain.export_download import ExportDownloadCapacityError, ExportSuperseded, ExportTooLargeError
+from rowside.domain.export_download import ExportDownloadCapacityError, ExportSupersededError, ExportTooLargeError
 
 
 @contextmanager
@@ -29,7 +29,7 @@ def export_preparation_errors(
         raise HTTPException(status_code=503, detail=capacity_detail) from error
     except ExportTooLargeError as error:
         raise HTTPException(status_code=413, detail=size_detail) from error
-    except ExportSuperseded as error:
+    except ExportSupersededError as error:
         raise HTTPException(status_code=409, detail=superseded_detail) from error
 
 

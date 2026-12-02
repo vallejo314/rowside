@@ -56,13 +56,13 @@ class DatabaseCatalog(BaseModel):
     columns: tuple[DatabaseColumnInfo, ...] = Field(max_length=500)
 
 
-class DatabaseQueryInterrupted(RuntimeError):
+class DatabaseQueryInterruptedError(RuntimeError):
     """Report a database statement interrupted by cancellation or deadline."""
 
 
-class DatabaseSourceUnavailable(RuntimeError):
+class DatabaseSourceUnavailableError(RuntimeError):
     """Report a source connection that could not complete the request."""
 
 
-class DatabaseAccessDenied(RuntimeError):
+class DatabaseAccessDeniedError(RuntimeError):
     """Report a database object outside the reader role's grants."""

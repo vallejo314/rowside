@@ -16,7 +16,7 @@ from rowside.domain.saved_view import (
 from rowside.domain.viewer_launch import SlackThread, ViewMessage
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.viewer_state.publishing import PublicationError, ViewPublisher, ViewSharing
-from rowside.viewer_state.store import StateConflict, ViewerStateStore
+from rowside.viewer_state.store import StateConflictError, ViewerStateStore
 
 
 def test_shared_reply_updates_finish_with_the_latest_name(tmp_path: Path) -> None:
@@ -137,7 +137,7 @@ def test_confirmed_share_without_a_message_reference_is_not_reposted(tmp_path: P
             shared = await sharing.share(scope, request, thread)
             assert store._connection is not None
             store._connection.execute("UPDATE shared_views SET message = NULL WHERE id = ?", [shared.id])
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await sharing.share(scope, request, thread)
             publisher.post.assert_awaited_once()
         finally:

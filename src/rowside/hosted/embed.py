@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp
 
-from rowside.auth.viewer_sessions import InvalidLaunchTicket, ViewerSessions
+from rowside.auth.viewer_sessions import InvalidLaunchTicketError, ViewerSessions
 from rowside.slack.embed_policy import SLACK_FRAME_ANCESTORS
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
         status_code = 200
         try:
             sessions.inspect_launch(ticket or "")
-        except InvalidLaunchTicket:
+        except InvalidLaunchTicketError:
             status_code = 403
         policy = (
             "default-src 'none'; "

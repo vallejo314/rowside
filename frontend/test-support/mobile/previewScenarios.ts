@@ -1,6 +1,9 @@
 import { baselineRoutes, type BaselineKind, type BaselineTheme, type FixtureRoute } from "./baselineFixtures.ts";
 
 type PreviewScenario = { label: string; kind: BaselineKind; ready: string; fileShared?: boolean };
+
+type PreviewScenarioId = keyof typeof PREVIEW_SCENARIOS;
+
 const PREVIEW_SCENARIOS = {
   file: { label: "File", kind: "file", fileShared: false, ready: '.ag-header-cell[col-id="status"]' },
   "shared-file": { label: "Shared File", kind: "file", ready: '.ag-header-cell[col-id="status"]' },
@@ -14,7 +17,6 @@ const PREVIEW_SCENARIOS = {
     ready: "text=The Slack viewer link expired. Reopen the Rowside card in Slack.",
   },
 } as const satisfies Record<string, PreviewScenario>;
-type PreviewScenarioId = keyof typeof PREVIEW_SCENARIOS;
 
 /** Build fresh synthetic responses for the normal embedded launch path. */
 function previewRoutes(id: PreviewScenarioId, theme: BaselineTheme, token: string): FixtureRoute[] {

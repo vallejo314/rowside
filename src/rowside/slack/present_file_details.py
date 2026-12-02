@@ -38,9 +38,9 @@ async def present_file_details(
         The checked launch used to present this user's file.
 
     Raises:
-        UntrustedSlackRequest: If Slack did not sign the event.
-        SlackFileAccessDenied: If this user cannot access the file.
-        UnsupportedSlackFile: If the file exceeds the preview limits or has an unsupported format.
+        UntrustedSlackRequestError: If Slack did not sign the event.
+        SlackFileAccessDeniedError: If this user cannot access the file.
+        UnsupportedSlackFileError: If the file exceeds the preview limits or has an unsupported format.
         SlackApiError: If Slack rejects the details response.
     """
     opened = parse_verified_work_object_open(body, headers, verifier)

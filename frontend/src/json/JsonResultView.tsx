@@ -21,12 +21,6 @@ import {
 import { EXPIRED_RESULT_MESSAGE } from "../api/responses";
 import { type ResultViewState } from "../api/types";
 
-const PREFETCH_ROWS = 10;
-const JSON_COMPONENTS: Components<JsonFeedRecord, JsonDisplayContext> = {
-  Header: JsonDocumentHeader,
-  Footer: JsonDocumentFooter,
-};
-
 type JsonResultViewProps = {
   resultId: string;
   gridState: ResultViewState;
@@ -50,6 +44,12 @@ type JsonReaderProps = Pick<JsonResultViewProps, "visible" | "onPositionChange">
   onViewportReady?: (element: HTMLElement) => void;
   onRangeChanged: (range: ListRange) => void;
   pump: () => void;
+};
+
+const PREFETCH_ROWS = 10;
+const JSON_COMPONENTS: Components<JsonFeedRecord, JsonDisplayContext> = {
+  Header: JsonDocumentHeader,
+  Footer: JsonDocumentFooter,
 };
 
 /** Reset the reader when its result, grid settings, or restore request changes. */

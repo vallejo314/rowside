@@ -9,9 +9,9 @@ import pytest
 from rowside.domain.export_download import (
     ExportDownloadCapacityError,
     ExportDownloadTickets,
-    ExportSuperseded,
+    ExportSupersededError,
     ExportTooLargeError,
-    InvalidExportDownload,
+    InvalidExportDownloadError,
 )
 
 
@@ -20,10 +20,10 @@ def test_export_download_is_single_use_and_format_bound() -> None:
     downloads.activate_result("launch-a", "a" * 32)
     ticket = asyncio.run(downloads.prepare("launch-a", "a" * 32, "parquet", lambda: _content(b"PAR1\x00")))
 
-    with pytest.raises(InvalidExportDownload):
+    with pytest.raises(InvalidExportDownloadError):
         downloads.consume(ticket, format="csv")
     assert downloads.consume(ticket, format="parquet") == ("a" * 32, b"PAR1\x00")
-    with pytest.raises(InvalidExportDownload):
+    with pytest.raises(InvalidExportDownloadError):
         downloads.consume(ticket, format="parquet")
 
 
@@ -38,7 +38,7 @@ def test_export_download_expires_and_frees_capacity() -> None:
 
     now[0] = 2.0
     fresh = asyncio.run(downloads.prepare("launch-b", "b" * 32, "parquet", lambda: _content(b"second")))
-    with pytest.raises(InvalidExportDownload):
+    with pytest.raises(InvalidExportDownloadError):
         downloads.consume(expired, format="csv")
     assert downloads.consume(fresh, format="parquet") == ("b" * 32, b"second")
 
@@ -51,7 +51,7 @@ def test_independent_viewer_launches_keep_each_others_links() -> None:
     second = asyncio.run(downloads.prepare("second-tab", "b" * 32, "parquet", lambda: _content(b"second")))
 
     downloads.activate_result("second-tab", "c" * 32)
-    with pytest.raises(InvalidExportDownload):
+    with pytest.raises(InvalidExportDownloadError):
         downloads.consume(second, format="parquet")
     assert downloads.consume(first, format="csv") == ("a" * 32, b"first")
 
@@ -74,10 +74,10 @@ def test_delayed_old_export_cannot_revoke_new_result_link() -> None:
         downloads.activate_result("launch", "b" * 32)
         new_link = await downloads.prepare("launch", "b" * 32, "csv", lambda: _content(b"new"))
 
-        with pytest.raises(ExportSuperseded):
+        with pytest.raises(ExportSupersededError):
             await downloads.prepare("launch", "a" * 32, "csv", lambda: _content(b"late"))
         release.set()
-        with pytest.raises(ExportSuperseded):
+        with pytest.raises(ExportSupersededError):
             await old_task
         assert downloads.consume(new_link, format="csv") == ("b" * 32, b"new")
 
@@ -101,7 +101,7 @@ def test_new_format_supersedes_an_in_flight_export_for_the_same_result() -> None
         await started.wait()
         latest = await downloads.prepare("launch", "a" * 32, "parquet", lambda: _content(b"PAR1"))
         release.set()
-        with pytest.raises(ExportSuperseded):
+        with pytest.raises(ExportSupersededError):
             await old_task
         assert downloads.consume(latest, format="parquet") == ("a" * 32, b"PAR1")
 
@@ -196,7 +196,7 @@ def test_simultaneous_downloads_can_consume_a_ticket_only_once() -> None:
         ready.wait(timeout=5)
         try:
             return downloads.consume(ticket, format="csv")
-        except InvalidExportDownload:
+        except InvalidExportDownloadError:
             return None
 
     with ThreadPoolExecutor(max_workers=2) as pool:

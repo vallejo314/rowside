@@ -16,7 +16,7 @@ from rowside.domain.saved_view import (
 from rowside.domain.viewer_launch import SlackThread, ViewMessage
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.viewer_state import store as state_store
-from rowside.viewer_state.store import StateCapacityError, StateConflict, ViewerStateStore
+from rowside.viewer_state.store import StateCapacityError, StateConflictError, ViewerStateStore
 
 SCOPE = ViewerScope(team_id="T1", user_id="U1", file_id="F1")
 THREAD = SlackThread(channel_id="C1", thread_ts="123.456")
@@ -39,7 +39,7 @@ def test_private_quota_serializes_creates_and_permits_replacement_at_capacity(
             )
             assert sum(isinstance(result, SavedView) for result in results) == 1
             assert sum(isinstance(result, StateCapacityError) for result in results) == 1
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.save_view(SCOPE, SaveViewRequest(name=" STRASSE ", definition=DEFINITION))
             updated = await store.save_view(
                 SCOPE, SaveViewRequest(name="STRASSE", definition=DEFINITION, view_id=original.id, expected_revision=1)
@@ -73,7 +73,7 @@ def test_preferences_detect_competing_writes_from_different_files(tmp_path: Path
                 store.save_preferences(other_file, PreferenceUpdate(theme="dark", expected_revision=0)),
                 return_exceptions=True,
             )
-            assert sum(isinstance(result, StateConflict) for result in results) == 1
+            assert sum(isinstance(result, StateConflictError) for result in results) == 1
             first, second = (await store.load(SCOPE)).preferences, (await store.load(other_file)).preferences
             assert first == second and first.revision == 1
         finally:

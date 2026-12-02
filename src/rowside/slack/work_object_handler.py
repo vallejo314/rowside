@@ -14,15 +14,15 @@ from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.db_reader_card import (
     DB_READER_REF_TYPE,
-    InvalidReaderCard,
+    InvalidReaderCardError,
     database_reader_details_metadata,
     require_database_reader_card,
 )
 from rowside.slack.file_access import (
-    SlackFileAccessDenied,
-    SlackFileLookupUnavailable,
-    SlackUserReauthorizationRequired,
-    UnsupportedSlackFile,
+    SlackFileAccessDeniedError,
+    SlackFileLookupUnavailableError,
+    SlackUserReauthorizationRequiredError,
+    UnsupportedSlackFileError,
     UserClientFactory,
     UserTokenLookup,
 )
@@ -34,8 +34,8 @@ from rowside.slack.shared_views import (
     present_shared_details,
     require_shared_card,
 )
-from rowside.slack.work_object_details import InvalidFileCard, require_file_card
-from rowside.viewer_state.store import StateDataError, StateNotFound, StateStoreClosed, ViewerStateStore
+from rowside.slack.work_object_details import InvalidFileCardError, require_file_card
+from rowside.viewer_state.store import StateDataError, StateNotFoundError, StateStoreClosedError, ViewerStateStore
 
 type AuthUrlBuilder = Callable[[WorkObjectOpen], Awaitable[str]]
 type _ErrorStatus = Literal["not_found", "restricted", "internal_error", "custom"]
@@ -65,7 +65,7 @@ def create_work_object_handler(
         if opened.entity_type == DB_READER_REF_TYPE:
             try:
                 require_database_reader_card(opened, viewer_origin)
-            except InvalidReaderCard:
+            except InvalidReaderCardError:
                 await _present_error(bot_client, opened.trigger_id, "not_found")
                 return
             if not resources.allowed(opened.team_id, opened.user_id):
@@ -101,24 +101,24 @@ def create_work_object_handler(
                 )
             except LookupError:
                 await _present_error(bot_client, opened.trigger_id, "restricted")
-            except (InvalidFileCard, StateNotFound):
+            except (InvalidFileCardError, StateNotFoundError):
                 await _present_error(bot_client, opened.trigger_id, "not_found")
-            except (ViewerCapacityError, StateDataError, StateStoreClosed):
+            except (ViewerCapacityError, StateDataError, StateStoreClosedError):
                 await _present_error(bot_client, opened.trigger_id, "internal_error")
             return
         try:
             if opened.entity_type == SHARED_VIEW_REF_TYPE and state_store is not None:
                 source = await state_store.locate_shared_source(opened.team_id, opened.entity_id)
                 if not isinstance(source, SavedSource):
-                    raise InvalidFileCard("Shared view has a different source kind")
+                    raise InvalidFileCardError("Shared view has a different source kind")
                 require_shared_card(opened, viewer_origin, source.file_id)
             else:
                 require_file_card(opened, viewer_origin)
-        except (InvalidFileCard, StateNotFound):
+        except (InvalidFileCardError, StateNotFoundError):
             await _present_error(bot_client, opened.trigger_id, "not_found")
             _LOGGER.info("work_object_open card_mismatch_presented")
             return
-        except (StateDataError, StateStoreClosed):
+        except (StateDataError, StateStoreClosedError):
             await _present_error(bot_client, opened.trigger_id, "internal_error")
             _LOGGER.info("work_object_open unavailable_presented")
             return
@@ -146,16 +146,16 @@ def create_work_object_handler(
                     viewer_origin=viewer_origin,
                 )
             _LOGGER.info("work_object_open preview_presented")
-        except SlackFileAccessDenied:
+        except SlackFileAccessDeniedError:
             await _present_error(bot_client, opened.trigger_id, "restricted")
             _LOGGER.info("work_object_open access_denied_presented")
-        except SlackUserReauthorizationRequired:
+        except SlackUserReauthorizationRequiredError:
             await _present_auth_prompt(bot_client, opened, auth_url_for)
             _LOGGER.info("work_object_open reauthorization_presented")
-        except UnsupportedSlackFile:
+        except UnsupportedSlackFileError:
             await _present_error(bot_client, opened.trigger_id, "custom", "This file cannot be previewed.")
             _LOGGER.info("work_object_open unsupported_file_presented")
-        except (SlackFileLookupUnavailable, ViewerCapacityError, StateDataError, StateStoreClosed):
+        except (SlackFileLookupUnavailableError, ViewerCapacityError, StateDataError, StateStoreClosedError):
             await _present_error(bot_client, opened.trigger_id, "internal_error")
             _LOGGER.info("work_object_open unavailable_presented")
 

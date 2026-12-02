@@ -20,7 +20,7 @@ from rowside.hosted.query_manager import (
     PrivateWorkerClient,
     _ScopedWorker,
 )
-from rowside.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession, WorkerProcessError
+from rowside.worker.errors import SupervisorOpenRejectedError, UnknownSupervisorSessionError, WorkerProcessError
 
 
 class _Preparer:
@@ -54,13 +54,13 @@ class _Supervisor:
         assert reader == ParquetReader()
         self.opens += 1
         if self.reject_open:
-            raise SupervisorOpenRejected("capacity reached")
+            raise SupervisorOpenRejectedError("capacity reached")
         return str(self.opens)
 
     async def fetch_schema(self, session_id: str) -> ResultSchema:
         if self.expire_next:
             self.expire_next = False
-            raise UnknownSupervisorSession("expired")
+            raise UnknownSupervisorSessionError("expired")
         return ResultSchema(columns=())
 
     async def fetch_query_rows(self, session_id: str, request: SnapshotRowRequest) -> None:
@@ -97,7 +97,7 @@ def test_expired_supervisor_session_is_replaced_on_next_request(tmp_path: Path) 
     async def exercise() -> None:
         await manager.source_info(scope)
         supervisor.expire_next = True
-        with pytest.raises(UnknownSupervisorSession):
+        with pytest.raises(UnknownSupervisorSessionError):
             await manager.fetch_schema(scope)
         assert await manager.fetch_schema(scope) == ResultSchema(columns=())
         await manager.close_all()
@@ -206,7 +206,7 @@ def test_rejected_open_removes_its_unowned_file(tmp_path: Path) -> None:
     manager = HostedQueryManager(cast(SlackFilePreparer, preparer), cast(PrivateWorkerClient, supervisor))
 
     async def exercise() -> None:
-        with pytest.raises(SupervisorOpenRejected):
+        with pytest.raises(SupervisorOpenRejectedError):
             await manager.fetch_schema(_scope("F1"))
         await manager.close_all()
 
@@ -449,13 +449,13 @@ def test_failed_rejected_source_cleanup_preserves_open_rejection(
 ) -> None:
     async def exercise() -> None:
         preparer, supervisor = _Preparer(tmp_path), _Supervisor()
-        rejection = SupervisorOpenRejected("worker capacity reached")
+        rejection = SupervisorOpenRejectedError("worker capacity reached")
         monkeypatch.setattr(supervisor, "open", AsyncMock(side_effect=rejection))
         remove = Mock(side_effect=PermissionError("source locked"))
         monkeypatch.setattr(PreparedSlackFile, "remove", remove)
         manager = HostedQueryManager(cast(SlackFilePreparer, preparer), cast(PrivateWorkerClient, supervisor))
         try:
-            with pytest.raises(SupervisorOpenRejected) as raised:
+            with pytest.raises(SupervisorOpenRejectedError) as raised:
                 await manager.source_info(_scope("F1"))
             assert raised.value is rejection
             remove.assert_called_once()

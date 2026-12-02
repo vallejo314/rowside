@@ -36,19 +36,19 @@ _ACCESS_DENIED_ERRORS = {
 _LOGGER = logging.getLogger(__name__)
 
 
-class SlackFileAccessDenied(PermissionError):
+class SlackFileAccessDeniedError(PermissionError):
     """Report a file that this Slack user could not access."""
 
 
-class SlackUserReauthorizationRequired(PermissionError):
+class SlackUserReauthorizationRequiredError(PermissionError):
     """Report a user token that needs a fresh Slack authorization."""
 
 
-class UnsupportedSlackFile(ValueError):
+class UnsupportedSlackFileError(ValueError):
     """Report a visible Slack file outside the supported preview limits."""
 
 
-class SlackFileLookupUnavailable(RuntimeError):
+class SlackFileLookupUnavailableError(RuntimeError):
     """Report that Slack is unavailable or the SDK cannot read its response."""
 
 
@@ -86,14 +86,14 @@ async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebCli
         The user's workspace and file scope with bounded file metadata.
 
     Raises:
-        SlackFileAccessDenied: If the token's user differs or Slack denies the file.
-        SlackUserReauthorizationRequired: If the user's token is invalid or lacks scope.
-        UnsupportedSlackFile: If the file is too large or has an unsupported format.
-        SlackFileLookupUnavailable: If Slack is unavailable or the SDK cannot read its response.
+        SlackFileAccessDeniedError: If the token's user differs or Slack denies the file.
+        SlackUserReauthorizationRequiredError: If the user's token is invalid or lacks scope.
+        UnsupportedSlackFileError: If the file is too large or has an unsupported format.
+        SlackFileLookupUnavailableError: If Slack is unavailable or the SDK cannot read its response.
     """
     if opened.entity_type != APP_FILE_REF_TYPE:
         _LOGGER.warning("viewer_file_access denied reason=entity_type")
-        raise SlackFileAccessDenied("Slack file access denied")
+        raise SlackFileAccessDeniedError("Slack file access denied")
     scope = ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=opened.entity_id)
     return (await authorize_viewer_file(scope, client)).file
 
@@ -109,10 +109,10 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         Checked file metadata and a host-only private download URL.
 
     Raises:
-        SlackFileAccessDenied: If the token is a bot token, its team or user differs, or the file is not visible.
-        SlackUserReauthorizationRequired: If the user's token is invalid or lacks scope.
-        UnsupportedSlackFile: If the file is too large or has an unsupported format.
-        SlackFileLookupUnavailable: If Slack is unavailable or the SDK cannot read its response.
+        SlackFileAccessDeniedError: If the token is a bot token, its team or user differs, or the file is not visible.
+        SlackUserReauthorizationRequiredError: If the user's token is invalid or lacks scope.
+        UnsupportedSlackFileError: If the file is too large or has an unsupported format.
+        SlackFileLookupUnavailableError: If Slack is unavailable or the SDK cannot read its response.
     """
     try:
         auth_response = await client.auth_test()
@@ -120,14 +120,14 @@ async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> A
         _raise_slack_lookup_error(error)
     except (AttributeError, ClientError, TimeoutError, ValueError):
         # The SDK can fail before returning a response whose body is not an object.
-        raise SlackFileLookupUnavailable("Could not check Slack file access") from None
+        raise SlackFileLookupUnavailableError("Could not check Slack file access") from None
     _require_viewer_identity(scope, auth_response)
     try:
         file_response = await client.files_info(file=scope.file_id)
     except SlackApiError as error:
         _raise_slack_lookup_error(error)
     except (AttributeError, ClientError, TimeoutError, ValueError):
-        raise SlackFileLookupUnavailable("Could not check Slack file access") from None
+        raise SlackFileLookupUnavailableError("Could not check Slack file access") from None
     return _validate_file_download(scope, file_response)
 
 
@@ -137,10 +137,10 @@ def _require_viewer_identity(scope: ViewerScope, response: object) -> None:
         identity = _SlackIdentity.model_validate(response_data(response))
     except ValidationError:
         _LOGGER.warning("viewer_file_access denied reason=identity_metadata")
-        raise SlackFileAccessDenied("Slack file access denied") from None
+        raise SlackFileAccessDeniedError("Slack file access denied") from None
     if identity.bot_id is not None or identity.team_id != scope.team_id or identity.user_id != scope.user_id:
         _LOGGER.warning("viewer_file_access denied reason=identity_mismatch")
-        raise SlackFileAccessDenied("Slack file access denied")
+        raise SlackFileAccessDeniedError("Slack file access denied")
 
 
 def _validate_file_download(scope: ViewerScope, response: object) -> AuthorizedSlackDownload:
@@ -148,19 +148,19 @@ def _validate_file_download(scope: ViewerScope, response: object) -> AuthorizedS
     try:
         file = _SlackFile.model_validate(response_data(response).get("file"))
     except ValidationError:
-        raise UnsupportedSlackFile("Slack returned invalid file metadata") from None
+        raise UnsupportedSlackFileError("Slack returned invalid file metadata") from None
     if file.id != scope.file_id or file.file_access not in (None, "visible"):
         _LOGGER.warning("viewer_file_access denied reason=file_metadata")
-        raise SlackFileAccessDenied("Slack file access denied")
+        raise SlackFileAccessDeniedError("Slack file access denied")
     if file.is_external or file.size > MAX_PREVIEW_FILE_BYTES:
-        raise UnsupportedSlackFile("Slack file exceeds the preview limits")
+        raise UnsupportedSlackFileError("Slack file exceeds the preview limits")
     reader = file_reader_from_filename(file.name)
     if reader is None:
-        raise UnsupportedSlackFile("Only Parquet, CSV, JSON, and XLSX files can be previewed")
+        raise UnsupportedSlackFileError("Only Parquet, CSV, JSON, and XLSX files can be previewed")
     try:
         private_slack_file_target(file.url_private_download)
     except ValueError:
-        raise UnsupportedSlackFile("Slack returned an invalid private file URL") from None
+        raise UnsupportedSlackFileError("Slack returned an invalid private file URL") from None
     return AuthorizedSlackDownload(
         file=AuthorizedSlackFile(scope=scope, filename=file.name, size_bytes=file.size, reader=reader),
         private_url=file.url_private_download,
@@ -176,9 +176,9 @@ def _raise_slack_lookup_error(error: SlackApiError) -> NoReturn:
         status = response.status_code
     code = error_code(response)
     if code in _REAUTH_ERRORS:
-        raise SlackUserReauthorizationRequired("Slack user authorization is required") from None
+        raise SlackUserReauthorizationRequiredError("Slack user authorization is required") from None
     if status in (401, 403) or code in _ACCESS_DENIED_ERRORS:
         safe_code = code if code in _ACCESS_DENIED_ERRORS else "http_denied"
         _LOGGER.warning("viewer_file_access denied reason=slack_api code=%s", safe_code)
-        raise SlackFileAccessDenied("Slack file access denied") from None
-    raise SlackFileLookupUnavailable("Could not check Slack file access") from None
+        raise SlackFileAccessDeniedError("Slack file access denied") from None
+    raise SlackFileLookupUnavailableError("Could not check Slack file access") from None

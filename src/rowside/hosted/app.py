@@ -37,10 +37,10 @@ from rowside.hosted.request_limits import ViewerRequestLimitsMiddleware
 from rowside.slack.bolt_events import create_work_object_bolt_app
 from rowside.slack.events_api import create_slack_events_router
 from rowside.slack.file_access import (
-    SlackFileAccessDenied,
-    SlackFileLookupUnavailable,
-    SlackUserReauthorizationRequired,
-    UnsupportedSlackFile,
+    SlackFileAccessDeniedError,
+    SlackFileLookupUnavailableError,
+    SlackUserReauthorizationRequiredError,
+    UnsupportedSlackFileError,
     UserClientFactory,
     authorize_viewer_file,
 )
@@ -152,13 +152,13 @@ def create_hosted_app(
             raise HTTPException(status_code=401, detail="Reopen the file in Slack to authorize access.")
         try:
             await authorize_viewer_file(scope, user_client_factory(user_token))
-        except SlackUserReauthorizationRequired as error:
+        except SlackUserReauthorizationRequiredError as error:
             raise HTTPException(status_code=401, detail="Reopen the file in Slack to authorize access.") from error
-        except SlackFileAccessDenied as error:
+        except SlackFileAccessDeniedError as error:
             raise HTTPException(status_code=403, detail="You cannot access this source file.") from error
-        except UnsupportedSlackFile as error:
+        except UnsupportedSlackFileError as error:
             raise HTTPException(status_code=415, detail=str(error)) from error
-        except SlackFileLookupUnavailable as error:
+        except SlackFileLookupUnavailableError as error:
             raise HTTPException(status_code=503, detail="Could not check source access. Retry shortly.") from error
         return scope
 

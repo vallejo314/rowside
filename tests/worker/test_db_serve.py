@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import SecretStr
 
-from rowside.domain.db_query import DatabaseSourceUnavailable
+from rowside.domain.db_query import DatabaseSourceUnavailableError
 from rowside.worker import pg_engine, starrocks_engine
 from rowside.worker.db_protocol import DatabaseWorkerCancel, DatabaseWorkerRequest, DatabaseWorkerStart
 
@@ -82,7 +82,7 @@ def test_rejected_startup_never_announces_ready(kind: str, scenario: str, monkey
 
 def test_starrocks_probe_failure_never_announces_ready(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail_probe(**_kwargs: object) -> None:
-        raise DatabaseSourceUnavailable("Unavailable")
+        raise DatabaseSourceUnavailableError("Unavailable")
 
     def unexpected(*_args: object) -> None:
         pytest.fail("Failed probe created an engine")

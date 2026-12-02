@@ -20,13 +20,13 @@ from rowside.domain.export import ExportFormat
 from rowside.domain.export_download import (
     ExportDownloadTickets,
     ExportLink,
-    InvalidExportDownload,
+    InvalidExportDownloadError,
 )
 from rowside.domain.query_session import QueryRunResult, SnapshotExportResult, SnapshotJsonPage
 from rowside.domain.row_block import RowBlock
 from rowside.domain.row_request import RowRequest
 from rowside.domain.string_filter import ValueOptionsResult
-from rowside.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
+from rowside.domain.viewer_publication import ViewerOperationSupersededError, ViewerPublication
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.export_response import export_download_response, export_preparation_errors
 from rowside.worker.db_protocol import DatabaseOperation, DatabaseWorkerRequest, DatabaseWorkerResponse
@@ -146,7 +146,7 @@ def create_database_query_router(
         result = await execute(resource, viewer, "run", QueryRunResult, sql=request.sql, rows=rows)
         try:
             publication.publish_query(owner, attempt)
-        except ViewerOperationSuperseded as error:
+        except ViewerOperationSupersededError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         downloads.activate_result(owner, result.result_id)
         return result
@@ -210,7 +210,7 @@ def create_database_query_router(
         """Consume a single-use export ticket."""
         try:
             _result_id, content = downloads.consume(ticket, format=format)
-        except InvalidExportDownload as error:
+        except InvalidExportDownloadError as error:
             raise HTTPException(status_code=410, detail="Download expired or already used") from error
         return export_download_response(format, content)
 

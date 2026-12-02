@@ -4,10 +4,11 @@ import { type ResultSchema } from "../api/types";
 import type { DatabaseCatalog } from "../database/types";
 import type { DatabaseEngine } from "../database/engines";
 
-const RAW_IDENTIFIER = Symbol("sqlIdentifier");
 type IdentifierCompletion = Completion & { [RAW_IDENTIFIER]: string };
 type TableNamespace = { self: IdentifierCompletion; children: IdentifierCompletion[] };
 type SchemaNamespace = { self: IdentifierCompletion; children: Record<string, TableNamespace> };
+
+const RAW_IDENTIFIER = Symbol("sqlIdentifier");
 
 /** Expose the selected dataset's columns under the editor's data table. */
 function sqlConfigForSchema(schema: ResultSchema): SQLConfig {

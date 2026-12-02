@@ -11,7 +11,7 @@ from rowside.slack.embed_policy import validate_viewer_origin
 from rowside.slack.file_access import APP_FILE_REF_TYPE
 
 
-class InvalidFileCard(ValueError):
+class InvalidFileCardError(ValueError):
     """Report a Work Object click that does not match this app's file card."""
 
 
@@ -44,11 +44,11 @@ def require_file_card(opened: WorkObjectOpen, viewer_origin: str) -> str:
         The validated entity URL.
 
     Raises:
-        InvalidFileCard: If the click refers to another card or entity type.
+        InvalidFileCardError: If the click refers to another card or entity type.
     """
     expected_url = file_entity_url(viewer_origin, opened.entity_id)
     if opened.entity_type != APP_FILE_REF_TYPE or opened.entity_url != expected_url:
-        raise InvalidFileCard("Work Object does not match this app's file card")
+        raise InvalidFileCardError("Work Object does not match this app's file card")
     return expected_url
 
 

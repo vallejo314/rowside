@@ -10,10 +10,10 @@ from slack_sdk.signature import SignatureVerifier
 from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.auth.viewer_sessions import ViewerSessions
-from rowside.slack.file_access import SlackFileAccessDenied
+from rowside.slack.file_access import SlackFileAccessDeniedError
 from rowside.slack.file_launch import issue_verified_file_launch
 from rowside.slack.present_file_details import present_file_details
-from rowside.slack.work_object_open import UntrustedSlackRequest
+from rowside.slack.work_object_open import UntrustedSlackRequestError
 from tests.factories.slack_file import SlackFileMetadataFactory
 from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
 
@@ -47,7 +47,7 @@ def test_untrusted_click_never_checks_a_file_or_issues_a_launch() -> None:
     sessions = ViewerSessions(b"v" * 32)
     headers = _signed_headers(verifier, body)
 
-    with pytest.raises(UntrustedSlackRequest):
+    with pytest.raises(UntrustedSlackRequestError):
         asyncio.run(
             issue_verified_file_launch(
                 body.replace(b"U123", b"U999"),
@@ -69,7 +69,7 @@ def test_wrong_user_token_cannot_issue_a_launch() -> None:
     client.auth_test.return_value = {"team_id": "T123", "user_id": "U999"}
     sessions = ViewerSessions(b"v" * 32)
 
-    with pytest.raises(SlackFileAccessDenied):
+    with pytest.raises(SlackFileAccessDeniedError):
         asyncio.run(
             issue_verified_file_launch(
                 body,
@@ -120,7 +120,7 @@ def test_file_denial_never_presents_an_embed() -> None:
     user_client.auth_test.return_value = {"team_id": "T123", "user_id": "U999"}
     bot_client = AsyncMock(spec=AsyncWebClient)
 
-    with pytest.raises(SlackFileAccessDenied):
+    with pytest.raises(SlackFileAccessDeniedError):
         asyncio.run(
             present_file_details(
                 body,

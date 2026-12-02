@@ -34,10 +34,10 @@ from rowside.domain.workbook import (
     WorkbookSelection,
 )
 from rowside.domain.worker_limits import WorkerLimits
-from rowside.worker.errors import SupervisorOpenRejected as SupervisorOpenRejected
-from rowside.worker.errors import SupervisorSourceRejected as SupervisorSourceRejected
+from rowside.worker.errors import SupervisorOpenRejectedError as SupervisorOpenRejectedError
+from rowside.worker.errors import SupervisorSourceRejectedError as SupervisorSourceRejectedError
 from rowside.worker.errors import (
-    UnknownSupervisorSession,
+    UnknownSupervisorSessionError,
     WorkerProcessError,
     WorkerTimeoutError,
 )
@@ -190,9 +190,9 @@ class SupervisorHttpClient:
             max_response_bytes=self._max_response_bytes,
         )
         if path == "/internal/workers" and response.status_code == 415:
-            raise SupervisorSourceRejected("Assigned file cannot be previewed")
+            raise SupervisorSourceRejectedError("Assigned file cannot be previewed")
         if path == "/internal/workers" and response.status_code >= 400:
-            raise SupervisorOpenRejected("Supervisor rejected worker startup")
+            raise SupervisorOpenRejectedError("Supervisor rejected worker startup")
         _raise_for_status(response.status_code, response.body)
         if response.status_code != (204 if method == "DELETE" else 200):
             raise WorkerProcessError("Supervisor returned an unexpected response status")
@@ -231,7 +231,7 @@ def _raise_for_status(status: int, body: bytes) -> None:
             raise WorkerProcessError("Supervisor returned an invalid expiry response") from None
         if code == "unknown_result":
             raise UnknownSqlSnapshotError("SQL result expired; run the query again")
-        raise UnknownSupervisorSession("Worker session expired")
+        raise UnknownSupervisorSessionError("Worker session expired")
     if status == 413:
         raise SqlSnapshotTooLargeError("Query result exceeds the preview limit")
     if status == 422:

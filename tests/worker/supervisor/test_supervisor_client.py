@@ -24,9 +24,9 @@ from rowside.domain.source_reader import CsvReader, ParquetReader
 from rowside.domain.workbook import WorkbookPreviewRequest, WorkbookSelection
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.worker.errors import (
-    SupervisorOpenRejected,
-    SupervisorSourceRejected,
-    UnknownSupervisorSession,
+    SupervisorOpenRejectedError,
+    SupervisorSourceRejectedError,
+    UnknownSupervisorSessionError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
@@ -167,7 +167,7 @@ def test_client_accepts_an_export_above_the_old_transport_limit() -> None:
 @pytest.mark.parametrize(
     ("status", "code", "error"),
     [
-        (410, "unknown_session", UnknownSupervisorSession),
+        (410, "unknown_session", UnknownSupervisorSessionError),
         (410, "unknown_result", UnknownSqlSnapshotError),
         (422, "invalid_sql", InvalidSqlError),
     ],
@@ -265,7 +265,7 @@ def test_rejected_open_is_distinct_from_an_ambiguous_connection_failure() -> Non
     client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
 
     async def exercise() -> None:
-        with pytest.raises(SupervisorOpenRejected):
+        with pytest.raises(SupervisorOpenRejectedError):
             await client.open("a" * 32, ParquetReader())
         await client.aclose()
 
@@ -282,7 +282,7 @@ def test_invalid_file_is_distinct_from_supervisor_capacity() -> None:
     client = SupervisorHttpClient("http://127.0.0.1:9009", api_token="s" * 32, transport=httpx2.ASGITransport(app=app))
 
     async def exercise() -> None:
-        with pytest.raises(SupervisorSourceRejected):
+        with pytest.raises(SupervisorSourceRejectedError):
             await client.open("a" * 32, CsvReader())
         await client.aclose()
 

@@ -11,11 +11,11 @@ from slack_sdk.signature import SignatureVerifier
 from rowside.domain.work_object_open import WorkObjectOpen
 
 
-class UntrustedSlackRequest(ValueError):
+class UntrustedSlackRequestError(ValueError):
     """Report a request with an invalid Slack signature or timestamp."""
 
 
-class InvalidWorkObjectEvent(ValueError):
+class InvalidWorkObjectEventError(ValueError):
     """Report a signed request that lacks the required Work Object fields."""
 
 
@@ -56,15 +56,15 @@ def parse_verified_work_object_open(
         authorize file access or later iframe and browser requests.
 
     Raises:
-        UntrustedSlackRequest: If the signature or timestamp is invalid.
-        InvalidWorkObjectEvent: If a signed request lacks required event fields.
+        UntrustedSlackRequestError: If the signature or timestamp is invalid.
+        InvalidWorkObjectEventError: If a signed request lacks required event fields.
     """
     verify_slack_request(body, headers, verifier)
 
     try:
         envelope = _EventEnvelope.model_validate_json(body)
     except ValidationError as error:
-        raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+        raise InvalidWorkObjectEventError("Invalid Work Object open event") from error
     return _to_open(envelope)
 
 
@@ -72,12 +72,12 @@ def parse_work_object_open_from_bolt(body: Mapping[str, object]) -> WorkObjectOp
     """Read typed click context after Bolt has verified the Slack request.
 
     Raises:
-        InvalidWorkObjectEvent: If the signed body lacks required click fields.
+        InvalidWorkObjectEventError: If the signed body lacks required click fields.
     """
     try:
         envelope = _EventEnvelope.model_validate(body)
     except ValidationError as error:
-        raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+        raise InvalidWorkObjectEventError("Invalid Work Object open event") from error
     return _to_open(envelope)
 
 
@@ -86,9 +86,9 @@ def verify_slack_request(body: bytes, headers: Mapping[str, str], verifier: Sign
     try:
         valid = verifier.is_valid_request(body, headers)
     except (ValueError, UnicodeError) as error:
-        raise UntrustedSlackRequest("Invalid Slack request signature") from error
+        raise UntrustedSlackRequestError("Invalid Slack request signature") from error
     if not valid:
-        raise UntrustedSlackRequest("Invalid Slack request signature")
+        raise UntrustedSlackRequestError("Invalid Slack request signature")
 
 
 def _to_open(envelope: _EventEnvelope) -> WorkObjectOpen:
@@ -106,4 +106,4 @@ def _to_open(envelope: _EventEnvelope) -> WorkObjectOpen:
             trigger_id=envelope.event.trigger_id,
         )
     except ValidationError as error:
-        raise InvalidWorkObjectEvent("Invalid Work Object open event") from error
+        raise InvalidWorkObjectEventError("Invalid Work Object open event") from error

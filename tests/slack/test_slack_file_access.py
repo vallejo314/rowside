@@ -16,10 +16,10 @@ from rowside.domain.source_reader import CsvReader, JsonReader, ParquetReader
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.file_access import (
-    SlackFileAccessDenied,
-    SlackFileLookupUnavailable,
-    SlackUserReauthorizationRequired,
-    UnsupportedSlackFile,
+    SlackFileAccessDeniedError,
+    SlackFileLookupUnavailableError,
+    SlackUserReauthorizationRequiredError,
+    UnsupportedSlackFileError,
     authorize_viewer_file,
     authorize_work_object_file,
 )
@@ -79,7 +79,7 @@ def test_viewer_scope_rejects_a_token_for_another_user_before_file_lookup(caplog
     scope = ViewerScope(team_id="T123", user_id="U123", file_id="F123")
 
     with caplog.at_level(logging.WARNING, logger="rowside.slack.file_access"):
-        with pytest.raises(SlackFileAccessDenied):
+        with pytest.raises(SlackFileAccessDeniedError):
             asyncio.run(authorize_viewer_file(scope, cast(AsyncWebClient, client)))
 
     client.files_info.assert_not_awaited()
@@ -103,7 +103,7 @@ def test_wrong_user_or_bot_token_cannot_authorize(identity: dict[str, str]) -> N
     client = _client()
     client.auth_test.return_value = identity
 
-    with pytest.raises(SlackFileAccessDenied):
+    with pytest.raises(SlackFileAccessDeniedError):
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
     client.files_info.assert_not_awaited()
@@ -113,7 +113,7 @@ def test_invisible_or_wrong_file_is_denied() -> None:
     for change in ({"file_access": "check_file_info"}, {"id": "F999"}):
         client = _client()
         client.files_info.return_value["file"].update(change)
-        with pytest.raises(SlackFileAccessDenied):
+        with pytest.raises(SlackFileAccessDeniedError):
             asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
@@ -147,7 +147,7 @@ def test_oversized_or_unsupported_file_is_rejected() -> None:
     for change in ({"size": 26 * 1024 * 1024}, {"name": "orders.txt"}, {"is_external": True}):
         client = _client()
         client.files_info.return_value["file"].update(change)
-        with pytest.raises(UnsupportedSlackFile):
+        with pytest.raises(UnsupportedSlackFileError):
             asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
@@ -157,7 +157,7 @@ def test_slack_outage_is_not_reported_as_permission_denial(status: int, code: st
     response = _response(client, {"ok": False, "error": code}, status=status)
     client.files_info.side_effect = SlackApiError("Slack error", response)  # type: ignore[no-untyped-call]
 
-    with pytest.raises(SlackFileLookupUnavailable):
+    with pytest.raises(SlackFileLookupUnavailableError):
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
@@ -168,7 +168,7 @@ def test_slack_transport_errors_are_unavailable(method: str, error_type: type[Ex
     error = error_type("private transport detail")
     getattr(client, method).side_effect = error
 
-    with pytest.raises(SlackFileLookupUnavailable, match="Could not check Slack file access") as raised:
+    with pytest.raises(SlackFileLookupUnavailableError, match="Could not check Slack file access") as raised:
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
     assert "private transport detail" not in "".join(traceback.format_exception(raised.value))
@@ -193,7 +193,7 @@ def test_explicit_slack_file_denials_fail_closed(code: str, caplog: pytest.LogCa
     client.files_info.side_effect = SlackApiError("Slack denial", response)  # type: ignore[no-untyped-call]
 
     with caplog.at_level(logging.WARNING, logger="rowside.slack.file_access"):
-        with pytest.raises(SlackFileAccessDenied):
+        with pytest.raises(SlackFileAccessDeniedError):
             asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     assert f"viewer_file_access denied reason=slack_api code={code}" in caplog.text
     assert "F123" not in caplog.text
@@ -206,7 +206,7 @@ def test_invalid_user_token_requires_reauthorization(method: str, code: str) -> 
     response = _response(client, {"ok": False, "error": code})
     getattr(client, method).side_effect = SlackApiError("User token error", response)  # type: ignore[no-untyped-call]
 
-    with pytest.raises(SlackUserReauthorizationRequired):
+    with pytest.raises(SlackUserReauthorizationRequiredError):
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
 
 
@@ -214,7 +214,7 @@ def test_other_work_object_type_is_rejected_before_slack_call() -> None:
     client = _client()
     opened = _opened().model_copy(update={"entity_type": "document"})
 
-    with pytest.raises(SlackFileAccessDenied):
+    with pytest.raises(SlackFileAccessDeniedError):
         asyncio.run(authorize_work_object_file(opened, cast(AsyncWebClient, client)))
 
     client.auth_test.assert_not_awaited()
@@ -229,7 +229,7 @@ def test_malformed_error_codes_keep_status_semantics_without_reflection(
     client = _client()
     response = _response(client, {"ok": False, "error": code}, status=status)
     getattr(client, method).side_effect = SlackApiError("response-sentinel", response)  # type: ignore[no-untyped-call]
-    expected = SlackFileAccessDenied if status == 403 else SlackFileLookupUnavailable
+    expected = SlackFileAccessDeniedError if status == 403 else SlackFileLookupUnavailableError
     with pytest.raises(expected) as raised:
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
@@ -242,9 +242,9 @@ def test_malformed_error_codes_keep_status_semantics_without_reflection(
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
-        ("invalid_auth", SlackUserReauthorizationRequired),
-        ("file_not_found", SlackFileAccessDenied),
-        ("unknown", SlackFileLookupUnavailable),
+        ("invalid_auth", SlackUserReauthorizationRequiredError),
+        ("file_not_found", SlackFileAccessDeniedError),
+        ("unknown", SlackFileLookupUnavailableError),
     ],
 )
 def test_sdk_errors_do_not_expose_response_data_in_tracebacks(
@@ -269,7 +269,7 @@ def test_rejected_metadata_does_not_escape_in_tracebacks(stage: str) -> None:
         client.files_info.return_value["file"]["url_private_download"] = (
             "https://files.slack.com:response-sentinel/file"
         )
-    with pytest.raises(SlackFileAccessDenied if stage == "identity" else UnsupportedSlackFile) as raised:
+    with pytest.raises(SlackFileAccessDeniedError if stage == "identity" else UnsupportedSlackFileError) as raised:
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
     if stage == "identity":
@@ -281,7 +281,7 @@ def test_binary_sdk_success_is_rejected_as_invalid_metadata(method: str) -> None
     client = _client()
     response = _response(client, b"response-sentinel")
     getattr(client, method).return_value = response.validate()  # type: ignore[no-untyped-call]
-    expected = SlackFileAccessDenied if method == "auth_test" else UnsupportedSlackFile
+    expected = SlackFileAccessDeniedError if method == "auth_test" else UnsupportedSlackFileError
     with pytest.raises(expected) as raised:
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
@@ -292,7 +292,7 @@ def test_binary_sdk_failure_is_a_lookup_failure(method: str) -> None:
     client = _client()
     response = _response(client, b"response-sentinel", status=503)
     getattr(client, method).side_effect = lambda **_kwargs: response.validate()  # type: ignore[no-untyped-call]
-    with pytest.raises(SlackFileLookupUnavailable):
+    with pytest.raises(SlackFileLookupUnavailableError):
         asyncio.run(authorize_work_object_file(_opened(), cast(AsyncWebClient, client)))
     if method == "auth_test":
         client.files_info.assert_not_awaited()
@@ -306,7 +306,9 @@ def test_raw_http_response_from_sdk_json_failure_keeps_domain_error(method: str,
         response = http_error_response(status)
         getattr(client, method).side_effect = SlackApiError("response-sentinel", response)  # type: ignore[no-untyped-call]
         try:
-            with pytest.raises(SlackFileAccessDenied if status == 403 else SlackFileLookupUnavailable) as raised:
+            with pytest.raises(
+                SlackFileAccessDeniedError if status == 403 else SlackFileLookupUnavailableError
+            ) as raised:
                 await authorize_work_object_file(_opened(), cast(AsyncWebClient, client))
             assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
             if method == "auth_test":
@@ -350,7 +352,9 @@ def test_real_sdk_non_object_responses_keep_domain_errors(
         monkeypatch.setattr(ClientSession, "request", request)
         client = AsyncWebClient(token="xoxp-test", retry_handlers=[])
         try:
-            with pytest.raises(SlackFileAccessDenied if status == 403 else SlackFileLookupUnavailable) as raised:
+            with pytest.raises(
+                SlackFileAccessDeniedError if status == 403 else SlackFileLookupUnavailableError
+            ) as raised:
                 await authorize_work_object_file(_opened(), client)
             assert "response-sentinel" not in "".join(traceback.format_exception(raised.value))
             assert requests == (["auth.test"] if method == "auth_test" else ["auth.test", "files.info"])

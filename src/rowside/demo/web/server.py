@@ -19,7 +19,7 @@ from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from rowside.domain.export_download import (
     ExportDownloadTickets,
     ExportLink,
-    InvalidExportDownload,
+    InvalidExportDownloadError,
 )
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.query_request import QueryRowRequest
@@ -36,7 +36,7 @@ from rowside.domain.saved_view import VIEW_ID_PATTERN, SavedSource, SavedViewDef
 from rowside.domain.schema import ResultSchema
 from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.viewer_launch import SlackThread, ViewerLaunchContext
-from rowside.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
+from rowside.domain.viewer_publication import ViewerOperationSupersededError, ViewerPublication
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.workbook import (
     DATASET_ID_PATTERN,
@@ -161,8 +161,8 @@ def create_app(
         """Keep known workbook guidance visible without exposing parser exceptions."""
         return JSONResponse(status_code=error.status_code, content={"detail": error.failure.model_dump(mode="json")})
 
-    @viewer_app.exception_handler(ViewerOperationSuperseded)
-    async def superseded(_request: Request, error: ViewerOperationSuperseded) -> JSONResponse:
+    @viewer_app.exception_handler(ViewerOperationSupersededError)
+    async def superseded(_request: Request, error: ViewerOperationSupersededError) -> JSONResponse:
         """Discard stale query and selection responses."""
         return JSONResponse(status_code=409, content={"detail": str(error)})
 
@@ -323,7 +323,7 @@ def create_app(
         """Consume a prepared export link from the local demo."""
         try:
             _result_id, content = downloads.consume(ticket, format=format)
-        except InvalidExportDownload as error:
+        except InvalidExportDownloadError as error:
             raise HTTPException(status_code=410, detail="Download expired or already used") from error
         return export_download_response(format, content)
 

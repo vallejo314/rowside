@@ -41,7 +41,7 @@ from rowside.worker.container.runner import ContainerWorkerSession
 from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
-    UnknownSupervisorSession,
+    UnknownSupervisorSessionError,
     WorkerTimeoutError,
 )
 from rowside.worker.supervisor.api import create_supervisor_app
@@ -137,7 +137,7 @@ def test_supervisor_runs_one_worker_and_removes_its_private_file(tmp_path: Path)
         result = await supervisor.run_query(session_id, QueryRowRequest(sql="SELECT 1", start_row=0, end_row=1))
         assert result.result_id == "0" * 32
         await supervisor.close(session_id)
-        with pytest.raises(UnknownSupervisorSession):
+        with pytest.raises(UnknownSupervisorSessionError):
             await supervisor.fetch_schema(session_id)
 
     asyncio.run(exercise())
@@ -317,7 +317,7 @@ def test_idle_worker_expires_before_another_is_admitted(tmp_path: Path) -> None:
         clock[0] = 11.0
         await supervisor.reap_idle()
         new_session = await supervisor.open(second_key, ParquetReader())
-        with pytest.raises(UnknownSupervisorSession):
+        with pytest.raises(UnknownSupervisorSessionError):
             await supervisor.fetch_schema(old_session)
         await supervisor.close(new_session)
 

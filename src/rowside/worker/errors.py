@@ -21,13 +21,13 @@ class SupervisorCapacityError(RuntimeError):
     """Report that all supervised worker slots are occupied."""
 
 
-class UnknownSupervisorSession(ValueError):
+class UnknownSupervisorSessionError(ValueError):
     """Report an unknown, expired, or stopped worker session."""
 
 
-class SupervisorOpenRejected(WorkerProcessError):
+class SupervisorOpenRejectedError(WorkerProcessError):
     """Report a worker open that the supervisor explicitly declined."""
 
 
-class SupervisorSourceRejected(SupervisorOpenRejected):
+class SupervisorSourceRejectedError(SupervisorOpenRejectedError):
     """Report a file that its isolated worker could not read."""

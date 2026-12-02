@@ -1,13 +1,13 @@
 import _ from "lodash";
 
-const MAX_COPY_ROWS = 50_000;
-
 type SelectedRowRange = {
   startRow?: { rowIndex: number } | null;
   endRow?: { rowIndex: number } | null;
 };
 
 type CopyIssue = "too_many" | "unloaded" | null;
+
+const MAX_COPY_ROWS = 50_000;
 
 /** Count rows across selected ranges, including both ends of each range. */
 function selectedRowCount(ranges: readonly SelectedRowRange[]): number {

@@ -35,7 +35,7 @@ from rowside.domain.workbook import (
 )
 from rowside.hosted.file_source import PreparedSlackFile, SlackFilePreparer
 from rowside.hosted.models import ViewerSourceInfo
-from rowside.worker.errors import SupervisorOpenRejected, UnknownSupervisorSession, WorkerProcessError
+from rowside.worker.errors import SupervisorOpenRejectedError, UnknownSupervisorSessionError, WorkerProcessError
 
 DEFAULT_MAX_VIEWER_WORKERS = 4
 DEFAULT_VIEWER_WORKER_IDLE_SECONDS = 600
@@ -274,7 +274,7 @@ class HostedQueryManager:
             file = await self._preparer.prepare(scope)
             try:
                 session_id = await self._supervisor.open(file.source_key, file.reader)
-            except SupervisorOpenRejected:
+            except SupervisorOpenRejectedError:
                 file.discard_after_failure()
                 raise
             # A lost open response may hide a live worker; the supervisor reaps its file later.
@@ -292,7 +292,7 @@ class HostedQueryManager:
         cleanup: asyncio.Task[None] | None = None
         try:
             return await operation(session.session_id)
-        except UnknownSupervisorSession:
+        except UnknownSupervisorSessionError:
             cleanup = self._start_release(session)
             raise
         finally:

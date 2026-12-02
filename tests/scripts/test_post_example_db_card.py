@@ -31,7 +31,10 @@ def test_repeat_posts_a_new_item_card_without_a_flag(tmp_path: Path, monkeypatch
     posted: list[dict[str, Any]] = []
 
     class FakeClient:
-        def chat_postMessage(self, **kwargs: Any) -> dict[str, str]:
+        def __init__(self) -> None:
+            self.chat_postMessage = self._chat_post_message
+
+        def _chat_post_message(self, **kwargs: Any) -> dict[str, str]:
             posted.append(kwargs)
             return {"ts": f"123.{len(posted)}"}
 

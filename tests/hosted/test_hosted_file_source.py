@@ -11,9 +11,9 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from rowside.domain.source_reader import CsvReader, FileReader, ParquetReader
 from rowside.domain.viewer_scope import ViewerScope
-from rowside.hosted.file_source import MissingSlackUserToken, SlackFileDownload, SlackFilePreparer
+from rowside.hosted.file_source import MissingSlackUserTokenError, SlackFileDownload, SlackFilePreparer
 from rowside.slack import file_download
-from rowside.slack.file_access import SlackFileAccessDenied
+from rowside.slack.file_access import SlackFileAccessDeniedError
 from rowside.slack.file_download import SlackFileDownloadError
 from rowside.worker.supervisor.manager import DEFAULT_ORPHAN_FILE_AGE_SECONDS, WorkerSupervisor
 from tests.factories.slack_file import SlackFileMetadataFactory
@@ -61,7 +61,7 @@ def test_missing_user_grant_does_not_contact_slack_or_write_a_file(tmp_path: Pat
         user_client_factory=lambda _token: cast(AsyncWebClient, user),
     )
 
-    with pytest.raises(MissingSlackUserToken):
+    with pytest.raises(MissingSlackUserTokenError):
         asyncio.run(preparer.prepare(ViewerScope(team_id="T123", user_id="U123", file_id="F123")))
 
     user.auth_test.assert_not_awaited()
@@ -74,7 +74,7 @@ def test_wrong_user_token_stops_before_download(tmp_path: Path) -> None:
     download = AsyncMock()
     preparer = _preparer(tmp_path, user, download=download)
 
-    with pytest.raises(SlackFileAccessDenied):
+    with pytest.raises(SlackFileAccessDeniedError):
         asyncio.run(preparer.prepare(ViewerScope(team_id="T123", user_id="U123", file_id="F123")))
 
     user.files_info.assert_not_awaited()

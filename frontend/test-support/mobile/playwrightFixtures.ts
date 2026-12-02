@@ -17,11 +17,11 @@ async function installPreviewFixtures(
       resolve();
     }),
   );
-  await context.routeWebSocket("**/*", (socket) => {
+  await context.routeWebSocket("**/*", async (socket) => {
     const url = new URL(socket.url());
     url.protocol = url.protocol === "wss:" ? "https:" : "http:";
     if (url.origin === origin) socket.connectToServer();
-    else socket.close();
+    else await socket.close();
   });
   await context.route("**/*", async (route) => {
     const request = route.request();

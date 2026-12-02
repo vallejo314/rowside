@@ -12,7 +12,7 @@ from rowside.domain.saved_view import (
     SaveViewRequest,
 )
 from rowside.domain.viewer_scope import ViewerScope
-from rowside.viewer_state.store import StateConflict, StateNotFound, ViewerStateStore
+from rowside.viewer_state.store import StateConflictError, StateNotFoundError, ViewerStateStore
 
 
 def test_definitions_and_preferences_survive_restart_and_keep_scopes_separate(tmp_path: Path) -> None:
@@ -66,12 +66,12 @@ def test_competing_writes_detect_conflicts_and_hide_other_users_records(tmp_path
             results = await asyncio.gather(
                 store.save_view(scope, update), store.save_view(scope, update), return_exceptions=True
             )
-            assert sum(isinstance(result, StateConflict) for result in results) == 1
+            assert sum(isinstance(result, StateConflictError) for result in results) == 1
             assert (await store.load(scope)).views[0].revision == 2
-            with pytest.raises(StateNotFound):
+            with pytest.raises(StateNotFoundError):
                 await store.save_view(scope.model_copy(update={"user_id": "U2"}), update)
             await store.save_preferences(scope, PreferenceUpdate(theme="light", expected_revision=0))
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.save_preferences(scope, PreferenceUpdate(theme="dark", expected_revision=0))
             with pytest.raises(ValueError, match="current file"):
                 await store.save_view(
@@ -100,11 +100,11 @@ def test_deletion_checks_scope_and_revision_and_survives_restart(tmp_path: Path)
                 scope.model_copy(update={"user_id": "U2"}),
                 scope.model_copy(update={"file_id": "F2"}),
             ):
-                with pytest.raises(StateNotFound):
+                with pytest.raises(StateNotFoundError):
                     await store.delete_view(
                         other, DeleteViewRequest(view_id=saved.id, expected_revision=updated.revision)
                     )
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.delete_view(scope, DeleteViewRequest(view_id=saved.id, expected_revision=1))
             assert len((await store.load(scope)).views) == 2
             assert (
@@ -116,7 +116,7 @@ def test_deletion_checks_scope_and_revision_and_survives_restart(tmp_path: Path)
             restored = await store.load(scope)
             assert restored.views == (keep,)
             assert restored.preferences.theme == "light"
-            with pytest.raises(StateNotFound):
+            with pytest.raises(StateNotFoundError):
                 await store.save_view(
                     scope,
                     SaveViewRequest(

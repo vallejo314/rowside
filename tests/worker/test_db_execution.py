@@ -7,7 +7,11 @@ import psycopg
 import pymysql
 import pytest
 
-from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted, DatabaseSourceUnavailable
+from rowside.domain.db_query import (
+    DatabaseAccessDeniedError,
+    DatabaseQueryInterruptedError,
+    DatabaseSourceUnavailableError,
+)
 from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
 from rowside.domain.query_errors import (
     InvalidSqlError,
@@ -39,8 +43,8 @@ REQUEST = DatabaseWorkerRequest(request_id="a" * 32, owner="owner", viewer_key="
             "Excel export exceeded the worker's file or scratch limits. Narrow the query or use CSV or Parquet.",
         ),
         (UnknownSqlSnapshotError("private result"), "expired_result", "Result expired; run the query again"),
-        (DatabaseAccessDenied("private object"), "access_denied", "Reader role cannot access this object"),
-        (DatabaseQueryInterrupted("private query"), "timeout", "Query deadline exceeded"),
+        (DatabaseAccessDeniedError("private object"), "access_denied", "Reader role cannot access this object"),
+        (DatabaseQueryInterruptedError("private query"), "timeout", "Query deadline exceeded"),
     ],
 )
 def test_domain_error_responses(
@@ -61,10 +65,15 @@ def test_domain_error_responses(
 @pytest.mark.parametrize(
     ("engine_type", "error", "code", "detail"),
     [
-        (PgWorkerEngine, DatabaseSourceUnavailable("private host"), "source_unavailable", "Database is unavailable"),
+        (
+            PgWorkerEngine,
+            DatabaseSourceUnavailableError("private host"),
+            "source_unavailable",
+            "Database is unavailable",
+        ),
         (
             StarRocksWorkerEngine,
-            DatabaseSourceUnavailable("private host"),
+            DatabaseSourceUnavailableError("private host"),
             "source_unavailable",
             "StarRocks is unavailable",
         ),

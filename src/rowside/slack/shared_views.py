@@ -17,7 +17,7 @@ from rowside.slack.db_reader_card import database_reader_card_metadata
 from rowside.slack.file_access import authorize_viewer_file
 from rowside.slack.responses import error_code, response_data
 from rowside.slack.work_object_details import (
-    InvalidFileCard,
+    InvalidFileCardError,
     database_reader_entity_url,
     embed_preview_url,
     file_card_metadata,
@@ -138,7 +138,7 @@ def require_shared_card(opened: WorkObjectOpen, viewer_origin: str, file_id: str
     if opened.entity_type != SHARED_VIEW_REF_TYPE or opened.entity_url != shared_view_url(
         viewer_origin, file_id, opened.entity_id
     ):
-        raise InvalidFileCard("Work Object does not match this shared view")
+        raise InvalidFileCardError("Work Object does not match this shared view")
 
 
 def require_database_shared_card(opened: WorkObjectOpen, viewer_origin: str, resource_id: str) -> None:
@@ -146,7 +146,7 @@ def require_database_shared_card(opened: WorkObjectOpen, viewer_origin: str, res
     if opened.entity_type != DB_SHARED_VIEW_REF_TYPE or opened.entity_url != database_shared_view_url(
         viewer_origin, resource_id, opened.entity_id
     ):
-        raise InvalidFileCard("Work Object does not match this shared database view")
+        raise InvalidFileCardError("Work Object does not match this shared database view")
 
 
 async def present_database_shared_details(
@@ -161,11 +161,11 @@ async def present_database_shared_details(
     """Check current source access before launching a shared database view."""
     source = await store.locate_shared_source(opened.team_id, opened.entity_id)
     if not isinstance(source, DatabaseSavedSource):
-        raise InvalidFileCard("Shared view has a different source kind")
+        raise InvalidFileCardError("Shared view has a different source kind")
     require_database_shared_card(opened, viewer_origin, source.resource_id)
     resource = resources.require(source.resource_id, opened.team_id, opened.user_id)
     if resource.kind != source.engine:
-        raise InvalidFileCard("Shared view belongs to a different database engine")
+        raise InvalidFileCardError("Shared view belongs to a different database engine")
     scope = ViewerScope(
         team_id=opened.team_id,
         user_id=opened.user_id,
@@ -196,7 +196,7 @@ async def present_shared_details(
     """Authorize the source before issuing a shared-view or deletion-fallback launch."""
     source = await store.locate_shared_source(opened.team_id, opened.entity_id)
     if not isinstance(source, SavedSource):
-        raise InvalidFileCard("Shared view has a different source kind")
+        raise InvalidFileCardError("Shared view has a different source kind")
     require_shared_card(opened, viewer_origin, source.file_id)
     scope = ViewerScope(team_id=opened.team_id, user_id=opened.user_id, file_id=source.file_id)
     checked = await authorize_viewer_file(scope, user_client)

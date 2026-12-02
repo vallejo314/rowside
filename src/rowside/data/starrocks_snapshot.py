@@ -29,7 +29,11 @@ from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.sql_identifiers import quoted_identifier, starrocks_identifier
 from rowside.data.sql_snapshot import SqlSnapshot
 from rowside.data.starrocks_query import validate_starrocks_read
-from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted, DatabaseSourceUnavailable
+from rowside.domain.db_query import (
+    DatabaseAccessDeniedError,
+    DatabaseQueryInterruptedError,
+    DatabaseSourceUnavailableError,
+)
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError
 from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
@@ -110,11 +114,11 @@ def materialize_starrocks_read(
     except pymysql.Error as error:
         message = str(error).casefold()
         if "access denied" in message or "permission denied" in message:
-            raise DatabaseAccessDenied("Reader role cannot access this StarRocks object") from error
+            raise DatabaseAccessDeniedError("Reader role cannot access this StarRocks object") from error
         if "timeout" in message or "timed out" in message:
-            raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline") from error
+            raise DatabaseQueryInterruptedError("StarRocks read exceeded its deadline") from error
         if isinstance(error, pymysql.OperationalError):
-            raise DatabaseSourceUnavailable("StarRocks read could not complete") from error
+            raise DatabaseSourceUnavailableError("StarRocks read could not complete") from error
         raise InvalidSqlError("StarRocks could not complete this read query") from error
     except duckdb.Error as error:
         raise InvalidSqlError("StarRocks could not complete this read query") from error
@@ -145,7 +149,7 @@ def _copy_rows(
         cursor.execute(guarded_sql)
         while row := cursor.fetchone():
             if monotonic() >= deadline:
-                raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+                raise DatabaseQueryInterruptedError("StarRocks read exceeded its deadline")
             if row[-1] == _CELL_LIMIT_FLAG:
                 raise SqlSnapshotTooLargeError(CELL_LIMIT_MESSAGE)
             if row[-1] == _ROW_LIMIT_FLAG:
@@ -168,11 +172,11 @@ def _copy_rows(
                 local.executemany(insert, batch)
                 batch.clear()
                 if monotonic() >= deadline:
-                    raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+                    raise DatabaseQueryInterruptedError("StarRocks read exceeded its deadline")
     if batch:
         local.executemany(insert, batch)
     if monotonic() >= deadline:
-        raise DatabaseQueryInterrupted("StarRocks read exceeded its deadline")
+        raise DatabaseQueryInterruptedError("StarRocks read exceeded its deadline")
     return size
 
 

@@ -7,7 +7,7 @@ import pymysql
 from pymysql.connections import Connection
 
 from rowside.data.sql_identifiers import starrocks_identifier
-from rowside.domain.db_query import DatabaseSourceUnavailable
+from rowside.domain.db_query import DatabaseSourceUnavailableError
 
 STARROCKS_TIMEOUT_SECONDS = 15
 STARROCKS_QUERY_MEMORY_BYTES = 128 * 1024 * 1024
@@ -27,7 +27,7 @@ def connect_starrocks(
     """Check the server identity, then set session read limits.
 
     Raises:
-        DatabaseSourceUnavailable: If TLS, identity, or session setup fails.
+        DatabaseSourceUnavailableError: If TLS, identity, or session setup fails.
     """
     verify_tls = transport == "verify_full"
     try:
@@ -47,35 +47,35 @@ def connect_starrocks(
             ssl_verify_identity=verify_tls,
         )
     except (pymysql.Error, OSError) as error:
-        raise DatabaseSourceUnavailable("Could not connect to StarRocks") from error
+        raise DatabaseSourceUnavailableError("Could not connect to StarRocks") from error
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT @@version_comment")
             row = cursor.fetchone()
             if row is None or not isinstance(row[0], str):
-                raise DatabaseSourceUnavailable("Configured source is not StarRocks")
+                raise DatabaseSourceUnavailableError("Configured source is not StarRocks")
             comment = row[0]
             if not (comment.startswith("StarRocks version ") or _BUILD_VERSION.fullmatch(comment)):
-                raise DatabaseSourceUnavailable("Configured source is not StarRocks")
+                raise DatabaseSourceUnavailableError("Configured source is not StarRocks")
             cursor.execute("SELECT current_version()")
             version_row = cursor.fetchone()
             if version_row is None or not is_starrocks_fingerprint(comment, version_row[0]):
-                raise DatabaseSourceUnavailable("Configured source is not StarRocks")
+                raise DatabaseSourceUnavailableError("Configured source is not StarRocks")
             cursor.execute("SET CATALOG default_catalog")
             cursor.execute(f"USE {starrocks_identifier(database)}")
             cursor.execute("SELECT catalog(), database()")
             scope = cursor.fetchone()
             if scope is None or scope != ("default_catalog", database):
-                raise DatabaseSourceUnavailable("StarRocks reader scope could not be established")
+                raise DatabaseSourceUnavailableError("StarRocks reader scope could not be established")
             cursor.execute("SET sql_dialect = 'starrocks'")
             cursor.execute(f"SET query_timeout = {STARROCKS_TIMEOUT_SECONDS}")
             cursor.execute(f"SET query_mem_limit = {STARROCKS_QUERY_MEMORY_BYTES}")
         return connection
-    except (pymysql.Error, DatabaseSourceUnavailable) as error:
+    except (pymysql.Error, DatabaseSourceUnavailableError) as error:
         connection.close()
-        if isinstance(error, DatabaseSourceUnavailable):
+        if isinstance(error, DatabaseSourceUnavailableError):
             raise
-        raise DatabaseSourceUnavailable("Could not prepare StarRocks reader session") from error
+        raise DatabaseSourceUnavailableError("Could not prepare StarRocks reader session") from error
 
 
 def is_starrocks_fingerprint(comment: object, current: object) -> bool:

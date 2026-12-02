@@ -1,10 +1,10 @@
 import type { QueryRow, QueryRowBlock, ResultSchema } from "../api/types";
 
-const GRID_RESULT_CHANGED_MESSAGE = "The SQL result changed while loading rows. Run the query again.";
-const INVALID_ROW_PAGE_MESSAGE = "The server returned an invalid row page. Try again.";
-
 type RowPageExpectation = ResultSchema & { startRow: number; endRow: number };
 type GridRowPage = { rows: QueryRow[]; lastRow: number | undefined };
+
+const GRID_RESULT_CHANGED_MESSAGE = "The SQL result changed while loading rows. Run the query again.";
+const INVALID_ROW_PAGE_MESSAGE = "The server returned an invalid row page. Try again.";
 
 class ResultChangedError extends Error {
   constructor() {

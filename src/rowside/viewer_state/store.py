@@ -39,11 +39,11 @@ MAX_SHARED_RECORDS = 500
 MAX_PENDING_PUBLICATIONS = 10
 
 
-class StateConflict(ValueError):
+class StateConflictError(ValueError):
     """Report an update based on an obsolete stored revision."""
 
 
-class StateNotFound(ValueError):
+class StateNotFoundError(ValueError):
     """Hide records outside the current identity and file scope."""
 
 
@@ -51,11 +51,11 @@ class StateCapacityError(ValueError):
     """Limit the number of definitions stored for one user and file."""
 
 
-class StateDeleted(StateNotFound):
+class StateDeletedError(StateNotFoundError):
     """Report a deleted shared record while retaining its source mapping."""
 
 
-class StateStoreClosed(RuntimeError):
+class StateStoreClosedError(RuntimeError):
     """Reject metadata work after the store starts shutting down."""
 
 
@@ -183,7 +183,7 @@ class ViewerStateStore:
             [*owner, key],
         ).fetchone()
         if duplicate is not None and duplicate[0] != request.view_id:
-            raise StateConflict("A private view with this name already exists")
+            raise StateConflictError("A private view with this name already exists")
         if request.view_id is None:
             count = connection.execute(
                 "SELECT count(*) FROM saved_views WHERE team_id = ? AND user_id = ? AND file_id = ?", owner
@@ -201,9 +201,9 @@ class ViewerStateStore:
                 [*owner, request.view_id],
             ).fetchone()
             if previous is None:
-                raise StateNotFound("Saved view not found")
+                raise StateNotFoundError("Saved view not found")
             if previous[0] != request.expected_revision:
-                raise StateConflict("Saved view changed; reload before saving again")
+                raise StateConflictError("Saved view changed; reload before saving again")
             view_id, revision = request.view_id, previous[0] + 1
             connection.execute(
                 "UPDATE saved_views SET name = ?, definition = ?, revision = ?, normalized_name = ? "
@@ -220,9 +220,9 @@ class ViewerStateStore:
                 "SELECT revision FROM saved_views WHERE team_id = ? AND user_id = ? AND file_id = ? AND id = ?", owner
             ).fetchone()
             if previous is None:
-                raise StateNotFound("Saved view not found")
+                raise StateNotFoundError("Saved view not found")
             if previous[0] != request.expected_revision:
-                raise StateConflict("Saved view changed; reload before deleting")
+                raise StateConflictError("Saved view changed; reload before deleting")
             connection.execute(
                 "DELETE FROM saved_views WHERE team_id = ? AND user_id = ? AND file_id = ? AND id = ?", owner
             )
@@ -233,7 +233,7 @@ class ViewerStateStore:
             connection = self._connect()
             previous = self._preferences(connection, scope)
             if previous.revision != request.expected_revision:
-                raise StateConflict("Preferences changed; reload before saving again")
+                raise StateConflictError("Preferences changed; reload before saving again")
             revision = previous.revision + 1
             connection.execute(
                 "INSERT OR REPLACE INTO preferences VALUES (?, ?, ?, ?)",
@@ -264,7 +264,7 @@ class ViewerStateStore:
             [scope.team_id, scope.file_id, view_id],
         ).fetchone()
         if row is None or (row[4] == "failed" and not for_retry):
-            raise StateNotFound("Shared view not found")
+            raise StateNotFoundError("Shared view not found")
         if row[4] not in ("pending", "published", "unknown", "failed", "deleted"):
             raise StateDataError("Stored shared view has an invalid state")
         if for_retry and row[4] != "failed":
@@ -286,7 +286,7 @@ class ViewerStateStore:
                 .fetchone()
             )
             if row is None:
-                raise StateNotFound("Shared view not found")
+                raise StateNotFoundError("Shared view not found")
             return parse_source(row[1], expected_key=row[0])
 
     def _require_shared(
@@ -294,15 +294,15 @@ class ViewerStateStore:
     ) -> SavedView:
         target = self._read_shared(connection, scope, view_id)
         if target.view is None:
-            raise StateDeleted("This shared view was deleted.")
+            raise StateDeletedError("This shared view was deleted.")
         state = connection.execute(
             "SELECT state FROM shared_views WHERE team_id = ? AND file_id = ? AND id = ?",
             [scope.team_id, scope.file_id, view_id],
         ).fetchone()
         if state is None or state[0] != "published":
-            raise StateConflict("Sharing is not complete; reopen the view before changing it")
+            raise StateConflictError("Sharing is not complete; reopen the view before changing it")
         if target.view.revision != revision:
-            raise StateConflict("Shared view changed; reopen it before saving again")
+            raise StateConflictError("Shared view changed; reopen it before saving again")
         return target.view
 
     def _update_shared(self, scope: ViewerScope, request: UpdateSharedViewRequest) -> SavedView:
@@ -369,7 +369,7 @@ class ViewerStateStore:
             [scope.team_id, scope.file_id, normalize_view_name(name)],
         ).fetchone()
         if duplicate is not None and duplicate[0] != view_id:
-            raise StateConflict("A shared view with this name already exists; choose another name")
+            raise StateConflictError("A shared view with this name already exists; choose another name")
 
     def _reserve_share(self, scope: ViewerScope, request: ShareViewRequest, thread: SlackThread) -> ViewPublication:
         with self._lock:
@@ -386,17 +386,19 @@ class ViewerStateStore:
                     or existing[1] != request.model_dump_json()
                     or existing[3] != thread.model_dump_json()
                 ):
-                    raise StateConflict("This share request ID was already used for different content")
+                    raise StateConflictError("This share request ID was already used for different content")
                 if existing[4] == "posted":
                     target = self._read_shared(connection, scope, existing[2])
                     if target.view is None:
-                        raise StateDeleted("This shared view was deleted.")
+                        raise StateDeletedError("This shared view was deleted.")
                     message = self._read_message(connection, scope, existing[2])
                     if message is None:
-                        raise StateConflict("The recorded reply is unavailable. Check the thread before retrying.")
+                        raise StateConflictError("The recorded reply is unavailable. Check the thread before retrying.")
                     return ViewPublication(view=target.view, thread=thread, message=message)
                 if existing[4] in ("posting", "unknown"):
-                    raise StateConflict("The previous share may already have posted. Check the thread before retrying.")
+                    raise StateConflictError(
+                        "The previous share may already have posted. Check the thread before retrying."
+                    )
                 if existing[4] != "failed":
                     raise StateDataError("Stored publication has an invalid status")
             source = connection.execute(
@@ -405,9 +407,9 @@ class ViewerStateStore:
                 [scope.team_id, scope.user_id, scope.file_id, request.private_view_id],
             ).fetchone()
             if source is None:
-                raise StateNotFound("Private view not found")
+                raise StateNotFoundError("Private view not found")
             if source[2] != request.expected_revision:
-                raise StateConflict("Private view changed; save your changes and share again")
+                raise StateConflictError("Private view changed; save your changes and share again")
             self._require_shared_name(connection, scope, request.name)
             counts = connection.execute(
                 "SELECT count(*), count(*) FILTER (WHERE state != 'deleted' AND state != 'failed') FROM shared_views "
@@ -474,21 +476,21 @@ class ViewerStateStore:
                 [scope.team_id, scope.user_id, operation_id, scope.file_id],
             ).fetchone()
             if row is None:
-                raise StateNotFound("Share request not found")
+                raise StateNotFoundError("Share request not found")
             try:
                 thread = SlackThread.model_validate_json(row[1])
             except ValidationError:
                 raise StateDataError("Stored publication destination is invalid") from None
             if message.channel_id != thread.channel_id:
-                raise StateConflict("Slack returned a reply in a different conversation")
+                raise StateConflictError("Slack returned a reply in a different conversation")
             if row[2] not in ("posting", "posted", "unknown"):
-                raise StateConflict("Share request is not awaiting a reply")
+                raise StateConflictError("Share request is not awaiting a reply")
             target = self._read_shared(connection, scope, row[0])
             if target.view is None:
-                raise StateDeleted("This shared view was deleted.")
+                raise StateDeletedError("This shared view was deleted.")
             if row[2] == "posted":
                 if self._read_message(connection, scope, row[0]) != message:
-                    raise StateConflict("Share request was already confirmed with a different reply")
+                    raise StateConflictError("Share request was already confirmed with a different reply")
                 return target.view
             with metadata_transaction(connection):
                 connection.execute(
@@ -550,7 +552,7 @@ class ViewerStateStore:
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
         if self._closed:
-            raise StateStoreClosed("Viewer state store is closed")
+            raise StateStoreClosedError("Viewer state store is closed")
         if self._connection is not None:
             return self._connection
         self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)

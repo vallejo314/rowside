@@ -24,7 +24,7 @@ from rowside.slack.bolt_events import create_work_object_bolt_app
 from rowside.slack.events_api import create_slack_events_router
 from rowside.slack.file_access import APP_FILE_REF_TYPE, UserTokenLookup
 from rowside.slack.present_file_details import present_checked_file_details
-from rowside.slack.work_object_details import InvalidFileCard
+from rowside.slack.work_object_details import InvalidFileCardError
 from rowside.slack.work_object_handler import create_work_object_handler
 from tests.factories.slack_file import SlackFileMetadataFactory
 from tests.factories.work_object import WorkObjectOpenFactory, work_object_event_body
@@ -197,7 +197,7 @@ def test_presenter_rejects_other_card_before_issuing_ticket() -> None:
             viewer_origin="https://viewer.example.com",
         )
 
-    with pytest.raises(InvalidFileCard):
+    with pytest.raises(InvalidFileCardError):
         asyncio.run(present())
     user.auth_test.assert_not_awaited()
     bot.api_call.assert_not_awaited()

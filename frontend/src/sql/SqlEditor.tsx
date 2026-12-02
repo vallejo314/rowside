@@ -8,13 +8,6 @@ import { fetchDemoSchema } from "../api/demoApi";
 import { type ResultSchema } from "../api/types";
 import { sqlConfigForSchema, sqlWithSchemaCompletion } from "./sqlCompletion";
 
-const EDITOR_EXTENSIONS = [
-  Prec.high(keymap.of([{ key: "Enter", run: _insertNewline, shift: _insertNewline }])),
-  EditorView.lineWrapping,
-  EditorView.contentAttributes.of({ "aria-label": "SQL query" }),
-];
-const EMPTY_SQL_CONFIG: SQLConfig = {};
-
 type SqlEditorProps = {
   mode: "light" | "dark";
   sqlDraft: string;
@@ -32,6 +25,13 @@ type SchemaRequest = { fetch: NonNullable<SqlEditorProps["fetchSchema"]>; extern
 type SchemaResponse = { request: SchemaRequest; config: SQLConfig | null };
 type PendingDraft = { value: string; view: EditorView; change: (value: string) => void };
 type DraftDelivery = { pending: PendingDraft | null };
+
+const EDITOR_EXTENSIONS = [
+  Prec.high(keymap.of([{ key: "Enter", run: _insertNewline, shift: _insertNewline }])),
+  EditorView.lineWrapping,
+  EditorView.contentAttributes.of({ "aria-label": "SQL query" }),
+];
+const EMPTY_SQL_CONFIG: SQLConfig = {};
 
 /** Edit and run a SQL SELECT with completion from the current source schema. */
 function SqlEditor({

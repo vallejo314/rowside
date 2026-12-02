@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import IO, Literal
 from xml.etree.ElementTree import Element
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
-from zlib import error as ZlibError
+from zlib import error as zlib_error
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import iterparse
@@ -225,7 +225,7 @@ def workbook_errors() -> Iterator[None]:
     except (
         BadZipFile,
         NotImplementedError,
-        ZlibError,
+        zlib_error,
         KeyError,
         IndexError,
         OverflowError,

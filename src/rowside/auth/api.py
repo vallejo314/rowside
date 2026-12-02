@@ -9,8 +9,8 @@ from pydantic import HttpUrl
 from rowside.auth.models import LaunchCapacityResponse, LaunchExchangeRequest, ViewerSessionCredentials
 from rowside.auth.viewer_sessions import (
     DatabaseSessionIdentity,
-    InvalidLaunchTicket,
-    InvalidViewerSession,
+    InvalidLaunchTicketError,
+    InvalidViewerSessionError,
     ViewerCapacityError,
     ViewerSessionIdentity,
     ViewerSessions,
@@ -47,7 +47,7 @@ def create_viewer_auth_router(
         """Consume a one-time launch without returning its token in a URL."""
         try:
             credentials = sessions.exchange(request.ticket)
-        except InvalidLaunchTicket as error:
+        except InvalidLaunchTicketError as error:
             raise HTTPException(status_code=401, detail="Invalid or expired viewer launch") from error
         except ViewerCapacityError:
             return JSONResponse(
@@ -76,7 +76,7 @@ def create_viewer_auth_router(
             )
         try:
             credentials = sessions.resume(reference, request.cookies.get(_RESUME_COOKIE, ""))
-        except InvalidViewerSession as error:
+        except InvalidViewerSessionError as error:
             raise HTTPException(
                 status_code=401,
                 detail="Invalid or expired viewer session",
@@ -135,7 +135,7 @@ def any_viewer_identity_from_authorization(
         raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
     try:
         return sessions.authenticate_identity(token)
-    except InvalidViewerSession as error:
+    except InvalidViewerSessionError as error:
         raise HTTPException(
             status_code=401, detail="Invalid or expired viewer session", headers={"WWW-Authenticate": "Bearer"}
         ) from error

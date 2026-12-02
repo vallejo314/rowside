@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from rowside.data.starrocks_connection import connect_starrocks, is_starrocks_fingerprint
-from rowside.domain.db_query import DatabaseSourceUnavailable
+from rowside.domain.db_query import DatabaseSourceUnavailableError
 
 
 class _Cursor:
@@ -76,7 +76,7 @@ def test_connection_rejects_other_servers_without_disclosing_fingerprint(
     connection = _Connection(fingerprint)
     monkeypatch.setattr("rowside.data.starrocks_connection.pymysql.connect", lambda **_kwargs: connection)
 
-    with pytest.raises(DatabaseSourceUnavailable, match="not StarRocks") as raised:
+    with pytest.raises(DatabaseSourceUnavailableError, match="not StarRocks") as raised:
         connect_starrocks(**_options("verify_full"))
     assert connection.closed
     assert str(fingerprint) not in str(raised.value)

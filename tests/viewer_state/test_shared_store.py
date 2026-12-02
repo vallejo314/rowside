@@ -15,7 +15,7 @@ from rowside.domain.saved_view import (
 )
 from rowside.domain.viewer_launch import SlackThread, ViewMessage
 from rowside.domain.viewer_scope import ViewerScope
-from rowside.viewer_state.store import StateConflict, StateDeleted, StateNotFound, ViewerStateStore
+from rowside.viewer_state.store import StateConflictError, StateDeletedError, StateNotFoundError, ViewerStateStore
 
 
 def test_shared_changes_are_file_wide_and_private_copies_replace_only_the_current_owner(tmp_path: Path) -> None:
@@ -57,14 +57,14 @@ def test_shared_changes_are_file_wide_and_private_copies_replace_only_the_curren
             assert (await store.load(first)).views[0] == private
             for wrong in (first.model_copy(update={"team_id": "T2"}), first.model_copy(update={"file_id": "F2"})):
                 assert not (await store.load(wrong)).views
-                with pytest.raises(StateNotFound):
+                with pytest.raises(StateNotFoundError):
                     await store.get_shared(wrong, shared.id)
             await store.delete_shared(second, DeleteViewRequest(view_id=shared.id, expected_revision=2))
             assert (await store.get_shared(first, shared.id)).view is None
             assert (await store.get_shared(first, shared.id)).source == definition.source
-            with pytest.raises(StateDeleted):
+            with pytest.raises(StateDeletedError):
                 await store.copy_to_private(first, CopyToPrivateRequest(shared_view_id=shared.id, expected_revision=2))
-            with pytest.raises(StateDeleted):
+            with pytest.raises(StateDeletedError):
                 await store.update_shared(
                     first,
                     UpdateSharedViewRequest(
@@ -100,19 +100,19 @@ def test_publication_retries_and_restarts_do_not_claim_an_uncertain_post_twice(t
                 private_view_id=private.id, expected_revision=1, name="Shared", operation_id="a" * 32
             )
             original = await store.reserve_share(scope, request, thread)
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.reserve_share(scope, request, thread)
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.reserve_share(scope, request.model_copy(update={"operation_id": "b" * 32}), thread)
             await store.fail_share(scope, request.operation_id, uncertain=False)
             assert (await store.reserve_share(scope, request, thread)).view.id == original.view.id
             await store.close()
             store = ViewerStateStore(tmp_path)
-            with pytest.raises(StateConflict, match="may already"):
+            with pytest.raises(StateConflictError, match="may already"):
                 await store.reserve_share(scope, request, thread)
             assert (await store.get_shared(scope, original.view.id)).view is not None
             await store.finish_share(scope, request.operation_id, ViewMessage(channel_id="C1", message_ts="123.789"))
-            with pytest.raises(StateConflict, match="different content"):
+            with pytest.raises(StateConflictError, match="different content"):
                 await store.reserve_share(scope, request.model_copy(update={"name": "Different"}), thread)
         finally:
             await store.close()
@@ -146,7 +146,7 @@ def test_v1_migration_preserves_definitions_and_avoids_existing_suffix_names(tmp
             await store.close()
             store = ViewerStateStore(tmp_path)
             assert (await store.load(scope)).views == views
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.save_view(scope, SaveViewRequest(name="orders", definition=definition))
         finally:
             await store.close()
@@ -172,7 +172,7 @@ def test_repeated_confirmation_cannot_repoint_an_existing_reply(tmp_path: Path) 
             original = ViewMessage(channel_id="C1", message_ts="123.789")
             shared = await store.finish_share(scope, request.operation_id, original)
             assert await store.finish_share(scope, request.operation_id, original) == shared
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await store.finish_share(
                     scope, request.operation_id, ViewMessage(channel_id="C1", message_ts="999.123")
                 )

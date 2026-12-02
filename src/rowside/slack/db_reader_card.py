@@ -11,7 +11,7 @@ DB_READER_REF_TYPE = "rowside_db_reader"
 _ITEM_TYPE = "slack#/entities/item"
 
 
-class InvalidReaderCard(ValueError):
+class InvalidReaderCardError(ValueError):
     """Report an Item click that does not match Rowside's reader card."""
 
 
@@ -33,7 +33,7 @@ def require_database_reader_card(opened: WorkObjectOpen, viewer_origin: str) -> 
         or opened.entity_id != DB_READER_ENTITY_ID
         or opened.entity_url != database_reader_entity_url(viewer_origin)
     ):
-        raise InvalidReaderCard("Work Object does not match the Rowside database reader")
+        raise InvalidReaderCardError("Work Object does not match the Rowside database reader")
 
 
 def _entity(viewer_origin: str, *, preview_url: str | None = None) -> dict[str, Any]:

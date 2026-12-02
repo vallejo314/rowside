@@ -41,7 +41,7 @@ from rowside.domain.worker_limits import WorkerLimits
 from rowside.worker.container.runner import ContainerWorkerSession
 from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
 from rowside.worker.errors import SupervisorCapacityError as SupervisorCapacityError
-from rowside.worker.errors import UnknownSupervisorSession as UnknownSupervisorSession
+from rowside.worker.errors import UnknownSupervisorSessionError as UnknownSupervisorSessionError
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 from rowside.worker.session import DEFAULT_TIMEOUT_SECONDS
 
@@ -303,10 +303,10 @@ class WorkerSupervisor:
     async def _get(self, session_id: str) -> _ManagedWorker:
         entry = self._sessions.get(session_id)
         if entry is None:
-            raise UnknownSupervisorSession("Unknown or expired row worker")
+            raise UnknownSupervisorSessionError("Unknown or expired row worker")
         if self._is_expired(entry, self._clock()):
             await self.close(session_id)
-            raise UnknownSupervisorSession("Unknown or expired row worker")
+            raise UnknownSupervisorSessionError("Unknown or expired row worker")
         entry.last_used = self._clock()
         return entry
 
@@ -383,4 +383,4 @@ class WorkerSupervisor:
     def _require_running(self, entry: _ManagedWorker) -> None:
         """Reject a close that won the race for this worker."""
         if not entry.is_available:
-            raise UnknownSupervisorSession("Unknown or expired row worker")
+            raise UnknownSupervisorSessionError("Unknown or expired row worker")

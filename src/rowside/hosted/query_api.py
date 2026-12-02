@@ -13,7 +13,7 @@ from rowside.domain.export import DEFAULT_PENDING_EXPORT_MIB, ExportFormat
 from rowside.domain.export_download import (
     ExportDownloadTickets,
     ExportLink,
-    InvalidExportDownload,
+    InvalidExportDownloadError,
 )
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.query_request import QueryRowRequest
@@ -29,7 +29,7 @@ from rowside.domain.row_block import RowBlock
 from rowside.domain.saved_view import SavedSource, SavedViewDefinition
 from rowside.domain.schema import ResultSchema
 from rowside.domain.string_filter import ValueOptionsResult
-from rowside.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
+from rowside.domain.viewer_publication import ViewerOperationSupersededError, ViewerPublication
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.workbook import (
     DATASET_ID_PATTERN,
@@ -43,20 +43,20 @@ from rowside.domain.workbook import (
 )
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.export_response import export_download_response, export_preparation_errors
-from rowside.hosted.file_source import MissingSlackUserToken
+from rowside.hosted.file_source import MissingSlackUserTokenError
 from rowside.hosted.models import ViewerSourceInfo
 from rowside.hosted.query_manager import HostedQueryManager, HostedWorkerCapacityError
 from rowside.slack.file_access import (
-    SlackFileAccessDenied,
-    SlackFileLookupUnavailable,
-    SlackUserReauthorizationRequired,
-    UnsupportedSlackFile,
+    SlackFileAccessDeniedError,
+    SlackFileLookupUnavailableError,
+    SlackUserReauthorizationRequiredError,
+    UnsupportedSlackFileError,
 )
 from rowside.slack.file_download import SlackFileDownloadError
 from rowside.worker.errors import (
     SupervisorCapacityError,
-    SupervisorSourceRejected,
-    UnknownSupervisorSession,
+    SupervisorSourceRejectedError,
+    UnknownSupervisorSessionError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
@@ -107,7 +107,7 @@ def create_hosted_query_router(
         result = await _execute(manager.apply_query(scope, definition.query_request()))
         try:
             publication.publish_view(owner, attempt, result.dataset.dataset_id if result.dataset else None)
-        except ViewerOperationSuperseded as error:
+        except ViewerOperationSupersededError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         downloads.activate_result(owner, result.result_id)
         return result
@@ -143,7 +143,7 @@ def create_hosted_query_router(
         result = await _execute(manager.workbook_import(identity.scope, request))
         try:
             publication.publish_selection(identity.session_id, attempt, result.dataset_id)
-        except ViewerOperationSuperseded as error:
+        except ViewerOperationSupersededError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         downloads.clear_result(identity.session_id)
         return result
@@ -167,7 +167,7 @@ def create_hosted_query_router(
         result = await _execute(manager.run_query(identity.scope, request))
         try:
             publication.publish_query(identity.session_id, attempt)
-        except ViewerOperationSuperseded as error:
+        except ViewerOperationSupersededError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         downloads.activate_result(identity.session_id, result.result_id)
         _LOGGER.info("viewer_query_ready result_id=%s", result.result_id)
@@ -217,7 +217,7 @@ def create_hosted_query_router(
         """Consume a prepared link without requiring a viewer bearer."""
         try:
             result_id, content = downloads.consume(ticket, format=format)
-        except InvalidExportDownload as error:
+        except InvalidExportDownloadError as error:
             raise HTTPException(status_code=410, detail="Download expired or already used") from error
         _LOGGER.info("%s_download_complete result_id=%s", format, result_id)
         return export_download_response(format, content)
@@ -242,21 +242,21 @@ async def _execute[Result](
         raise HTTPException(status_code=error.status_code, detail=error.failure.model_dump(mode="json")) from error
     except ExcelExportError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
-    except (MissingSlackUserToken, SlackUserReauthorizationRequired) as error:
+    except (MissingSlackUserTokenError, SlackUserReauthorizationRequiredError) as error:
         raise HTTPException(status_code=401, detail="Slack user authorization is required") from error
-    except SlackFileAccessDenied as error:
+    except SlackFileAccessDeniedError as error:
         raise HTTPException(status_code=403, detail="Slack file access denied") from error
-    except (UnsupportedSlackFile, SupervisorSourceRejected) as error:
+    except (UnsupportedSlackFileError, SupervisorSourceRejectedError) as error:
         raise HTTPException(status_code=415, detail="Slack file cannot be previewed") from error
     except (WorkerOutputTooLargeError, SqlSnapshotTooLargeError) as error:
         raise HTTPException(status_code=413, detail=large_result_detail) from error
     except InvalidSqlError as error:
         raise HTTPException(status_code=422, detail="Invalid SQL or column") from error
-    except (UnknownSupervisorSession, UnknownSqlSnapshotError) as error:
+    except (UnknownSupervisorSessionError, UnknownSqlSnapshotError) as error:
         raise HTTPException(status_code=410, detail="Worker session or SQL result expired") from error
     except WorkerTimeoutError as error:
         raise HTTPException(status_code=504, detail="Row worker timed out") from error
-    except (SlackFileLookupUnavailable, SlackFileDownloadError) as error:
+    except (SlackFileLookupUnavailableError, SlackFileDownloadError) as error:
         raise HTTPException(status_code=503, detail="Could not prepare Slack file; retry") from error
     except (HostedWorkerCapacityError, SupervisorCapacityError, WorkerProcessError) as error:
         raise HTTPException(status_code=503, detail="Row worker unavailable; retry") from error

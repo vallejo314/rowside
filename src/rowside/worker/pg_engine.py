@@ -17,7 +17,7 @@ from rowside.data.pg_snapshot import materialize_pg_read
 from rowside.domain.db_query import (
     DatabaseCatalog,
     DatabaseColumnInfo,
-    DatabaseSourceUnavailable,
+    DatabaseSourceUnavailableError,
 )
 from rowside.domain.query_errors import SqlSnapshotTooLargeError
 from rowside.worker.db_execution import database_operation_response
@@ -172,7 +172,7 @@ class PgWorkerEngine:
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="access_denied", detail="Reader role cannot access this object"
             )
-        except (DatabaseSourceUnavailable, PoolTimeout, TooManyRequests, psycopg.OperationalError):
+        except (DatabaseSourceUnavailableError, PoolTimeout, TooManyRequests, psycopg.OperationalError):
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="Database is unavailable"
             )
@@ -226,7 +226,7 @@ class PgWorkerEngine:
             connection.execute("SET LOCAL statement_timeout = 5000")
             database_name_row = connection.execute("SELECT current_database()").fetchone()
             if database_name_row is None or not isinstance(database_name_row[0], str):
-                raise DatabaseSourceUnavailable("Database name is unavailable")
+                raise DatabaseSourceUnavailableError("Database name is unavailable")
             rows = connection.execute(
                 "SELECT c.table_schema, c.table_name, c.column_name, c.data_type, t.table_type "
                 "FROM information_schema.columns AS c "

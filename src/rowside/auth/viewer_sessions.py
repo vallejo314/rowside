@@ -22,11 +22,11 @@ DEFAULT_MAX_LAUNCHES = 1024
 DEFAULT_MAX_SESSIONS = 1024
 
 
-class InvalidLaunchTicket(ValueError):
+class InvalidLaunchTicketError(ValueError):
     """Report an expired, altered, or already exchanged launch ticket."""
 
 
-class InvalidViewerSession(ValueError):
+class InvalidViewerSessionError(ValueError):
     """Report an unknown, expired, or revoked viewer session."""
 
 
@@ -154,7 +154,7 @@ class ViewerSessions:
         The launch stays pending until the session and its response are ready.
 
         Raises:
-            InvalidLaunchTicket: If the ticket is malformed, altered, expired, or already used.
+            InvalidLaunchTicketError: If the ticket is malformed, altered, expired, or already used.
             ViewerCapacityError: If issuing a session would evict a live credential.
         """
         nonce, expiration = self._validated_ticket(ticket)
@@ -182,7 +182,7 @@ class ViewerSessions:
         """Validate a pending iframe URL without consuming its ticket.
 
         Raises:
-            InvalidLaunchTicket: If the ticket is altered, expired, or already used.
+            InvalidLaunchTicketError: If the ticket is altered, expired, or already used.
         """
         nonce, expiration = self._validated_ticket(ticket)
         with self._lock:
@@ -192,11 +192,11 @@ class ViewerSessions:
         """Return the assigned scope of a live bearer session.
 
         Raises:
-            InvalidViewerSession: If the token is absent, expired, or revoked.
+            InvalidViewerSessionError: If the token is absent, expired, or revoked.
         """
         identity = self.authenticate_identity(session_token)
         if not isinstance(identity, ViewerSessionIdentity):
-            raise InvalidViewerSession("Viewer session belongs to another source type")
+            raise InvalidViewerSessionError("Viewer session belongs to another source type")
         return identity.scope
 
     def authenticate_identity(self, session_token: str) -> ViewerSessionIdentity | DatabaseSessionIdentity:
@@ -211,12 +211,12 @@ class ViewerSessions:
         """Recover the same launch's bearer without extending its original expiry.
 
         Raises:
-            InvalidViewerSession: If the credential is expired, revoked, or belongs to another launch.
+            InvalidViewerSessionError: If the credential is expired, revoked, or belongs to another launch.
         """
         with self._lock:
             _, session = self._active_session(session_token)
             if session.launch_reference != reference:
-                raise InvalidViewerSession("Invalid or expired viewer session")
+                raise InvalidViewerSessionError("Invalid or expired viewer session")
             return ViewerSessionCredentials(
                 token=session_token, expires_at=session.expires_at, launch_reference=reference
             )
@@ -229,29 +229,29 @@ class ViewerSessions:
     def _active_session(self, session_token: str) -> tuple[str, _ActiveSession]:
         """Look up and prune a session while the caller holds the store lock."""
         if not session_token or len(session_token) > 128:
-            raise InvalidViewerSession("Invalid or expired viewer session")
+            raise InvalidViewerSessionError("Invalid or expired viewer session")
         key = _token_digest(session_token)
         session = self._sessions.get(key)
         if session is None or self._wall_clock() >= session.expires_at:
             self._sessions.pop(key, None)
-            raise InvalidViewerSession("Invalid or expired viewer session")
+            raise InvalidViewerSessionError("Invalid or expired viewer session")
         return key, session
 
     def _pending_launch(self, nonce: str, expiration: int, now: float) -> _PendingLaunch:
         """Check expiry under the lock and remove expired launches."""
         pending = self._pending.get(nonce)
         if pending is None or pending.expires_at != expiration:
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            raise InvalidLaunchTicketError("Invalid or expired viewer launch")
         if now >= pending.expires_at:
             self._pending.pop(nonce, None)
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            raise InvalidLaunchTicketError("Invalid or expired viewer launch")
         return pending
 
     def _validated_ticket(self, ticket: str) -> tuple[str, int]:
         """Check ticket shape and signature before looking up its stored expiry."""
         parts = ticket.split(".") if len(ticket) <= 256 else []
         if len(parts) != 4:
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            raise InvalidLaunchTicketError("Invalid or expired viewer launch")
         version, nonce, expiration, signature = parts
         if (
             version != "v1"
@@ -261,11 +261,11 @@ class ViewerSessions:
             or len(expiration) > 12
             or re.fullmatch(r"[0-9a-f]{64}", signature) is None
         ):
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            raise InvalidLaunchTicketError("Invalid or expired viewer launch")
         signed_part = f"{version}.{nonce}.{expiration}"
         expected = hmac.new(self._key, signed_part.encode("ascii"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
-            raise InvalidLaunchTicket("Invalid or expired viewer launch")
+            raise InvalidLaunchTicketError("Invalid or expired viewer launch")
         return nonce, int(expiration)
 
 

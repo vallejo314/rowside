@@ -16,7 +16,7 @@ from rowside.slack.shared_views import (
     shared_view_url,
 )
 from rowside.slack.work_object_handler import create_work_object_handler
-from rowside.viewer_state.store import StateDataError, StateStoreClosed, ViewerStateStore
+from rowside.viewer_state.store import StateDataError, StateStoreClosedError, ViewerStateStore
 from tests.factories.db_resource import DatabaseResourceFactory
 from tests.factories.slack_file import SlackFileMetadataFactory
 from tests.factories.work_object import WorkObjectOpenFactory
@@ -24,7 +24,7 @@ from tests.factories.work_object import WorkObjectOpenFactory
 
 @pytest.mark.parametrize("kind", ["file", "database"])
 @pytest.mark.parametrize("stage", ["source", "definition"])
-@pytest.mark.parametrize("failure", [StateDataError, StateStoreClosed])
+@pytest.mark.parametrize("failure", [StateDataError, StateStoreClosedError])
 def test_shared_view_storage_failure_never_presents_a_viewer(kind: str, stage: str, failure: type[Exception]) -> None:
     async def exercise() -> None:
         origin = "https://viewer.example.com"

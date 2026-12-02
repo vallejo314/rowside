@@ -43,7 +43,7 @@ from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.errors import (
     InvalidSourceError,
     SupervisorCapacityError,
-    UnknownSupervisorSession,
+    UnknownSupervisorSessionError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
@@ -205,7 +205,7 @@ def create_supervisor_app(
 
         app.include_router(database_router)
     for error_type in (
-        UnknownSupervisorSession,
+        UnknownSupervisorSessionError,
         WorkerTimeoutError,
         WorkerOutputTooLargeError,
         WorkerProcessError,
@@ -270,7 +270,7 @@ async def _worker_error_response(_request: Request, error: Exception) -> JSONRes
         )
     if isinstance(error, InvalidSourceError):
         status, detail = 415, "File cannot be previewed"
-    elif isinstance(error, (UnknownSupervisorSession, UnknownSqlSnapshotError)):
+    elif isinstance(error, (UnknownSupervisorSessionError, UnknownSqlSnapshotError)):
         status, detail = 410, "Worker session or SQL result expired"
     elif isinstance(error, WorkerTimeoutError):
         status, detail = 504, "Row worker timed out"
@@ -281,7 +281,7 @@ async def _worker_error_response(_request: Request, error: Exception) -> JSONRes
     else:
         status, detail = 503, "Row worker unavailable"
     content = {"detail": detail}
-    if isinstance(error, UnknownSupervisorSession):
+    if isinstance(error, UnknownSupervisorSessionError):
         content["code"] = "unknown_session"
     elif isinstance(error, UnknownSqlSnapshotError):
         content["code"] = "unknown_result"

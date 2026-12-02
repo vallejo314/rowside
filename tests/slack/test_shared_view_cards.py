@@ -21,7 +21,7 @@ from rowside.domain.saved_view import (
 from rowside.domain.viewer_launch import SlackThread
 from rowside.domain.viewer_scope import ViewerScope
 from rowside.domain.work_object_open import WorkObjectOpen
-from rowside.slack.file_access import SlackFileAccessDenied
+from rowside.slack.file_access import SlackFileAccessDeniedError
 from rowside.slack.shared_views import (
     DB_SHARED_VIEW_REF_TYPE,
     SHARED_VIEW_REF_TYPE,
@@ -32,9 +32,9 @@ from rowside.slack.shared_views import (
     shared_card_metadata,
     shared_view_url,
 )
-from rowside.slack.work_object_details import InvalidFileCard
+from rowside.slack.work_object_details import InvalidFileCardError
 from rowside.viewer_state.publishing import PublicationError, ViewSharing
-from rowside.viewer_state.store import StateConflict, ViewerStateStore
+from rowside.viewer_state.store import StateConflictError, ViewerStateStore
 from tests.factories.db_resource import DatabaseResourceFactory, StarRocksResourceFactory
 from tests.factories.slack_file import SlackFileMetadataFactory
 
@@ -112,7 +112,7 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
                     sessions=sessions,
                     viewer_origin=origin,
                 )
-            with pytest.raises(InvalidFileCard):
+            with pytest.raises(InvalidFileCardError):
                 await present_database_shared_details(
                     opened.model_copy(update={"entity_url": origin + "/wrong"}),
                     store=store,
@@ -130,7 +130,7 @@ def test_database_shared_item_rechecks_resource_access_and_canonical_url(tmp_pat
                 docker_network="rowside-starrocks-demo_database",
                 transport="starrocks_demo",
             )
-            with pytest.raises(InvalidFileCard, match="different database engine"):
+            with pytest.raises(InvalidFileCardError, match="different database engine"):
                 await present_database_shared_details(
                     opened,
                     store=store,
@@ -246,7 +246,7 @@ def test_shared_card_open_authorizes_the_recipient_and_retains_thread_and_delete
             assert identity.launch.thread == SlackThread(channel_id="C123", thread_ts="123.456")
             user.auth_test.return_value = {"team_id": "T1", "user_id": "WRONG"}
             bot.api_call.reset_mock()
-            with pytest.raises(SlackFileAccessDenied):
+            with pytest.raises(SlackFileAccessDeniedError):
                 await present_shared_details(
                     opened,
                     store=store,
@@ -284,7 +284,7 @@ def test_lost_post_response_stays_uncertain_and_does_not_resend(tmp_path: Path) 
                 await publisher.share(scope, request, thread)
             assert failure.value.uncertain
             assert "private transport detail" not in str(failure.value)
-            with pytest.raises(StateConflict):
+            with pytest.raises(StateConflictError):
                 await publisher.share(scope, request, thread)
             bot.chat_postMessage.assert_awaited_once()
             assert all(view.kind == "private" for view in (await store.load(scope)).views)

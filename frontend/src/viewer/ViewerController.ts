@@ -29,9 +29,6 @@ import {
   validateWorkbookSelection,
 } from "./validation";
 
-const DEFAULT_SQL = "SELECT * FROM data";
-const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
-
 type ViewerSnapshot = ViewerQueryState & {
   revision: number;
   fileId: string | null;
@@ -52,6 +49,9 @@ type ViewerSnapshot = ViewerQueryState & {
   initialViewResolved: boolean;
   viewNotice: string | null;
 };
+
+const DEFAULT_SQL = "SELECT * FROM data";
+const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 
 /** Coordinate query execution, saved-record actions, and active-view state. */
 class ViewerController {

@@ -6,8 +6,6 @@
 import type { CellRectangle, WorkbookInspection, WorkbookSelection, WorkbookSheet, WorkbookTable } from "./types";
 import { parseRange, rangeAddress } from "./ranges";
 
-const INITIAL_CUSTOM_RANGE = "A1:D20";
-
 type WorkbookSelectionState = {
   sheet: WorkbookSheet | null;
   tableName: string;
@@ -31,6 +29,8 @@ type WorkbookSelectionResolution = {
   selection: WorkbookSelection | null;
   selectionKey: string;
 };
+
+const INITIAL_CUSTOM_RANGE = "A1:D20";
 
 /** Create an unselected draft before choosing the catalog's first visible worksheet. */
 function createWorkbookSelectionState(): WorkbookSelectionState {

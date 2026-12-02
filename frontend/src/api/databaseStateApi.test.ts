@@ -2,6 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDatabaseStateApi } from "./databaseStateApi";
 import type { DatabaseSavedView, DatabaseSavedViewDefinition } from "../database/types";
 
+type Api = ReturnType<typeof createDatabaseStateApi>;
+type MutationCase = {
+  name: string;
+  invoke: (api: Api) => Promise<unknown>;
+  path: string;
+  body: object;
+  response: object;
+};
+
 const definition: DatabaseSavedViewDefinition = {
   version: 3,
   source: { kind: "database", resource_id: "warehouse", engine: "postgres" },
@@ -19,14 +28,7 @@ const privateView: DatabaseSavedView = {
 };
 const sharedView: DatabaseSavedView = { ...privateView, id: "b".repeat(32), kind: "shared" };
 const operationId = "c".repeat(32);
-type Api = ReturnType<typeof createDatabaseStateApi>;
-type MutationCase = {
-  name: string;
-  invoke: (api: Api) => Promise<unknown>;
-  path: string;
-  body: object;
-  response: object;
-};
+
 const mutations: MutationCase[] = [
   {
     name: "create private",

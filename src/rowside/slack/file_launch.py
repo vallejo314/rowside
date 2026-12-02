@@ -43,11 +43,11 @@ async def issue_verified_file_launch(
         Verified click, checked file, and one-time launch ticket.
 
     Raises:
-        UntrustedSlackRequest: If Slack did not sign the request.
-        InvalidWorkObjectEvent: If the signed body is not a supported open event.
-        SlackFileAccessDenied: If the user token does not see the file.
-        UnsupportedSlackFile: If the file is too large or its format is unsupported.
-        SlackFileLookupUnavailable: If Slack cannot check the file right now.
+        UntrustedSlackRequestError: If Slack did not sign the request.
+        InvalidWorkObjectEventError: If the signed body is not a supported open event.
+        SlackFileAccessDeniedError: If the user token does not see the file.
+        UnsupportedSlackFileError: If the file is too large or its format is unsupported.
+        SlackFileLookupUnavailableError: If Slack cannot check the file right now.
         ViewerCapacityError: If the launch cache is full.
     """
     opened = parse_verified_work_object_open(body, headers, verifier)
@@ -60,9 +60,9 @@ async def issue_file_launch(
     """Issue a ticket after the caller has verified this Slack event.
 
     Raises:
-        SlackFileAccessDenied: If the user token does not see the file.
-        UnsupportedSlackFile: If the file is too large or its format is unsupported.
-        SlackFileLookupUnavailable: If Slack cannot check the file right now.
+        SlackFileAccessDeniedError: If the user token does not see the file.
+        UnsupportedSlackFileError: If the file is too large or its format is unsupported.
+        SlackFileLookupUnavailableError: If Slack cannot check the file right now.
         ViewerCapacityError: If the launch cache is full.
     """
     file = await authorize_work_object_file(opened, user_client)

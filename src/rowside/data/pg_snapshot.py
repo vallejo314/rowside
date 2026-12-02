@@ -26,7 +26,11 @@ from rowside.data.pg_query import validate_pg_read
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.sql_identifiers import quoted_identifier
 from rowside.data.sql_snapshot import SqlSnapshot
-from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted, DatabaseSourceUnavailable
+from rowside.domain.db_query import (
+    DatabaseAccessDeniedError,
+    DatabaseQueryInterruptedError,
+    DatabaseSourceUnavailableError,
+)
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError
 from rowside.domain.row_request import RowRequest
 from rowside.domain.schema import Column
@@ -116,7 +120,7 @@ def materialize_pg_read(
             placeholders = ", ".join("?" for _ in range(len(columns) + 1))
             insert = f"INSERT INTO {quoted_identifier(table_name)} VALUES ({placeholders})"
             if monotonic() >= deadline:
-                raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
+                raise DatabaseQueryInterruptedError("Read query exceeded its total deadline")
             guarded_sql = _guarded_query(normalized_sql, source_columns, guard_column)
             with connection.cursor(name=f"rowside_{result_id}") as cursor:
                 cursor.execute(guarded_sql)
@@ -128,7 +132,7 @@ def materialize_pg_read(
             )
             fetch_snapshot_rows(first_page, candidate, connection=local)
         if monotonic() >= deadline:
-            raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
+            raise DatabaseQueryInterruptedError("Read query exceeded its total deadline")
         store.publish(
             owner=owner,
             viewer_key=viewer_key,
@@ -143,11 +147,11 @@ def materialize_pg_read(
         published = True
         return result_id
     except psycopg.errors.QueryCanceled as error:
-        raise DatabaseQueryInterrupted("PostgreSQL read was interrupted") from error
+        raise DatabaseQueryInterruptedError("PostgreSQL read was interrupted") from error
     except psycopg.errors.InsufficientPrivilege as error:
-        raise DatabaseAccessDenied("The reader role cannot access this database object") from error
+        raise DatabaseAccessDeniedError("The reader role cannot access this database object") from error
     except psycopg.OperationalError as error:
-        raise DatabaseSourceUnavailable("Database connection was lost") from error
+        raise DatabaseSourceUnavailableError("Database connection was lost") from error
     except (psycopg.Error, duckdb.Error) as error:
         raise InvalidSqlError("PostgreSQL could not complete this read query") from error
     finally:
@@ -169,7 +173,7 @@ def _configure_read_transaction(connection: psycopg.Connection[Any]) -> None:
         "AND has_function_privilege(p.oid, 'EXECUTE'))"
     ).fetchone()
     if unsafe is None or unsafe[0]:
-        raise DatabaseAccessDenied("Reader role can execute untrusted source functions")
+        raise DatabaseAccessDeniedError("Reader role can execute untrusted source functions")
 
 
 def _copy_rows(
@@ -188,7 +192,7 @@ def _copy_rows(
     row_count = 0
     while rows := cursor.fetchmany(PG_FETCH_ROWS):
         if monotonic() >= deadline:
-            raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
+            raise DatabaseQueryInterruptedError("Read query exceeded its total deadline")
         batch: list[tuple[object, ...]] = []
         for row in rows:
             if row[-1] == _CELL_LIMIT_FLAG:
@@ -209,7 +213,7 @@ def _copy_rows(
             batch.append((row_count, *values))
         local.executemany(insert, batch)
         if monotonic() >= deadline:
-            raise DatabaseQueryInterrupted("Read query exceeded its total deadline")
+            raise DatabaseQueryInterruptedError("Read query exceeded its total deadline")
     return size_bytes
 
 

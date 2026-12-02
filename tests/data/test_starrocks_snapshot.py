@@ -13,7 +13,7 @@ from pymysql.constants import FIELD_TYPE
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import fetch_snapshot_rows
 from rowside.data.starrocks_snapshot import _column_type, _guarded_query, materialize_starrocks_read
-from rowside.domain.db_query import DatabaseQueryInterrupted
+from rowside.domain.db_query import DatabaseQueryInterruptedError
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.row_request import RowRequest
 
@@ -170,7 +170,7 @@ def test_starrocks_deadline_rejects_rows_before_and_after_a_flush(
     recorded = Mock(wraps=local)
     monkeypatch.setattr(store, "new_connection", lambda _result_id: recorded)
     try:
-        with pytest.raises(DatabaseQueryInterrupted, match="deadline"):
+        with pytest.raises(DatabaseQueryInterruptedError, match="deadline"):
             materialize_starrocks_read(
                 cast(pymysql.connections.Connection, connection),
                 "SELECT number, amount, note FROM orders",

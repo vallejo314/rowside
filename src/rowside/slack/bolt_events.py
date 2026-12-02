@@ -12,7 +12,7 @@ from slack_sdk.errors import SlackApiError
 from rowside.auth.bolt_oauth import BoltUserOAuth
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.responses import error_code
-from rowside.slack.work_object_open import InvalidWorkObjectEvent, parse_work_object_open_from_bolt
+from rowside.slack.work_object_open import InvalidWorkObjectEventError, parse_work_object_open_from_bolt
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def create_work_object_bolt_app(
         _LOGGER.info("work_object_open received")
         try:
             opened = parse_work_object_open_from_bolt(body)
-        except InvalidWorkObjectEvent:
+        except InvalidWorkObjectEventError:
             _LOGGER.warning("work_object_open invalid_payload")
             return
         try:

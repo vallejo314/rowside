@@ -16,8 +16,8 @@ from rowside.data.starrocks_snapshot import materialize_starrocks_read
 from rowside.domain.db_query import (
     DatabaseCatalog,
     DatabaseColumnInfo,
-    DatabaseQueryInterrupted,
-    DatabaseSourceUnavailable,
+    DatabaseQueryInterruptedError,
+    DatabaseSourceUnavailableError,
 )
 from rowside.domain.query_errors import SqlSnapshotTooLargeError
 from rowside.worker.db_execution import database_operation_response
@@ -137,7 +137,7 @@ class StarRocksWorkerEngine:
                 if self._active[request.request_id].cancelled:
                     return DatabaseWorkerResponse(request_id=request.request_id, error="cancelled")
             return database_operation_response(request.request_id, lambda: self._operation(request))
-        except (DatabaseSourceUnavailable, pymysql.OperationalError):
+        except (DatabaseSourceUnavailableError, pymysql.OperationalError):
             return DatabaseWorkerResponse(
                 request_id=request.request_id, error="source_unavailable", detail="StarRocks is unavailable"
             )
@@ -150,7 +150,7 @@ class StarRocksWorkerEngine:
         if request.operation in {"run", "metadata"}:
             transport = self._start.transport
             if transport == "isolated_local":
-                raise DatabaseSourceUnavailable("StarRocks reader transport is unavailable")
+                raise DatabaseSourceUnavailableError("StarRocks reader transport is unavailable")
             connection = connect_starrocks(
                 host=self._start.host,
                 port=self._start.port,
@@ -164,7 +164,7 @@ class StarRocksWorkerEngine:
                 active.connection = connection
                 if active.cancelled:
                     connection.close()
-                    raise DatabaseQueryInterrupted("StarRocks read was cancelled")
+                    raise DatabaseQueryInterruptedError("StarRocks read was cancelled")
             try:
                 if request.operation == "metadata":
                     return self._metadata(connection)
@@ -252,7 +252,7 @@ def serve_starrocks_worker() -> None:
             password=start.password.get_secret_value(),
             transport=transport,
         )
-    except DatabaseSourceUnavailable:
+    except DatabaseSourceUnavailableError:
         return
     probe.close()
     engine = StarRocksWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path("/export")))

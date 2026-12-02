@@ -1,8 +1,5 @@
 import type { CellValue, ResultSchema } from "../api/types";
 
-const WORKBOOK_PREVIEW_ROWS = 50;
-const WORKBOOK_PREVIEW_COLUMNS = 20;
-
 type CellRectangle = { top: number; left: number; bottom: number; right: number };
 type WorkbookTable = {
   name: string;
@@ -39,6 +36,9 @@ type WorkbookApi = {
   inspect: (request: WorkbookSelection, signal?: AbortSignal) => Promise<WorkbookInspection>;
   select: (request: WorkbookSelection, signal?: AbortSignal) => Promise<WorkbookDataset>;
 };
+
+const WORKBOOK_PREVIEW_ROWS = 50;
+const WORKBOOK_PREVIEW_COLUMNS = 20;
 
 export {
   WORKBOOK_PREVIEW_ROWS,

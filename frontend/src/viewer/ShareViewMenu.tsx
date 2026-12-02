@@ -2,9 +2,6 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { Button, Group, Modal, Text, TextInput } from "@mantine/core";
 import classes from "./ShareViewMenu.module.css";
 
-// Apply to every focusable dialog control so Escape cannot also dismiss the Controls drawer.
-const escapeTargetProps = { "data-mantine-stop-propagation": "true" };
-
 type ShareViewMenuProps = {
   name: string;
   onNameChange: (name: string) => void;
@@ -21,6 +18,9 @@ type ShareViewMenuProps = {
   /** Render a trigger tree with the open callback. The caller applies disabled and canShare restrictions. */
   renderTrigger?: (open: () => void) => ReactNode;
 };
+
+// Apply to every focusable dialog control so Escape cannot also dismiss the Controls drawer.
+const escapeTargetProps = { "data-mantine-stop-propagation": "true" };
 
 /**
  * Confirm sharing with the caller-owned name draft and mutation. Keep the dialog

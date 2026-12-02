@@ -8,7 +8,7 @@ from cachetools import TTLCache
 from rowside.domain.workbook import WorkbookError
 
 
-class ViewerOperationSuperseded(RuntimeError):
+class ViewerOperationSupersededError(RuntimeError):
     """Report a response replaced by a newer query or dataset selection."""
 
 
@@ -34,7 +34,7 @@ class ViewerPublication:
         with self._lock:
             state = self._entries.get(owner)
             if state is None or state.selection_attempt is not attempt:
-                raise ViewerOperationSuperseded("Selection was replaced; retry")
+                raise ViewerOperationSupersededError("Selection was replaced; retry")
             state.dataset_id = dataset_id
             state.query_attempt = None
             self._entries[owner] = state
@@ -55,7 +55,7 @@ class ViewerPublication:
         with self._lock:
             state = self._entries.get(owner)
             if state is None or state.query_attempt is not attempt:
-                raise ViewerOperationSuperseded("Query was replaced; run it again")
+                raise ViewerOperationSupersededError("Query was replaced; run it again")
             self._entries[owner] = state
 
     def begin_view(self, owner: str) -> object:
@@ -73,7 +73,7 @@ class ViewerPublication:
         with self._lock:
             state = self._entries.get(owner)
             if state is None or state.selection_attempt is not attempt or state.query_attempt is not attempt:
-                raise ViewerOperationSuperseded("View was replaced; open it again")
+                raise ViewerOperationSupersededError("View was replaced; open it again")
             state.dataset_id = dataset_id
             self._entries[owner] = state
 

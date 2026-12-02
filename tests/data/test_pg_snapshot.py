@@ -15,7 +15,11 @@ import pytest
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.pg_snapshot import materialize_pg_read
 from rowside.data.snapshot_query import fetch_snapshot_rows
-from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted, DatabaseSourceUnavailable
+from rowside.domain.db_query import (
+    DatabaseAccessDeniedError,
+    DatabaseQueryInterruptedError,
+    DatabaseSourceUnavailableError,
+)
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.row_request import RowRequest, SortKey
 
@@ -226,9 +230,9 @@ def test_invalid_first_page_preserves_existing_snapshots() -> None:
 @pytest.mark.parametrize(
     "source_error,expected_error",
     [
-        (psycopg.errors.QueryCanceled("cancelled"), DatabaseQueryInterrupted),
-        (psycopg.errors.InsufficientPrivilege("denied"), DatabaseAccessDenied),
-        (psycopg.OperationalError("lost"), DatabaseSourceUnavailable),
+        (psycopg.errors.QueryCanceled("cancelled"), DatabaseQueryInterruptedError),
+        (psycopg.errors.InsufficientPrivilege("denied"), DatabaseAccessDeniedError),
+        (psycopg.OperationalError("lost"), DatabaseSourceUnavailableError),
     ],
 )
 def test_failed_transfer_closes_unpublished_snapshot(
@@ -303,7 +307,7 @@ def test_late_end_of_stream_does_not_publish(rows: list[tuple[object, ...]], mon
     publish = Mock(wraps=store.publish)
     monkeypatch.setattr(store, "publish", publish)
     try:
-        with pytest.raises(DatabaseQueryInterrupted, match="deadline"):
+        with pytest.raises(DatabaseQueryInterruptedError, match="deadline"):
             materialize_pg_read(
                 cast(psycopg.Connection[Any], source),
                 "SELECT value FROM orders",

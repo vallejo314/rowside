@@ -1,7 +1,8 @@
 import type { StoredViewerState } from "./types";
 
-const DRAFT_STORAGE_PREFIX = "rowside:viewer-draft:";
 type ViewerDraftIdentity = Pick<StoredViewerState, "scope" | "launch">;
+
+const DRAFT_STORAGE_PREFIX = "rowside:viewer-draft:";
 
 /** Build reader-scoped lease keys from authenticated state, not URL parameters. */
 function draftStorageKeys(identity: ViewerDraftIdentity, reference: string): { prefix: string; key: string } {

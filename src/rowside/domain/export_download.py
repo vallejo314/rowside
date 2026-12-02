@@ -29,7 +29,7 @@ class ExportLink(BaseModel):
     expires_in_seconds: int = Field(default=DEFAULT_EXPORT_DOWNLOAD_TTL_SECONDS, ge=1)
 
 
-class InvalidExportDownload(ValueError):
+class InvalidExportDownloadError(ValueError):
     """Report a missing, expired, or already-used export link."""
 
 
@@ -37,7 +37,7 @@ class ExportDownloadCapacityError(RuntimeError):
     """Report that all pending download slots are occupied."""
 
 
-class ExportSuperseded(RuntimeError):
+class ExportSupersededError(RuntimeError):
     """Report an export replaced by a new query or a newer export."""
 
 
@@ -111,12 +111,12 @@ class ExportDownloadTickets:
     def consume(self, ticket: str, *, format: ExportFormat) -> tuple[str, bytes]:
         """Return a matching export once, then remove the pending link."""
         if _TICKET_PATTERN.fullmatch(ticket) is None:
-            raise InvalidExportDownload("Invalid or expired export download")
+            raise InvalidExportDownloadError("Invalid or expired export download")
         with self._lock:
             digest = self._digest(ticket)
             pending = self._pending.get(digest)
             if pending is None or pending.format != format:
-                raise InvalidExportDownload("Invalid or expired export download")
+                raise InvalidExportDownloadError("Invalid or expired export download")
             del self._pending[digest]
         return pending.result_id, pending.content
 
@@ -130,7 +130,7 @@ class ExportDownloadTickets:
         attempt = object()
         with self._lock:
             if self._active_results.get(owner) != result_id:
-                raise ExportSuperseded("Query result was replaced; run it again")
+                raise ExportSupersededError("Query result was replaced; run it again")
             other_pending = tuple(item for item in self._pending.values() if item.owner != owner)
             if len(other_pending) + len(self._reservations) >= self._pending.maxsize:
                 raise ExportDownloadCapacityError("Too many pending or in-flight downloads")
@@ -149,7 +149,7 @@ class ExportDownloadTickets:
             raise ExportTooLargeError("Export exceeds the configured size limit")
         with self._lock:
             if self._active_results.get(owner) != result_id or self._active_exports.get(owner) is not attempt:
-                raise ExportSuperseded("Export was replaced by a newer query or export")
+                raise ExportSupersededError("Export was replaced by a newer query or export")
             if len(self._pending) >= self._pending.maxsize:
                 raise ExportDownloadCapacityError("Too many pending downloads")
             reserved_other = sum(self._reservations.values()) - self._reservations[attempt]

@@ -1,9 +1,5 @@
 import { type JsonResultPage } from "../api/types";
 
-const JSON_PAGE_SIZE = 25;
-const MAX_CACHED_JSON_PAGES = 8;
-const JSON_ROWS_CHANGED_MESSAGE = "The JSON rows changed while loading. Run the query again.";
-
 type JsonFeedRecord = {
   text: string;
   row: number;
@@ -20,6 +16,10 @@ type JsonFeed = {
   nextLine: number;
   endOfResult: boolean;
 };
+
+const JSON_PAGE_SIZE = 25;
+const MAX_CACHED_JSON_PAGES = 8;
+const JSON_ROWS_CHANGED_MESSAGE = "The JSON rows changed while loading. Run the query again.";
 
 const EMPTY_JSON_FEED: JsonFeed = {
   startRow: 0,

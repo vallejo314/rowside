@@ -134,9 +134,13 @@ describe("prepared export lifecycle", () => {
     });
     expect(flow.prepared?.resultId).toBe("result-a");
     expect(flow.prepared?.expiresAt).toBe(Date.now() + 120_000);
-    act(() => vi.advanceTimersByTime(119_999));
+    await act(() => {
+      vi.advanceTimersByTime(119_999);
+    });
     expect(flow.prepared).not.toBeNull();
-    act(() => vi.advanceTimersByTime(1));
+    await act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(flow.prepared).toBeNull();
     expect(flow.error).toBe(EXPIRED_EXPORT_MESSAGE);
   });

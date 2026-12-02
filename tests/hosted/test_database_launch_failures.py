@@ -13,12 +13,12 @@ from rowside.domain.saved_view import DatabaseSavedSource
 from rowside.domain.viewer_launch import ViewerLaunchContext
 from rowside.domain.viewer_scope import DatabaseViewerScope
 from rowside.hosted.db_resource_api import create_database_resource_router
-from rowside.viewer_state.store import StateDataError, StateStoreClosed, ViewerStateStore
+from rowside.viewer_state.store import StateDataError, StateStoreClosedError, ViewerStateStore
 from tests.factories.db_resource import DatabaseResourceFactory
 
 
 @pytest.mark.parametrize("stage", ["source", "definition"])
-@pytest.mark.parametrize(("failure", "status"), [(StateDataError, 500), (StateStoreClosed, 503)])
+@pytest.mark.parametrize(("failure", "status"), [(StateDataError, 500), (StateStoreClosedError, 503)])
 def test_database_launch_storage_errors_have_safe_statuses(stage: str, failure: type[Exception], status: int) -> None:
     async def exercise() -> None:
         store = Mock(spec=ViewerStateStore)

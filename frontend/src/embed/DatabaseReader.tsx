@@ -28,8 +28,9 @@ import { mantineTheme } from "../theme";
 import { COMPACT_QUERY } from "../viewer/compactReader";
 import classes from "./DatabaseReader.module.css";
 
-const NARROW_QUERY = "(max-width: 64rem)";
 type DatabaseReaderProps = { token: string; scope?: DatabaseScope; recovery?: ViewerRecovery };
+
+const NARROW_QUERY = "(max-width: 64rem)";
 
 /** Reset database state when the authorization token changes. */
 function DatabaseReader(props: DatabaseReaderProps) {

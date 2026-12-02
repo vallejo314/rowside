@@ -14,7 +14,7 @@ from rowside.domain.db_resource import DatabaseResourceRegistry
 from rowside.domain.export_download import (
     ExportDownloadCapacityError,
     ExportDownloadTickets,
-    ExportSuperseded,
+    ExportSupersededError,
     ExportTooLargeError,
 )
 from rowside.domain.viewer_scope import DatabaseViewerScope, ViewerScope
@@ -27,7 +27,8 @@ from tests.factories.db_resource import DatabaseResourceFactory
 
 @pytest.mark.parametrize("kind", ["demo", "file", "database"])
 @pytest.mark.parametrize(
-    ("failure", "status"), [(ExportDownloadCapacityError, 503), (ExportTooLargeError, 413), (ExportSuperseded, 409)]
+    ("failure", "status"),
+    [(ExportDownloadCapacityError, 503), (ExportTooLargeError, 413), (ExportSupersededError, 409)],
 )
 def test_export_preparation_retains_status_and_message(
     kind: str, failure: type[Exception], status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

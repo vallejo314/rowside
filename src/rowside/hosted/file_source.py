@@ -25,7 +25,7 @@ class SlackFileDownload(Protocol):
         ...
 
 
-class MissingSlackUserToken(PermissionError):
+class MissingSlackUserTokenError(PermissionError):
     """Report a viewer whose Slack user authorization is missing."""
 
 
@@ -95,14 +95,14 @@ class SlackFilePreparer:
             File metadata and the host-only path for a worker mount.
 
         Raises:
-            MissingSlackUserToken: If the user has no stored OAuth grant.
-            SlackFileAccessDenied: If the token or file is no longer visible.
-            UnsupportedSlackFile: If the file is outside the preview limits.
+            MissingSlackUserTokenError: If the user has no stored OAuth grant.
+            SlackFileAccessDeniedError: If the token or file is no longer visible.
+            UnsupportedSlackFileError: If the file is outside the preview limits.
             SlackFileDownloadError: If the private transfer is incomplete.
         """
         token = await self._user_token_for(scope.team_id, scope.user_id)
         if token is None:
-            raise MissingSlackUserToken("Slack user authorization is required")
+            raise MissingSlackUserTokenError("Slack user authorization is required")
         source = await authorize_viewer_file(scope, self._user_client_factory(token))
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory = self._root / secrets.token_hex(16)

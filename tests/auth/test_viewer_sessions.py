@@ -15,8 +15,8 @@ from rowside.auth.api import (
     viewer_scope_from_authorization,
 )
 from rowside.auth.viewer_sessions import (
-    InvalidLaunchTicket,
-    InvalidViewerSession,
+    InvalidLaunchTicketError,
+    InvalidViewerSessionError,
     ViewerCapacityError,
     ViewerSessions,
 )
@@ -51,9 +51,9 @@ def test_launch_is_opaque_one_time_and_returns_its_assigned_scope() -> None:
 
     assert sessions.authenticate(credentials.token) == scope
     assert credentials.expires_at == 1_000_600
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         sessions.exchange(ticket)
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         sessions.inspect_launch(ticket)
 
 
@@ -63,9 +63,9 @@ def test_tampering_does_not_consume_the_valid_ticket() -> None:
     ticket = sessions.issue_launch(_scope("U123", "F123"))
     version, nonce, expiration, signature = ticket.split(".")
 
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         sessions.exchange(f"{version}.{nonce}.{int(expiration) + 1}.{signature}")
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         sessions.exchange(f"{version}.{nonce}.{expiration}.{'0' * 64}")
     assert sessions.exchange(ticket).token
 
@@ -75,12 +75,12 @@ def test_launch_and_session_expire_without_reuse() -> None:
     sessions = _sessions(clock)
     expired_ticket = sessions.issue_launch(_scope("U123", "F123"))
     clock.advance(121)
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         sessions.exchange(expired_ticket)
 
     credentials = sessions.exchange(sessions.issue_launch(_scope("U123", "F123")))
     clock.advance(600)
-    with pytest.raises(InvalidViewerSession):
+    with pytest.raises(InvalidViewerSessionError):
         sessions.authenticate(credentials.token)
 
 
@@ -92,7 +92,7 @@ def test_sessions_keep_users_and_files_separate_and_can_be_revoked() -> None:
     assert sessions.authenticate(first.token) == _scope("U123", "F123")
     assert sessions.authenticate(second.token) == _scope("U999", "F999")
     sessions.revoke(first.token)
-    with pytest.raises(InvalidViewerSession):
+    with pytest.raises(InvalidViewerSessionError):
         sessions.authenticate(first.token)
     assert sessions.authenticate(second.token) == _scope("U999", "F999")
 
@@ -222,7 +222,7 @@ def test_launch_expiry_is_rechecked_after_waiting_for_the_lock(monkeypatch: pyte
             pending = pool.submit(getattr(sessions, operation), ticket)
             assert validated.wait(2)
             clock.advance(0.25)
-        with pytest.raises(InvalidLaunchTicket):
+        with pytest.raises(InvalidLaunchTicketError):
             pending.result(timeout=2)
 
 
@@ -247,11 +247,11 @@ def test_wall_clock_expiry_releases_capacity_before_cache_ttl(credential: str) -
     if old_token is not None:
         new_token = sessions.exchange(new_ticket).token
         assert sessions.authenticate(new_token) == new_scope
-        with pytest.raises(InvalidViewerSession):
+        with pytest.raises(InvalidViewerSessionError):
             sessions.authenticate(old_token)
     else:
         assert sessions.inspect_launch(new_ticket) == new_scope
-        with pytest.raises(InvalidLaunchTicket):
+        with pytest.raises(InvalidLaunchTicketError):
             sessions.inspect_launch(old_ticket)
 
 
@@ -261,10 +261,10 @@ def test_launch_cannot_return_after_observed_expiry_and_wall_clock_rollback(oper
     sessions = ViewerSessions(b"k" * 32, launch_ttl_seconds=10, wall_clock=lambda: wall[0], cache_clock=lambda: 0.0)
     ticket = sessions.issue_launch(_scope("U123", "F123"))
     wall[0] += 11
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         getattr(sessions, operation)(ticket)
     wall[0] -= 11
-    with pytest.raises(InvalidLaunchTicket):
+    with pytest.raises(InvalidLaunchTicketError):
         sessions.exchange(ticket)
 
 
@@ -312,7 +312,7 @@ def test_concurrent_exchange_has_exactly_one_winner(monkeypatch: pytest.MonkeyPa
     def exchange() -> str | None:
         try:
             return sessions.exchange(ticket).token
-        except InvalidLaunchTicket:
+        except InvalidLaunchTicketError:
             return None
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -347,10 +347,10 @@ def test_monotonic_expiry_still_bounds_lifetime_after_wall_clock_rollback(creden
     wall[0] -= 1000
     monotonic[0] += 10
     if token is None:
-        with pytest.raises(InvalidLaunchTicket):
+        with pytest.raises(InvalidLaunchTicketError):
             sessions.exchange(ticket)
     else:
-        with pytest.raises(InvalidViewerSession):
+        with pytest.raises(InvalidViewerSessionError):
             sessions.authenticate(token)
 
 

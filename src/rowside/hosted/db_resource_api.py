@@ -9,7 +9,7 @@ from rowside.domain.db_resource import DatabaseResourceInfo, DatabaseResourceReg
 from rowside.domain.saved_view import DatabaseSavedSource
 from rowside.domain.viewer_launch import SharedViewTarget, ViewerLaunchContext
 from rowside.domain.viewer_scope import ViewerScope
-from rowside.viewer_state.store import StateDataError, StateNotFound, StateStoreClosed, ViewerStateStore
+from rowside.viewer_state.store import StateDataError, StateNotFoundError, StateStoreClosedError, ViewerStateStore
 
 
 class DatabaseLaunch(BaseModel):
@@ -50,7 +50,7 @@ def create_database_resource_router(
         try:
             source = await store.locate_shared_source(identity.scope.team_id, context.shared_view_id)
             if not isinstance(source, DatabaseSavedSource):
-                raise StateNotFound("Shared database view not found")
+                raise StateNotFoundError("Shared database view not found")
             resource = registry.require(source.resource_id, identity.scope.team_id, identity.scope.user_id)
             if resource.kind != source.engine:
                 raise LookupError("Database resource is unavailable")
@@ -60,11 +60,11 @@ def create_database_resource_router(
                 file_id=database_scope_key(resource.id, resource.kind),
             )
             target = await store.get_shared(scope, context.shared_view_id)
-        except (LookupError, StateNotFound) as error:
+        except (LookupError, StateNotFoundError) as error:
             raise HTTPException(status_code=404, detail="Shared database view is unavailable") from error
         except StateDataError as error:
             raise HTTPException(status_code=500, detail="Shared database view is unavailable") from error
-        except StateStoreClosed as error:
+        except StateStoreClosedError as error:
             raise HTTPException(status_code=503, detail="Shared database view is unavailable") from error
         return DatabaseLaunch(resource_id=source.resource_id, launch=context, initial_view=target)
 

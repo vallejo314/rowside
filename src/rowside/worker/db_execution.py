@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from rowside.domain.db_query import DatabaseAccessDenied, DatabaseQueryInterrupted
+from rowside.domain.db_query import DatabaseAccessDeniedError, DatabaseQueryInterruptedError
 from rowside.domain.excel_export import ExcelExportError
 from rowside.domain.query_errors import (
     InvalidSqlError,
@@ -30,9 +30,9 @@ def database_operation_response(
         return DatabaseWorkerResponse(
             request_id=request_id, error="expired_result", detail="Result expired; run the query again"
         )
-    except DatabaseAccessDenied:
+    except DatabaseAccessDeniedError:
         return DatabaseWorkerResponse(
             request_id=request_id, error="access_denied", detail="Reader role cannot access this object"
         )
-    except DatabaseQueryInterrupted:
+    except DatabaseQueryInterruptedError:
         return DatabaseWorkerResponse(request_id=request_id, error="timeout", detail="Query deadline exceeded")

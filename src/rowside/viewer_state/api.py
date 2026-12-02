@@ -22,11 +22,11 @@ from rowside.domain.viewer_scope import ViewerScope
 from rowside.viewer_state.publishing import PublicationError, ViewSharing
 from rowside.viewer_state.store import (
     StateCapacityError,
-    StateConflict,
+    StateConflictError,
     StateDataError,
-    StateDeleted,
-    StateNotFound,
-    StateStoreClosed,
+    StateDeletedError,
+    StateNotFoundError,
+    StateStoreClosedError,
     ViewerStateStore,
 )
 
@@ -119,9 +119,9 @@ def create_state_router(
         response.headers["Cache-Control"] = "no-store"
         try:
             return await _store_result(store.save_view(scope, request))
-        except StateNotFound as error:
+        except StateNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
-        except (StateConflict, StateCapacityError) as error:
+        except (StateConflictError, StateCapacityError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
@@ -134,9 +134,9 @@ def create_state_router(
         response.headers["Cache-Control"] = "no-store"
         try:
             return DeletedView(id=await _store_result(store.delete_view(scope, request)))
-        except StateNotFound as error:
+        except StateNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
-        except StateConflict as error:
+        except StateConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
     @router.post("/preferences")
@@ -147,7 +147,7 @@ def create_state_router(
         response.headers["Cache-Control"] = "no-store"
         try:
             return await _store_result(store.save_preferences(scope, request))
-        except StateConflict as error:
+        except StateConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
     return router
@@ -156,11 +156,11 @@ def create_state_router(
 async def _state_result[Result](operation: Awaitable[Result]) -> Result:
     try:
         return await _store_result(operation)
-    except StateDeleted as error:
+    except StateDeletedError as error:
         raise HTTPException(status_code=410, detail=str(error)) from error
-    except StateNotFound as error:
+    except StateNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except (StateConflict, StateCapacityError) as error:
+    except (StateConflictError, StateCapacityError) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except PublicationError as error:
         raise HTTPException(status_code=503 if error.uncertain else 502, detail=str(error)) from error
@@ -174,5 +174,5 @@ async def _store_result[Result](operation: Awaitable[Result]) -> Result:
         return await operation
     except StateDataError as error:
         raise HTTPException(status_code=500, detail="Saved view data could not be loaded") from error
-    except StateStoreClosed as error:
+    except StateStoreClosedError as error:
         raise HTTPException(status_code=503, detail="Viewer state is unavailable") from error

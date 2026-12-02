@@ -88,14 +88,15 @@ type ViewerApi = ResultApi & {
   workbook?: WorkbookApi;
 };
 
+type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
+
+type ExportLink = { download_path: string; expires_in_seconds: number };
+
 const EXPORT_FORMATS = [
   { value: "csv", label: "CSV" },
   { value: "parquet", label: "Parquet" },
   { value: "xlsx", label: "Excel (.xlsx)" },
 ] as const;
-type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
-
-type ExportLink = { download_path: string; expires_in_seconds: number };
 
 const INITIAL_ROW_BLOCK_SIZE = 50;
 const MAX_QUERY_ROWS = 100_000;

@@ -12,20 +12,20 @@ from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
 from rowside.domain.query_errors import InvalidSqlError, SqlSnapshotTooLargeError, UnknownSqlSnapshotError
 from rowside.domain.query_session import QueryRunResult
 from rowside.domain.viewer_scope import ViewerScope
-from rowside.hosted.file_source import MissingSlackUserToken
+from rowside.hosted.file_source import MissingSlackUserTokenError
 from rowside.hosted.query_api import create_hosted_query_router
 from rowside.hosted.query_manager import HostedQueryManager, HostedWorkerCapacityError
 from rowside.slack.file_access import (
-    SlackFileAccessDenied,
-    SlackFileLookupUnavailable,
-    SlackUserReauthorizationRequired,
-    UnsupportedSlackFile,
+    SlackFileAccessDeniedError,
+    SlackFileLookupUnavailableError,
+    SlackUserReauthorizationRequiredError,
+    UnsupportedSlackFileError,
 )
 from rowside.slack.file_download import SlackFileDownloadError
 from rowside.worker.errors import (
     SupervisorCapacityError,
-    SupervisorSourceRejected,
-    UnknownSupervisorSession,
+    SupervisorSourceRejectedError,
+    UnknownSupervisorSessionError,
     WorkerOutputTooLargeError,
     WorkerProcessError,
     WorkerTimeoutError,
@@ -36,18 +36,18 @@ from tests.factories.row_block import EmptyRowBlockFactory
 @pytest.mark.parametrize(
     ("failure_type", "status"),
     [
-        (MissingSlackUserToken, 401),
-        (SlackUserReauthorizationRequired, 401),
-        (SlackFileAccessDenied, 403),
-        (UnsupportedSlackFile, 415),
-        (SupervisorSourceRejected, 415),
+        (MissingSlackUserTokenError, 401),
+        (SlackUserReauthorizationRequiredError, 401),
+        (SlackFileAccessDeniedError, 403),
+        (UnsupportedSlackFileError, 415),
+        (SupervisorSourceRejectedError, 415),
         (WorkerOutputTooLargeError, 413),
         (SqlSnapshotTooLargeError, 413),
         (InvalidSqlError, 422),
-        (UnknownSupervisorSession, 410),
+        (UnknownSupervisorSessionError, 410),
         (UnknownSqlSnapshotError, 410),
         (WorkerTimeoutError, 504),
-        (SlackFileLookupUnavailable, 503),
+        (SlackFileLookupUnavailableError, 503),
         (SlackFileDownloadError, 503),
         (HostedWorkerCapacityError, 503),
         (SupervisorCapacityError, 503),

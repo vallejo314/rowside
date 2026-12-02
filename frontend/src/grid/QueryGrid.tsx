@@ -22,6 +22,22 @@ import type { ColumnLayout, GridPosition } from "../viewer/types";
 import { createInitialGridState, readResultViewState, readColumnLayout } from "./gridState";
 import { useGridPosition } from "./useGridPosition";
 
+type QueryGridProps = {
+  resultId: string;
+  firstBlock: QueryRowBlock;
+  theme: GridOptions<QueryRow>["theme"];
+  fetchRows?: FetchQueryRows;
+  fetchValues?: FetchValueOptions;
+  onResultViewStateChange?: (state: ResultViewState, authored: boolean) => void;
+  initialGridState?: ResultViewState;
+  firstBlockState?: ResultViewState;
+  columnLayout?: ColumnLayout[];
+  onColumnLayoutChange?: (columns: ColumnLayout[], authored: boolean) => void;
+  initialPosition?: GridPosition | null;
+  onPositionChange?: (position: GridPosition) => void;
+  onViewportReady?: () => void;
+};
+
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 const EMPTY_LAYOUT: ColumnLayout[] = [];
 // Keep this reference stable while column resize events update the saved layout.
@@ -44,22 +60,6 @@ const COPY_UNLOADED_MESSAGE =
   "Copy was stopped; some selected rows are not loaded. Scroll through the range and try again.";
 const COPY_BLOCKED_MESSAGE =
   "Copy was blocked by the browser. Allow clipboard access and try again, or use Export Query Result to download the result.";
-
-type QueryGridProps = {
-  resultId: string;
-  firstBlock: QueryRowBlock;
-  theme: GridOptions<QueryRow>["theme"];
-  fetchRows?: FetchQueryRows;
-  fetchValues?: FetchValueOptions;
-  onResultViewStateChange?: (state: ResultViewState, authored: boolean) => void;
-  initialGridState?: ResultViewState;
-  firstBlockState?: ResultViewState;
-  columnLayout?: ColumnLayout[];
-  onColumnLayoutChange?: (columns: ColumnLayout[], authored: boolean) => void;
-  initialPosition?: GridPosition | null;
-  onPositionChange?: (position: GridPosition) => void;
-  onViewportReady?: () => void;
-};
 
 /** Give each SQL result its own grid, initial view state, and feedback. */
 function QueryGrid(props: QueryGridProps) {

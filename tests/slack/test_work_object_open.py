@@ -8,8 +8,8 @@ from slack_sdk.signature import SignatureVerifier
 
 from rowside.domain.work_object_open import WorkObjectOpen
 from rowside.slack.work_object_open import (
-    InvalidWorkObjectEvent,
-    UntrustedSlackRequest,
+    InvalidWorkObjectEventError,
+    UntrustedSlackRequestError,
     parse_verified_work_object_open,
 )
 
@@ -37,9 +37,9 @@ def test_tampered_or_stale_work_object_request_is_rejected() -> None:
     body = _event_body()
     headers = _signed_headers(verifier, body)
 
-    with pytest.raises(UntrustedSlackRequest):
+    with pytest.raises(UntrustedSlackRequestError):
         parse_verified_work_object_open(body.replace(b"U123", b"U999"), headers, verifier)
-    with pytest.raises(UntrustedSlackRequest):
+    with pytest.raises(UntrustedSlackRequestError):
         parse_verified_work_object_open(
             body, _signed_headers(verifier, body, timestamp=str(int(time()) - 360)), verifier
         )
@@ -49,7 +49,7 @@ def test_malformed_timestamp_fails_closed() -> None:
     verifier = SignatureVerifier("test signing secret")
     body = _event_body()
 
-    with pytest.raises(UntrustedSlackRequest):
+    with pytest.raises(UntrustedSlackRequestError):
         parse_verified_work_object_open(body, _signed_headers(verifier, body, timestamp="invalid"), verifier)
 
 
@@ -60,7 +60,7 @@ def test_signed_event_needs_work_object_context(change: dict[str, str]) -> None:
     payload["event"].update(change)
     body = json.dumps(payload).encode("utf-8")
 
-    with pytest.raises(InvalidWorkObjectEvent):
+    with pytest.raises(InvalidWorkObjectEventError):
         parse_verified_work_object_open(body, _signed_headers(verifier, body), verifier)
 
 

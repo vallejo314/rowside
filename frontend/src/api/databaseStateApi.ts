@@ -8,19 +8,35 @@ import type {
 } from "../database/types";
 import { readMetadataResponse } from "./responses";
 import { postJson } from "./jsonRequest";
+import { reportDatabaseAccessError, type DatabaseAccessError } from "./databaseApi";
 
 /** Create a saved-view client for one database resource using the given bearer token. */
-function createDatabaseStateApi(token: string, resourceId: string): DatabaseStateApi {
+function createDatabaseStateApi(
+  token: string,
+  resourceId: string,
+  onAccessError?: DatabaseAccessError,
+): DatabaseStateApi {
   const prefix = `/api/viewer/database/${encodeURIComponent(resourceId)}`;
   const authorization = { Authorization: `Bearer ${token}` };
   const post = async <T>(path: string, body: object): Promise<T> =>
-    readMetadataResponse<T>(await postJson(`${prefix}/${path}`, body, { headers: authorization }));
+    reportDatabaseAccessError(
+      postJson(`${prefix}/${path}`, body, { headers: authorization }).then(readMetadataResponse<T>),
+      onAccessError,
+    );
   return {
     load: async (signal?: AbortSignal): Promise<DatabaseStoredState> =>
-      readMetadataResponse(await fetch(`${prefix}/state`, { headers: authorization, signal })),
+      reportDatabaseAccessError(
+        fetch(`${prefix}/state`, { headers: authorization, signal }).then(readMetadataResponse<DatabaseStoredState>),
+        onAccessError,
+        signal,
+      ),
     getShared: async (id: string, signal?: AbortSignal): Promise<DatabaseSharedTarget> =>
-      readMetadataResponse(
-        await fetch(`${prefix}/shared-views/${encodeURIComponent(id)}`, { headers: authorization, signal }),
+      reportDatabaseAccessError(
+        fetch(`${prefix}/shared-views/${encodeURIComponent(id)}`, { headers: authorization, signal }).then(
+          readMetadataResponse<DatabaseSharedTarget>,
+        ),
+        onAccessError,
+        signal,
       ),
     saveView: (request) => post<DatabaseSavedView>("views", request),
     updateShared: (request) => post<DatabaseSavedView>("shared-views/update", request),

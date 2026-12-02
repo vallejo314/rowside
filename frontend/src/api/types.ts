@@ -30,8 +30,8 @@ type QueryRunResponse = {
   block: QueryRowBlock;
 };
 
-type QueryRunRequest = { sql: string; state?: ResultViewState };
-type FileQueryRunRequest = QueryRunRequest & { datasetId?: string; startRow?: number };
+type QueryRunRequest = { sql: string; state?: ResultViewState; startRow?: number };
+type FileQueryRunRequest = QueryRunRequest & { datasetId?: string };
 type QueryRunBody = Omit<QueryRowsRequest, "result_id"> & { sql: string; dataset_id?: string };
 type FileSchemaRequest = { datasetId?: string };
 type ExportRequest = { format: ExportFormat; resultId: string; state: ResultViewState };

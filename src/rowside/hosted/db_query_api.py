@@ -15,7 +15,7 @@ from rowside.domain.db_query import (
     DatabaseRunRequest,
     DatabaseValuesRequest,
 )
-from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.domain.db_resource import DatabaseResource, DatabaseResourceRegistry
 from rowside.domain.export import ExportFormat
 from rowside.domain.export_download import (
     ExportDownloadTickets,
@@ -26,6 +26,7 @@ from rowside.domain.query_session import QueryRunResult, SnapshotExportResult, S
 from rowside.domain.row_block import RowBlock
 from rowside.domain.row_request import RowRequest
 from rowside.domain.string_filter import ValueOptionsResult
+from rowside.domain.viewer_publication import ViewerOperationSuperseded, ViewerPublication
 from rowside.domain.worker_limits import MIB, WorkerLimits
 from rowside.export_response import export_download_response, export_preparation_errors
 from rowside.worker.db_protocol import DatabaseOperation, DatabaseWorkerRequest, DatabaseWorkerResponse
@@ -65,24 +66,24 @@ def create_database_query_router(
     downloads = ExportDownloadTickets(
         max_export_bytes=limits.max_export_bytes, max_pending_bytes=pending_export_mib * MIB
     )
+    publication = ViewerPublication()
 
     async def identity(authorization: str | None = Header(default=None)) -> DatabaseSessionIdentity:
         return database_identity_from_authorization(authorization, sessions)
 
-    def authorized(resource_id: str, viewer: DatabaseSessionIdentity) -> None:
+    def authorized(resource_id: str, viewer: DatabaseSessionIdentity) -> DatabaseResource:
         try:
-            registry.require(resource_id, viewer.scope.team_id, viewer.scope.user_id)
+            return registry.require(resource_id, viewer.scope.team_id, viewer.scope.user_id)
         except LookupError as error:
             raise HTTPException(status_code=404, detail="Database resource is unavailable") from error
 
     async def execute[Result: BaseModel](
-        resource_id: str,
+        resource: DatabaseResource,
         viewer: DatabaseSessionIdentity,
         operation: DatabaseOperation,
         model: type[Result],
         **payload: object,
     ) -> Result:
-        authorized(resource_id, viewer)
         request = DatabaseWorkerRequest.model_validate(
             {
                 "request_id": uuid4().hex,
@@ -93,7 +94,7 @@ def create_database_query_router(
             }
         )
         try:
-            response = await client.execute(resource_id, request)
+            response = await client.execute(resource.id, request)
         except WorkerTimeoutError as error:
             raise HTTPException(
                 status_code=504, detail={"code": "timeout", "message": "Database reader timed out"}
@@ -129,18 +130,25 @@ def create_database_query_router(
         resource_id: str, viewer: Annotated[DatabaseSessionIdentity, Depends(identity)]
     ) -> DatabaseCatalog:
         """List granted database metadata without exposing the host or credentials."""
-        return await execute(resource_id, viewer, "metadata", DatabaseCatalog)
+        return await execute(authorized(resource_id, viewer), viewer, "metadata", DatabaseCatalog)
 
     @router.post("/database/query/run")
     async def run(
         request: DatabaseRunRequest, viewer: Annotated[DatabaseSessionIdentity, Depends(identity)]
     ) -> QueryRunResult:
         """Materialize one read query and return its first page."""
+        resource = authorized(request.resource_id, viewer)
+        owner = _download_owner(viewer.session_id, resource.id)
+        attempt = publication.begin_query(owner, None)
         rows = RowRequest(
             start_row=request.start_row, end_row=request.end_row, sorts=request.sorts, filters=request.filters
         )
-        result = await execute(request.resource_id, viewer, "run", QueryRunResult, sql=request.sql, rows=rows)
-        downloads.activate_result(_download_owner(viewer.session_id, request.resource_id), result.result_id)
+        result = await execute(resource, viewer, "run", QueryRunResult, sql=request.sql, rows=rows)
+        try:
+            publication.publish_query(owner, attempt)
+        except ViewerOperationSuperseded as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        downloads.activate_result(owner, result.result_id)
         return result
 
     @router.post("/database/query/rows")
@@ -148,21 +156,21 @@ def create_database_query_router(
         request: DatabasePageRequest, viewer: Annotated[DatabaseSessionIdentity, Depends(identity)]
     ) -> RowBlock:
         """Page a frozen result owned by this viewer and resource."""
-        return await execute(request.resource_id, viewer, "rows", RowBlock, page=request)
+        return await execute(authorized(request.resource_id, viewer), viewer, "rows", RowBlock, page=request)
 
     @router.post("/database/query/json")
     async def json_page(
         request: DatabasePageRequest, viewer: Annotated[DatabaseSessionIdentity, Depends(identity)]
     ) -> SnapshotJsonPage:
         """Read complete JSON cells from the frozen result."""
-        return await execute(request.resource_id, viewer, "json", SnapshotJsonPage, page=request)
+        return await execute(authorized(request.resource_id, viewer), viewer, "json", SnapshotJsonPage, page=request)
 
     @router.post("/database/query/values")
     async def values(
         request: DatabaseValuesRequest, viewer: Annotated[DatabaseSessionIdentity, Depends(identity)]
     ) -> ValueOptionsResult:
         """Read filter choices from one owned result column."""
-        result = await execute(request.resource_id, viewer, "values", _ValueResult, values=request)
+        result = await execute(authorized(request.resource_id, viewer), viewer, "values", _ValueResult, values=request)
         try:
             return _VALUE_OPTIONS.validate_python(result.model_dump(exclude_none=True))
         except ValidationError as error:
@@ -178,12 +186,10 @@ def create_database_query_router(
         http_request: Request,
     ) -> ExportLink:
         """Prepare a one-time export ticket after rechecking source access."""
-        authorized(request.resource_id, viewer)
+        resource = authorized(request.resource_id, viewer)
 
         async def produce() -> bytes:
-            result = await execute(
-                request.resource_id, viewer, "export", SnapshotExportResult, export=request, format=format
-            )
+            result = await execute(resource, viewer, "export", SnapshotExportResult, export=request, format=format)
             return result.content
 
         with export_preparation_errors(
@@ -192,7 +198,7 @@ def create_database_query_router(
             superseded_detail="Result or export was replaced",
         ):
             ticket = await downloads.prepare(
-                _download_owner(viewer.session_id, request.resource_id), request.result_id, format, produce
+                _download_owner(viewer.session_id, resource.id), request.result_id, format, produce
             )
         return ExportLink(
             download_path=http_request.url_for("download_database_export", format=format, ticket=ticket).path,

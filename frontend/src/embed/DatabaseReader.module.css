@@ -77,6 +77,17 @@
   margin-block-start: var(--viewer-gap);
 }
 
+.resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--viewer-gap);
+}
+
+.resume p {
+  margin: 0;
+}
+
 .initialView {
   gap: var(--viewer-gap);
 }

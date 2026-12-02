@@ -1,6 +1,9 @@
 import type { ResultApi, QueryRunResponse, QueryRunRequest, ResultViewState } from "../api/types";
 import type {
   ColumnLayout,
+  GridPosition,
+  JsonPosition,
+  ResultView,
   CopyToPrivateRequest,
   DeletedView,
   DeleteViewRequest,
@@ -8,6 +11,7 @@ import type {
   SaveViewRequest,
   ShareViewRequest,
   UpdateSharedViewRequest,
+  ViewerLaunchContext,
 } from "../viewer/types";
 
 type DatabaseResource = { id: string; label: string; kind: "postgres" | "starrocks" };
@@ -31,9 +35,23 @@ type DatabaseSavedViewDefinition = (
 };
 type DatabaseSavedView = SavedView<DatabaseSavedViewDefinition>;
 type DatabaseSharedTarget = { source: DatabaseSavedViewDefinition["source"]; view: DatabaseSavedView | null };
+type DatabaseScope = { team_id: string; user_id: string };
+type RecoveryRevision = { at: number; sequence: number; writer: string };
+type DatabaseReadingPosition = {
+  tablePosition: GridPosition | null;
+  jsonPosition: JsonPosition | null;
+  pagePosition: number | null;
+};
+type DatabaseResultDefinition = DatabaseReadingPosition & {
+  sql: string;
+  grid: ResultViewState;
+  columns: ColumnLayout[];
+  mode: ResultView;
+};
+type RecoverableDatabaseResult = { execution: RecoveryRevision; definition: DatabaseResultDefinition | null };
 type DatabaseLaunch = {
   resource_id: string | null;
-  launch: { thread: { channel_id: string; thread_ts: string } | null; shared_view_id: string | null };
+  launch: ViewerLaunchContext;
   initial_view: DatabaseSharedTarget | null;
 };
 type DatabaseStoredState = { views: DatabaseSavedView[]; initial_view: DatabaseSharedTarget | null };
@@ -43,6 +61,9 @@ type DatabaseReaderSession = {
   catalog: DatabaseCatalog | null;
   catalogError: string | null;
   result: (QueryRunResponse & { sql: string }) | null;
+  recoverableResult: RecoverableDatabaseResult | null;
+  executedHere: boolean;
+  readingPosition: DatabaseReadingPosition;
   grid: ResultViewState;
   firstBlockState: ResultViewState;
   columns: ColumnLayout[];
@@ -82,6 +103,11 @@ export {
   type DatabaseSavedViewDefinition,
   type DatabaseSavedView,
   type DatabaseSharedTarget,
+  type DatabaseScope,
+  type RecoveryRevision,
+  type DatabaseReadingPosition,
+  type DatabaseResultDefinition,
+  type RecoverableDatabaseResult,
   type DatabaseLaunch,
   type DatabaseStoredState,
   type DatabaseReaderSession,

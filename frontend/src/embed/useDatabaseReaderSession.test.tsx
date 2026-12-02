@@ -7,6 +7,8 @@ import { createDatabaseStateApi, fetchDatabaseLaunch } from "../api/databaseStat
 import type { DatabaseSavedView, DatabaseLaunch } from "../database/types";
 import { queryRunResponseFactory } from "../api/testFactories";
 import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
+import { ApiRequestError, ExpiredResultError } from "../api/responses";
+import { recoveryRevision } from "./databaseRecovery";
 
 vi.mock("../api/databaseApi");
 vi.mock("../api/databaseStateApi");
@@ -26,8 +28,12 @@ const privateView: DatabaseSavedView = {
   },
 };
 const sharedView: DatabaseSavedView = { ...privateView, id: "b".repeat(32), kind: "shared" };
+const SCOPE = { team_id: "T1", user_id: "U1" };
+const WAREHOUSE = { id: "warehouse", label: "Warehouse", kind: "postgres" } as const;
+const ARCHIVE = { id: "archive", label: "Archive", kind: "starrocks" } as const;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.resetAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
@@ -456,6 +462,379 @@ it("keeps initial recovery available when the editor repeats its current draft",
   expect(ui.result.current.initialViewFailed).toBe(true);
 });
 
+it("recovers the regular card's latest source and independent drafts without running SQL", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseResources).mockResolvedValue([WAREHOUSE, ARCHIVE]);
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  act(() => first.result.current.setDraft("SELECT unfinished WHERE"));
+  act(() => first.result.current.selectResource("archive"));
+  act(() => first.result.current.setDraft("SELECT archive"));
+  first.unmount();
+
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.selectedId).toBe("archive"));
+  expect(second.result.current.session.draft).toBe("SELECT archive");
+  act(() => second.result.current.selectResource("warehouse"));
+  expect(second.result.current.session.draft).toBe("SELECT unfinished WHERE");
+  act(() => second.result.current.selectResource(""));
+  second.unmount();
+
+  const third = _mountLease("c");
+  await waitFor(() => expect(third.result.current.launchLoading).toBe(false));
+  expect(third.result.current.selectedId).toBe("");
+  expect(query.fetchRun).not.toHaveBeenCalled();
+});
+
+it("keeps a manual choice and edit made before launch metadata arrives", async () => {
+  _apis();
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  act(() => first.result.current.setDraft("SELECT older"));
+  first.unmount();
+
+  const launch = _deferred<DatabaseLaunch>();
+  vi.mocked(fetchDatabaseLaunch).mockReturnValueOnce(launch.promise);
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.resources).toEqual([WAREHOUSE]));
+  act(() => second.result.current.selectResource("warehouse"));
+  act(() => second.result.current.setDraft("SELECT newer"));
+  await act(async () => launch.resolve(_regularLaunch()));
+  expect(second.result.current.session.draft).toBe("SELECT newer");
+  second.unmount();
+  const third = _mountLease("c");
+  await waitFor(() => expect(third.result.current.session.draft).toBe("SELECT newer"));
+});
+
+it("withholds the stored source and draft if the new grant gives that ID to another engine", async () => {
+  const { query } = _apis();
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  act(() => first.result.current.setDraft("SELECT postgres"));
+  first.unmount();
+  vi.mocked(fetchDatabaseResources).mockResolvedValue([{ ...WAREHOUSE, kind: "starrocks" }]);
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.sourceUnavailable).toBe(true));
+  expect(second.result.current.selectedId).toBe("");
+  act(() => second.result.current.selectResource("warehouse"));
+  expect(second.result.current.session.draft).toBe("");
+  expect(query.fetchRun).not.toHaveBeenCalled();
+});
+
+it("withholds a previously mounted session immediately on access loss and handles an expired grant refresh", async () => {
+  _apis();
+  const ui = await _mount();
+  act(() => ui.result.current.setDraft("SELECT private_draft"));
+  const refresh = _deferred<never>();
+  vi.mocked(fetchDatabaseResources).mockReturnValueOnce(refresh.promise);
+  const accessError = vi
+    .mocked(createDatabaseApi)
+    .mock.calls.filter(([, id]) => id === "warehouse")
+    .at(-1)?.[2];
+  expect(accessError).toBeDefined();
+  await act(async () => accessError?.(404));
+  expect(ui.result.current.selectedId).toBe("");
+  expect(ui.result.current.session.draft).toBe("");
+  vi.mocked(fetchDatabaseResources).mockRejectedValue(new ApiRequestError("Expired", 401));
+  await act(async () => ui.result.current.retryResources());
+  await waitFor(() => expect(ui.result.current.sessionExpired).toBe(true));
+});
+
+it("hides an unavailable source during a failed refresh and keeps its unsaved draft if access returns", async () => {
+  _apis();
+  const ui = await _mount();
+  act(() => ui.result.current.setDraft("SELECT unsaved WHERE"));
+  vi.mocked(fetchDatabaseResources).mockRejectedValueOnce(new ApiRequestError("Unavailable", 503));
+  const accessError = vi
+    .mocked(createDatabaseApi)
+    .mock.calls.filter(([, id]) => id === "warehouse")
+    .at(-1)![2]!;
+  act(() => accessError(404));
+  await waitFor(() => expect(ui.result.current.resourcesError).toBe("Unavailable"));
+  act(() => ui.result.current.selectResource("warehouse"));
+  expect(ui.result.current.selectedId).toBe("");
+  expect(ui.result.current.session.draft).toBe("");
+
+  act(() => ui.result.current.retryResources());
+  await waitFor(() => expect(ui.result.current.resources).toEqual([WAREHOUSE]));
+  act(() => ui.result.current.selectResource("warehouse"));
+  expect(ui.result.current.session.draft).toBe("SELECT unsaved WHERE");
+});
+
+it("reruns the last successful SQL with its settings only on Resume Result and keeps the newer draft", async () => {
+  const { query } = _apis();
+  const grid = { sorts: [{ column: "id", direction: "desc" as const }], filters: {} };
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  await act(async () => first.result.current.runQuery("SELECT successful"));
+  act(() => first.result.current.observeGrid(grid));
+  act(() => first.result.current.setResultView("json"));
+  act(() => first.result.current.setDraft("SELECT unfinished WHERE"));
+  first.unmount();
+
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.resumeAvailable).toBe(true));
+  expect(query.fetchRun).toHaveBeenCalledOnce();
+  query.fetchRun.mockRejectedValueOnce(new Error("Saved sort column is unavailable"));
+  await act(async () => second.result.current.resumeResult());
+  expect(second.result.current.session.notice).toContain("Saved sort column");
+  expect(second.result.current.resumeAvailable).toBe(true);
+  await act(async () => second.result.current.resumeResult());
+  expect(query.fetchRun).toHaveBeenLastCalledWith({ sql: "SELECT successful", state: grid }, expect.any(AbortSignal));
+  expect(second.result.current.session.draft).toBe("SELECT unfinished WHERE");
+  expect(second.result.current.session.activeView).toBeNull();
+  expect(second.result.current.session.resultView).toBe("json");
+});
+
+it.each(["Run", "Open Saved View"] as const)(
+  "%s cancels a stalled resume and sends the new query immediately",
+  async (action) => {
+    const { query } = _apis();
+    const first = _mountLease("a");
+    await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+    act(() => first.result.current.selectResource("warehouse"));
+    await act(async () => first.result.current.runQuery("SELECT original"));
+    first.unmount();
+
+    const second = _mountLease("b");
+    await waitFor(() => expect(second.result.current.resumeAvailable).toBe(true));
+    const response = _deferred<ReturnType<typeof queryRunResponseFactory.build>>();
+    query.fetchRun.mockReturnValueOnce(response.promise);
+    let opening!: Promise<void>;
+    act(() => {
+      opening = second.result.current.resumeResult();
+    });
+    const resumeSignal = query.fetchRun.mock.calls.at(-1)![1]!;
+    let running!: Promise<void | boolean>;
+    act(() => {
+      running =
+        action === "Run"
+          ? second.result.current.runQuery("SELECT newer")
+          : second.result.current.openSaved(privateView);
+    });
+    expect(resumeSignal.aborted).toBe(true);
+    expect(query.fetchRun).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await running;
+    });
+    const expectedSql = action === "Run" ? "SELECT newer" : privateView.definition.sql;
+    expect(second.result.current.session.result?.sql).toBe(expectedSql);
+    await act(async () => {
+      response.resolve(queryRunResponseFactory.build());
+      await opening;
+    });
+    expect(second.result.current.session.result?.sql).toBe(expectedSql);
+  },
+);
+
+it("discards a pending resume when Use Query confirms the current draft", async () => {
+  const { query } = _apis();
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  act(() => first.result.current.chooseCatalogQuery({ schema: "public", relation: "orders" }));
+  const draft = first.result.current.session.draft;
+  await act(async () => first.result.current.runQuery("SELECT original"));
+  first.unmount();
+
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.resumeAvailable).toBe(true));
+  const response = _deferred<ReturnType<typeof queryRunResponseFactory.build>>();
+  query.fetchRun.mockReturnValueOnce(response.promise);
+  let opening!: Promise<void>;
+  act(() => {
+    opening = second.result.current.resumeResult();
+  });
+  act(() => second.result.current.chooseCatalogQuery({ schema: "public", relation: "orders" }));
+  await act(async () => {
+    response.resolve(queryRunResponseFactory.build());
+    await opening;
+  });
+  expect(second.result.current.session.draft).toBe(draft);
+  expect(second.result.current.session.result).toBeNull();
+});
+
+it("keeps a newer draft from another grant when an older editor changes its result settings", async () => {
+  _apis();
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  act(() => first.result.current.setDraft("SELECT old draft"));
+  await act(async () => first.result.current.runQuery("SELECT original"));
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.resumeAvailable).toBe(true));
+  act(() => second.result.current.setDraft("SELECT latest draft"));
+  act(() => first.result.current.setResultView("json"));
+  expect(first.result.current.session.draft).toBe("SELECT old draft");
+
+  const third = _mountLease("c");
+  await waitFor(() => expect(third.result.current.resumeAvailable).toBe(true));
+  expect(third.result.current.session.draft).toBe("SELECT latest draft");
+  await act(async () => third.result.current.resumeResult());
+  expect(third.result.current.session.resultView).toBe("json");
+});
+
+it("keeps an old grid's scroll from restoring row offsets under different sorts", async () => {
+  _apis();
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  await act(async () => first.result.current.runQuery("SELECT original"));
+  act(() =>
+    first.result.current.observeReadingPosition(
+      {
+        tablePosition: { row: 70, column: "id" },
+        jsonPosition: { row: 32, offset: 0.3 },
+        pagePosition: 0.8,
+      },
+      recoveryRevision(),
+    ),
+  );
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.resumeAvailable).toBe(true));
+  await act(async () => second.result.current.resumeResult());
+  const sorts = [{ column: "id", direction: "desc" as const }];
+  act(() => first.result.current.observeGrid({ sorts, filters: {} }));
+  act(() =>
+    second.result.current.observeReadingPosition({ tablePosition: { row: 80, column: null } }, recoveryRevision()),
+  );
+
+  const third = _mountLease("c");
+  await waitFor(() => expect(third.result.current.resumeAvailable).toBe(true));
+  await act(async () => third.result.current.resumeResult());
+  expect(third.result.current.session.grid.sorts).toEqual(sorts);
+  expect(third.result.current.session.readingPosition).toEqual({
+    tablePosition: { row: 0, column: "id" },
+    jsonPosition: null,
+    pagePosition: 0.8,
+  });
+});
+
+it("reads a short result from the beginning when the saved table page is empty", async () => {
+  const { query } = _apis();
+  const first = _mountLease("a");
+  await waitFor(() => expect(first.result.current.launchLoading).toBe(false));
+  act(() => first.result.current.selectResource("warehouse"));
+  await act(async () => first.result.current.runQuery("SELECT original"));
+  act(() =>
+    first.result.current.observeReadingPosition({ tablePosition: { row: 810, column: "id" } }, recoveryRevision()),
+  );
+  first.unmount();
+
+  const second = _mountLease("b");
+  await waitFor(() => expect(second.result.current.resumeAvailable).toBe(true));
+  const full = queryRunResponseFactory.build();
+  query.fetchRun.mockResolvedValueOnce({
+    ...full,
+    block: { ...full.block, rows: [], start_row: 800, end_of_result: true },
+  });
+  query.fetchRows.mockResolvedValueOnce(full.block);
+  await act(async () => second.result.current.resumeResult());
+  expect(query.fetchRun).toHaveBeenLastCalledWith(
+    { sql: "SELECT original", state: { sorts: [], filters: {} }, startRow: 800 },
+    expect.any(AbortSignal),
+  );
+  expect(query.fetchRows).toHaveBeenCalledOnce();
+  expect(second.result.current.session.result?.block).toEqual(full.block);
+  expect(second.result.current.session.readingPosition.tablePosition?.row).toBe(0);
+});
+
+it("uses the newest in-memory result when storage failed and a mounted snapshot expired", async () => {
+  const { query } = _apis();
+  const ui = _mountLease("a");
+  await waitFor(() => expect(ui.result.current.launchLoading).toBe(false));
+  act(() => ui.result.current.selectResource("warehouse"));
+  await act(async () => ui.result.current.runQuery("SELECT stored"));
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  try {
+    await act(async () => ui.result.current.runQuery("SELECT newest"));
+  } finally {
+    blocked.mockRestore();
+  }
+  act(() => ui.result.current.selectResource(""));
+  query.fetchRows.mockRejectedValueOnce(new ExpiredResultError("The result expired"));
+  act(() => ui.result.current.selectResource("warehouse"));
+  await waitFor(() => expect(ui.result.current.resumeAvailable).toBe(true));
+  await act(async () => ui.result.current.resumeResult());
+  expect(query.fetchRun.mock.calls.map(([request]) => request.sql)).toEqual([
+    "SELECT stored",
+    "SELECT newest",
+    "SELECT newest",
+  ]);
+});
+
+it("exposes Resume Result only for the mounted snapshot that expires and preserves the editor", async () => {
+  const { query } = _apis();
+  const ui = _mountLease("a");
+  await waitFor(() => expect(ui.result.current.launchLoading).toBe(false));
+  act(() => ui.result.current.selectResource("warehouse"));
+  query.fetchRun.mockResolvedValueOnce(queryRunResponseFactory.build({ result_id: "older-result" }));
+  await act(async () => ui.result.current.runQuery("SELECT older"));
+  query.fetchRun.mockResolvedValueOnce(queryRunResponseFactory.build({ result_id: "current-result" }));
+  await act(async () => ui.result.current.runQuery("SELECT successful"));
+  act(() => ui.result.current.setDraft("SELECT unfinished WHERE"));
+
+  const onExpiry = vi
+    .mocked(createDatabaseApi)
+    .mock.calls.filter(([, id]) => id === "warehouse")
+    .at(-1)![3]!;
+  act(() => onExpiry("older-result"));
+  expect(ui.result.current.session.result?.result_id).toBe("current-result");
+  expect(ui.result.current.resumeAvailable).toBe(false);
+
+  act(() => onExpiry("current-result"));
+  expect(ui.result.current.session.result).toBeNull();
+  expect(ui.result.current.resumeAvailable).toBe(true);
+  await act(async () => ui.result.current.resumeResult());
+  expect(ui.result.current.session.result?.sql).toBe("SELECT successful");
+  expect(ui.result.current.session.draft).toBe("SELECT unfinished WHERE");
+});
+
+it.each(["current", "deleted", "unavailable"] as const)(
+  "keeps the regular checkpoint separate from a %s shared target",
+  async (target) => {
+    const { query } = _apis();
+    const regular = _mountLease("a");
+    await waitFor(() => expect(regular.result.current.launchLoading).toBe(false));
+    act(() => regular.result.current.selectResource("warehouse"));
+    await act(async () => regular.result.current.runQuery("SELECT regular"));
+    act(() => regular.result.current.setDraft("SELECT unfinished WHERE"));
+    regular.unmount();
+
+    const launch = _sharedLaunch();
+    launch.launch.message = _regularLaunch().launch.message;
+    if (target === "deleted" && launch.initial_view) launch.initial_view.view = null;
+    if (target === "unavailable")
+      vi.mocked(fetchDatabaseLaunch).mockRejectedValueOnce(new ApiRequestError("Shared view unavailable", 404));
+    else vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce(launch);
+    const shared = _mountLease("b");
+    await waitFor(() => expect(shared.result.current.launchLoading).toBe(false));
+    if (target === "current") {
+      await waitFor(() => expect(shared.result.current.session.activeView?.id).toBe(sharedView.id));
+      expect(shared.result.current.session.draft).toBe(sharedView.definition.sql);
+    } else {
+      expect(query.fetchRun).toHaveBeenCalledOnce();
+      expect(shared.result.current.session.draft).toBe("");
+    }
+    expect(shared.result.current.resumeAvailable).toBe(false);
+    shared.unmount();
+    const nextRegular = _mountLease("c");
+    await waitFor(() => expect(nextRegular.result.current.session.draft).toBe("SELECT unfinished WHERE"));
+    expect(nextRegular.result.current.resumeAvailable).toBe(true);
+  },
+);
+
+function _mountLease(reference: string) {
+  const lease = { reference: reference.repeat(64), expires_at: Math.floor(Date.now() / 1000) + 600 };
+  return renderHook(() => useDatabaseReaderSession("session-token", SCOPE, lease));
+}
+
 async function _mount() {
   const ui = renderHook(() => useDatabaseReaderSession("session-token"));
   await waitFor(() => expect(ui.result.current.resources).not.toBeNull());
@@ -496,13 +875,21 @@ function _apis() {
   };
   vi.mocked(createDatabaseApi).mockReturnValue(query);
   vi.mocked(createDatabaseStateApi).mockReturnValue(metadata);
-  vi.mocked(fetchDatabaseResources).mockResolvedValue([{ id: "warehouse", label: "Warehouse", kind: "postgres" }]);
-  vi.mocked(fetchDatabaseLaunch).mockResolvedValue({
+  vi.mocked(fetchDatabaseResources).mockResolvedValue([WAREHOUSE]);
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValue(_regularLaunch());
+  return { query, metadata };
+}
+
+function _regularLaunch(): DatabaseLaunch {
+  return {
     resource_id: null,
     initial_view: null,
-    launch: { thread: { channel_id: "C1", thread_ts: "123.456" }, shared_view_id: null },
-  });
-  return { query, metadata };
+    launch: {
+      thread: { channel_id: "C1", thread_ts: "123.456" },
+      message: { channel_id: "C1", message_ts: "123.456" },
+      shared_view_id: null,
+    },
+  };
 }
 
 function _sharedLaunch(): DatabaseLaunch {

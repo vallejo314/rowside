@@ -8,6 +8,7 @@ const RECOVERED_VIEWER = {
   token: RESUMED.token,
   recovery: { reference: REFERENCE, expires_at: RESUMED.expires_at },
 };
+const DATABASE_SCOPE = { team_id: "T1", user_id: "U1" };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -34,7 +35,7 @@ it("recovers a consumed ticket only through its matching launch reference", asyn
     .mockResolvedValueOnce(Response.json({ kind: "database", team_id: "T1", user_id: "U1" }));
   vi.stubGlobal("fetch", fetchMock);
   const exchange = new LaunchExchange("used-ticket", REFERENCE);
-  await expect(exchange.open()).resolves.toEqual({ ...RECOVERED_VIEWER, source: "database" });
+  await expect(exchange.open()).resolves.toEqual({ ...RECOVERED_VIEWER, source: "database", scope: DATABASE_SCOPE });
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     "/api/viewer/session",
     `/api/viewer/session/${REFERENCE}/resume`,
@@ -88,7 +89,7 @@ it("shares a capacity retry across callers and honors Retry-After", async () => 
   expect(fetchMock).toHaveBeenCalledOnce();
   vi.setSystemTime(3000);
   const results = await Promise.all([exchange.retry(), exchange.retry(), exchange.open()]);
-  expect(results).toEqual(Array(3).fill({ token: "session-token", source: "database" }));
+  expect(results).toEqual(Array(3).fill({ token: "session-token", source: "database", scope: DATABASE_SCOPE }));
   expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit).method ?? "GET")).toEqual([
     "POST",
     "POST",

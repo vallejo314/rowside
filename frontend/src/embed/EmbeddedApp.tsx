@@ -54,7 +54,8 @@ function EmbeddedLaunch({ ticket, reference = null }: EmbeddedAppProps) {
   }, [error, retryNow]);
 
   if (api) return <App api={api} embedded recovery={launch?.recovery} />;
-  if (launch?.source === "database") return <DatabaseReader token={launch.token} />;
+  if (launch?.source === "database")
+    return <DatabaseReader token={launch.token} scope={launch.scope} recovery={launch.recovery} />;
   const launchError =
     ticket || reference ? error?.message : "The Slack viewer link is missing. Reopen the Rowside card in Slack.";
   return (

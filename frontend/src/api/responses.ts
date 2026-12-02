@@ -35,7 +35,7 @@ async function readMetadataResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const detail = _errorDetail(payload);
-    throw new Error(detail ?? `Metadata request failed (${response.status}).`);
+    throw new ApiRequestError(detail ?? `Metadata request failed (${response.status}).`, response.status);
   }
   return response.json() as Promise<T>;
 }

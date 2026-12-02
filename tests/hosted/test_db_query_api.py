@@ -113,6 +113,19 @@ class _TwoResourceClient:
         pass
 
 
+class _OverlappingClient(_TwoResourceClient):
+    def __init__(self) -> None:
+        self.running = asyncio.Event()
+        self.finish = asyncio.Event()
+
+    async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
+        if request.operation == "run" and request.sql == "SELECT 1":
+            self.running.set()
+            await self.finish.wait()
+            return await super().execute("different-id", request)
+        return await super().execute(resource_id, request)
+
+
 def test_database_routes_bind_resource_and_result_owner() -> None:
     asyncio.run(_check_database_routes())
 
@@ -123,6 +136,39 @@ def test_database_routes_dispatch_starrocks_only_for_granted_users() -> None:
 
 def test_export_remains_available_after_running_on_another_resource() -> None:
     asyncio.run(_check_cross_resource_export())
+
+
+def test_late_query_cannot_revoke_newer_query_exports() -> None:
+    asyncio.run(_check_overlapping_queries())
+
+
+async def _check_overlapping_queries() -> None:
+    sessions = ViewerSessions(b"k" * 32)
+    resource = DatabaseResourceFactory.build(id="demo-analytics", allowed_user_ids=frozenset({"U123"}))
+    worker = _OverlappingClient()
+    app = FastAPI()
+    app.include_router(create_database_query_router(sessions, DatabaseResourceRegistry(resources=(resource,)), worker))
+    bearer = sessions.exchange(sessions.issue_launch(DatabaseViewerScope(team_id="T123", user_id="U123"))).token
+    headers = {"Authorization": f"Bearer {bearer}"}
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+        body = {"resource_id": resource.id, "start_row": 0, "end_row": 1}
+        async with asyncio.TaskGroup() as group:
+            older = group.create_task(
+                http.post("/database/query/run", headers=headers, json={**body, "sql": "SELECT 1"})
+            )
+            try:
+                await asyncio.wait_for(worker.running.wait(), timeout=2)
+                newer = await http.post("/database/query/run", headers=headers, json={**body, "sql": "SELECT 2"})
+                assert newer.status_code == 200
+                export_body = {"resource_id": resource.id, "result_id": newer.json()["result_id"]}
+                export = await http.post("/database/query/export/csv", headers=headers, json=export_body)
+                assert export.status_code == 200
+            finally:
+                worker.finish.set()
+        assert older.result().status_code == 409
+        download = await http.get(export.json()["download_path"])
+        assert download.status_code == 200
+        assert (await http.post("/database/query/export/csv", headers=headers, json=export_body)).status_code == 200
 
 
 async def _check_starrocks_dispatch() -> None:

@@ -20,21 +20,24 @@ import { ResultArea } from "../ResultArea";
 import { SqlEditor } from "../sql/SqlEditor";
 import { sqlConfigForDatabaseCatalog } from "../sql/sqlCompletion";
 import { DatabaseCatalogPane } from "./DatabaseCatalogPane";
-import type { DatabaseExplorerState, PendingDatabaseView } from "../database/types";
+import type { DatabaseExplorerState, DatabaseScope, PendingDatabaseView } from "../database/types";
+import type { ViewerRecovery } from "../viewer/types";
 import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
+import { useDatabaseReaderPosition } from "./useDatabaseReaderPosition";
 import { mantineTheme } from "../theme";
 import { COMPACT_QUERY } from "../viewer/compactReader";
 import classes from "./DatabaseReader.module.css";
 
 const NARROW_QUERY = "(max-width: 64rem)";
+type DatabaseReaderProps = { token: string; scope?: DatabaseScope; recovery?: ViewerRecovery };
 
 /** Reset database state when the authorization token changes. */
-function DatabaseReader({ token }: { token: string }) {
-  return <DatabaseReaderSession key={token} token={token} />;
+function DatabaseReader(props: DatabaseReaderProps) {
+  return <DatabaseReaderSession key={props.token} {...props} />;
 }
 
 /** Retain drafts and results when switching between granted database resources. */
-function DatabaseReaderSession({ token }: { token: string }) {
+function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) {
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [desktopPaneOpen, setDesktopPaneOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -53,6 +56,8 @@ function DatabaseReaderSession({ token }: { token: string }) {
   const {
     resources,
     resourcesError,
+    sourceUnavailable,
+    sessionExpired,
     retryResources,
     selectedId,
     selectedResource,
@@ -67,6 +72,12 @@ function DatabaseReaderSession({ token }: { token: string }) {
     setDraft,
     selectResource,
     running,
+    resuming,
+    resumeAvailable,
+    resumeResult,
+    positionTracking,
+    observeReadingPosition,
+    getPagePosition,
     checkingResult,
     controlsBusy,
     launch,
@@ -85,7 +96,15 @@ function DatabaseReaderSession({ token }: { token: string }) {
     shareView,
     copyView,
     deleteView,
-  } = useDatabaseReaderSession(token);
+  } = useDatabaseReaderSession(token, scope, recovery);
+  const { mainRef, contentRef, noteInput, observePage, restorePage, observeTable, observeJson } =
+    useDatabaseReaderPosition({
+      key: JSON.stringify([selectedId, session.result?.result_id, session.resultView, session.grid]),
+      enabled: positionTracking && !drawerOpen && !controlsVisible && !pendingView && !checkingResult && !running,
+      compact,
+      getPagePosition,
+      observe: observeReadingPosition,
+    });
   const sqlConfig = useMemo(
     () =>
       selectedEngine
@@ -94,7 +113,10 @@ function DatabaseReaderSession({ token }: { token: string }) {
     [session.catalog, selectedEngine],
   );
   const showResultStatus =
-    running || checkingResult !== null || (!controlsVisible && Boolean(exportFlow.error || exportFlow.prepared));
+    running ||
+    resuming ||
+    checkingResult !== null ||
+    (!controlsVisible && Boolean(exportFlow.error || exportFlow.prepared));
   const resultPaneClass = `viewer__result-pane ${showResultStatus ? "" : classes.resultGap}`;
 
   useEffect(() => {
@@ -249,7 +271,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
         <NativeSelect
           aria-label="Database Source"
           value={selectedId}
-          disabled={controlsBusy || !resources}
+          disabled={controlsBusy || !resources || sessionExpired}
           onChange={(event) => {
             setExplorerSnapshot(null);
             selectResource(event.currentTarget.value);
@@ -321,8 +343,17 @@ function DatabaseReaderSession({ token }: { token: string }) {
   return (
     <MantineProvider theme={mantineTheme} forceColorScheme={mode}>
       <main
+        ref={mainRef}
         className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""} ag-theme-mode ${classes.page}`}
         data-ag-theme-mode={mode}
+        onScroll={observePage}
+        onPointerDownCapture={noteInput}
+        onPointerMoveCapture={(event) => {
+          if (event.buttons !== 0) noteInput(event);
+        }}
+        onTouchMoveCapture={noteInput}
+        onWheelCapture={noteInput}
+        onKeyDownCapture={noteInput}
       >
         <header className={`viewer__header ${classes.header}`}>
           {compact ? (
@@ -377,8 +408,18 @@ function DatabaseReaderSession({ token }: { token: string }) {
             </Button>
           </p>
         )}
-        {resources?.length === 0 && <p>No database resources are available for this account.</p>}
-        {launchError && (
+        {sessionExpired && (
+          <p className="viewer__error" role="alert">
+            The database session expired. Reopen the Rowside card in Slack.
+          </p>
+        )}
+        {!sessionExpired && resources?.length === 0 && <p>No database resources are available for this account.</p>}
+        {!sessionExpired && sourceUnavailable && (
+          <p className="viewer__error" role="alert">
+            The previous database source is unavailable. Choose a source to continue.
+          </p>
+        )}
+        {!sessionExpired && launchError && (
           <p className="viewer__error" role="alert">
             {launchError}{" "}
             <Button variant="subtle" loading={launchLoading} disabled={controlsBusy} onClick={retryLaunch}>
@@ -406,7 +447,7 @@ function DatabaseReaderSession({ token }: { token: string }) {
                 {catalogPane}
               </aside>
             )}
-            <div className={classes.queryWorkspace}>
+            <div className={classes.queryWorkspace} ref={contentRef}>
               {isNarrow && (
                 <Button
                   className={classes.paneToggle}
@@ -437,11 +478,26 @@ function DatabaseReaderSession({ token }: { token: string }) {
                   onRun={runQuery}
                   disabled={controlsBusy}
                 />
+                {resumeAvailable && (
+                  <div className={classes.resume}>
+                    <Button
+                      variant="light"
+                      loading={resuming}
+                      disabled={controlsBusy}
+                      onClick={() => void resumeResult()}
+                    >
+                      Resume Result
+                    </Button>
+                    <p>Rerun the previous query against current data.</p>
+                  </div>
+                )}
                 {showResultStatus && (
                   <ResultArea
                     feedback={
                       running ? (
                         <p role="status">Running query…</p>
+                      ) : resuming ? (
+                        <p role="status">Resuming result…</p>
                       ) : checkingResult ? (
                         <p role="status">Checking saved result…</p>
                       ) : null
@@ -464,6 +520,9 @@ function DatabaseReaderSession({ token }: { token: string }) {
                         columnLayout={session.columns}
                         onColumnLayoutChange={observeColumns}
                         onResultViewStateChange={observeGrid}
+                        initialPosition={session.readingPosition.tablePosition}
+                        onPositionChange={positionTracking && session.resultView === "table" ? observeTable : undefined}
+                        onViewportReady={positionTracking && session.resultView === "table" ? restorePage : undefined}
                       />
                     </div>
                     {session.resultView === "json" && (
@@ -473,6 +532,9 @@ function DatabaseReaderSession({ token }: { token: string }) {
                           gridState={session.grid}
                           visible
                           fetchJson={api.fetchJson}
+                          initialPosition={session.readingPosition.jsonPosition}
+                          onPositionChange={positionTracking ? observeJson : undefined}
+                          onViewportReady={positionTracking ? restorePage : undefined}
                         />
                       </div>
                     )}

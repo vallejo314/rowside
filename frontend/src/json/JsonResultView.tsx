@@ -34,7 +34,7 @@ type JsonResultViewProps = {
   fetchJson: FetchJsonPage;
   initialPosition?: JsonPosition | null;
   restoreKey?: number;
-  onPositionChange?: (position: JsonPosition) => void;
+  onPositionChange?: (position: JsonPosition, authored?: boolean) => void;
   onViewportReady?: () => void;
 };
 type JsonWindowProps = JsonResultViewProps & {
@@ -63,7 +63,7 @@ function JsonResultSession(props: JsonResultViewProps) {
   const [notice, setNotice] = useState(false);
   const [focusOnLoad, setFocusOnLoad] = useState(false);
   const startBeginning = useCallback(() => {
-    onPositionChange?.({ row: 0, offset: 0 });
+    onPositionChange?.({ row: 0, offset: 0 }, true);
     setPosition({ row: 0, offset: 0 });
     setNotice(false);
     setFocusOnLoad(true);

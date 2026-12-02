@@ -188,7 +188,9 @@ it.each([
   await chooseSource(node, "other-data");
   expect(node.textContent).not.toContain("Grid result-1");
   await chooseSource(node, "demo-analytics");
-  expect((node.querySelector('[aria-label="Search Database"]') as HTMLInputElement).value).toBe("");
+  const search = node.querySelector<HTMLInputElement>('[aria-label="Search Database"]');
+  if (status === 401 || status === 404) expect(search).toBeNull();
+  else expect(search?.value).toBe("");
   if (status === 200) expect(node.textContent).toContain("Grid result-1");
   else {
     expect(node.textContent).not.toContain("Grid result-1");
@@ -196,8 +198,8 @@ it.each([
       status === 410
         ? "This SQL result expired"
         : status === 401
-          ? "Invalid or expired viewer session"
-          : "Database resource is unavailable",
+          ? "The database session expired"
+          : "The previous database source is unavailable",
     );
   }
   expect(runs).toBe(1);

@@ -1,6 +1,6 @@
 import _ from "lodash";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { type ColDef, type GridOptions, type GridApi } from "ag-grid-community";
+import { type ColDef, type GridOptions, type GridApi, type StateUpdatedEvent } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { Button } from "@mantine/core";
 import { StringFilter } from "./StringFilter";
@@ -51,11 +51,11 @@ type QueryGridProps = {
   theme: GridOptions<QueryRow>["theme"];
   fetchRows?: FetchQueryRows;
   fetchValues?: FetchValueOptions;
-  onResultViewStateChange?: (state: ResultViewState) => void;
+  onResultViewStateChange?: (state: ResultViewState, authored: boolean) => void;
   initialGridState?: ResultViewState;
   firstBlockState?: ResultViewState;
   columnLayout?: ColumnLayout[];
-  onColumnLayoutChange?: (columns: ColumnLayout[]) => void;
+  onColumnLayoutChange?: (columns: ColumnLayout[], authored: boolean) => void;
   initialPosition?: GridPosition | null;
   onPositionChange?: (position: GridPosition) => void;
   onViewportReady?: () => void;
@@ -134,11 +134,17 @@ function ResultGrid({
   // AG Grid reads initialization once; observed layout updates must not replace it.
   const [initialState] = useState(() => createInitialGridState(initialGridState, columnLayout));
 
-  function captureGridState(api: GridApi<QueryRow>) {
+  function captureGridState(api: GridApi<QueryRow>, sources: StateUpdatedEvent<QueryRow>["sources"] = []) {
     const columnState = api.getColumnState();
-    onResultViewStateChange?.(readResultViewState(api, columnState));
+    onResultViewStateChange?.(
+      readResultViewState(api, columnState),
+      sources.includes("sort") || sources.includes("filter"),
+    );
     if (!onColumnLayoutChange) return;
-    onColumnLayoutChange(readColumnLayout(columnState, firstBlock));
+    const layoutChanged = sources.some((source) =>
+      ["columnOrder", "columnPinning", "columnSizing", "columnVisibility"].includes(source),
+    );
+    onColumnLayoutChange(readColumnLayout(columnState, firstBlock), layoutChanged);
   }
 
   function interruptPosition(target: EventTarget | null) {
@@ -274,7 +280,7 @@ function ResultGrid({
           rowModelType="infinite"
           datasource={datasource}
           initialState={initialState}
-          onStateUpdated={({ api }) => captureGridState(api)}
+          onStateUpdated={({ api, sources }) => captureGridState(api, sources)}
           onFirstDataRendered={({ api }) => position.firstDataRendered(api)}
           onModelUpdated={({ api }) => position.reportPosition(api)}
           onBodyScroll={({ api }) => position.reportPosition(api)}

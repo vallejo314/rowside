@@ -18,7 +18,7 @@ function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPosi
       state.queryResult?.resultId !== resultId
     )
       return;
-    main.scrollTop = state.position.page * Math.max(0, main.scrollHeight - main.clientHeight);
+    main.scrollTop = pageScrollTop(main, state.position.page);
   }, [enabled, generation, resultId, viewer]);
 
   useLayoutEffect(() => {
@@ -35,8 +35,7 @@ function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPosi
     const main = mainRef.current;
     if (!enabled || !main || !resultId) return;
     const state = viewer.getSnapshot();
-    const range = main.scrollHeight - main.clientHeight;
-    const page = range > 0 ? Math.max(0, Math.min(1, main.scrollTop / range)) : 0;
+    const page = readPagePosition(main);
     if (!state.position && page === 0) return;
     viewer.observePosition({ ...(state.position ?? { row: 0, column: null }), page }, generation, resultId);
   }, [enabled, generation, resultId, viewer]);
@@ -52,4 +51,13 @@ function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPosi
   return { mainRef, onPageScroll, onGridPositionChange, restorePage };
 }
 
-export { useViewerPosition };
+function readPagePosition(element: HTMLElement): number {
+  const range = element.scrollHeight - element.clientHeight;
+  return range > 0 ? Math.max(0, Math.min(1, element.scrollTop / range)) : 0;
+}
+
+function pageScrollTop(element: HTMLElement, fraction: number): number {
+  return fraction * Math.max(0, element.scrollHeight - element.clientHeight);
+}
+
+export { useViewerPosition, readPagePosition, pageScrollTop };

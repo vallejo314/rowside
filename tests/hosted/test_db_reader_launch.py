@@ -52,6 +52,8 @@ def test_signed_item_issues_db_scope_without_file_oauth_and_rejects_file_routes(
         launch = client.get("/api/viewer/database/launch", headers=bearer)
         assert launch.status_code == 200
         assert launch.json()["launch"]["thread"] == {"channel_id": "C123", "thread_ts": "123.456"}
+        assert launch.json()["launch"]["message"] == {"channel_id": "C123", "message_ts": "123.456"}
+        assert launch.json()["launch"]["shared_view_id"] is None
         state_path = "/api/viewer/database/demo-analytics/state"
         assert client.get(state_path, headers=bearer).status_code == 200
         assert client.get(state_path).status_code == 401

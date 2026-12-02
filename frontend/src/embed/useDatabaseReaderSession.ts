@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "lodash";
-import type { ResultViewState } from "../api/types";
-import { ApiRequestError, ExpiredResultError } from "../api/responses";
+import { INITIAL_ROW_BLOCK_SIZE, type QueryRunResponse, type ResultViewState } from "../api/types";
+import { ApiRequestError, EXPIRED_RESULT_MESSAGE, ExpiredResultError } from "../api/responses";
 import { createDatabaseApi, fetchDatabaseResources } from "../api/databaseApi";
 import type {
   DatabaseResource,
   DatabaseQueryTarget,
   DatabaseReaderSession,
   DatabaseLaunch,
+  DatabaseReaderSession as ResourceSession,
+  DatabaseReadingPosition,
+  DatabaseResultDefinition,
+  RecoverableDatabaseResult,
+  DatabaseScope,
+  RecoveryRevision,
   DatabaseSavedView,
   DatabaseSavedViewDefinition,
   PendingDatabaseView,
@@ -15,12 +21,22 @@ import type {
 import { createDatabaseStateApi, fetchDatabaseLaunch } from "../api/databaseStateApi";
 import { databaseEngine } from "../database/engines";
 import { usePreparedExport } from "../export/usePreparedExport";
-import type { ColumnLayout } from "../viewer/types";
+import type { ColumnLayout, ViewerRecovery } from "../viewer/types";
 import { reconcileColumnLayout } from "../viewer/columnLayout";
 import { createShareOperationId } from "../viewer/shareOperation";
-import { EMPTY_GRID, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
+import { EMPTY_GRID, EMPTY_POSITION, useDatabaseReaderSessions } from "./useDatabaseReaderSessions";
+import {
+  createDatabaseRecovery,
+  compareResultCheckpoints,
+  compareRevisions,
+  databaseResourceKey,
+  pruneDatabaseRecovery,
+  recoveryRevision,
+  type Checkpoint,
+} from "./databaseRecovery";
 
 type OpeningView = { resourceId: string; name: string };
+type SourceSelection = { id: string; chosen: boolean; revision?: RecoveryRevision };
 
 const PREVIOUS_RESULT_NOTICE = "The previous query result is still shown. Export downloads that result.";
 
@@ -28,14 +44,24 @@ const PREVIOUS_RESULT_NOTICE = "The previous query result is still shown. Export
  * Coordinate database requests and retain each resource's session state.
  * The reader component owns theme, drawer visibility, and focus.
  */
-function useDatabaseReaderSession(token: string) {
+function useDatabaseReaderSession(token: string, scope?: DatabaseScope, lease?: ViewerRecovery) {
   const [resources, setResources] = useState<DatabaseResource[] | null>(null);
   const [resourcesError, setResourcesError] = useState<string | null>(null);
   const [resourcesAttempt, setResourcesAttempt] = useState(0);
   const [resourcesLoading, setResourcesLoading] = useState(true);
-  const [sourceSelection, setSourceSelection] = useState({ id: "", chosen: false });
+  const [sourceSelection, setSourceSelection] = useState<SourceSelection>({ id: "", chosen: false });
+  const [sourceUnavailable, setSourceUnavailable] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const available = useRef<DatabaseResource[]>([]);
+  const selectedResource = resources?.find((resource) => resource.id === sourceSelection.id);
+  const selectedKey = selectedResource ? databaseResourceKey(selectedResource) : "";
   const selectedId = sourceSelection.id;
-  const { sessions, session, updateSession } = useDatabaseReaderSessions(selectedId);
+  const {
+    session,
+    getSession,
+    updateSession: updateStoredSession,
+    retainSessions,
+  } = useDatabaseReaderSessions(selectedKey);
   const [running, setRunning] = useState(false);
   const [checkingResult, setCheckingResult] = useState<string | null>(null);
   const [viewBusy, setViewBusy] = useState(false);
@@ -46,6 +72,18 @@ function useDatabaseReaderSession(token: string) {
   const [launchLoading, setLaunchLoading] = useState(true);
   const [initialViewFailed, setInitialViewFailed] = useState(false);
   const [launchViewSettled, setLaunchViewSettled] = useState(false);
+  const [recoveryExpired, setRecoveryExpired] = useState(false);
+  const resumes = useRef(new Map<string, AbortController>());
+  const [resumingKeys, setResumingKeys] = useState<ReadonlySet<string>>(new Set());
+  const recovery = useMemo(
+    () =>
+      !launchLoading && !launchError && !sessionExpired && launch ? createDatabaseRecovery(scope, launch, lease) : null,
+    [scope, lease, launch, launchError, launchLoading, sessionExpired],
+  );
+  const currentRecovery = useRef(recovery);
+  const restoredSource = useRef(false);
+  const restoredResources = useRef(new Set<string>());
+  const pendingDrafts = useRef(new Map<string, Checkpoint<string>>());
   const launchRefreshBusy =
     !sourceSelection.chosen && Boolean(launch?.initial_view) && (launchLoading || resourcesLoading);
   const controlsBusy = running || viewBusy || checkingResult !== null || launchRefreshBusy;
@@ -53,11 +91,95 @@ function useDatabaseReaderSession(token: string) {
   const viewsRequest = useRef<{ resourceId: string; controller: AbortController } | null>(null);
   const initialOpened = useRef(false);
   const shareAttempts = useRef(new Map<string, string>());
-  const selectedResource = resources?.find((resource) => resource.id === selectedId);
   const selectedEngine = selectedResource ? databaseEngine(selectedResource.kind) : null;
   const resultId = session.result?.result_id;
-  const api = useMemo(() => createDatabaseApi(token, selectedId), [token, selectedId]);
-  const stateApi = useMemo(() => createDatabaseStateApi(token, selectedId), [token, selectedId]);
+
+  const hasResource = useCallback(
+    (key: string) => available.current.some((item) => databaseResourceKey(item) === key),
+    [],
+  );
+  const clearResume = useCallback((key: string) => {
+    const controller = resumes.current.get(key);
+    if (!controller) return;
+    resumes.current.delete(key);
+    setResumingKeys((keys) => new Set([...keys].filter((entry) => entry !== key)));
+    return controller;
+  }, []);
+
+  const adoptResources = useCallback(
+    (items: DatabaseResource[]) => {
+      available.current = items;
+      const keys = new Set(items.map(databaseResourceKey));
+      retainSessions(keys);
+      for (const key of restoredResources.current) if (!keys.has(key)) restoredResources.current.delete(key);
+      for (const key of pendingDrafts.current.keys()) if (!keys.has(key)) pendingDrafts.current.delete(key);
+      for (const key of resumes.current.keys()) {
+        if (!keys.has(key)) clearResume(key)?.abort();
+      }
+      setResources(items);
+    },
+    [retainSessions, clearResume],
+  );
+  const expireSession = useCallback(() => {
+    operationRequest.current?.abort();
+    viewsRequest.current?.controller.abort();
+    adoptResources([]);
+    setSourceSelection({ id: "", chosen: true });
+    setCheckingResult(null);
+    setSessionExpired(true);
+  }, [adoptResources]);
+  const accessError = useCallback(
+    (status: 401 | 404) => {
+      if (status === 401) {
+        expireSession();
+        return;
+      }
+      if (!hasResource(selectedKey)) return;
+      available.current = available.current.filter((item) => databaseResourceKey(item) !== selectedKey);
+      setResources(available.current);
+      clearResume(selectedKey)?.abort();
+      setSourceSelection((current) => (current.id === selectedId ? { id: "", chosen: current.chosen } : current));
+      setCheckingResult((current) => (current?.startsWith(`${selectedId}:`) ? null : current));
+      setSourceUnavailable(true);
+      setResourcesLoading(true);
+      setResourcesAttempt((attempt) => attempt + 1);
+    },
+    [clearResume, expireSession, hasResource, selectedId, selectedKey],
+  );
+  const updateSession = useCallback(
+    (update: (current: ResourceSession) => ResourceSession) => {
+      if (hasResource(selectedKey)) updateStoredSession(selectedKey, update);
+    },
+    [hasResource, selectedKey, updateStoredSession],
+  );
+  const expireResult = useCallback(
+    (resultId: string) => {
+      updateSession((current) => {
+        if (current.result?.result_id !== resultId) return current;
+        const resumable = currentRecovery.current?.isActive() && current.recoverableResult?.definition;
+        return { ...current, result: null, notice: resumable ? "This SQL result expired." : EXPIRED_RESULT_MESSAGE };
+      });
+      setCheckingResult((current) => (current === `${selectedId}:${resultId}` ? null : current));
+    },
+    [selectedId, updateSession],
+  );
+  const rememberDraft = useCallback(
+    (draft: string, revision = recoveryRevision()) => {
+      if (!scope || !lease || !selectedResource || !hasResource(selectedKey)) return;
+      const edit = { revision, value: draft };
+      if (currentRecovery.current) currentRecovery.current.writeDraft(selectedResource, edit);
+      else if (!launch || launchLoading || launchError) pendingDrafts.current.set(selectedKey, edit);
+    },
+    [scope, lease, selectedResource, selectedKey, hasResource, launch, launchLoading, launchError],
+  );
+  const api = useMemo(
+    () => createDatabaseApi(token, selectedId, accessError, expireResult),
+    [token, selectedId, accessError, expireResult],
+  );
+  const stateApi = useMemo(
+    () => createDatabaseStateApi(token, selectedId, accessError),
+    [token, selectedId, accessError],
+  );
   const exportFlow = usePreparedExport(api, session.result?.result_id, session.grid);
   const invalidateExport = exportFlow.invalidate;
   const pendingView = _pendingView(
@@ -89,14 +211,15 @@ function useDatabaseReaderSession(token: string) {
         setLaunchViewSettled(false);
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
-          setLaunchError(cause instanceof Error ? cause.message : "Could not open the saved view.");
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiRequestError && cause.status === 401) expireSession();
+        else setLaunchError(cause instanceof Error ? cause.message : "Could not open the saved view.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLaunchLoading(false);
       });
     return () => controller.abort();
-  }, [token, launchAttempt]);
+  }, [token, launchAttempt, expireSession]);
 
   useEffect(() => {
     if (
@@ -109,74 +232,220 @@ function useDatabaseReaderSession(token: string) {
     const id = launch.resource_id;
     setSourceSelection((current) => (current.chosen || current.id === id ? current : { id, chosen: false }));
   }, [launch, resources, resourcesLoading, resourcesError]);
-  const observeGrid = useCallback(
-    (grid: ResultViewState) => {
-      updateSession(selectedId, (current) => {
-        if (!resultId || current.result?.result_id !== resultId) return current;
-        return _.isEqual(current.grid, grid) ? current : { ...current, grid };
-      });
+  const updateResultCheckpoint = useCallback(
+    (
+      current: ResourceSession,
+      change: (definition: DatabaseResultDefinition) => DatabaseResultDefinition,
+      revision = recoveryRevision(),
+    ) => {
+      if (recovery && selectedResource && current.recoverableResult && hasResource(selectedKey))
+        recovery.updateResult(selectedResource, current.recoverableResult.execution, revision, change);
     },
-    [selectedId, resultId, updateSession],
+    [recovery, selectedResource, hasResource, selectedKey],
+  );
+  const observeGrid = useCallback(
+    (grid: ResultViewState, authored = true) => {
+      const current = getSession(selectedKey);
+      if (!resultId || current.result?.result_id !== resultId || _.isEqual(current.grid, grid)) return;
+      updateSession((state) => ({
+        ...state,
+        grid,
+        readingPosition: _resetReadingRows(state.readingPosition),
+      }));
+      if (authored)
+        updateResultCheckpoint(current, (definition) => ({
+          ...definition,
+          grid,
+          ..._resetReadingRows(definition),
+        }));
+    },
+    [getSession, selectedKey, resultId, updateSession, updateResultCheckpoint],
   );
   const observeColumns = useCallback(
-    (columns: ColumnLayout[]) => {
-      updateSession(selectedId, (current) => {
-        if (!resultId || current.result?.result_id !== resultId) return current;
-        return _.isEqual(current.columns, columns) ? current : { ...current, columns };
+    (columns: ColumnLayout[], authored = true) => {
+      const current = getSession(selectedKey);
+      if (!resultId || current.result?.result_id !== resultId) return;
+      const previous = new Map(current.columns.map((column) => [column.column, column]));
+      const layout = columns.map((column) => {
+        const prior = previous.get(column.column);
+        return prior && (column.flex ?? 0) > 0 && (prior.flex ?? 0) > 0 ? { ...column, width: prior.width } : column;
       });
+      if (_.isEqual(current.columns, layout)) return;
+      updateSession((state) => ({ ...state, columns: layout }));
+      if (authored) updateResultCheckpoint(current, (definition) => ({ ...definition, columns: layout }));
     },
-    [selectedId, resultId, updateSession],
+    [getSession, selectedKey, resultId, updateSession, updateResultCheckpoint],
+  );
+  const observeReadingPosition = useCallback(
+    (position: Partial<DatabaseReadingPosition>, revision?: RecoveryRevision) => {
+      const current = getSession(selectedKey);
+      if (
+        !resultId ||
+        current.result?.result_id !== resultId ||
+        current.resultView !== session.resultView ||
+        !_.isEqual(current.grid, session.grid)
+      )
+        return;
+      const readingPosition = { ...current.readingPosition, ...position };
+      if (_.isEqual(current.readingPosition, readingPosition)) return;
+      updateSession((state) => ({ ...state, readingPosition }));
+      if (revision)
+        updateResultCheckpoint(
+          current,
+          (definition) => (_.isEqual(definition.grid, current.grid) ? { ...definition, ...position } : definition),
+          revision,
+        );
+    },
+    [getSession, resultId, selectedKey, session.grid, session.resultView, updateSession, updateResultCheckpoint],
+  );
+  const getPagePosition = useCallback(
+    () => getSession(selectedKey).readingPosition.pagePosition,
+    [getSession, selectedKey],
+  );
+
+  const restoreResource = useCallback(
+    (resource: DatabaseResource) => {
+      if (!recovery?.isActive() || resourcesLoading || resourcesError) return;
+      const key = databaseResourceKey(resource);
+      if (restoredResources.current.has(key)) return;
+      restoredResources.current.add(key);
+      const edit = pendingDrafts.current.get(key);
+      if (edit) {
+        recovery.writeDraft(resource, edit);
+        pendingDrafts.current.delete(key);
+      } else {
+        const saved = recovery.readDraft(resource);
+        if (saved) {
+          const draft = saved.value ?? "";
+          updateStoredSession(key, (current) => (current.draft === draft ? current : { ...current, draft }));
+          recovery.writeDraft(resource, saved);
+        }
+      }
+      const live = getSession(key).recoverableResult;
+      if (live) recovery.writeResult(resource, { revision: live.execution, value: live });
+      else {
+        const saved = recovery.readResult(resource);
+        if (saved) {
+          updateStoredSession(key, (current) => ({ ...current, recoverableResult: saved.value }));
+          recovery.writeResult(resource, saved);
+        }
+      }
+    },
+    [recovery, resourcesError, resourcesLoading, getSession, updateStoredSession],
   );
 
   useEffect(() => {
+    currentRecovery.current = recovery;
+    if (!recovery) return;
+    pruneDatabaseRecovery();
+    const delay = recovery.millisecondsUntilExpiry();
+    if (delay <= 0 || delay > 2_147_483_647) return;
+    const timer = setTimeout(() => {
+      recovery.expire();
+      for (const key of resumes.current.keys()) clearResume(key)?.abort();
+      setRecoveryExpired(true);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [recovery, clearResume]);
+
+  useEffect(() => {
+    if (!recovery?.isActive() || resourcesLoading || resourcesError || !resources) return;
+    for (const resource of resources) {
+      const key = databaseResourceKey(resource);
+      if (pendingDrafts.current.has(key) || getSession(key).recoverableResult) restoreResource(resource);
+    }
+    if (sourceSelection.chosen) {
+      restoredSource.current = true;
+      if (sourceSelection.revision && (!selectedId || selectedResource))
+        recovery.writeSelection({
+          revision: sourceSelection.revision,
+          value: selectedResource ? { id: selectedResource.id, kind: selectedResource.kind } : null,
+        });
+      if (selectedResource) restoreResource(selectedResource);
+      return;
+    }
+    if (restoredSource.current) return;
+    restoredSource.current = true;
+    const saved = recovery.readSelection();
+    const identity = saved?.value;
+    if (!identity) return;
+    const resource = resources.find((item) => databaseResourceKey(item) === databaseResourceKey(identity));
+    if (!resource) {
+      setSourceUnavailable(true);
+      return;
+    }
+    recovery.writeSelection(saved);
+    restoreResource(resource);
+    setSourceSelection({ id: resource.id, chosen: false });
+  }, [
+    recovery,
+    getSession,
+    resources,
+    resourcesError,
+    resourcesLoading,
+    restoreResource,
+    selectedId,
+    selectedResource,
+    sourceSelection,
+  ]);
+
+  useEffect(() => {
+    if (sessionExpired) return;
     const controller = new AbortController();
     void fetchDatabaseResources(token, controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return;
-        setResources(items);
+        const previous = available.current;
+        const lost = previous.filter(
+          (resource) => !items.some((item) => databaseResourceKey(item) === databaseResourceKey(resource)),
+        );
+        adoptResources(items);
+        setCheckingResult((current) => (lost.some((item) => current?.startsWith(`${item.id}:`)) ? null : current));
         setResourcesError(null);
         setSourceSelection((current) =>
-          !current.id || items.some((item) => item.id === current.id) ? current : { ...current, id: "" },
+          lost.some((item) => item.id === current.id) || (current.id && !items.some((item) => item.id === current.id))
+            ? { id: "", chosen: current.chosen }
+            : current,
         );
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
-          setResourcesError(cause instanceof Error ? cause.message : "Could not load data sources.");
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiRequestError && cause.status === 401) expireSession();
+        else setResourcesError(cause instanceof Error ? cause.message : "Could not load data sources.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setResourcesLoading(false);
       });
     return () => controller.abort();
-  }, [token, resourcesAttempt]);
+  }, [token, resourcesAttempt, adoptResources, expireSession, sessionExpired]);
 
   useEffect(() => {
-    if (!selectedId || session.catalog || session.catalogError) return;
+    if (!selectedKey || session.catalog || session.catalogError) return;
     const controller = new AbortController();
     void api
       .fetchCatalog(controller.signal)
       .then((catalog) => {
-        if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({ ...current, catalog, catalogError: null }));
+        if (!controller.signal.aborted) updateSession((current) => ({ ...current, catalog, catalogError: null }));
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
+          updateSession((current) => ({
             ...current,
             catalogError: cause instanceof Error ? cause.message : "Could not read this database schema.",
           }));
       });
     return () => controller.abort();
-  }, [api, selectedId, session.catalog, session.catalogError, updateSession]);
+  }, [api, selectedId, selectedKey, session.catalog, session.catalogError, updateSession]);
 
   useEffect(() => {
-    if (!selectedId || !session.viewsNeedReload || session.viewsError) return;
+    if (!selectedKey || !session.viewsNeedReload || session.viewsError) return;
     const controller = new AbortController();
     viewsRequest.current = { resourceId: selectedId, controller };
     void stateApi
       .load(controller.signal)
       .then((stored) => {
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
+          updateSession((current) => ({
             ...current,
             views: stored.views,
             viewsError: null,
@@ -185,7 +454,7 @@ function useDatabaseReaderSession(token: string) {
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
+          updateSession((current) => ({
             ...current,
             viewsError: cause instanceof Error ? cause.message : "Could not load saved views.",
             viewsNeedReload: false,
@@ -195,7 +464,7 @@ function useDatabaseReaderSession(token: string) {
       controller.abort();
       if (viewsRequest.current?.controller === controller) viewsRequest.current = null;
     };
-  }, [selectedId, session.viewsNeedReload, session.viewsError, stateApi, updateSession]);
+  }, [selectedId, selectedKey, session.viewsNeedReload, session.viewsError, stateApi, updateSession]);
 
   useEffect(() => {
     const result = session.result;
@@ -209,28 +478,35 @@ function useDatabaseReaderSession(token: string) {
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
+        if (cause instanceof ExpiredResultError) {
+          expireResult(result.result_id);
+          return;
+        }
         const message = _message(cause);
-        updateSession(selectedId, (current) => ({
-          ...current,
-          result:
-            cause instanceof ExpiredResultError ||
-            (cause instanceof ApiRequestError && [401, 403, 404].includes(cause.status))
-              ? null
-              : current.result,
-          notice: message,
-        }));
+        updateSession((current) =>
+          current.result?.result_id !== result.result_id
+            ? current
+            : {
+                ...current,
+                result:
+                  cause instanceof ApiRequestError && [401, 403, 404].includes(cause.status) ? null : current.result,
+                notice: message,
+              },
+        );
         setCheckingResult((current) => (current === key ? null : current));
       });
     return () => controller.abort();
-  }, [api, selectedId, session.result, session.grid, checkingResult, updateSession]);
+  }, [api, selectedId, session.result, session.grid, checkingResult, expireResult, updateSession]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const requests = resumes.current;
+    return () => {
       operationRequest.current?.abort();
       operationRequest.current = null;
-    },
-    [],
-  );
+      for (const controller of requests.values()) controller.abort();
+      requests.clear();
+    };
+  }, []);
   useEffect(() => invalidateExport(), [selectedId, session.result?.result_id, session.grid, invalidateExport]);
 
   const beginView = useCallback(() => {
@@ -254,30 +530,149 @@ function useDatabaseReaderSession(token: string) {
     setInitialViewFailed(false);
   }, []);
 
+  const publishQueryResult = useCallback(
+    (
+      result: QueryRunResponse,
+      definition: DatabaseResultDefinition,
+      execution: RecoveryRevision,
+      view: DatabaseSavedView | null = null,
+      resumed = false,
+    ) => {
+      if (!selectedResource || !hasResource(selectedKey)) return;
+      const recoverableResult = { execution, definition };
+      updateSession((current) => ({
+        ...current,
+        ...(view ? { draft: definition.sql } : {}),
+        result: { ...result, sql: definition.sql },
+        recoverableResult,
+        executedHere: true,
+        readingPosition: {
+          tablePosition: definition.tablePosition,
+          jsonPosition: definition.jsonPosition,
+          pagePosition: definition.pagePosition,
+        },
+        grid: definition.grid,
+        firstBlockState: definition.grid,
+        columns: resumed || view ? reconcileColumnLayout(definition.columns, result.block) : [],
+        resultView: definition.mode,
+        activeView: view,
+        viewName: resumed || view ? (view?.name ?? "") : current.viewName,
+        notice: null,
+      }));
+      if (!resumed) {
+        currentRecovery.current?.writeResult(selectedResource, { revision: execution, value: recoverableResult });
+        if (view) rememberDraft(definition.sql, execution);
+      }
+    },
+    [selectedResource, selectedKey, hasResource, updateSession, rememberDraft],
+  );
+
+  const resumeAvailable = Boolean(
+    recovery && !recoveryExpired && !session.result && session.recoverableResult?.definition,
+  );
+  const resuming = resumingKeys.has(selectedKey);
+  const resumeResult = useCallback(async () => {
+    if (
+      !resumeAvailable ||
+      !recovery?.isActive() ||
+      !selectedResource ||
+      operationRequest.current ||
+      checkingResult ||
+      resourcesLoading ||
+      resourcesError ||
+      resumes.current.has(selectedKey)
+    )
+      return;
+    const { saved, fromMemory } = _latestResume(recovery.readResult(selectedResource), getSession(selectedKey));
+    const definition = saved?.value.definition;
+    if (!definition) {
+      updateSession((current) => ({ ...current, recoverableResult: null, executedHere: false }));
+      return;
+    }
+    const controller = new AbortController();
+    resumes.current.set(selectedKey, controller);
+    setResumingKeys((keys) => new Set(keys).add(selectedKey));
+    const isCurrent = () =>
+      !controller.signal.aborted && recovery.isActive() && resumes.current.get(selectedKey) === controller;
+    updateSession((current) => ({ ...current, notice: null }));
+    try {
+      let tablePosition = definition.tablePosition;
+      const startRow = Math.floor((tablePosition?.row ?? 0) / INITIAL_ROW_BLOCK_SIZE) * INITIAL_ROW_BLOCK_SIZE;
+      let result = await api.fetchRun(
+        { sql: definition.sql, state: definition.grid, ...(startRow ? { startRow } : {}) },
+        controller.signal,
+      );
+      if (!isCurrent()) return;
+      if (tablePosition && result.block.end_of_result) {
+        if (startRow && result.block.rows.length === 0) {
+          const block = await api.fetchRows(
+            {
+              result_id: result.result_id,
+              start_row: 0,
+              end_row: INITIAL_ROW_BLOCK_SIZE,
+              ...definition.grid,
+            },
+            controller.signal,
+          );
+          tablePosition = { ...tablePosition, row: 0 };
+          result = { ...result, block };
+        } else {
+          const lastRow = Math.max(0, result.block.start_row + result.block.rows.length - 1);
+          tablePosition = { ...tablePosition, row: Math.min(tablePosition.row, lastRow) };
+        }
+      }
+      if (!isCurrent()) return;
+      const newest = recovery.readResult(selectedResource);
+      if ((!newest && !fromMemory) || (newest && compareResultCheckpoints(newest, saved) > 0)) {
+        updateSession((current) => ({
+          ...current,
+          recoverableResult: newest?.value ?? null,
+          executedHere: false,
+          notice: newest?.value.definition
+            ? "A newer saved result is available. Select Resume Result to rerun its query."
+            : "The saved result is no longer available. Run your SQL to create a new result.",
+        }));
+        return;
+      }
+      if (fromMemory) recovery.writeResult(selectedResource, saved);
+      publishQueryResult(result, { ...definition, tablePosition }, saved.value.execution, null, true);
+    } catch (error) {
+      if (isCurrent()) updateSession((current) => ({ ...current, notice: _message(error) }));
+    } finally {
+      if (resumes.current.get(selectedKey) === controller) clearResume(selectedKey);
+    }
+  }, [
+    api,
+    checkingResult,
+    clearResume,
+    getSession,
+    publishQueryResult,
+    recovery,
+    resourcesError,
+    resourcesLoading,
+    resumeAvailable,
+    selectedKey,
+    selectedResource,
+    updateSession,
+  ]);
+
   const runQuery = useCallback(
     async (sql: string) => {
-      if (!selectedId || operationRequest.current || checkingResult || launchRefreshBusy) return;
+      if (!selectedKey || operationRequest.current || checkingResult || launchRefreshBusy) return;
       claimSource();
       const controller = new AbortController();
       operationRequest.current = controller;
       setRunning(true);
       invalidateExport();
+      const execution = recoveryRevision();
+      clearResume(selectedKey)?.abort();
       try {
+        if (controller.signal.aborted) return;
         const result = await api.fetchRun({ sql }, controller.signal);
-        if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
-            ...current,
-            result: { ...result, sql },
-            grid: EMPTY_GRID,
-            firstBlockState: EMPTY_GRID,
-            columns: [],
-            resultView: "table",
-            activeView: null,
-            notice: null,
-          }));
+        if (!controller.signal.aborted) publishQueryResult(result, _resultDefinition(sql), execution);
       } catch (cause) {
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
+          updateSession((current) => ({
             ...current,
             notice: current.result ? PREVIOUS_RESULT_NOTICE : null,
           }));
@@ -289,7 +684,17 @@ function useDatabaseReaderSession(token: string) {
         }
       }
     },
-    [api, selectedId, checkingResult, updateSession, invalidateExport, launchRefreshBusy, claimSource],
+    [
+      api,
+      selectedKey,
+      checkingResult,
+      updateSession,
+      invalidateExport,
+      launchRefreshBusy,
+      claimSource,
+      publishQueryResult,
+      clearResume,
+    ],
   );
 
   const refreshViews = useCallback(
@@ -299,7 +704,7 @@ function useDatabaseReaderSession(token: string) {
       try {
         const stored = await stateApi.load(controller.signal);
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({
+          updateSession((current) => ({
             ...current,
             views: stored.views,
             viewsError: null,
@@ -307,14 +712,14 @@ function useDatabaseReaderSession(token: string) {
           }));
       } catch (cause) {
         if (!controller.signal.aborted)
-          updateSession(selectedId, (current) => ({ ...current, viewsError: _message(cause), viewsNeedReload: false }));
+          updateSession((current) => ({ ...current, viewsError: _message(cause), viewsNeedReload: false }));
       }
     },
     [selectedId, stateApi, updateSession],
   );
 
   const restoreView = useCallback(
-    async (target: DatabaseSavedView, controller: AbortController) => {
+    async (target: DatabaseSavedView, controller: AbortController, execution = recoveryRevision()) => {
       const view = structuredClone(target);
       const definition = view.definition;
       if (
@@ -325,20 +730,19 @@ function useDatabaseReaderSession(token: string) {
         throw new Error("This view belongs to another database resource.");
       const result = await api.fetchRun({ sql: definition.sql, state: definition.grid }, controller.signal);
       if (!controller.signal.aborted)
-        updateSession(selectedId, (current) => ({
-          ...current,
-          draft: definition.sql,
-          result: { ...result, sql: definition.sql },
-          grid: definition.grid,
-          firstBlockState: definition.grid,
-          columns: reconcileColumnLayout(definition.columns, result.block),
-          resultView: definition.result_view,
-          activeView: view,
-          viewName: view.name,
-          notice: null,
-        }));
+        publishQueryResult(
+          result,
+          {
+            ..._resultDefinition(definition.sql),
+            grid: definition.grid,
+            columns: definition.columns,
+            mode: definition.result_view,
+          },
+          execution,
+          view,
+        );
     },
-    [api, selectedId, selectedEngine, updateSession],
+    [api, selectedId, selectedEngine, publishQueryResult],
   );
 
   const openSaved = useCallback(
@@ -349,19 +753,22 @@ function useDatabaseReaderSession(token: string) {
       if (!fresh) claimSource();
       setOpeningView({ resourceId: selectedId, name: selected.name });
       invalidateExport();
+      const execution = recoveryRevision();
+      clearResume(selectedKey)?.abort();
       try {
+        if (controller.signal.aborted) return false;
         const target =
           fresh || selected.kind === "private"
             ? selected
             : (await stateApi.getShared(selected.id, controller.signal)).view;
         if (controller.signal.aborted) return false;
         if (!target) throw new Error("This shared view was deleted.");
-        await restoreView(target, controller);
+        await restoreView(target, controller, execution);
         return !controller.signal.aborted;
       } catch (cause) {
         if (controller.signal.aborted) return false;
         const message = cause instanceof Error ? cause.message : "Could not open the saved view.";
-        updateSession(selectedId, (current) => ({
+        updateSession((current) => ({
           ...current,
           notice: current.result ? `${message} ${PREVIOUS_RESULT_NOTICE}` : message,
         }));
@@ -383,6 +790,8 @@ function useDatabaseReaderSession(token: string) {
       restoreView,
       launchRefreshBusy,
       claimSource,
+      selectedKey,
+      clearResume,
     ],
   );
 
@@ -407,7 +816,7 @@ function useDatabaseReaderSession(token: string) {
         setLaunchViewSettled(true);
       });
     else {
-      updateSession(selectedId, (current) => ({ ...current, notice: "This shared view was deleted." }));
+      updateSession((current) => ({ ...current, notice: "This shared view was deleted." }));
       setLaunchViewSettled(true);
     }
   }, [
@@ -448,11 +857,11 @@ function useDatabaseReaderSession(token: string) {
               ...(active ? { view_id: active.id, expected_revision: active.revision } : {}),
             });
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => _receiveView(current, saved));
+      updateSession((current) => _receiveView(current, saved));
       await refreshViews(controller);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      updateSession((current) => ({ ...current, notice: _message(cause) }));
       await refreshViews(controller);
     } finally {
       finishView(controller);
@@ -478,7 +887,7 @@ function useDatabaseReaderSession(token: string) {
       });
       if (controller.signal.aborted) return;
       if (viewsRequest.current?.resourceId === selectedId) viewsRequest.current.controller.abort();
-      updateSession(selectedId, (current) => ({ ...current, views: _mergeView(current.views, shared) }));
+      updateSession((current) => ({ ...current, views: _mergeView(current.views, shared) }));
       if (!_.isEqual(_comparisonDefinition(shared.definition), _comparisonDefinition(active.definition))) {
         setOpeningView({ resourceId: selectedId, name: shared.name });
         invalidateExport();
@@ -486,11 +895,11 @@ function useDatabaseReaderSession(token: string) {
         if (controller.signal.aborted) return;
       }
       shareAttempts.current.delete(signature);
-      updateSession(selectedId, (current) => _receiveView(current, shared));
+      updateSession((current) => _receiveView(current, shared));
       await refreshViews(controller);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      updateSession((current) => ({ ...current, notice: _message(cause) }));
       await refreshViews(controller);
     } finally {
       finishView(controller);
@@ -518,16 +927,16 @@ function useDatabaseReaderSession(token: string) {
     try {
       const copied = await stateApi.copyToPrivate({ shared_view_id: active.id, expected_revision: active.revision });
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => _receiveView(current, copied));
+      updateSession((current) => _receiveView(current, copied));
       await refreshViews(controller);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      updateSession((current) => ({ ...current, notice: _message(cause) }));
       await refreshViews(controller);
     } finally {
       finishView(controller);
     }
-  }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews, beginView, finishView]);
+  }, [session.activeView, viewBusy, stateApi, updateSession, refreshViews, beginView, finishView]);
 
   const deleteView = useCallback(async () => {
     const active = session.activeView;
@@ -539,7 +948,7 @@ function useDatabaseReaderSession(token: string) {
       if (active.kind === "shared") await stateApi.deleteShared(request);
       else await stateApi.deleteView(request);
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => ({
+      updateSession((current) => ({
         ...current,
         activeView: null,
         viewName: "",
@@ -549,47 +958,57 @@ function useDatabaseReaderSession(token: string) {
       await refreshViews(controller);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      updateSession(selectedId, (current) => ({ ...current, notice: _message(cause) }));
+      updateSession((current) => ({ ...current, notice: _message(cause) }));
       await refreshViews(controller);
     } finally {
       finishView(controller);
     }
-  }, [session.activeView, viewBusy, stateApi, selectedId, updateSession, refreshViews, beginView, finishView]);
+  }, [session.activeView, viewBusy, stateApi, updateSession, refreshViews, beginView, finishView]);
 
-  const refreshCatalog = () =>
-    updateSession(selectedId, (current) => ({ ...current, catalog: null, catalogError: null }));
+  const refreshCatalog = () => updateSession((current) => ({ ...current, catalog: null, catalogError: null }));
   const chooseCatalogQuery = ({ schema, relation }: DatabaseQueryTarget) => {
     if (!selectedEngine || pendingView) return;
-    claimSource();
-    updateSession(selectedId, (current) => ({ ...current, draft: selectedEngine.tableQuery(schema, relation) }));
+    setDraft(selectedEngine.tableQuery(schema, relation), true);
   };
   const clearActiveView = () =>
-    updateSession(selectedId, (current) => ({ ...current, activeView: null, viewName: "", notice: null }));
-  const setViewName = (viewName: string) => updateSession(selectedId, (current) => ({ ...current, viewName }));
-  const setResultView = (resultView: "table" | "json") =>
-    updateSession(selectedId, (current) => ({ ...current, resultView }));
+    updateSession((current) => ({ ...current, activeView: null, viewName: "", notice: null }));
+  const setViewName = (viewName: string) => updateSession((current) => ({ ...current, viewName }));
+  const setResultView = (resultView: "table" | "json") => {
+    const current = getSession(selectedKey);
+    if (current.resultView === resultView) return;
+    updateSession((state) => ({ ...state, resultView }));
+    if (current.result) updateResultCheckpoint(current, (definition) => ({ ...definition, mode: resultView }));
+  };
   const retryViews = () => {
     if (operationRequest.current) return;
-    updateSession(selectedId, (current) => ({ ...current, viewsNeedReload: true, viewsError: null }));
+    updateSession((current) => ({ ...current, viewsNeedReload: true, viewsError: null }));
   };
-  const setDraft = (draft: string) => {
-    if (pendingView || draft === session.draft) return;
+  const setDraft = (draft: string, chosenFromExplorer = false) => {
+    const unchanged = draft === getSession(selectedKey).draft;
+    if (!selectedResource || pendingView || (unchanged && !chosenFromExplorer)) return;
+    clearResume(selectedKey)?.abort();
     claimSource();
-    updateSession(selectedId, (current) => ({ ...current, draft }));
+    if (unchanged) return;
+    updateSession((current) => ({ ...current, draft }));
+    rememberDraft(draft);
   };
 
   const selectResource = (nextId: string) => {
-    initialOpened.current = true;
-    setLaunchViewSettled(true);
-    setInitialViewFailed(false);
+    const resource = nextId ? available.current.find((item) => item.id === nextId) : undefined;
+    if (nextId && !resource) return;
+    clearResume(selectedKey)?.abort();
+    claimSource();
+    setSourceUnavailable(false);
     invalidateExport();
-    const prior = sessions.get(nextId)?.result;
+    if (resource) restoreResource(resource);
+    const prior = resource ? getSession(databaseResourceKey(resource)).result : null;
     setCheckingResult(prior ? `${nextId}:${prior.result_id}` : null);
-    setSourceSelection({ id: nextId, chosen: true });
+    setSourceSelection({ id: nextId, chosen: true, revision: recoveryRevision() });
   };
 
   const retryLaunch = () => {
     if (launchLoading || resourcesLoading || controlsBusy) return;
+    clearResume(selectedKey)?.abort();
     setLaunchError(null);
     if (!sourceSelection.chosen && launch?.initial_view) setLaunchViewSettled(false);
     setLaunchLoading(true);
@@ -601,6 +1020,8 @@ function useDatabaseReaderSession(token: string) {
   return {
     resources,
     resourcesError,
+    sourceUnavailable,
+    sessionExpired,
     retryResources: () => {
       setResourcesLoading(true);
       setResourcesAttempt((value) => value + 1);
@@ -618,6 +1039,12 @@ function useDatabaseReaderSession(token: string) {
     setDraft,
     selectResource,
     running,
+    resuming,
+    resumeAvailable,
+    resumeResult,
+    positionTracking: Boolean(recovery && !recoveryExpired && resultId),
+    observeReadingPosition,
+    getPagePosition,
     checkingResult,
     controlsBusy,
     launch,
@@ -636,6 +1063,45 @@ function useDatabaseReaderSession(token: string) {
     shareView,
     copyView,
     deleteView,
+  };
+}
+
+function _resultDefinition(sql: string): DatabaseResultDefinition {
+  return { sql, grid: EMPTY_GRID, columns: [], mode: "table", ...EMPTY_POSITION };
+}
+
+function _latestResume(stored: Checkpoint<RecoverableDatabaseResult> | null, current: ResourceSession) {
+  const live = current.recoverableResult;
+  if (
+    !current.executedHere ||
+    !live?.definition ||
+    (stored && compareRevisions(stored.value.execution, live.execution) >= 0)
+  )
+    return { saved: stored, fromMemory: false };
+
+  return {
+    fromMemory: true,
+    saved: {
+      revision: live.execution,
+      value: {
+        execution: live.execution,
+        definition: {
+          ...live.definition,
+          ...current.readingPosition,
+          grid: current.grid,
+          columns: current.columns,
+          mode: current.resultView,
+        },
+      },
+    },
+  };
+}
+
+function _resetReadingRows(position: DatabaseReadingPosition): DatabaseReadingPosition {
+  return {
+    tablePosition: position.tablePosition ? { ...position.tablePosition, row: 0 } : null,
+    jsonPosition: null,
+    pagePosition: position.pagePosition,
   };
 }
 

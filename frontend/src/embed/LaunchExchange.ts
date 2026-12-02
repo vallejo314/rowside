@@ -1,7 +1,10 @@
 import type { ViewerRecovery } from "../viewer/types";
+import type { DatabaseScope } from "../database/types";
 
 type ViewerCredentials = { token: string; expires_at: number; launch_reference?: string };
-type ViewerLaunch = { token: string; source: "file" | "database"; recovery?: ViewerRecovery };
+type ViewerLaunch = { token: string; recovery?: ViewerRecovery } & (
+  { source: "file" } | { source: "database"; scope: DatabaseScope }
+);
 
 const OPEN_FAILED = "The viewer could not be opened. Reopen the Rowside card in Slack.";
 const CONFIRM_FAILED = "The viewer session could not be confirmed. Try again.";
@@ -74,7 +77,8 @@ class LaunchExchange {
         ? { recovery: { reference: this._credentials.launch_reference, expires_at: this._credentials.expires_at } }
         : {}),
     };
-    if (scope.kind === "database") return { ...session, source: "database" };
+    if (scope.kind === "database")
+      return { ...session, source: "database", scope: { team_id: scope.team_id, user_id: scope.user_id } };
     if (scope.kind === undefined && _text(scope.file_id)) return { ...session, source: "file" };
     throw new LaunchError(CONFIRM_FAILED, Date.now());
   }

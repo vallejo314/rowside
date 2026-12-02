@@ -9,32 +9,47 @@ import {
   type ValueOptionsResult,
   type ValueOptionsRequest,
 } from "./types";
-import { readMetadataResponse, readQueryResponse } from "./responses";
+import { ApiRequestError, readMetadataResponse, readQueryResponse } from "./responses";
 import { postJson } from "./jsonRequest";
 import { queryRunBody } from "./queryRun";
 import type { DatabaseResource, DatabaseCatalog, DatabaseQueryApi } from "../database/types";
 
+type DatabaseAccessError = (status: 401 | 404) => void;
+
 /** Create a query client for one database resource using the given bearer token. */
-function createDatabaseApi(token: string, resourceId: string): DatabaseQueryApi {
+function createDatabaseApi(
+  token: string,
+  resourceId: string,
+  onAccessError?: DatabaseAccessError,
+  onResultExpired?: (resultId: string) => void,
+): DatabaseQueryApi {
   const authorization = { Authorization: `Bearer ${token}` };
   const post = async <T>(path: string, body: object, signal?: AbortSignal): Promise<T> =>
-    readQueryResponse<T>(
-      await postJson(
+    reportDatabaseAccessError(
+      postJson(
         `/api/viewer/database/query/${path}`,
         { resource_id: resourceId, ...body },
         { headers: authorization, signal },
-      ),
+      ).then((response) => {
+        if (response.status === 410 && !signal?.aborted && "result_id" in body && typeof body.result_id === "string")
+          onResultExpired?.(body.result_id);
+        return readQueryResponse<T>(response);
+      }),
+      onAccessError,
+      signal,
     );
   return {
     fetchCatalog: async (signal?: AbortSignal): Promise<DatabaseCatalog> =>
-      readMetadataResponse(
-        await fetch(`/api/viewer/database/${encodeURIComponent(resourceId)}/catalog`, {
+      reportDatabaseAccessError(
+        fetch(`/api/viewer/database/${encodeURIComponent(resourceId)}/catalog`, {
           headers: authorization,
           signal,
-        }),
+        }).then(readMetadataResponse<DatabaseCatalog>),
+        onAccessError,
+        signal,
       ),
-    fetchRun: ({ sql, state }: QueryRunRequest, signal?: AbortSignal): Promise<QueryRunResponse> =>
-      post("run", queryRunBody({ sql, state }), signal),
+    fetchRun: ({ sql, state, startRow }: QueryRunRequest, signal?: AbortSignal): Promise<QueryRunResponse> =>
+      post("run", queryRunBody({ sql, state, startRow }), signal),
     fetchRows: (request: QueryRowsRequest, signal?: AbortSignal): Promise<QueryRowBlock> =>
       post("rows", request, signal),
     fetchJson: (request: QueryRowsRequest, signal?: AbortSignal): Promise<JsonResultPage> =>
@@ -55,4 +70,22 @@ async function fetchDatabaseResources(token: string, signal?: AbortSignal): Prom
   );
 }
 
-export { createDatabaseApi, fetchDatabaseResources };
+async function reportDatabaseAccessError<T>(
+  request: Promise<T>,
+  onAccessError?: DatabaseAccessError,
+  signal?: AbortSignal,
+): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (
+      !signal?.aborted &&
+      error instanceof ApiRequestError &&
+      (error.status === 401 || (error.status === 404 && error.message === "Database resource is unavailable"))
+    )
+      onAccessError?.(error.status);
+    throw error;
+  }
+}
+
+export { createDatabaseApi, fetchDatabaseResources, reportDatabaseAccessError, type DatabaseAccessError };

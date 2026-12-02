@@ -106,10 +106,13 @@ describe("grid state lifetime", () => {
       gridProps.onStateUpdated!({ api: gridApi } as Parameters<NonNullable<typeof gridProps.onStateUpdated>>[0]),
     );
     expect(oldObserver).toHaveBeenCalledTimes(1);
-    expect(observer).toHaveBeenCalledExactlyOnceWith({
-      sorts: [],
-      filters: { status: { kind: "values", values: ["ready"] } },
-    });
+    expect(observer).toHaveBeenCalledExactlyOnceWith(
+      {
+        sorts: [],
+        filters: { status: { kind: "values", values: ["ready"] } },
+      },
+      false,
+    );
   });
 
   it("owns its initial filter model independently of the caller", () => {
@@ -207,17 +210,23 @@ describe("grid state lifetime", () => {
     act(() =>
       gridProps.onStateUpdated!({ api: gridApi } as Parameters<NonNullable<typeof gridProps.onStateUpdated>>[0]),
     );
-    expect(observeGrid).toHaveBeenCalledExactlyOnceWith({
-      sorts: [
-        { column: "id", direction: "desc" },
-        { column: "status", direction: "asc" },
+    expect(observeGrid).toHaveBeenCalledExactlyOnceWith(
+      {
+        sorts: [
+          { column: "id", direction: "desc" },
+          { column: "status", direction: "asc" },
+        ],
+        filters: state.filters,
+      },
+      false,
+    );
+    expect(observeColumns).toHaveBeenCalledExactlyOnceWith(
+      [
+        { column: "status", data_type: "VARCHAR", width: 240, flex: null, hidden: false, pinned: "left" },
+        { column: "id", data_type: "BIGINT", width: 180, flex: 2, hidden: true, pinned: "right" },
       ],
-      filters: state.filters,
-    });
-    expect(observeColumns).toHaveBeenCalledExactlyOnceWith([
-      { column: "status", data_type: "VARCHAR", width: 240, flex: null, hidden: false, pinned: "left" },
-      { column: "id", data_type: "BIGINT", width: 180, flex: 2, hidden: true, pinned: "right" },
-    ]);
+      false,
+    );
     expect(observeGrid.mock.calls[0][0].filters).not.toBe(state.filters);
   });
 });

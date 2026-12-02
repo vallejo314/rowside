@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 import type { ViewerRecovery } from "../viewer/types";
 import type { DatabaseScope } from "../database/types";
 
@@ -158,7 +159,7 @@ function _credentials(value: unknown): value is ViewerCredentials {
 function _retryAt(response: Response, fallbackSeconds: number): number {
   const header = response.headers.get("Retry-After");
   const seconds = header !== null && /^\d{1,3}$/.test(header) ? Number(header) : fallbackSeconds;
-  return Date.now() + seconds * 1000;
+  return dayjs(Date.now()).add(seconds, "second").valueOf();
 }
 
 export { LaunchExchange, LaunchError, type ViewerLaunch };

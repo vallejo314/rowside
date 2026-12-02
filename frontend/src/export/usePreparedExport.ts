@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ExportFormat, ResultApi, ResultViewState } from "../api/types";
 
@@ -10,7 +11,8 @@ type PreparedExport = {
 };
 
 const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export again.";
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+// Browser timeout delays must fit a signed 32-bit millisecond value.
+const MAX_TTL_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
 
 /** Track a prepared download across query changes and clipboard requests. */
 function usePreparedExport(
@@ -177,11 +179,15 @@ function _downloadUrl(path: unknown): string {
   return url.href;
 }
 
-function _expiresAt(ttl: unknown, receivedAt: number): number {
-  // Browser timeout delays must fit a signed 32-bit millisecond value.
-  if (typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl < 1 || ttl * 1000 > MAX_TIMER_DELAY_MS)
+function _expiresAt(ttlSeconds: unknown, receivedAtMs: number): number {
+  if (
+    typeof ttlSeconds !== "number" ||
+    !Number.isSafeInteger(ttlSeconds) ||
+    ttlSeconds < 1 ||
+    ttlSeconds > MAX_TTL_SECONDS
+  )
     throw new Error("Invalid download link expiry.");
-  return receivedAt + ttl * 1000;
+  return dayjs(receivedAtMs).add(ttlSeconds, "second").valueOf();
 }
 
 export { type PreparedExport, EXPIRED_EXPORT_MESSAGE, usePreparedExport };

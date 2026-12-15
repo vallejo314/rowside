@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { cleanup, render, type RenderResult } from "@testing-library/react";
+import { cleanup, fireEvent, render, type RenderResult } from "@testing-library/react";
 import { http, HttpResponse, type HttpHandler } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -85,6 +85,7 @@ vi.mock("../json/JsonResultView", () => ({ JsonResultView: () => <div>JSON resul
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 
 beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   gridEvents.states.clear();
   gridEvents.columns.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -232,8 +233,8 @@ it("opens the explorer as a narrow drawer and quotes a selected relation without
   const { container: node, unmount } = await _mountReader();
   await chooseSource(node, "demo-analytics");
 
-  expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
-  await act(async () => button(node, "Browse Database").click());
+  expect(button(node, "Browse DB").getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button(node, "Browse DB").click());
   const dialog = await vi.waitFor(() => {
     const element = document.querySelector('[role="dialog"]') as HTMLElement | null;
     if (!element) throw new Error("Database schema drawer has not opened");
@@ -243,9 +244,9 @@ it("opens the explorer as a narrow drawer and quotes a selected relation without
   expect(dialog.textContent).toContain('odd"name');
   await changeInput(dialog.querySelector('[aria-label="Search Database"]') as HTMLInputElement, "odd");
   await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
+  expect(button(node, "Browse DB").getAttribute("aria-expanded")).toBe("false");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
-  await act(async () => button(node, "Browse Database").click());
+  await act(async () => button(node, "Browse DB").click());
   const reopened = await vi.waitFor(() => {
     const element = document.querySelector('[role="dialog"]') as HTMLElement | null;
     if (!element) throw new Error("Database schema drawer has not reopened");
@@ -274,7 +275,7 @@ it("opens the explorer as a narrow drawer and quotes a selected relation without
   expect((node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement).value).toBe(
     'SELECT * FROM "demo"."odd""name" LIMIT 1000',
   );
-  expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
+  expect(button(node, "Browse DB").getAttribute("aria-expanded")).toBe("false");
   expect(run).not.toHaveBeenCalled();
   unmount();
 });
@@ -306,8 +307,8 @@ it("keeps explorer search and tree state across a breakpoint change without reop
   expect(node.querySelector('[data-kind="table"]')).toBeNull();
 
   await resize(true);
-  expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
-  await act(async () => button(node, "Browse Database").click());
+  expect(button(node, "Browse DB").getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button(node, "Browse DB").click());
   let dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   if (!dialog) throw new Error("Missing database drawer");
   expect((dialog.querySelector('[aria-label="Search Database"]') as HTMLInputElement).value).toBe("orders");
@@ -316,8 +317,8 @@ it("keeps explorer search and tree state across a breakpoint change without reop
 
   await resize(false);
   await resize(true);
-  expect(button(node, "Browse Database").getAttribute("aria-expanded")).toBe("false");
-  await act(async () => button(node, "Browse Database").click());
+  expect(button(node, "Browse DB").getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button(node, "Browse DB").click());
   dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   if (!dialog) throw new Error("Missing restored database drawer");
   expect((dialog.querySelector('[aria-label="Search Database"]') as HTMLInputElement).value).toBe("orders");
@@ -877,7 +878,7 @@ it("keeps a late Run response with the resource that started it", async () => {
 
   await chooseSource(node, "other-data");
   await vi.waitFor(() =>
-    expect((node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement).value).toBe("other-data"),
+    expect((node.querySelector('[aria-label="Database Source"]') as HTMLInputElement).value).toBe("Other Data"),
   );
   await act(async () => finishRun(response(queryRunResponseFactory.build({ result_id: "old-resource-result" }))));
   expect(node.textContent).not.toContain("Grid old-resource-result");
@@ -920,7 +921,7 @@ it("keeps a late shared-view open with the resource that started it", async () =
 
   await chooseSource(node, "other-data");
   await vi.waitFor(() =>
-    expect((node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement).value).toBe("other-data"),
+    expect((node.querySelector('[aria-label="Database Source"]') as HTMLInputElement).value).toBe("Other Data"),
   );
   await act(async () => finishShared(response({ source: shared.definition.source, view: shared })));
   await vi.waitFor(() => expect(button(node, "Run").disabled).toBe(false));
@@ -1037,9 +1038,8 @@ function response(body: unknown): Response {
 
 async function chooseSource(node: HTMLElement, id: string): Promise<void> {
   await act(async () => {
-    const select = node.querySelector('[aria-label="Database Source"]') as HTMLSelectElement;
-    select.value = id;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    fireEvent.click(node.querySelector('[aria-label="Database Source"]')!);
+    fireEvent.click(node.querySelector(`[role="option"][value="${id}"]`)!);
   });
 }
 

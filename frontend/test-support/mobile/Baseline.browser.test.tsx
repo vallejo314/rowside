@@ -6,6 +6,7 @@ import { App } from "../../src/App";
 import { createHostedApi } from "../../src/api/hostedApi";
 import { DatabaseReader } from "../../src/embed/DatabaseReader";
 import { COMPACT_QUERY } from "../../src/viewer/compactReader";
+import { chooseControl } from "../chooseControl";
 import { baselineRoutes, type BaselineKind, type BaselineTheme } from "./baselineFixtures";
 import { mswFixtureHandlers } from "./mswFixtures";
 import "@mantine/core/styles.css";
@@ -47,7 +48,7 @@ it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
   await expect.element(page.getByRole("columnheader", { name: /customer_delivery_instructions/ })).toBeVisible();
   if (kind === "database") {
     if (matchMedia(COMPACT_QUERY).matches) await _activate(page.getByRole("button", { name: "Controls", exact: true }));
-    await userEvent.selectOptions(page.getByRole("combobox", { name: "Theme", exact: true }), theme);
+    await chooseControl(page.getByRole("combobox", { name: "Theme", exact: true }), theme);
     if (matchMedia(COMPACT_QUERY).matches) {
       await _capture(kind, theme, "controls", requests);
       await _activate(page.getByRole("button", { name: "Close Controls", exact: true }));
@@ -58,7 +59,7 @@ it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
 
   if (kind === "database") {
     if (!matchMedia("(max-width: 64rem)").matches) return;
-    await _activate(page.getByRole("button", { name: "Browse Database", exact: true }));
+    await _activate(page.getByRole("button", { name: "Browse DB", exact: true }));
     await expect.element(page.getByRole("dialog", { name: "Database Explorer", exact: true })).toBeVisible();
     await _capture(kind, theme, "explorer", requests);
     return;

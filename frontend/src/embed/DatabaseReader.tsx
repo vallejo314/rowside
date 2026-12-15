@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "lodash";
 import {
   Button,
@@ -26,6 +26,7 @@ import { useDatabaseReaderSession } from "./useDatabaseReaderSession";
 import { useDatabaseReaderPosition } from "./useDatabaseReaderPosition";
 import { mantineTheme } from "../theme";
 import { COMPACT_QUERY } from "../viewer/compactReader";
+import { ControlSelect } from "../viewer/ControlSelect";
 import classes from "./DatabaseReader.module.css";
 
 type DatabaseReaderProps = { token: string; scope?: DatabaseScope; recovery?: ViewerRecovery };
@@ -42,6 +43,7 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [desktopPaneOpen, setDesktopPaneOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const browseButtonRef = useRef<HTMLButtonElement>(null);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [explorerSnapshot, setExplorerSnapshot] = useState<{
     resourceId: string;
@@ -267,36 +269,40 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
   );
   const sourceControls = (
     <div className={classes.controls}>
-      <label className={classes.control}>
-        <span>Source</span>
-        <NativeSelect
+      <div className={classes.control}>
+        <ControlSelect
           aria-label="Database Source"
-          value={selectedId}
+          label="Source"
+          classNames={{ label: classes.controlLabel }}
+          placeholder="Choose Source"
+          value={selectedId || null}
+          data={[
+            { value: "", label: "Choose Source" },
+            ...(resources?.map(({ id, label }) => ({ value: id, label })) ?? []),
+          ]}
           disabled={controlsBusy || !resources || sessionExpired}
-          onChange={(event) => {
+          onChange={(value) => {
+            if (value === null) return;
             setExplorerSnapshot(null);
-            selectResource(event.currentTarget.value);
+            selectResource(value);
           }}
-        >
-          <option value="">Choose Source</option>
-          {resources?.map((resource) => (
-            <option key={resource.id} value={resource.id}>
-              {resource.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <label className={classes.control}>
-        <span>Theme</span>
-        <NativeSelect
+        />
+      </div>
+      <div className={classes.control}>
+        <ControlSelect
           aria-label="Theme"
+          label="Theme"
+          classNames={{ label: classes.controlLabel }}
           value={mode}
-          onChange={(event) => setMode(event.currentTarget.value as "dark" | "light")}
-        >
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
-        </NativeSelect>
-      </label>
+          data={[
+            { value: "dark", label: "Dark" },
+            { value: "light", label: "Light" },
+          ]}
+          onChange={(value) => {
+            if (value === "dark" || value === "light") setMode(value);
+          }}
+        />
+      </div>
     </div>
   );
   const exportStatus = (
@@ -341,6 +347,20 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
     </>
   );
 
+  const browseButton = isNarrow && selectedResource && (
+    <Button
+      ref={browseButtonRef}
+      className={classes.paneToggle}
+      variant="light"
+      aria-controls="database-schema-pane"
+      aria-expanded={drawerOpen}
+      aria-haspopup="dialog"
+      onClick={() => setDrawerOpen(true)}
+    >
+      Browse DB
+    </Button>
+  );
+
   return (
     <MantineProvider theme={mantineTheme} forceColorScheme={mode}>
       <main
@@ -356,13 +376,16 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
         onWheelCapture={noteInput}
         onKeyDownCapture={noteInput}
       >
-        <header className={`viewer__header ${classes.header}`}>
+        <header className={`viewer__header ${compact ? classes.compactHeader : classes.header}`}>
           {compact ? (
             <>
-              <div className="viewer__heading">
-                <p className="viewer__eyebrow">{selectedEngine?.readerTitle ?? "Database Reader"}</p>
-                <h1>{selectedResource?.label ?? "Choose a Source"}</h1>
-              </div>
+              {selectedResource ? (
+                browseButton
+              ) : (
+                <div className="viewer__heading">
+                  <h1>Choose a Source</h1>
+                </div>
+              )}
               <div className="viewer__controls">
                 <Button
                   variant="light"
@@ -390,7 +413,6 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
           closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
           position="right"
           size="min(26rem, 92vw)"
-          transitionProps={{ duration: 0 }}
         >
           <div className={`viewer__mobile-controls ${classes.mobileControls}`}>
             {sourceControls}
@@ -436,6 +458,8 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
               <Drawer
                 opened={drawerOpen}
                 onClose={() => setDrawerOpen(false)}
+                returnFocus={false}
+                onExitTransitionEnd={() => browseButtonRef.current?.focus({ preventScroll: true })}
                 title="Database Explorer"
                 closeButtonProps={{ "aria-label": "Close Database Explorer", className: "viewer__touch-close" }}
                 size="min(24rem, 90vw)"
@@ -449,20 +473,9 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
               </aside>
             )}
             <div className={classes.queryWorkspace} ref={contentRef}>
-              {isNarrow && (
-                <Button
-                  className={classes.paneToggle}
-                  size="xs"
-                  variant="subtle"
-                  aria-controls="database-schema-pane"
-                  aria-expanded={drawerOpen}
-                  aria-haspopup="dialog"
-                  onClick={() => setDrawerOpen(true)}
-                >
-                  Browse Database
-                </Button>
-              )}
+              {!compact && browseButton}
               {!controlsVisible && viewFeedback}
+              {compact && <h1 className={classes.sourceTitle}>{selectedResource.label}</h1>}
               <_SavedViewStage pending={pendingView}>
                 <SqlEditor
                   key={selectedId}

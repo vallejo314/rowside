@@ -92,13 +92,13 @@ it("preserves a restored database result and explorer search across viewport cha
   await commands.mobileTap(page.getByRole("button", { name: "Controls", exact: true }).selector);
   await expect
     .element(page.getByRole("combobox", { name: "Database Source", exact: true }))
-    .toHaveValue("mobile-analytics");
+    .toHaveValue("Quarterly Customer Orders — International Distribution and Reconciliation");
   await expect.element(page.getByRole("combobox", { name: "Saved Views", exact: true })).toHaveValue(SHARED_ID);
   await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
   const grid = page.getByRole("grid", { name: "" }).element();
   const draft = "SELECT status FROM demo.orders LIMIT 7";
   await _editDraft(editor, draft);
-  await commands.mobileTap(page.getByRole("button", { name: "Browse Database", exact: true }).selector);
+  await commands.mobileTap(page.getByRole("button", { name: "Browse DB", exact: true }).selector);
   const search = page.getByRole("textbox", { name: "Search Database", exact: true });
   await search.fill("orders");
   await userEvent.keyboard("{Escape}");
@@ -106,7 +106,7 @@ it("preserves a restored database result and explorer search across viewport cha
   await mobileViewport(900, 375);
   await expect.element(editor).toHaveTextContent(draft);
   expect(page.getByRole("grid", { name: "" }).element()).toBe(grid);
-  await commands.mobileTap(page.getByRole("button", { name: "Browse Database", exact: true }).selector);
+  await commands.mobileTap(page.getByRole("button", { name: "Browse DB", exact: true }).selector);
   await expect.element(search).toHaveValue("orders");
   await userEvent.keyboard("{Escape}");
   expect(requests).toEqual(stableRequests);
@@ -236,12 +236,24 @@ it("shows a failed saved-view action in Controls and retains one notice after cl
 
 it("offers large primary controls and restores explorer focus on touch screens", async () => {
   await _openReader("database");
-  for (const label of ["Run", "Reset", "Controls", "Browse Database"]) {
-    const bounds = page.getByRole("button", { name: label, exact: true }).element().getBoundingClientRect();
+  const controls = page.getByRole("button", { name: "Controls", exact: true }).element();
+  for (const label of ["Run", "Reset", "Controls", "Browse DB"]) {
+    const button = page.getByRole("button", { name: label, exact: true }).element();
+    const bounds = button.getBoundingClientRect();
     expect(bounds.width).toBeGreaterThanOrEqual(44);
     expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(getComputedStyle(button).fontSize).toBe(getComputedStyle(controls).fontSize);
   }
-  const browse = page.getByRole("button", { name: "Browse Database", exact: true });
+  const browse = page.getByRole("button", { name: "Browse DB", exact: true });
+  const browseBounds = browse.element().getBoundingClientRect();
+  const controlsBounds = page.getByRole("button", { name: "Controls", exact: true }).element().getBoundingClientRect();
+  const titleBounds = page.getByRole("heading", { level: 1 }).element().getBoundingClientRect();
+  const queryBounds = document.querySelector(".viewer__query")!.getBoundingClientRect();
+  expect(browseBounds.top).toBeCloseTo(controlsBounds.top);
+  expect(browseBounds.right).toBeLessThan(controlsBounds.left);
+  expect(titleBounds.top).toBeGreaterThanOrEqual(browseBounds.bottom);
+  expect(titleBounds.left).toBeCloseTo(queryBounds.left);
+  expect(titleBounds.bottom).toBeLessThan(queryBounds.top);
   await commands.mobileTap(browse.selector);
   const dialog = page.getByRole("dialog", { name: "Database Explorer", exact: true });
   await expect.element(dialog).toBeVisible();
@@ -253,6 +265,13 @@ it("offers large primary controls and restores explorer focus on touch screens",
   const search = page.getByRole("textbox", { name: "Search Database", exact: true });
   expect(search.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
+  await commands.mobileTap(page.getByRole("button", { name: "Close Database Explorer", exact: true }).selector);
+  await expect.element(browse).toHaveFocus();
+  await commands.mobileTap(browse.selector);
+  await expect.element(dialog).toBeVisible();
+  const compactTrigger = browse.element();
+  await mobileViewport(900, 600);
+  await expect.poll(() => compactTrigger.isConnected).toBe(false);
   await commands.mobileTap(page.getByRole("button", { name: "Close Database Explorer", exact: true }).selector);
   await expect.element(browse).toHaveFocus();
 });

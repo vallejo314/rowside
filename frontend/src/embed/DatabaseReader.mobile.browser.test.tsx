@@ -108,6 +108,9 @@ it.each(["table", "json"] as const)("resumes the %s bookmark through a fresh dat
   );
   const resume = page.getByRole("button", { name: "Resume Result", exact: true });
   await expect.element(resume).toBeEnabled();
+  const queryBottom = document.querySelector(".viewer__query")!.getBoundingClientRect().bottom;
+  const viewerGap = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  expect(resume.element().getBoundingClientRect().top - queryBottom).toBeCloseTo(viewerGap);
   expect(runs).toHaveLength(0);
   await commands.mobileTap(resume.selector);
   await _expectReadingPosition(mode, original.readResult(resource)!.value.definition!);
@@ -145,6 +148,26 @@ it.each(["table", "json"] as const)("resumes the %s bookmark through a fresh dat
   }
 });
 
+it("puts Choose a Source beside Controls before a database is selected", async () => {
+  worker.use(
+    http.get("/api/viewer/database/launch", () =>
+      HttpResponse.json({ resource_id: null, launch: { thread: null, shared_view_id: null }, initial_view: null }),
+    ),
+    http.get("/api/viewer/database/resources", () =>
+      HttpResponse.json([{ id: PRIMARY, label: "Mobile Analytics", kind: "postgres" }]),
+    ),
+  );
+  await render(<DatabaseReader token={TOKEN} />);
+  const heading = page.getByRole("heading", { name: "Choose a Source" });
+  const controls = page.getByRole("button", { name: "Controls", exact: true });
+  await expect.element(heading).toBeVisible();
+  const title = heading.element().getBoundingClientRect();
+  const button = controls.element().getBoundingClientRect();
+  expect(title.right).toBeLessThan(button.left);
+  expect(title.top + title.height / 2).toBeCloseTo(button.top + button.height / 2, 0);
+  expect(page.getByRole("button", { name: "Browse DB", exact: true }).query()).toBeNull();
+});
+
 it("retries a saved launch and schema, then prepares an explorer query without running it", async () => {
   const fixture = await _openDatabase({ retry: true });
   await expect.element(page.getByRole("alert")).toMatchTextContent(/Fixture saved query failed\./);
@@ -159,7 +182,7 @@ it("retries a saved launch and schema, then prepares an explorer query without r
   await expect.element(editor).toHaveTextContent("SELECT 3 AS id FROM demo.orders");
   expect(fixture.runs.map((run) => run.sql)).toEqual([fixture.view.definition.sql, "SELECT 3 AS id FROM demo.orders"]);
   expect(fixture.launches()).toBe(initialLaunches + 1);
-  await commands.mobileTap(page.getByRole("button", { name: "Browse Database", exact: true }).selector);
+  await commands.mobileTap(page.getByRole("button", { name: "Browse DB", exact: true }).selector);
   const dialog = page.getByRole("dialog", { name: "Database Explorer", exact: true });
   await expect.element(dialog.getByRole("alert")).toHaveTextContent("Fixture schema unavailable.");
   await commands.mobileTap(dialog.getByRole("button", { name: "Retry Schema", exact: true }).selector);
@@ -188,7 +211,12 @@ it.each([200, 410])("checks a cached resource with %s and retains each database'
   await _controls();
   await page.getByRole("textbox", { name: "View Name", exact: true }).fill("Primary name draft");
   const source = page.getByRole("combobox", { name: "Database Source", exact: true });
-  await userEvent.selectOptions(source, OTHER);
+  const theme = page.getByRole("combobox", { name: "Theme", exact: true });
+  await commands.mobileTap(page.getByText("Theme", { exact: true }).selector);
+  await commands.mobileTap(page.getByRole("option", { name: "Light", exact: true }).selector);
+  await expect.element(theme).toHaveValue("Light");
+  await commands.mobileTap(page.getByText("Source", { exact: true }).selector);
+  await commands.mobileTap(page.getByRole("option", { name: "Archive Analytics", exact: true }).selector);
   await page.getByRole("textbox", { name: "View Name", exact: true }).fill("Archive name draft");
   await _closeControls();
   await _editDraft(editor, "SELECT 2 AS id FROM demo.orders");
@@ -211,7 +239,8 @@ it.each([200, 410])("checks a cached resource with %s and retains each database'
   );
   try {
     await _controls();
-    await userEvent.selectOptions(source, PRIMARY);
+    await commands.mobileTap(source.selector);
+    await commands.mobileTap(page.getByRole("option", { name: "Mobile Analytics", exact: true }).selector);
     await _closeControls();
     await expect.element(page.getByText("Checking saved result…", { exact: true })).toBeVisible();
     await mobileViewport(900, 375);
@@ -230,7 +259,8 @@ it.each([200, 410])("checks a cached resource with %s and retains each database'
     await expect
       .element(page.getByRole("textbox", { name: "View Name", exact: true }))
       .toHaveValue("Primary name draft");
-    await userEvent.selectOptions(source, OTHER);
+    await commands.mobileTap(source.selector);
+    await commands.mobileTap(page.getByRole("option", { name: "Archive Analytics", exact: true }).selector);
     await _closeControls();
     await expect.element(page.getByRole("gridcell", { name: "2", exact: true })).toBeVisible();
     await expect.element(editor).toHaveTextContent("SELECT 2 AS id FROM demo.orders");

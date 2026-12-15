@@ -62,9 +62,15 @@ const preview: WorkbookPreview = {
   rows: [
     ["id", "client", "amount"],
     [1, "Café Client", 12.3],
-    [2, "Second Client", 24.6],
+    [2, "Second Client", "#DIV/0!"],
   ].map((values) =>
-    values.map((value) => ({ value, formula: false, missing_cache: false, error: false, truncated: false })),
+    values.map((value) => ({
+      value,
+      formula: false,
+      missing_cache: false,
+      error: value === "#DIV/0!",
+      truncated: false,
+    })),
   ),
   merges: [],
 };
@@ -115,6 +121,7 @@ it.each([
 
   await expect.element(page.getByRole("heading", { name: "Choose a Table or Cell Range" })).toHaveFocus();
   await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
+  await expect.element(page.getByTitle("Excel error")).toHaveClass("workbook-grid__error");
   const firstHeader = page.getByRole("columnheader", { name: "B", exact: true }).element();
   const secondHeader = page.getByRole("columnheader", { name: "C", exact: true }).element();
   const resizeHandle = firstHeader.querySelector<HTMLElement>(".ag-header-cell-resize");
@@ -126,7 +133,9 @@ it.each([
     .toBeGreaterThan(initialWidth + 20);
   await expect.element(page.getByRole("combobox", { name: "Table or Range" })).toBeVisible();
   await expect.element(page.getByRole("textbox", { name: "Cell Range" })).toBeVisible();
-  await expect.element(page.getByRole("textbox", { name: "Jump to Cell" })).toBeVisible();
+  const jump = page.getByRole("textbox", { name: "Jump to Cell" });
+  const go = page.getByRole("button", { name: "Go", exact: true });
+  expect(jump.element().getBoundingClientRect().right).toBeLessThan(go.element().getBoundingClientRect().left);
   await expect.element(page.getByText("Showing B4:D6")).toBeVisible();
   const picker = document.querySelector<HTMLElement>(".workbook-picker")!;
   expect(picker.scrollWidth).toBeLessThanOrEqual(picker.clientWidth + 1);

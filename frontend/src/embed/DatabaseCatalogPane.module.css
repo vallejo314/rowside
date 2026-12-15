@@ -68,7 +68,7 @@
     gap: 0.5rem;
   }
 
-  .toolbar :global(.mantine-ActionIcon-root) {
+  .pane :global(.mantine-ActionIcon-root) {
     min-inline-size: 2.75rem;
     min-block-size: 2.75rem;
   }
@@ -92,6 +92,12 @@
   border-radius: 0;
   white-space: nowrap;
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .node {
+    min-height: 2.75rem;
+  }
 }
 
 .node:hover {

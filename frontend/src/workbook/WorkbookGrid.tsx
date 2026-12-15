@@ -80,8 +80,6 @@ function WorkbookGrid({
           headerName: columnLetters(preview.rectangle.left + index),
           width: 125,
           valueGetter: ({ data }) => data?.cells[index]?.value ?? null,
-          cellClass: ({ data }) =>
-            data?.cells[index]?.error || data?.cells[index]?.missing_cache ? "workbook-grid__error" : "",
           cellRenderer: ({ data }: ICellRendererParams<PreviewRow>) => {
             const cell = data?.cells[index];
             const description = cell?.missing_cache
@@ -92,7 +90,10 @@ function WorkbookGrid({
                   ? "Saved formula result"
                   : "";
             return (
-              <span title={`${description}${cell?.truncated ? " · Value truncated in preview" : ""}`}>
+              <span
+                className={cell?.error || cell?.missing_cache ? "workbook-grid__error" : undefined}
+                title={`${description}${cell?.truncated ? " · Value truncated in preview" : ""}`}
+              >
                 {cell?.value == null ? "" : String(cell.value)}
                 {cell?.truncated ? "…" : ""}
               </span>

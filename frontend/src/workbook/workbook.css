@@ -24,7 +24,8 @@
 }
 
 .workbook-picker h2,
-.workbook-picker p {
+.workbook-picker p,
+.workbook-notice {
   margin: 0;
 }
 .workbook-heading {
@@ -78,6 +79,7 @@
 }
 .workbook-navigation label {
   inline-size: 7rem;
+  grid-template-columns: minmax(0, 1fr);
 }
 .workbook-picker label:not(.mantine-Checkbox-label):not(.mantine-InputWrapper-label) {
   display: grid;
@@ -159,9 +161,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--viewer-gap);
-}
-.viewer--choosing {
-  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .viewer--choosing > .viewer__header {
   flex-shrink: 0;

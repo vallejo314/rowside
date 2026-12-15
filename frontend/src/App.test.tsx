@@ -774,7 +774,7 @@ describe("SQL draft and result lifecycle", () => {
       await flushMetadata();
       await confirmSelection(ui.container);
       await click(ui.container, "Controls");
-      const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const drawer = await within(document.body).findByRole("dialog", { name: "Controls" });
       const name = drawer.querySelector<HTMLInputElement>('[aria-label="View Name"]')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Orders");
@@ -921,7 +921,7 @@ describe("private saved views", () => {
     try {
       await flushMetadata();
       await click(ui.container, "Controls");
-      const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const drawer = await within(document.body).findByRole("dialog", { name: "Controls" });
       const views = drawer.querySelector<HTMLInputElement>('input[aria-label="Saved Views"]')!;
       await _chooseControlOption(views, `private:${view.id}`);
       await click(drawer, "View Actions");
@@ -935,10 +935,11 @@ describe("private saved views", () => {
       await act(async () =>
         document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
       );
-      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
 
       await click(ui.container, "Controls");
-      await click(document.body, "View Actions");
+      const reopened = await within(document.body).findByRole("dialog", { name: "Controls" });
+      await click(reopened, "View Actions");
       await click(document.body, "Share View");
       expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')?.value).toBe(
         "Team Orders",
@@ -948,6 +949,7 @@ describe("private saved views", () => {
         viewport.matches = false;
         listeners.forEach((listener) => listener({ matches: false } as MediaQueryListEvent));
       });
+      await waitFor(() => expect(reopened.isConnected).toBe(false));
       await click(ui.container, "View Actions");
       await click(ui.container, "Share View");
       expect(document.querySelector<HTMLInputElement>('input[aria-label="Shared View Name"]')?.value).toBe(

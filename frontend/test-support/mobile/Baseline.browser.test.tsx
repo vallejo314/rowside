@@ -79,10 +79,10 @@ it.each(cases)("captures $kind in $theme", async ({ kind, theme }) => {
   if (matchMedia(COMPACT_QUERY).matches) {
     await _activate(page.getByRole("button", { name: "Controls", exact: true }));
   }
-  await userEvent.selectOptions(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
+  await chooseControl(page.getByRole("combobox", { name: "Export Query Result", exact: true }), "csv");
   await expect.element(page.getByRole("button", { name: "Copy Link", exact: true })).toBeVisible();
   await _capture(kind, theme, "export", requests);
-  await userEvent.selectOptions(page.getByRole("combobox", { name: "View", exact: true }), "json");
+  await chooseControl(page.getByRole("combobox", { name: "View", exact: true }), "json");
   if (matchMedia(COMPACT_QUERY).matches) await userEvent.keyboard("{Escape}");
   await expect.poll(() => document.querySelector(".viewer__json-line-text")?.textContent).toBeDefined();
   await expect.poll(() => document.querySelector(".viewer__json-scroll")?.textContent).toContain("9007199254740993");

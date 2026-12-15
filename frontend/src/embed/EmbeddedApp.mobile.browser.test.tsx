@@ -234,6 +234,41 @@ it("shows a failed saved-view action in Controls and retains one notice after cl
   _expectRequests(requests, "/api/viewer/database/query/run", 1);
 });
 
+it("opens file options from their labels and keeps Export readable between phone widths", async () => {
+  await _openReader("file", false);
+  await mobileViewport(320, 568);
+  const heading = page.getByRole("heading", { name: "Query", exact: true }).element();
+  const controls = page.getByRole("button", { name: "Controls", exact: true });
+  const title = heading.getBoundingClientRect();
+  for (const label of ["Controls", "Reset", "Run"]) {
+    const button = page.getByRole("button", { name: label, exact: true }).element();
+    const bounds = button.getBoundingClientRect();
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(getComputedStyle(button).fontSize).toBe(getComputedStyle(heading).fontSize);
+    expect(bounds.top + bounds.height / 2).toBeCloseTo(title.top + title.height / 2, 0);
+  }
+  await commands.mobileTap(controls.selector);
+  const dialog = page.getByRole("dialog", { name: "Controls" });
+  for (const label of ["Saved Views", "View", "Theme"]) {
+    await commands.mobileTap(dialog.getByText(label, { exact: true }).selector);
+    const list = dialog.getByRole("listbox", { name: label, exact: true });
+    await expect.element(list).toBeVisible();
+    for (const option of list.getByRole("option").elements()) {
+      expect(option.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    }
+    await userEvent.keyboard("{Escape}");
+    await expect.element(list).not.toBeInTheDocument();
+  }
+  for (const width of [360, 390]) {
+    await mobileViewport(width, 760);
+    const field = dialog.getByRole("combobox", { name: "Export Query Result" }).element();
+    const view = dialog.getByRole("combobox", { name: "View", exact: true }).element();
+    expect(field.getBoundingClientRect().bottom).toBeLessThan(view.getBoundingClientRect().top);
+  }
+  await commands.mobileTap(page.getByRole("button", { name: "Close Controls" }).selector);
+  await expect.element(controls).toHaveFocus();
+});
+
 it("offers large primary controls and restores explorer focus on touch screens", async () => {
   await _openReader("database");
   const controls = page.getByRole("button", { name: "Controls", exact: true }).element();
@@ -264,6 +299,10 @@ it("offers large primary controls and restores explorer focus on touch screens",
   }
   const search = page.getByRole("textbox", { name: "Search Database", exact: true });
   expect(search.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(dialog.getByRole("button", { name: "Expand All" }).selector);
+  await expect
+    .poll(() => dialog.element().querySelector('[data-kind="table"]')?.getBoundingClientRect().height)
+    .toBeGreaterThanOrEqual(44);
   expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
   await commands.mobileTap(page.getByRole("button", { name: "Close Database Explorer", exact: true }).selector);
   await expect.element(browse).toHaveFocus();
@@ -274,6 +313,22 @@ it("offers large primary controls and restores explorer focus on touch screens",
   await expect.poll(() => compactTrigger.isConnected).toBe(false);
   await commands.mobileTap(page.getByRole("button", { name: "Close Database Explorer", exact: true }).selector);
   await expect.element(browse).toHaveFocus();
+  const query = document.querySelector(".viewer__query")!;
+  expect(query.getBoundingClientRect().top - browse.element().getBoundingClientRect().bottom).toBeCloseTo(
+    parseFloat(getComputedStyle(document.documentElement).fontSize),
+  );
+  await mobileViewport(1025, 800);
+  const collapse = page.getByRole("button", { name: "Collapse Database Pane" });
+  await expect.element(collapse).toBeVisible();
+  expect(collapse.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  for (const field of page.getByRole("combobox").elements()) {
+    expect(field.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  }
+  await commands.mobileTap(collapse.selector);
+  const expand = page.getByRole("button", { name: "Expand Database Pane" });
+  expect(expand.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(expand.selector);
+  await expect.element(search).toBeVisible();
 });
 
 async function _editDraft(editor: ReturnType<typeof page.getByRole>, draft: string): Promise<void> {

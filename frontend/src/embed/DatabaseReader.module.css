@@ -1,7 +1,5 @@
 .page {
-  height: 100dvh;
   min-height: 100dvh;
-  overflow-y: auto;
 }
 
 .page :global(.viewer__header),
@@ -31,12 +29,7 @@
 }
 
 .page .sourceTitle {
-  margin-block-end: var(--viewer-gap);
   font-size: 1.125rem;
-}
-
-.page:global(.viewer--compact) :global(.viewer__query-actions) button {
-  font-size: var(--mantine-font-size-sm);
 }
 
 .screenReaderTitle {
@@ -64,6 +57,12 @@
 
 .workspaceWithCollapsedPane {
   grid-template-columns: 2.5rem minmax(0, 1fr);
+}
+
+@media (pointer: coarse) {
+  .workspaceWithCollapsedPane {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+  }
 }
 
 .catalogColumn {
@@ -94,8 +93,10 @@
   position: relative;
 }
 
-.resultGap {
-  margin-block-start: var(--viewer-gap);
+.queryWorkspace,
+.queryStageContent,
+.initialView {
+  gap: var(--viewer-gap);
 }
 
 .resume {
@@ -103,15 +104,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--viewer-gap);
-  margin-block-start: var(--viewer-gap);
 }
 
+.queryWorkspace > p,
 .resume p {
   margin: 0;
-}
-
-.initialView {
-  gap: var(--viewer-gap);
 }
 
 .mutedSkeleton[data-animate]::after {

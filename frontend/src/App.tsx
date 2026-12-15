@@ -305,8 +305,8 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
         />
       </div>
       <div className="viewer__select-control">
-        <span className="viewer__control-label">View</span>
         <ControlSelect
+          label="View"
           aria-label="View"
           data={[
             { value: "table", label: "Table" },
@@ -320,8 +320,8 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
         />
       </div>
       <div className="viewer__select-control">
-        <span className="viewer__control-label">Theme</span>
         <ControlSelect
+          label="Theme"
           aria-label="Theme"
           value={mode}
           data={[
@@ -357,7 +357,6 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       <Button
         ref={controlsButton}
         variant="light"
-        size={compactEmbedded ? "xs" : undefined}
         onClick={() => setControlsOpen(true)}
         aria-expanded={controlsOpen}
         aria-haspopup="dialog"
@@ -404,7 +403,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
         onPointerDownCapture={recordWorkbookInput}
         onTouchMoveCapture={recordWorkbookInput}
         onWheelCapture={recordWorkbookInput}
-        className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${embedded ? " viewer--embedded" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
+        className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
       >
@@ -432,7 +431,6 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
           closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
           position="right"
           size="min(26rem, 92vw)"
-          transitionProps={{ duration: 0 }}
         >
           <div className="viewer__mobile-controls">
             {compactEmbedded && <div className="viewer__heading">{sourceDetails}</div>}

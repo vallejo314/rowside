@@ -18,7 +18,12 @@ afterAll(() => worker.stop());
 it("keeps workbook control and checkbox-label targets large without page overflow", async () => {
   const { viewport } = inject("mobileProfile");
   await mobileViewport(viewport.width, viewport.height);
-  worker.use(...mswFixtureHandlers(baselineRoutes("workbook", "light")));
+  const previews: unknown[] = [];
+  worker.use(
+    ...mswFixtureHandlers(baselineRoutes("workbook", "light"), async (request) => {
+      if (request.url.endsWith("/workbook/preview")) previews.push(await request.json());
+    }),
+  );
   await render(<App api={createHostedApi("synthetic-workbook-targets")} />);
   await expect
     .element(page.getByRole("gridcell", { name: "Awaiting International Reconciliation", exact: true }))
@@ -44,4 +49,10 @@ it("keeps workbook control and checkbox-label targets large without page overflo
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
   const main = document.querySelector<HTMLElement>("main.viewer")!;
   expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth);
+  const jump = page.getByRole("textbox", { name: "Jump to Cell" });
+  const go = page.getByRole("button", { name: "Go", exact: true });
+  expect(jump.element().getBoundingClientRect().right).toBeLessThan(go.element().getBoundingClientRect().left);
+  await jump.fill("B14");
+  await commands.mobileTap(go.selector);
+  await expect.poll(() => previews.at(-1)).toMatchObject({ top: 14, left: 2 });
 });

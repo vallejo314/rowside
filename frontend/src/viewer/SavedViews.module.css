@@ -11,18 +11,6 @@
   font-size: 0.75rem;
 }
 
-.label {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: -0.4rem;
-  inset-inline-start: 0.625rem;
-  padding-inline: 0.25rem;
-  color: var(--viewer-muted);
-  background: var(--viewer-background);
-  font-size: 0.75rem;
-  line-height: 1;
-}
-
 .control {
   inline-size: 100%;
 }

@@ -59,6 +59,9 @@ it.each([
     await mobileViewport(900, 375);
     pending.resolve();
     await expect.element(page.getByRole("gridcell", { name: "11", exact: true })).toBeVisible();
+    await mobileViewport(320, 568);
+    const main = page.getByRole("main").element();
+    expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth);
     await expect
       .element(page.getByRole("heading", { name: "Query · Saved Workbook · Shared", exact: true }))
       .toBeVisible();
@@ -127,7 +130,7 @@ it.each([
 async function _openWorkbook({ restored, applyWait, inspectWait }: FixtureOptions) {
   const result = queryRunResponseFactory.build({ result_id: "c".repeat(32), block: { rows: [[11], [22]] } });
   const dataset = workbookDatasetFactory.build({
-    sheet_name: "Orders",
+    sheet_name: "W".repeat(31),
     rectangle: { top: 1, left: 1, bottom: 3, right: 1 },
     columns: result.block.columns,
   });
@@ -136,7 +139,7 @@ async function _openWorkbook({ restored, applyWait, inspectWait }: FixtureOption
     sheets: [
       {
         sheet_id: "1",
-        name: "Orders",
+        name: dataset.sheet_name,
         hidden: false,
         tables: [
           { name: "OrdersTable", rectangle: dataset.rectangle, columns: ["id"], header_rows: 1, totals_rows: 0 },

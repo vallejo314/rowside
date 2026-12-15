@@ -203,6 +203,33 @@ it("retries a saved launch and schema, then prepares an explorer query without r
   expect(page.getByRole("alert").query()).toBeNull();
 });
 
+it("keeps Explorer closed when switching sources after access is lost during a refresh", async () => {
+  await _openDatabase();
+  const browse = page.getByRole("button", { name: "Browse DB", exact: true });
+  await commands.mobileTap(browse.selector);
+  const refresh = page.getByRole("button", { name: "Refresh Schema" });
+  await expect.element(refresh).toBeEnabled();
+  worker.use(
+    http.get(`/api/viewer/database/${PRIMARY}/catalog`, () =>
+      HttpResponse.json({ detail: "Database resource is unavailable" }, { status: 404 }),
+    ),
+    http.get("/api/viewer/database/resources", () =>
+      HttpResponse.json([{ id: OTHER, label: "Archive Analytics", kind: "postgres" }]),
+    ),
+  );
+  await commands.mobileTap(refresh.selector);
+  await expect.element(page.getByRole("heading", { name: "Choose a Source" })).toBeVisible();
+  await _controls();
+  await commands.mobileTap(page.getByText("Source", { exact: true }).selector);
+  await commands.mobileTap(page.getByRole("option", { name: "Archive Analytics" }).selector);
+  await expect.element(browse).toHaveAttribute("aria-expanded", "false");
+  await expect.element(page.getByRole("dialog", { name: "Controls" })).toBeVisible();
+  await _closeControls();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await commands.mobileTap(browse.selector);
+  await expect.element(page.getByRole("dialog", { name: "Database Explorer" })).toMatchTextContent(/Archive Analytics/);
+});
+
 it.each([200, 410])("checks a cached resource with %s and retains each database's draft and result", async (status) => {
   const fixture = await _openDatabase();
   await expect.element(page.getByRole("gridcell", { name: "1", exact: true })).toBeVisible();

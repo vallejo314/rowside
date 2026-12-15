@@ -74,6 +74,7 @@ body,
   gap: var(--viewer-gap);
   height: 100dvh;
   min-height: 0;
+  overflow-y: auto;
   padding: clamp(1rem, 2.5vw, 1.5rem);
   color: var(--viewer-text);
   background: var(--viewer-background);
@@ -182,8 +183,11 @@ body,
     min-block-size: 2.75rem;
   }
 
+  .viewer__header .mantine-Input-input,
   .viewer__mobile-controls .mantine-Input-input,
   .viewer__touch-controls .mantine-Input-input,
+  .viewer .mantine-Select-option,
+  .viewer__mobile-controls .mantine-Select-option,
   .string-filter .mantine-Input-input,
   .workbook-picker .mantine-Input-input {
     min-block-size: 2.75rem;
@@ -246,11 +250,8 @@ body,
   margin-block-start: 0;
 }
 
-.viewer__select-control--export select {
-  cursor: pointer;
-}
-
-.viewer__control-label {
+.viewer__select-control .mantine-InputWrapper-label,
+.saved-views__field .mantine-InputWrapper-label {
   position: absolute;
   z-index: 1;
   inset-block-start: -0.4rem;
@@ -259,15 +260,12 @@ body,
   color: var(--viewer-muted);
   background: var(--viewer-background);
   font-size: 0.75rem;
+  font-weight: 400;
   line-height: 1;
 }
 
 .viewer__select-control .mantine-InputWrapper-root {
   inline-size: 100%;
-}
-
-.viewer__select-control .mantine-Input-input {
-  min-block-size: 2.75rem;
 }
 
 .viewer__query {
@@ -281,7 +279,7 @@ body,
 
 .viewer__query-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--viewer-gap);
@@ -364,7 +362,11 @@ body,
 }
 
 .viewer__mobile-controls .viewer__select-control {
-  flex: 1 1 8rem;
+  flex: 1 1 6rem;
+}
+
+.viewer__mobile-controls .viewer__select-control--export {
+  flex-basis: 100%;
 }
 
 .viewer__query .cm-editor,
@@ -411,6 +413,10 @@ body,
   gap: 0.25rem;
 }
 
+.viewer__result-feedback p {
+  margin: 0;
+}
+
 .viewer__result-content {
   display: grid;
   min-inline-size: 0;
@@ -418,17 +424,13 @@ body,
 
 .viewer__result-pane {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 0 12rem;
   flex-direction: column;
   min-height: 0;
 }
 
 .viewer__result-pane[hidden] {
   display: none;
-}
-
-.viewer--compact {
-  overflow-y: auto;
 }
 
 .viewer--compact > * {
@@ -441,15 +443,19 @@ body,
   min-block-size: 0;
 }
 
-.viewer--embedded.viewer--compact .viewer__query-header {
-  align-items: center;
-  gap: 0.5rem;
+.viewer--compact .viewer__query-header,
+.viewer--compact .viewer__query-actions {
+  gap: var(--viewer-space);
 }
 
-.viewer--embedded.viewer--compact .viewer__query-actions {
+.viewer--compact .viewer__query-actions {
   flex-wrap: wrap;
-  gap: 0.5rem;
   max-inline-size: 100%;
+}
+
+.viewer--compact .viewer__query-actions button {
+  padding-inline: 0.75rem;
+  font-size: var(--viewer-font-size);
 }
 
 .viewer__grid {

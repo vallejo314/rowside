@@ -201,10 +201,10 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
     <div className="saved-views__controls" role="group" aria-label="Saved Views">
       <div className="saved-views__group">
         <div className={`saved-views__field ${classes.field}`}>
-          <span className={classes.label}>Saved Views</span>
           <ControlSelect
             className={classes.control}
             ref={selector}
+            label="Saved Views"
             aria-label="Saved Views"
             value={selected ? `${selected.kind}:${selected.id}` : ""}
             disabled={!stored.data || disabled || busy}
@@ -238,17 +238,17 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
         </div>
       </div>
       <div className="saved-views__group">
-        <label className={`saved-views__field ${classes.field}`}>
-          <span className={classes.label}>View Name</span>
+        <div className={`saved-views__field ${classes.field}`}>
           <TextInput
             className={classes.control}
+            label="View Name"
             aria-label="View Name"
             value={name}
             maxLength={100}
             disabled={!stored.data || disabled || busy}
             onChange={(event) => setNameDraft({ key, value: event.target.value })}
           />
-        </label>
+        </div>
         <Button
           variant="light"
           disabled={!name.trim() || !canSave || !viewer.getDefinition() || disabled || busy}

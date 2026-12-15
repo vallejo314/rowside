@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import _ from "lodash";
 import {
   Button,
@@ -42,9 +42,8 @@ function DatabaseReader(props: DatabaseReaderProps) {
 function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) {
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [desktopPaneOpen, setDesktopPaneOpen] = useState(true);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawer, setDrawer] = useState<"controls" | "explorer" | null>(null);
   const browseButtonRef = useRef<HTMLButtonElement>(null);
-  const [controlsOpen, setControlsOpen] = useState(false);
   const [explorerSnapshot, setExplorerSnapshot] = useState<{
     resourceId: string;
     state: DatabaseExplorerState;
@@ -55,7 +54,6 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
   const compact = useMediaQuery(COMPACT_QUERY, window.matchMedia(COMPACT_QUERY).matches, {
     getInitialValueInEffect: false,
   });
-  const controlsVisible = compact && controlsOpen;
   const {
     resources,
     resourcesError,
@@ -100,10 +98,14 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
     copyView,
     deleteView,
   } = useDatabaseReaderSession(token, scope, recovery);
+  if ((drawer === "explorer" && (!isNarrow || !selectedResource)) || (drawer === "controls" && !compact)) {
+    setDrawer(null);
+  }
+  const controlsVisible = drawer === "controls";
   const { mainRef, contentRef, noteInput, observePage, restorePage, observeTable, observeJson } =
     useDatabaseReaderPosition({
       key: JSON.stringify([selectedId, session.result?.result_id, session.resultView, session.grid]),
-      enabled: positionTracking && !drawerOpen && !controlsVisible && !pendingView && !checkingResult && !running,
+      enabled: positionTracking && !drawer && !pendingView && !checkingResult && !running,
       compact,
       getPagePosition,
       observe: observeReadingPosition,
@@ -120,24 +122,6 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
     resuming ||
     checkingResult !== null ||
     (!controlsVisible && Boolean(exportFlow.error || exportFlow.prepared));
-  const resultPaneClass = `viewer__result-pane ${showResultStatus ? "" : classes.resultGap}`;
-
-  useEffect(() => {
-    const media = window.matchMedia(NARROW_QUERY);
-    const closeOnWide = (event: MediaQueryListEvent) => {
-      if (!event.matches) setDrawerOpen(false);
-    };
-    media.addEventListener("change", closeOnWide);
-    const controlsMedia = window.matchMedia(COMPACT_QUERY);
-    const closeControlsOnWide = (event: MediaQueryListEvent) => {
-      if (!event.matches) setControlsOpen(false);
-    };
-    controlsMedia.addEventListener("change", closeControlsOnWide);
-    return () => {
-      media.removeEventListener("change", closeOnWide);
-      controlsMedia.removeEventListener("change", closeControlsOnWide);
-    };
-  }, []);
 
   const rememberExplorerState = useCallback(
     (state: DatabaseExplorerState) => {
@@ -166,7 +150,7 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
       onUseQuery={(target) => {
         if (pendingView) return;
         chooseCatalogQuery(target);
-        if (isNarrow) setDrawerOpen(false);
+        if (isNarrow) setDrawer(null);
       }}
     />
   );
@@ -353,9 +337,9 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
       className={classes.paneToggle}
       variant="light"
       aria-controls="database-schema-pane"
-      aria-expanded={drawerOpen}
+      aria-expanded={drawer === "explorer"}
       aria-haspopup="dialog"
-      onClick={() => setDrawerOpen(true)}
+      onClick={() => setDrawer("explorer")}
     >
       Browse DB
     </Button>
@@ -390,8 +374,8 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
                 <Button
                   variant="light"
                   aria-haspopup="dialog"
-                  aria-expanded={controlsOpen}
-                  onClick={() => setControlsOpen(true)}
+                  aria-expanded={controlsVisible}
+                  onClick={() => setDrawer("controls")}
                 >
                   Controls
                 </Button>
@@ -408,7 +392,7 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
         </header>
         <Drawer
           opened={controlsVisible}
-          onClose={() => setControlsOpen(false)}
+          onClose={() => setDrawer(null)}
           title="Controls"
           closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
           position="right"
@@ -456,8 +440,8 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
           >
             {isNarrow ? (
               <Drawer
-                opened={drawerOpen}
-                onClose={() => setDrawerOpen(false)}
+                opened={drawer === "explorer"}
+                onClose={() => setDrawer(null)}
                 returnFocus={false}
                 onExitTransitionEnd={() => browseButtonRef.current?.focus({ preventScroll: true })}
                 title="Database Explorer"
@@ -522,7 +506,7 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
                 )}
                 {session.result && !checkingResult && (
                   <>
-                    <div className={resultPaneClass} hidden={session.resultView !== "table"}>
+                    <div className="viewer__result-pane" hidden={session.resultView !== "table"}>
                       <QueryGrid
                         resultId={session.result.result_id}
                         firstBlock={session.result.block}
@@ -540,7 +524,7 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
                       />
                     </div>
                     {session.resultView === "json" && (
-                      <div className={resultPaneClass}>
+                      <div className="viewer__result-pane">
                         <JsonResultView
                           resultId={session.result.result_id}
                           gridState={session.grid}

@@ -121,7 +121,9 @@ it.each([
 
   await expect.element(page.getByRole("heading", { name: "Choose a Table or Cell Range" })).toHaveFocus();
   await expect.element(page.getByRole("gridcell", { name: "Café Client", exact: true })).toBeVisible();
-  await expect.element(page.getByTitle("Excel error")).toHaveClass("workbook-grid__error");
+  const error = page.getByTitle("Excel error");
+  const errorColor = getComputedStyle(page.getByRole("main").element()).getPropertyValue("--viewer-error");
+  await expect.element(error).toHaveStyle({ color: errorColor });
   const firstHeader = page.getByRole("columnheader", { name: "B", exact: true }).element();
   const secondHeader = page.getByRole("columnheader", { name: "C", exact: true }).element();
   const resizeHandle = firstHeader.querySelector<HTMLElement>(".ag-header-cell-resize");

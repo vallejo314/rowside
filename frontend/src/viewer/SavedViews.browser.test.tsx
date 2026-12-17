@@ -77,6 +77,16 @@ it("saves, shares, and reopens tagged file definitions through the hosted API", 
   await expect.element(page.getByRole("button", { name: "Update Private View" })).toBeEnabled();
   expect(save).toHaveBeenCalledOnce();
   expect(privateView!.definition.source.kind).toBe("file");
+  await page.viewport(600, 800);
+  await page.getByRole("button", { name: "Controls", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Controls" });
+  await expect.element(drawer.getByRole("button", { name: "View Actions" })).toBeVisible();
+  await page.viewport(1280, 800);
+  await expect.element(drawer).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "View Actions" }).click();
+  await page.getByRole("menuitem", { name: "Share View" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "View Actions" })).toHaveFocus();
   await page.getByRole("button", { name: "View Actions" }).click();
   await page.getByRole("menuitem", { name: "Share View" }).click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
@@ -89,6 +99,7 @@ it("saves, shares, and reopens tagged file definitions through the hosted API", 
   });
   expect(apply).not.toHaveBeenCalled();
   const selector = page.getByRole("combobox", { name: "Saved Views", exact: true });
+  await expect.element(selector).toHaveFocus();
   await chooseControl(selector, "");
   await chooseControl(selector, `shared:${sharedView!.id}`);
   await expect.element(page.getByRole("heading", { name: "Query · Team Orders · Shared" })).toBeVisible();

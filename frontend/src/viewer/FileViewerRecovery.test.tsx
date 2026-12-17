@@ -406,6 +406,29 @@ it("keeps the row and page anchor with the executed query across fresh grants", 
   expect(JSON.parse(localStorage.getItem(draftStorageKeys(IDENTITY, "b".repeat(64)).key)!).position).toEqual(position);
 });
 
+it("dates file position changes by the reader input even when a layout callback arrives later", async () => {
+  const viewer = _readyViewer();
+  const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };
+  const input = { current: 0 };
+  render(<FileViewerRecovery viewer={viewer} identity={IDENTITY} recovery={recovery} ready readerInputAt={input} />);
+  await waitFor(() => expect(viewer.getSnapshot().queryResult).not.toBeNull());
+  const state = viewer.getSnapshot();
+  const observed = (page: number) =>
+    viewer.observePosition({ row: 0, column: null, page }, state.gridGeneration, state.queryResult!.resultId);
+  const saved = () => JSON.parse(localStorage.getItem(KEY)!);
+  const initial = saved().updated_at;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(initial + 1000);
+  await act(async () => observed(0.25));
+  expect(saved().updated_at).toBe(initial);
+  input.current = initial + 1500;
+  clock.mockReturnValue(initial + 2000);
+  await act(async () => observed(0.5));
+  expect(saved()).toMatchObject({ position: { page: 0.5 }, updated_at: input.current });
+  clock.mockReturnValue(initial + 3000);
+  await act(async () => observed(0.75));
+  expect(saved().updated_at).toBe(input.current);
+});
+
 it("resets row anchors for a new filter or query while retaining the outer page position", async () => {
   vi.mocked(demoApi.fetchRun).mockResolvedValue(queryRunResponseFactory.build({ block: FILTERED_RESULT }));
   const recovery = { reference: REFERENCE, expires_at: Math.floor(Date.now() / 1000) + 600 };

@@ -253,6 +253,7 @@ function DatabaseTreeContent({
           </Menu.ContextMenu>
           <Menu.Dropdown>
             <Menu.Item
+              className={classes.queryAction}
               disabled={queryDisabled}
               onClick={() => !queryDisabled && contextTarget && onUseQuery(contextTarget)}
             >

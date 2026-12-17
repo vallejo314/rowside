@@ -95,7 +95,8 @@
 }
 
 @media (pointer: coarse) {
-  .node {
+  .node,
+  .queryAction {
     min-height: 2.75rem;
   }
 }

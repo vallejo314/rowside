@@ -84,7 +84,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   const changeDatasetButton = useRef<HTMLButtonElement>(null);
   const resultPane = useRef<HTMLDivElement>(null);
   const restoreDatasetFocus = useRef(false);
-  const workbookInputAt = useRef(0);
+  const readerInputAt = useRef(0);
   const exportFlow = usePreparedExport(api, queryResult?.resultId, gridState);
   const invalidateExport = exportFlow.invalidate;
   const fileId = stored.data?.scope.file_id;
@@ -127,10 +127,10 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   const workbookOwnsStartup = restoringWorkbook || (recoverWorkbook && workbookRecovery === "recovered");
   const recoverPosition = recoverFile || recoverWorkbook;
   const selectingWorkbook = isWorkbook && state.initialViewResolved && !restoringWorkbook && (choosing || !dataset);
-  const recordWorkbookInput =
-    recoverWorkbook && queryResult && !selectingWorkbook
+  const recordReaderInput =
+    recoverPosition && queryResult && !selectingWorkbook
       ? () => {
-          workbookInputAt.current = Date.now();
+          readerInputAt.current = Date.now();
         }
       : undefined;
   const position = useViewerPosition({
@@ -262,7 +262,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
   /** Replace the active result only after Run succeeds. */
   const runQuery = useCallback(
     async (sql: string) => {
-      if (recoverWorkbook) workbookInputAt.current = Date.now();
+      if (recoverPosition) readerInputAt.current = Date.now();
       if (!sourceInfo) {
         setSourceError(null);
         refreshSource();
@@ -271,7 +271,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       const outcome = await viewer.runQuery(sql);
       if (outcome.status === "error") throw new Error(outcome.message);
     },
-    [viewer, invalidateExport, refreshSource, sourceInfo, recoverWorkbook],
+    [viewer, invalidateExport, refreshSource, sourceInfo, recoverPosition],
   );
 
   let sourceLabel = "FILE VIEWER";
@@ -398,11 +398,11 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
       <main
         ref={position.mainRef}
         onScroll={position.onPageScroll}
-        onClickCapture={recordWorkbookInput}
-        onKeyDownCapture={recordWorkbookInput}
-        onPointerDownCapture={recordWorkbookInput}
-        onTouchMoveCapture={recordWorkbookInput}
-        onWheelCapture={recordWorkbookInput}
+        onClickCapture={recordReaderInput}
+        onKeyDownCapture={recordReaderInput}
+        onPointerDownCapture={recordReaderInput}
+        onTouchMoveCapture={recordReaderInput}
+        onWheelCapture={recordReaderInput}
         className={`viewer viewer--${mode}${compact ? " viewer--compact" : ""}${selectingWorkbook ? " viewer--choosing" : ""} ag-theme-mode`}
         data-ag-theme-mode={mode}
         aria-label={compactEmbedded ? (sourceInfo?.filename ?? "File Viewer") : undefined}
@@ -414,7 +414,7 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
             identity={stored.data}
             ready={state.initialViewResolved}
             onWorkbookRecoveryComplete={recoverWorkbook ? setWorkbookRecovery : undefined}
-            workbookInputAt={recoverWorkbook ? workbookInputAt : undefined}
+            readerInputAt={readerInputAt}
           />
         )}
         {(!compactEmbedded || !queryVisible) && (
@@ -423,24 +423,27 @@ function ViewerApp({ api, embedded, recovery }: ViewerSessionProps) {
             <div className="viewer__controls">{compact ? openControls : displayControls}</div>
           </header>
         )}
-        {!compact && controls}
-        <Drawer
-          opened={compact && controlsOpen}
-          onClose={() => setControlsOpen(false)}
-          title="Controls"
-          closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
-          position="right"
-          size="min(26rem, 92vw)"
-        >
-          <div className="viewer__mobile-controls">
-            {compactEmbedded && <div className="viewer__heading">{sourceDetails}</div>}
-            {controls}
-            {displayControls}
-            {controlsVisible && viewFeedback}
-            {controlsVisible && exportError}
-            {controlsVisible && exportStatus}
-          </div>
-        </Drawer>
+        {compact ? (
+          <Drawer
+            opened={controlsOpen}
+            onClose={() => setControlsOpen(false)}
+            title="Controls"
+            closeButtonProps={{ "aria-label": "Close Controls", className: "viewer__touch-close" }}
+            position="right"
+            size="min(26rem, 92vw)"
+          >
+            <div className="viewer__mobile-controls">
+              {compactEmbedded && <div className="viewer__heading">{sourceDetails}</div>}
+              {controls}
+              {displayControls}
+              {controlsVisible && viewFeedback}
+              {controlsVisible && exportError}
+              {controlsVisible && exportStatus}
+            </div>
+          </Drawer>
+        ) : (
+          controls
+        )}
         {!controlsVisible && viewFeedback}
         {sourceError && (
           <p className="viewer__error" role="alert">

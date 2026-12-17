@@ -303,6 +303,13 @@ it("offers large primary controls and restores explorer focus on touch screens",
   await expect
     .poll(() => dialog.element().querySelector('[data-kind="table"]')?.getBoundingClientRect().height)
     .toBeGreaterThanOrEqual(44);
+  const table = dialog.element().querySelector<HTMLElement>('[data-kind="table"]')!;
+  await page.elementLocator(table).click({ button: "right" });
+  const queryAction = page.getByRole("menuitem", { name: "Query...", exact: true });
+  await expect.element(queryAction).toBeVisible();
+  expect(queryAction.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(search.selector);
+  await expect.element(queryAction).not.toBeInTheDocument();
   expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
   await commands.mobileTap(page.getByRole("button", { name: "Close Database Explorer", exact: true }).selector);
   await expect.element(browse).toHaveFocus();

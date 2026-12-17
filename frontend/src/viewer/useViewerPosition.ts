@@ -7,6 +7,7 @@ type ViewerPositionOptions = { viewer: ViewerController; generation: number; res
 /** Keep the outer reader's position as a fraction of its scrollable height. */
 function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPositionOptions) {
   const mainRef = useRef<HTMLElement>(null);
+  const previousRange = useRef(0);
   const restorePage = useCallback(() => {
     const main = mainRef.current;
     const state = viewer.getSnapshot();
@@ -18,6 +19,7 @@ function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPosi
       state.queryResult?.resultId !== resultId
     )
       return;
+    previousRange.current = main.scrollHeight - main.clientHeight;
     main.scrollTop = pageScrollTop(main, state.position.page);
   }, [enabled, generation, resultId, viewer]);
 
@@ -34,11 +36,22 @@ function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPosi
   const onPageScroll = useCallback(() => {
     const main = mainRef.current;
     if (!enabled || !main || !resultId) return;
-    const state = viewer.getSnapshot();
+    const range = main.scrollHeight - main.clientHeight;
+    const shrank = range < previousRange.current;
+    previousRange.current = range;
+    if (range <= 0) return;
+    const { position } = viewer.getSnapshot();
+    // A resize can clamp the page and fire scroll before ResizeObserver runs.
+    if (position && shrank && main.scrollTop >= range - 1) {
+      restorePage();
+      return;
+    }
     const page = readPagePosition(main);
-    if (!state.position && page === 0) return;
-    viewer.observePosition({ ...(state.position ?? { row: 0, column: null }), page }, generation, resultId);
-  }, [enabled, generation, resultId, viewer]);
+    if (!position && page === 0) return;
+    // Keep the original fraction when the browser rounds a restored offset.
+    if (position && Math.abs(main.scrollTop - pageScrollTop(main, position.page)) < 1) return;
+    viewer.observePosition({ ...(position ?? { row: 0, column: null }), page }, generation, resultId);
+  }, [enabled, generation, resultId, restorePage, viewer]);
 
   const onGridPositionChange = useCallback(
     (position: GridPosition) => {

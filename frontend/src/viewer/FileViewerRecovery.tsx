@@ -42,7 +42,7 @@ type FileViewerRecoveryProps = {
   identity: ViewerDraftIdentity;
   ready: boolean;
   onWorkbookRecoveryComplete?: (status: WorkbookRecoveryStatus) => void;
-  workbookInputAt?: RefObject<number>;
+  readerInputAt?: RefObject<number>;
 };
 type WorkbookRecoveryStatus = "ready" | "recovered" | "failed";
 
@@ -53,7 +53,7 @@ function FileViewerRecovery({
   identity,
   ready,
   onWorkbookRecoveryComplete,
-  workbookInputAt,
+  readerInputAt,
 }: FileViewerRecoveryProps) {
   const { prefix, key } = draftStorageKeys(identity, recovery.reference);
   const [, setCheckpoint, removeCheckpoint] = useLocalStorage<FileCheckpoint | null>({
@@ -110,7 +110,7 @@ function FileViewerRecovery({
           { ...checkpoint, expires_at: expiresAt },
           persist,
           "workbook",
-          workbookInputAt,
+          readerInputAt,
         );
       };
       if (saved?.workbook_selection && !snapshot.selection && !snapshot.operation) {
@@ -170,7 +170,7 @@ function FileViewerRecovery({
       expires_at: expiresAt,
       updated_at: start.updatedAt,
     };
-    unsubscribe = _watchCheckpoint(viewer, checkpoint, persist, "file");
+    unsubscribe = _watchCheckpoint(viewer, checkpoint, persist, "file", readerInputAt);
     void viewer.recoverFileQuery(_queryRecovery(checkpoint), controller.signal);
     return cleanup;
   }, [
@@ -182,7 +182,7 @@ function FileViewerRecovery({
     setCheckpoint,
     removeCheckpoint,
     onWorkbookRecoveryComplete,
-    workbookInputAt,
+    readerInputAt,
   ]);
 
   return null;
@@ -218,7 +218,7 @@ function _watchCheckpoint(
   initial: FileCheckpoint,
   persist: (checkpoint: FileCheckpoint) => void,
   kind: "file" | "workbook",
-  workbookInputAt?: RefObject<number>,
+  readerInputAt?: RefObject<number>,
 ) {
   let previous = viewer.getSnapshot();
   let checkpoint = initial;
@@ -252,8 +252,7 @@ function _watchCheckpoint(
     previous = next;
     if ((kind === "file" || updated.workbook_selection) && !_.isEqual(updated, checkpoint)) {
       // Query results and viewport measurements can arrive after another grant records a newer edit.
-      const updatedAt =
-        kind === "file" || edited ? Date.now() : Math.max(workbookInputAt?.current ?? 0, checkpoint.updated_at);
+      const updatedAt = edited ? Date.now() : Math.max(readerInputAt?.current ?? 0, checkpoint.updated_at);
       checkpoint = { ...updated, updated_at: updatedAt };
       persist(checkpoint);
     }

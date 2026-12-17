@@ -178,11 +178,7 @@ it.each([
   expect((node.querySelector('[aria-label="Search Database"]') as HTMLInputElement).value).toBe("orders");
   expect(node.querySelector('[data-kind="table"]')).toBe(tableRow);
   expect(node.querySelector('[data-result-id="result-1"]')).toBe(grid);
-  await act(async () => {
-    const select = node.querySelector('[aria-label="Result View"]') as HTMLSelectElement;
-    select.value = "json";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await chooseOption(node, "Result View", "json");
   expect(node.textContent).toContain("JSON result");
 
   await changeInput(node.querySelector('[aria-label="Search Database"]') as HTMLInputElement, "missing");
@@ -569,12 +565,8 @@ it("keeps the previous query and result while another saved view opens or fails"
   expect(node.textContent).toContain("Grid old-result");
   const oldGrid = node.querySelector('[data-result-id="old-result"]');
 
-  await act(async () => {
-    const select = node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement;
-    expect(select.disabled).toBe(false);
-    select.value = `private:${view.id}`;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  expect((node.querySelector('input[aria-label="Saved Views"]') as HTMLInputElement).disabled).toBe(false);
+  await chooseOption(node, "Saved Views", `private:${view.id}`);
   expect(runs).toBe(2);
   expect(node.textContent).toContain("Opening Paid Orders…");
   expect(button(node, "Use Query").disabled).toBe(true);
@@ -591,11 +583,7 @@ it("keeps the previous query and result while another saved view opens or fails"
   expect(node.querySelector('[data-result-id="old-result"]')).toBe(oldGrid);
   expect(node.querySelector("[inert]")).toBeNull();
   expect(button(node, "Use Query").disabled).toBe(false);
-  await act(async () => {
-    const select = node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement;
-    select.value = `private:${view.id}`;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await chooseOption(node, "Saved Views", `private:${view.id}`);
   expect(node.querySelector('[data-result-id="old-result"]')).toBe(oldGrid);
   await act(async () =>
     finishRetry(
@@ -712,9 +700,7 @@ it("copies a shared view to private and deletes the copy without losing its resu
     body: { shared_view_id: shared.id, expected_revision: shared.revision },
   });
   await vi.waitFor(() =>
-    expect((node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement).value).toBe(
-      `private:${copied.id}`,
-    ),
+    expect((node.querySelector('input[aria-label="Saved Views"]') as HTMLInputElement).value).toBe(copied.name),
   );
   expect(node.textContent).toContain("Grid shared-result");
 
@@ -724,7 +710,7 @@ it("copies a shared view to private and deletes the copy without losing its resu
     body: { view_id: copied.id, expected_revision: copied.revision },
   });
   await vi.waitFor(() =>
-    expect((node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement).value).toBe(""),
+    expect((node.querySelector('input[aria-label="Saved Views"]') as HTMLInputElement).value).toBe("New View"),
   );
   expect(node.textContent).toContain("Grid shared-result");
   unmount();
@@ -756,12 +742,15 @@ it("exports the retained result after a failed Run using that result's grid stat
   );
   await changeInput(node.querySelector('[aria-label="SQL draft"]') as HTMLInputElement, "SELECT 2");
   await act(async () => button(node, "Run").click());
-  await act(async () => {
-    const select = node.querySelector('[aria-label="Export Query Result"]') as HTMLSelectElement;
-    select.value = "csv";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await chooseOption(node, "Export Query Result", "csv");
+  await chooseOption(node, "Export Query Result", "csv");
   expect(exports).toEqual([
+    {
+      resource_id: "demo-analytics",
+      result_id: "retained-result",
+      sorts: [{ column: "id", direction: "desc" }],
+      filters: {},
+    },
     {
       resource_id: "demo-analytics",
       result_id: "retained-result",
@@ -799,11 +788,7 @@ it("keeps a prepared export for equivalent filters but clears it when a filter c
       filters: { status: { kind: "text", operator: "equals", value: "paid" } },
     }),
   );
-  await act(async () => {
-    const select = node.querySelector('[aria-label="Export Query Result"]') as HTMLSelectElement;
-    select.value = "csv";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await chooseOption(node, "Export Query Result", "csv");
   const link = () => node.querySelector<HTMLInputElement>('[aria-label="CSV download link"]');
   expect(link()?.value).toContain("/api/export/stable.csv");
 
@@ -912,11 +897,7 @@ it("keeps a late shared-view open with the resource that started it", async () =
   const ui = await _mountReader();
   const node = ui.container;
   await chooseSource(node, "demo-analytics");
-  await act(async () => {
-    const select = node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement;
-    select.value = `shared:${shared.id}`;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await chooseOption(node, "Saved Views", `shared:${shared.id}`);
   await vi.waitFor(() => expect(requested).toBe(true));
 
   await chooseSource(node, "other-data");
@@ -928,9 +909,7 @@ it("keeps a late shared-view open with the resource that started it", async () =
   expect(node.textContent).not.toContain("Grid shared-resource-result");
   await chooseSource(node, "demo-analytics");
   await vi.waitFor(() => expect(node.textContent).toContain("Grid shared-resource-result"));
-  expect((node.querySelector('select[aria-label="Saved Views"]') as HTMLSelectElement).value).toBe(
-    `shared:${shared.id}`,
-  );
+  expect((node.querySelector('input[aria-label="Saved Views"]') as HTMLInputElement).value).toBe(shared.name);
   ui.unmount();
 });
 
@@ -1036,11 +1015,21 @@ function response(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
-async function chooseSource(node: HTMLElement, id: string): Promise<void> {
+async function chooseOption(node: HTMLElement, label: string, value: string): Promise<void> {
   await act(async () => {
-    fireEvent.click(node.querySelector('[aria-label="Database Source"]')!);
-    fireEvent.click(node.querySelector(`[role="option"][value="${id}"]`)!);
+    const control = node.querySelector<HTMLElement>(`input[aria-label="${label}"]`);
+    if (!control) throw new Error(`Missing control: ${label}`);
+    fireEvent.click(control);
+    const listboxId = control.getAttribute("aria-controls");
+    const listbox = listboxId ? node.querySelector<HTMLElement>(`[id="${listboxId}"]`) : null;
+    const option = (listbox ?? node).querySelector(`[role="option"][value="${value}"]`);
+    if (!option) throw new Error(`Missing option ${value} for ${label}`);
+    fireEvent.click(option);
   });
+}
+
+async function chooseSource(node: HTMLElement, id: string): Promise<void> {
+  await chooseOption(node, "Database Source", id);
 }
 
 function button(node: HTMLElement, label: string): HTMLButtonElement {

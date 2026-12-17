@@ -7,6 +7,7 @@ import type { StringFilterModel, ValueOptionsResult } from "../api/types";
 import { StringFilter } from "./StringFilter";
 
 beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
@@ -14,6 +15,14 @@ beforeEach(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
 });
 afterEach(() => {
   cleanup();
@@ -53,9 +62,12 @@ describe("string value choices", () => {
     const onModelChange = vi.fn();
     const ui = render(_view({ model: { kind: "text", operator: "contains", value: "A" }, onModelChange }));
     ui.rerender(_view({ model: { kind: "text", operator: "equals", value: "B" }, onModelChange }));
-    expect((screen.getByRole("combobox", { name: "status text condition" }) as HTMLSelectElement).value).toBe("equals");
+    expect((screen.getByRole("combobox", { name: "status text condition" }) as HTMLInputElement).value).toBe("Equals");
     fireEvent.change(screen.getByRole("textbox", { name: "Filter Status" }), { target: { value: "C" } });
     expect(onModelChange).toHaveBeenLastCalledWith({ kind: "text", operator: "equals", value: "C" });
+    fireEvent.click(screen.getByRole("combobox", { name: "status text condition" }));
+    fireEvent.click(screen.getByRole("option", { name: "Contains" }));
+    expect(onModelChange).toHaveBeenLastCalledWith({ kind: "text", operator: "contains", value: "B" });
   });
 
   it.each(["result", "column"])("retires a slow choice request when its %s changes", async (change) => {
@@ -157,7 +169,7 @@ describe("string value choices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Choose Values" }));
     fireEvent.click(await screen.findByRole("button", { name: 'Show only "A" in status' }));
     ui.rerender(_view({ model: { kind: "values", values: ["A"] }, onModelChange }));
-    expect((screen.getByRole("combobox", { name: "status text condition" }) as HTMLSelectElement).value).toBe("equals");
+    expect((screen.getByRole("combobox", { name: "status text condition" }) as HTMLInputElement).value).toBe("Equals");
     fireEvent.change(screen.getByRole("textbox", { name: "Filter Status" }), { target: { value: "C" } });
     expect(onModelChange).toHaveBeenLastCalledWith({ kind: "text", operator: "equals", value: "C" });
   });

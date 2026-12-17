@@ -312,7 +312,86 @@ it.each([200, 410])("checks a cached resource with %s and retains each database'
   }
 });
 
-async function _openDatabase({ retry = false } = {}) {
+it("opens Saved Views, Result View, and Export pickers in-page with touch and supports repeat exports", async () => {
+  const privateView = databaseSavedViewFactory.build({
+    id: "p".repeat(32),
+    kind: "private",
+    name: "Saved Database Orders",
+    definition: {
+      source: { resource_id: PRIMARY },
+      sql: "SELECT 9 AS id FROM demo.orders",
+    },
+  });
+  const fixture = await _openDatabase({ extraViews: [privateView] });
+  const exports: string[] = [];
+  worker.use(
+    http.post("/api/viewer/database/query/json", () =>
+      HttpResponse.json({ records: ['{"id":1}'], start_row: 0, end_of_result: true }),
+    ),
+    http.post("/api/viewer/database/query/export/:format", ({ params }) => {
+      const format = String(params.format);
+      exports.push(format);
+      return HttpResponse.json({
+        download_path: `/api/export/db-${exports.length}.${format}`,
+        expires_in_seconds: 60,
+      });
+    }),
+  );
+  await expect.element(page.getByRole("gridcell", { name: "1", exact: true })).toBeVisible();
+  await _controls();
+
+  const savedViews = page.getByRole("combobox", { name: "Saved Views", exact: true });
+  const resultView = page.getByRole("combobox", { name: "Result View", exact: true });
+  const exportControl = page.getByRole("combobox", { name: "Export Query Result", exact: true });
+  for (const control of [savedViews, resultView, exportControl]) {
+    expect(control.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  }
+  await expect.element(savedViews).toHaveValue("Saved Database Orders");
+  await commands.mobileTap(page.getByText("Saved Views", { exact: true }).selector);
+  const newView = page.getByRole("option", { name: "New View", exact: true });
+  await expect.element(newView).toBeVisible();
+  expect(newView.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(newView.selector);
+  await expect.element(savedViews).toHaveValue("New View");
+  await commands.mobileTap(savedViews.selector);
+  const privateOption = page.elementLocator(
+    document.querySelector<HTMLElement>(`[role="option"][value="private:${privateView.id}"]`)!,
+  );
+  await expect.element(privateOption).toBeVisible();
+  await commands.mobileTap(privateOption.selector);
+  await expect.poll(() => fixture.runs.at(-1)?.sql).toBe(privateView.definition.sql);
+  await expect.element(savedViews).toHaveValue("Saved Database Orders");
+
+  await expect.element(resultView).toHaveValue("Table");
+  await commands.mobileTap(page.getByText("View", { exact: true }).selector);
+  const jsonOption = page.getByRole("option", { name: "JSON", exact: true });
+  await expect.element(jsonOption).toBeVisible();
+  expect(jsonOption.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(jsonOption.selector);
+  await expect.element(resultView).toHaveValue("JSON");
+
+  await commands.mobileTap(page.getByText("Export", { exact: true }).selector);
+  const csvOption = page.getByRole("option", { name: "CSV", exact: true });
+  await expect.element(csvOption).toBeVisible();
+  expect(csvOption.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(csvOption.selector);
+  await expect.element(page.getByRole("textbox", { name: "CSV download link", exact: true })).toBeVisible();
+
+  await commands.mobileTap(exportControl.selector);
+  await commands.mobileTap(page.getByRole("option", { name: "CSV", exact: true }).selector);
+  await expect.poll(() => exports).toEqual(["csv", "csv"]);
+  await _closeControls();
+  await expect.element(page.getByRole("region", { name: "SQL result as JSON", exact: true })).toBeVisible();
+  expect(page.getByRole("alert").query()).toBeNull();
+});
+
+async function _openDatabase({
+  retry = false,
+  extraViews = [],
+}: {
+  retry?: boolean;
+  extraViews?: ReturnType<typeof databaseSavedViewFactory.build>[];
+} = {}) {
   const view = databaseSavedViewFactory.build({
     kind: "shared",
     name: "Saved Database Orders",
@@ -367,7 +446,7 @@ async function _openDatabase({ retry = false } = {}) {
         : HttpResponse.json(catalog);
     }),
     http.get("/api/viewer/database/:resource/state", ({ params }) =>
-      HttpResponse.json({ views: params.resource === PRIMARY ? [view] : [], initial_view: null }),
+      HttpResponse.json({ views: params.resource === PRIMARY ? [...extraViews, view] : [], initial_view: null }),
     ),
     http.post("/api/viewer/database/query/run", async ({ request }) => {
       const body = (await request.json()) as DatabaseRun;

@@ -1,6 +1,6 @@
 import _ from "lodash";
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Checkbox, Select, TextInput } from "@mantine/core";
 import { MAX_DISTINCT_VALUES, type StringFilterModel, type ValueOptionsResult } from "../api/types";
 
 type StringFilterProps = {
@@ -31,11 +31,31 @@ function StringFilterControls({ columnLabel, model, onModelChange, loadValues }:
   const [loading, setLoading] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const requestRef = useRef<ChoiceRequest | null>(null);
   const options = valueResult?.kind === "values" ? valueResult.values : null;
   const selected =
     model?.kind === "values" ? (options?.filter((value) => model.values.includes(value)) ?? model.values) : options;
   const title = `Filter ${columnLabel.charAt(0).toLocaleUpperCase()}${columnLabel.slice(1)}`;
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    // AG Grid wraps the filter after mount and stops observing size shortly after open; keep late choice expansion inside the viewport.
+    const keepInViewport = () => {
+      const popup = root.closest<HTMLElement>(".ag-popup-child");
+      if (!popup) return;
+      const rect = popup.getBoundingClientRect();
+      const overflow = Math.ceil(rect.bottom - (window.innerHeight - 8));
+      const shift = Math.min(overflow, Math.max(0, Math.floor(rect.top - 8)));
+      if (shift <= 0) return;
+      const top = Number.parseFloat(popup.style.top || getComputedStyle(popup).top);
+      if (Number.isFinite(top)) popup.style.top = `${top - shift}px`;
+    };
+    const observer = new ResizeObserver(keepInViewport);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(
     () => () => {
@@ -97,25 +117,35 @@ function StringFilterControls({ columnLabel, model, onModelChange, loadValues }:
   }
 
   return (
-    <div className="string-filter">
+    <div ref={rootRef} className="string-filter">
       <label className="string-filter__title" htmlFor={inputId}>
         {title}
       </label>
       <div className="string-filter__text-controls">
-        <NativeSelect
+        {/* Portal with AG Grid's custom-popup marker so options clear .string-filter overflow without closing the filter popup. */}
+        <Select
           aria-label={`${columnLabel} text condition`}
+          allowDeselect={false}
+          comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+          classNames={{ dropdown: "ag-custom-component-popup string-filter__dropdown" }}
+          data={[
+            { value: "contains", label: "Contains" },
+            { value: "equals", label: "Equals" },
+          ]}
           value={operator}
-          onChange={(event) => {
-            const nextOperator = event.target.value as "contains" | "equals";
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && event.currentTarget.getAttribute("aria-expanded") === "true") {
+              event.nativeEvent.stopPropagation();
+            }
+          }}
+          onChange={(nextOperator) => {
+            if (nextOperator !== "contains" && nextOperator !== "equals") return;
             setOperator(nextOperator);
             if (model?.kind === "text") {
               onModelChange({ ...model, operator: nextOperator });
             }
           }}
-        >
-          <option value="contains">Contains</option>
-          <option value="equals">Equals</option>
-        </NativeSelect>
+        />
         <TextInput
           id={inputId}
           type="text"

@@ -3,7 +3,7 @@ import { act, StrictMode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import _ from "lodash";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbookPicker } from "./WorkbookPicker";
 import type { WorkbookApi, WorkbookCatalog } from "./types";
 import { workbookDatasetFactory } from "./testFactories";
@@ -39,6 +39,18 @@ const catalog: WorkbookCatalog = {
 const dataset = workbookDatasetFactory.build({
   rectangle: { top: 4, left: 2, bottom: 6, right: 4 },
   warnings: [catalog.notice],
+});
+
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
 });
 
 afterEach(() => {
@@ -182,12 +194,12 @@ describe("workbook selection confirmation", () => {
     );
     fireEvent.click(ui.getByLabelText("Show Hidden Worksheets"));
     expect(button(ui.container, "Use Selection").disabled).toBe(false);
-    fireEvent.change(ui.getByLabelText("Worksheet"), { target: { value: "2" } });
+    chooseOption(ui.container, ui.getByRole("combobox", { name: "Worksheet" }), "2");
     expect(ui.queryByRole("region", { name: "Selection column names and types" })).toBeNull();
     expect(button(ui.container, "Use Selection").disabled).toBe(true);
     expect((ui.getByLabelText("Cell Range") as HTMLInputElement).value).toBe("A1:D20");
     fireEvent.click(ui.getByLabelText("Show Hidden Worksheets"));
-    expect((ui.getByLabelText("Worksheet") as HTMLSelectElement).selectedOptions[0].textContent).toContain("Hidden");
+    expect((ui.getByRole("combobox", { name: "Worksheet" }) as HTMLInputElement).value).toContain("Hidden");
     await act(async () => button(ui.container, "Preview Selection").click());
     expect(api.inspect).toHaveBeenLastCalledWith(
       { sheet_id: "2", rectangle: { top: 1, left: 1, bottom: 20, right: 4 }, has_headers: true },
@@ -200,7 +212,7 @@ describe("workbook selection confirmation", () => {
     const api = fakeApi();
     const ui = await mount(api);
     await act(async () => button(ui.container, "Preview Selection").click());
-    fireEvent.change(ui.getByLabelText("Table or Range"), { target: { value: "" } });
+    chooseOption(ui.container, ui.getByRole("combobox", { name: "Table or Range" }), "");
     expect(button(ui.container, "Use Selection").disabled).toBe(true);
     fireEvent.change(ui.getByLabelText("Cell Range"), { target: { value: "B4:A1" } });
     expect(button(ui.container, "Preview Selection").disabled).toBe(true);
@@ -400,12 +412,25 @@ describe("workbook selection confirmation", () => {
       );
       expect(signal.aborted).toBe(true);
       await act(async () => finish({ notice: "Old workbook", sheets: [] }));
-      await waitFor(() => expect(ui.getByLabelText("Worksheet")).toBeDefined());
+      await waitFor(() => expect(ui.getByRole("combobox", { name: "Worksheet" })).toBeDefined());
       expect(ui.container.textContent).toContain(catalog.notice);
       expect(ui.container.textContent).not.toContain("Old workbook");
     } finally {
       ui.unmount();
     }
+  });
+
+  it("shows the worksheet placeholder when no visible sheet is initially selected", async () => {
+    const api = fakeApi();
+    vi.mocked(api.catalog).mockResolvedValue({
+      notice: catalog.notice,
+      sheets: [{ sheet_id: "2", name: "Hidden", hidden: true, tables: [] }],
+    });
+    const ui = await mount(api);
+    const worksheet = ui.getByRole("combobox", { name: "Worksheet" }) as HTMLInputElement;
+    expect(worksheet.value).toBe("");
+    expect(worksheet.placeholder).toBe("Choose a Worksheet");
+    expect(button(ui.container, "Preview Selection").disabled).toBe(true);
   });
 });
 
@@ -438,6 +463,15 @@ async function mount(api: WorkbookApi, onSelect = vi.fn(), onCancel?: () => void
   );
   await waitFor(() => expect(ui.queryByText("Reading workbook…")).toBeNull());
   return ui;
+}
+
+function chooseOption(container: HTMLElement, control: HTMLElement, value: string): void {
+  fireEvent.click(control);
+  const listboxId = control.getAttribute("aria-controls");
+  const listbox = listboxId ? container.querySelector<HTMLElement>(`[id="${listboxId}"]`) : null;
+  const option = (listbox ?? container).querySelector(`[role="option"][value="${value}"]`);
+  if (!option) throw new Error(`Missing option: ${value}`);
+  fireEvent.click(option);
 }
 
 function button(container: HTMLElement, text: string): HTMLButtonElement {

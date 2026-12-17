@@ -16,7 +16,6 @@ import "../styles.css";
 
 const worker = setupWorker();
 const TOKEN = "synthetic-mobile-session";
-const SHARED_ID = `shared:${"a".repeat(32)}`;
 
 beforeAll(() => worker.start({ quiet: true, onUnhandledRequest: "error" }));
 beforeEach(async () => {
@@ -93,7 +92,9 @@ it("preserves a restored database result and explorer search across viewport cha
   await expect
     .element(page.getByRole("combobox", { name: "Database Source", exact: true }))
     .toHaveValue("Quarterly Customer Orders — International Distribution and Reconciliation");
-  await expect.element(page.getByRole("combobox", { name: "Saved Views", exact: true })).toHaveValue(SHARED_ID);
+  await expect
+    .element(page.getByRole("combobox", { name: "Saved Views", exact: true }))
+    .toHaveValue("Quarterly Customer Orders — International Distribution and Reconciliation");
   await commands.mobileTap(page.getByRole("button", { name: "Close Controls", exact: true }).selector);
   const grid = page.getByRole("grid", { name: "" }).element();
   const draft = "SELECT status FROM demo.orders LIMIT 7";

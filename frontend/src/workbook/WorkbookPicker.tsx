@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Checkbox, TextInput } from "@mantine/core";
+import { ControlSelect } from "../viewer/ControlSelect";
 import type { CellRectangle, WorkbookApi, WorkbookCatalog, WorkbookDataset, WorkbookSelection } from "./types";
 import { WORKBOOK_PREVIEW_COLUMNS, WORKBOOK_PREVIEW_ROWS } from "./types";
 import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, parseRange, rangeAddress } from "./ranges";
@@ -197,12 +198,22 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
       {catalog && (
         <>
           <fieldset className="workbook-controls" disabled={busy !== null}>
-            <label>
-              Worksheet
-              <NativeSelect
-                value={sheetId}
-                onChange={(event) => {
-                  const next = catalog.sheets.find((candidate) => candidate.sheet_id === event.target.value);
+            <div className="workbook-control">
+              <ControlSelect
+                label="Worksheet"
+                aria-label="Worksheet"
+                placeholder="Choose a Worksheet"
+                value={sheetId || null}
+                disabled={busy !== null}
+                data={catalog.sheets
+                  .filter((candidate) => showHidden || !candidate.hidden || candidate.sheet_id === sheetId)
+                  .map((candidate) => ({
+                    value: candidate.sheet_id,
+                    label: `${candidate.name}${candidate.hidden ? " (hidden)" : ""}`,
+                  }))}
+                onChange={(value) => {
+                  if (value === null) return;
+                  const next = catalog.sheets.find((candidate) => candidate.sheet_id === value);
                   const firstTable = next?.tables[0];
                   if (!changeSelection({ type: "sheet", sheet: next ?? null })) return;
                   setWindowStart(
@@ -211,38 +222,31 @@ function WorkbookPickerSession({ api, onSelect, onCancel }: PickerProps) {
                       : { top: 1, left: 1 },
                   );
                 }}
-              >
-                {!sheetId && <option value="">Choose a Worksheet</option>}
-                {catalog.sheets
-                  .filter((candidate) => showHidden || !candidate.hidden || candidate.sheet_id === sheetId)
-                  .map((candidate) => (
-                    <option key={candidate.sheet_id} value={candidate.sheet_id}>
-                      {candidate.name}
-                      {candidate.hidden ? " (hidden)" : ""}
-                    </option>
-                  ))}
-              </NativeSelect>
-            </label>
-            <label>
-              Table or Range
-              <NativeSelect
+              />
+            </div>
+            <div className="workbook-control">
+              <ControlSelect
+                label="Table or Range"
+                aria-label="Table or Range"
                 value={tableName}
-                onChange={(event) => {
-                  const next = sheet?.tables.find((candidate) => candidate.name === event.target.value);
+                disabled={busy !== null}
+                data={[
+                  { value: "", label: "Custom Range" },
+                  ...(sheet?.tables.map((candidate) => ({
+                    value: candidate.name,
+                    label: `${candidate.name} — ${rangeAddress(candidate.rectangle)}`,
+                  })) ?? []),
+                ]}
+                onChange={(value) => {
+                  if (value === null) return;
+                  const next = sheet?.tables.find((candidate) => candidate.name === value);
                   if (!changeSelection({ type: "table", name: next?.name ?? "" })) return;
                   if (next) {
                     setWindowStart({ top: next.rectangle.top, left: next.rectangle.left });
                   }
                 }}
-              >
-                <option value="">Custom Range</option>
-                {sheet?.tables.map((candidate) => (
-                  <option key={candidate.name} value={candidate.name}>
-                    {candidate.name} — {rangeAddress(candidate.rectangle)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
+              />
+            </div>
             <label>
               Cell Range
               <TextInput

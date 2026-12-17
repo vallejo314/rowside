@@ -17,6 +17,7 @@ import type {
   WorkbookPreviewRequest,
   WorkbookSelection,
 } from "./types";
+import { chooseControl } from "../../test-support/chooseControl";
 import { WorkbookPicker } from "./WorkbookPicker";
 import { workbookDatasetFactory } from "./testFactories";
 import { columnLetters } from "./ranges";
@@ -162,7 +163,7 @@ it.each([
     ? { sheet_id: "1", rectangle: { top: 4, left: 2, bottom: 5, right: 4 }, has_headers: true }
     : tableSelection;
   if (customRange) {
-    await userEvent.selectOptions(page.getByRole("combobox", { name: "Table or Range" }), "");
+    await chooseControl(page.getByRole("combobox", { name: "Table or Range" }), "");
     await page.getByRole("textbox", { name: "Cell Range" }).fill("B4:D5");
     await expect.element(confirm).toBeDisabled();
     expect(inspected).toEqual([tableSelection]);
@@ -242,7 +243,7 @@ it("requires a new inspection after dragging cells in a shifted preview window",
     page.getByRole("gridcell", { name: "D17", exact: true }),
   );
   await expect.element(page.getByRole("textbox", { name: "Cell Range" })).toHaveValue("B14:D17");
-  await expect.element(page.getByRole("combobox", { name: "Table or Range" })).toHaveValue("");
+  await expect.element(page.getByRole("combobox", { name: "Table or Range" })).toHaveValue("Custom Range");
   await expect.element(confirm).toBeDisabled();
   expect(inspected).toEqual([{ sheet_id: "1", table_name: "OrdersData", has_headers: true }]);
   expect(selected).toEqual([]);

@@ -189,7 +189,9 @@ body,
   .viewer .mantine-Select-option,
   .viewer__mobile-controls .mantine-Select-option,
   .string-filter .mantine-Input-input,
-  .workbook-picker .mantine-Input-input {
+  .string-filter__dropdown .mantine-Select-option,
+  .workbook-picker .mantine-Input-input,
+  .workbook-picker .mantine-Select-option {
     min-block-size: 2.75rem;
   }
 
@@ -624,6 +626,11 @@ body,
   display: flex;
   flex-wrap: wrap;
   gap: var(--viewer-gap);
+}
+
+.string-filter__text-controls .mantine-Select-root {
+  flex: 0 1 7.5rem;
+  min-width: 6.5rem;
 }
 
 .string-filter__text-controls .mantine-TextInput-root {

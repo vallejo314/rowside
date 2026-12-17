@@ -46,6 +46,11 @@ it("keeps workbook control and checkbox-label targets large without page overflo
   expect(label.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   await commands.mobileTap(page.elementLocator(label).selector);
   await expect.element(checkbox).toBeChecked();
+  await commands.mobileTap(page.getByText("Worksheet", { exact: true }).selector);
+  const sheetOption = page.getByRole("option").first();
+  await expect.element(sheetOption).toBeVisible();
+  expect(sheetOption.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(sheetOption.selector);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
   const main = document.querySelector<HTMLElement>("main.viewer")!;
   expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth);

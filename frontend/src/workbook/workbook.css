@@ -58,8 +58,14 @@
   min-inline-size: 0;
   border: 0;
 }
-.workbook-controls > label {
+.workbook-controls > label,
+.workbook-controls > .workbook-control {
   flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+.workbook-control .mantine-InputWrapper-label {
+  margin-block-end: 0.25rem;
+  font: inherit;
 }
 .workbook-guidance {
   font-size: 0.8125rem;

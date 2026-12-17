@@ -86,7 +86,11 @@ it.each([
     await expect.element(page.getByRole("gridcell", { name: "11", exact: true })).toBeVisible();
     const choice = page.getByRole("combobox", { name: "Table or Range", exact: true });
     const range = page.getByRole("textbox", { name: "Cell Range", exact: true });
-    await userEvent.selectOptions(choice, selection.table_name ?? "");
+    await commands.mobileTap(choice.selector);
+    const option = page.getByRole("option", { name: selection.table_name ? /^OrdersTable/ : "Custom Range" });
+    await expect.element(option).toBeVisible();
+    expect(option.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await commands.mobileTap(option.selector);
     if (!selection.table_name) {
       await commands.mobileTap(range.selector);
       await userEvent.keyboard("{Control>}a{/Control}A1:A2");

@@ -1,15 +1,6 @@
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import _ from "lodash";
-import {
-  Button,
-  Drawer,
-  Loader,
-  LoadingOverlay,
-  MantineProvider,
-  NativeSelect,
-  Skeleton,
-  TextInput,
-} from "@mantine/core";
+import { Button, Drawer, Loader, LoadingOverlay, MantineProvider, Skeleton, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { EXPORT_FORMATS, type ExportFormat } from "../api/types";
 import { ExportStatus } from "../export/ExportStatus";
@@ -27,6 +18,7 @@ import { useDatabaseReaderPosition } from "./useDatabaseReaderPosition";
 import { mantineTheme } from "../theme";
 import { COMPACT_QUERY } from "../viewer/compactReader";
 import { ControlSelect } from "../viewer/ControlSelect";
+import { savedViewSelectData } from "../viewer/savedViewOptions";
 import classes from "./DatabaseReader.module.css";
 
 type DatabaseReaderProps = { token: string; scope?: DatabaseScope; recovery?: ViewerRecovery };
@@ -156,33 +148,22 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
   );
   const savedControls = selectedResource && (
     <section className={classes.saved} aria-label="Saved Views">
-      <label className={classes.control}>
-        <span>Saved Views</span>
-        <NativeSelect
+      <div className={classes.control}>
+        <ControlSelect
           aria-label="Saved Views"
+          label="Saved Views"
+          classNames={{ label: classes.controlLabel }}
           value={session.activeView ? `${session.activeView.kind}:${session.activeView.id}` : ""}
           disabled={controlsBusy || !session.views}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
+          onChange={(value) => {
+            if (value === null) return;
             const selected = session.views?.find((item) => `${item.kind}:${item.id}` === value);
             if (selected) void openSaved(selected);
             else clearActiveView();
           }}
-        >
-          <option value="">New View</option>
-          {(["private", "shared"] as const).map((kind) => (
-            <optgroup key={kind} label={kind === "private" ? "Private Views" : "Shared Views"}>
-              {session.views
-                ?.filter((view) => view.kind === kind)
-                .map((view) => (
-                  <option key={view.id} value={`${view.kind}:${view.id}`}>
-                    {view.name}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </NativeSelect>
-      </label>
+          data={savedViewSelectData(session.views ?? undefined, session.activeView)}
+        />
+      </div>
       <label className={classes.control}>
         <span>View Name</span>
         <TextInput
@@ -219,36 +200,36 @@ function DatabaseReaderSession({ token, scope, recovery }: DatabaseReaderProps) 
   );
   const resultControls = selectedResource && session.result && (
     <section className={classes.resultControls} aria-label="Result Controls">
-      <label className={classes.control}>
-        <span>View</span>
-        <NativeSelect
+      <div className={classes.control}>
+        <ControlSelect
           aria-label="Result View"
+          label="View"
+          classNames={{ label: classes.controlLabel }}
           value={session.resultView}
           disabled={controlsBusy}
-          onChange={(event) => setResultView(event.currentTarget.value as "table" | "json")}
-        >
-          <option value="table">Table</option>
-          <option value="json">JSON</option>
-        </NativeSelect>
-      </label>
-      <label className={classes.control}>
-        <span>Export</span>
-        <NativeSelect
+          data={[
+            { value: "table", label: "Table" },
+            { value: "json", label: "JSON" },
+          ]}
+          onChange={(value) => {
+            if (value === "table" || value === "json") setResultView(value);
+          }}
+        />
+      </div>
+      <div className={classes.control}>
+        <ControlSelect
           aria-label="Export Query Result"
-          value=""
+          label="Export"
+          classNames={{ label: classes.controlLabel }}
+          value={null}
+          placeholder={exportFlow.exporting ? "Exporting…" : "Export Query Result"}
+          data={EXPORT_FORMATS}
           disabled={exportFlow.exporting || controlsBusy}
-          onChange={(event) => void exportFlow.prepare(event.currentTarget.value as ExportFormat)}
-        >
-          <option value="" disabled>
-            {exportFlow.exporting ? "Exporting…" : "Export Query Result"}
-          </option>
-          {EXPORT_FORMATS.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+          onChange={(value) => {
+            if (value) void exportFlow.prepare(value as ExportFormat);
+          }}
+        />
+      </div>
     </section>
   );
   const sourceControls = (

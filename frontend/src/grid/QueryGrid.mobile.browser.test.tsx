@@ -75,10 +75,22 @@ it("opens the string filter with touch and retains its result state in short lan
   await mobileViewport(900, 375);
   const filter = document.querySelector<HTMLElement>('.ag-header-cell[col-id="status"] .ag-header-cell-filter-button')!;
   await commands.mobileTap(page.elementLocator(filter).selector);
+  const condition = page.getByRole("combobox", { name: "status text condition", exact: true });
+  await expect.element(condition).toBeVisible();
+  expect(condition.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await commands.mobileTap(condition.selector);
+  const equals = page.getByRole("option", { name: "Equals", exact: true });
+  await expect.element(equals).toBeVisible();
+  const equalsBounds = equals.element().getBoundingClientRect();
+  expect(equalsBounds.height).toBeGreaterThanOrEqual(44);
+  expect(equalsBounds.top).toBeGreaterThanOrEqual(0);
+  expect(equalsBounds.bottom).toBeLessThanOrEqual(innerHeight);
+  await commands.mobileTap(equals.selector);
+  await expect.element(condition).toHaveValue("Equals");
   await commands.mobileTap(page.getByRole("button", { name: "Choose Values", exact: true }).selector);
   await expect.element(page.getByRole("button", { name: 'Show only "Review" in status', exact: true })).toBeVisible();
   const popup = document.querySelector<HTMLElement>(".string-filter")!;
-  // AG Grid repositions the popup after its choices resize.
+  // Keep the expanded filter popup inside the viewport after its choices resize.
   await expect.poll(() => popup.getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
   await expect.poll(() => popup.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
   await expect.poll(() => popup.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);

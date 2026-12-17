@@ -6,6 +6,7 @@ import type { SavedView, ViewOperationOutcome } from "./types";
 import { ShareViewMenu } from "./ShareViewMenu";
 import { createShareOperationId } from "./shareOperation";
 import { ControlSelect } from "./ControlSelect";
+import { savedViewSelectData } from "./savedViewOptions";
 import classes from "./SavedViews.module.css";
 
 type SavedViewRenderContext = {
@@ -219,21 +220,7 @@ function SavedViews({ viewer, stored, disabled, canSave, children }: SavedViewsP
               setNameDraft(null);
               setError(null);
             }}
-            data={[
-              { value: "", label: "New View" },
-              ...(selected && !stored.data?.views.some((item) => item.id === selected.id && item.kind === selected.kind)
-                ? [{ value: `${selected.kind}:${selected.id}`, label: selected.name }]
-                : []),
-              ...(["private", "shared"] as const).map((kind) => ({
-                group: kind === "private" ? "Private Views" : "Shared Views",
-                items: (stored.data?.views ?? [])
-                  .filter((view) => view.kind === kind)
-                  .map((view) => ({
-                    value: `${kind}:${view.id}`,
-                    label: selected?.kind === kind && selected.id === view.id ? selected.name : view.name,
-                  })),
-              })),
-            ]}
+            data={savedViewSelectData(stored.data?.views, selected)}
           />
         </div>
       </div>

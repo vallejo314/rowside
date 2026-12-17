@@ -7,6 +7,7 @@ import { render } from "vitest-browser-react";
 import type { QueryRunBody, QueryRowsRequest } from "../api/types";
 import type { DatabaseLaunch } from "../database/types";
 import { readingJsonPage, readingRows } from "../../test-support/mobile/readingFixtures";
+import { chooseControl } from "../../test-support/chooseControl";
 import { DatabaseReader } from "./DatabaseReader";
 import { createDatabaseRecovery, recoveryRevision } from "./databaseRecovery";
 import { readJsonPosition } from "../json/useJsonPosition";
@@ -98,7 +99,7 @@ it("resumes both reading positions and preserves the draft on a regular desktop 
   expect(runs).toHaveLength(1);
   expect(runs[0]).toMatchObject({ sql: "SELECT previous", start_row: 50 });
   const mode = page.getByRole("combobox", { name: "Result View", exact: true });
-  await mode.selectOptions("json");
+  await chooseControl(mode, "json");
   await expect
     .poll(() => {
       const viewport = document.querySelector<HTMLElement>(".viewer__json-scroll");
@@ -114,7 +115,7 @@ it("resumes both reading positions and preserves the draft on a regular desktop 
   await expect
     .poll(() => resumedStore.readResult(resource)?.value.definition?.jsonPosition)
     .toEqual({ row: 0, offset: 0 });
-  await mode.selectOptions("table");
+  await chooseControl(mode, "table");
   await expect.element(grid).toBeVisible();
   await expect.poll(leadingRow).toBe(64);
   await expect
@@ -123,7 +124,7 @@ it("resumes both reading positions and preserves the draft on a regular desktop 
   expect(runs).toHaveLength(1);
 
   expireJson = true;
-  await mode.selectOptions("json");
+  await chooseControl(mode, "json");
   await expect.element(resume).toBeEnabled();
   await expect.element(page.getByRole("alert")).toHaveTextContent("This SQL result expired.");
   expireJson = false;

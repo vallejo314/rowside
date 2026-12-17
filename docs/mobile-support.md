@@ -113,7 +113,7 @@ Export Query Result uses the last successful SQL result and current sorts/filter
 
 ## Validation record
 
-Recorded November 16, 2026. Install versions remain controlled by `pixi.lock` and `frontend/package-lock.json`.
+Automated gate and touch matrix results updated December 16, 2026. Environment versions below were recorded November 16, 2026 and remain controlled by `pixi.lock` and `frontend/package-lock.json`.
 
 | Component | Recorded version |
 | --- | --- |
@@ -127,11 +127,11 @@ Recorded November 16, 2026. Install versions remain controlled by `pixi.lock` an
 
 | Acceptance path | Status |
 | --- | --- |
-| Five-profile touch matrix | Passed 160 cases with synthetic responses |
-| Six-profile captures | Passed 36 journeys; generated evidence remains local |
-| Default full gate, including mobile smoke | Passed: 1,400 Python cases (three expected skips), both database integrations, 472 unit, 19 desktop and 64 mobile cases, plus static/build checks |
-| Pixel 11 Pro Chrome | Not run; Android/Chrome versions and viewport metrics not recorded |
-| Pixel 11 Pro Slack | Not run; Slack version not recorded |
+| Five-profile touch matrix | Passed 250 cases with synthetic responses |
+| Six-profile captures | Passed 36 journeys (November 16, 2026); generated evidence remains local |
+| Default full gate, including mobile smoke | Passed: 1,419 Python cases (three expected skips), both database integrations, 610 unit, 32 desktop and 100 mobile cases, plus static/build checks |
+| Pixel 11 Pro Chrome | Full checklist not recorded; Android/Chrome versions and viewport metrics unrecorded |
+| Pixel 11 Pro Slack | Live Slack framing, Source/Theme controls and edited SQL restoration confirmed on phone; Resume Result bookmarks, newly converted pickers and full checklist/version recording remain open |
 
 Two initial Windows runs hit `WinError 10055` during asyncio loop creation in different tests. Both affected tests passed in isolation. Keep runner logs when investigating intermittent failures; an isolated pass does not establish a passing full gate.
 

@@ -1,4 +1,4 @@
-"""Enter the isolated PostgreSQL resource worker."""
+"""Container CLI entrypoint invoking `serve_pg_worker` for the PostgreSQL worker image."""
 
 from rowside.worker.pg_engine import serve_pg_worker
 

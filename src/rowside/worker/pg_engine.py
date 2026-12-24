@@ -1,4 +1,9 @@
-"""Schedule fair PostgreSQL reads inside one resource worker."""
+"""In-container PostgreSQL worker engine and stdin entrypoint.
+
+Defines `PgWorkerEngine` and `serve_pg_worker`. Schedules fair round-robin
+reads across a bounded `psycopg_pool.ConnectionPool` and serves paging, JSON,
+value pickers, and exports from DuckDB snapshots in `DatabaseSnapshotStore`.
+"""
 
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -40,10 +45,26 @@ class _Active:
 
 
 class PgWorkerEngine:
-    """Share a small pool and admit one active job per viewer in round-robin order."""
+    """Pooled PostgreSQL execution engine with per-viewer fair scheduling.
+
+    Requires `start.kind == "postgres"` and rejects `transport == "starrocks_demo"`
+    (`ValueError`). Opens a `psycopg_pool.ConnectionPool` (`min_size=0`,
+    `max_size=pool_max`, `autocommit=True`, `sslmode="disable"` for
+    `isolated_local` else `"verify-full"`, 5s connect timeout, 7s pool wait)
+    and a `ThreadPoolExecutor(max_workers=pool_max)`.
+
+    Dispatches up to `pool_max` active jobs at once (at most one per
+    `viewer_key` via `FairRequestQueue`). Leases a PostgreSQL connection only
+    during `run` materialization or read-only `metadata` (5s `statement_timeout`,
+    500-column cap); snapshot operations (`rows`, `json`, `values`, `export`)
+    run against DuckDB without holding a PostgreSQL connection. Maps
+    `QueryCanceled` to `"timeout"`, `InsufficientPrivilege` to
+    `"access_denied"`, pool/driver errors and `DatabaseSourceUnavailableError`
+    to `"source_unavailable"`, and unexpected worker failures to `"internal"`.
+    """
 
     def __init__(self, start: DatabaseWorkerStart, store: DatabaseSnapshotStore) -> None:
-        """Open a low-idle pool for the worker's single configured source."""
+        """Validate `start` and open the PostgreSQL connection pool and thread executor."""
         if start.kind != "postgres" or start.transport == "starrocks_demo":
             raise ValueError("PostgreSQL worker requires a PostgreSQL source")
         self._store = store
@@ -79,7 +100,12 @@ class PgWorkerEngine:
         self._closing = False
 
     def submit(self, request: DatabaseWorkerRequest) -> None:
-        """Queue a bounded request and dispatch fairly across viewers."""
+        """Enqueue `request` and dispatch eligible jobs, writing immediate error replies on rejection.
+
+        Writes `error="source_unavailable"` once `close()` has started, or
+        `error="capacity"` if the queue is full or `request_id` is already
+        active/queued.
+        """
         with self._lock:
             if self._closing:
                 self._write(DatabaseWorkerResponse(request_id=request.request_id, error="source_unavailable"))
@@ -100,7 +126,11 @@ class PgWorkerEngine:
             self._dispatch()
 
     def cancel(self, request_id: str) -> None:
-        """Cancel only the named job while its connection lease is still owned."""
+        """Cancel a queued job immediately or signal `connection.cancel()` on an active job.
+
+        If an active `run` finishes after cancellation, removes its newly
+        published snapshot before writing `error="cancelled"`.
+        """
         with self._lock:
             if self._queue.cancel(request_id):
                 self._write(DatabaseWorkerResponse(request_id=request_id, error="cancelled"))
@@ -115,7 +145,7 @@ class PgWorkerEngine:
                         pass
 
     def close(self) -> None:
-        """Drain active work before closing the pool and snapshots."""
+        """Reject new jobs, cancel queued and active work, and close executor, pool, and snapshots."""
         with self._lock:
             self._closing = True
             for request in self._queue.drain():
@@ -256,7 +286,11 @@ class PgWorkerEngine:
 
 
 def serve_pg_worker() -> None:
-    """Read startup material and correlated requests from the attached stream."""
+    """Read `DatabaseWorkerStart` from stdin, create `PgWorkerEngine`, and serve requests until EOF.
+
+    Returns without emitting `READY` if stdin is empty, startup JSON fails
+    validation, or `start` is not a supported PostgreSQL configuration.
+    """
     first = sys.stdin.readline()
     if not first:
         return

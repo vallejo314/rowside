@@ -1,4 +1,9 @@
-"""Serve owned database snapshots after a source connection is released."""
+"""Shared DuckDB snapshot query helpers for database workers.
+
+Provides `fetch_database_run_result` and `execute_database_snapshot_operation`
+for PostgreSQL and StarRocks engines to serve first-page reads, paging, JSON
+views, value pickers, and exports after releasing the remote DB connection.
+"""
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.data.snapshot_query import (
@@ -20,9 +25,10 @@ def fetch_database_run_result(
     resource_id: str,
     result_id: str,
 ) -> QueryRunResult:
-    """Read the first page after the engine releases its source connection.
+    """Read the initial `RowBlock` from a published snapshot after releasing the DB connection.
 
-    Remove the snapshot if acquisition or reading fails.
+    Removes the snapshot from `store` on any `BaseException` during acquisition
+    or reading so failed first-page reads don't leave orphaned snapshots behind.
     """
     try:
         with store.acquire(owner, resource_id, result_id) as (snapshot, local):
@@ -40,7 +46,12 @@ def execute_database_snapshot_operation(
     resource_id: str,
     max_export_bytes: int,
 ) -> DatabaseSnapshotResult:
-    """Apply paging, JSON, values, or export to the caller's frozen result."""
+    """Run `rows`, `json`, `values`, or `export` against `request.owner`'s snapshot.
+
+    All export formats enforce `max_export_bytes`. CSV builds in memory
+    (`output_path=None`); Parquet writes to `store.export_path(result_id)` and
+    Excel uses that path with a `.xlsx` suffix.
+    """
     with store.acquire(request.owner, resource_id, _result_id(request)) as (snapshot, local):
         if request.operation == "rows":
             assert request.page is not None

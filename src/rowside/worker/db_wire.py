@@ -1,4 +1,8 @@
-"""Read and write the database worker's line-delimited protocol."""
+"""Line-delimited stdin/stdout loop and response writer for database worker containers.
+
+Provides `serve_database_requests`, `parse_database_message`, and
+`write_database_response` for both PostgreSQL and StarRocks worker engines.
+"""
 
 import json
 import sys
@@ -25,11 +29,12 @@ class _DatabaseRequestHandler(Protocol):
 
 
 def serve_database_requests(engine: _DatabaseRequestHandler) -> None:
-    """Announce readiness, then dispatch commands and close the engine on exit.
+    """Emit `READY`, dispatch stdin commands until EOF, and always close `engine`.
 
-    Invalid commands are skipped. The engine closes when input ends or a
-    handler raises an exception other than ValueError. The caller handles
-    startup validation and connection probes.
+    Expects the caller to have completed startup validation and any connection
+    probe first. Skips lines where parsing or dispatch raises `ValueError`
+    (invalid JSON, non-object payloads, or failed Pydantic validation); any
+    other exception closes `engine` and propagates.
     """
     sys.stdout.write("READY\n")
     sys.stdout.flush()
@@ -48,10 +53,14 @@ def serve_database_requests(engine: _DatabaseRequestHandler) -> None:
 
 
 def parse_database_message(line: str) -> DatabaseWorkerRequest | DatabaseWorkerCancel:
-    """Decode one command, requiring an object before inspecting its fields.
+    """Decode one JSON object line into a `DatabaseWorkerCancel` or `DatabaseWorkerRequest`.
+
+    Objects containing `"cancel_request_id"` parse as `DatabaseWorkerCancel`;
+    all other JSON objects parse as `DatabaseWorkerRequest`.
 
     Raises:
-        ValueError: If the line is invalid JSON or fails command validation.
+        ValueError: If `line` is invalid JSON, not a JSON object, or fails
+            Pydantic validation.
     """
     message = json.loads(line)
     if not isinstance(message, dict):
@@ -62,7 +71,11 @@ def parse_database_message(line: str) -> DatabaseWorkerRequest | DatabaseWorkerC
 
 
 def write_database_response(response: DatabaseWorkerResponse, *, max_bytes: int, output_lock: Lock) -> None:
-    """Replace oversized payloads, then write and flush the line under the engine's lock."""
+    """Serialize and flush one response line under `output_lock`, replacing oversized payloads.
+
+    If the UTF-8 JSON exceeds `max_bytes`, writes
+    `DatabaseWorkerResponse(request_id=..., error="result_too_large")` instead.
+    """
     payload = response.model_dump_json()
     if len(payload.encode("utf-8")) > max_bytes:
         payload = DatabaseWorkerResponse(request_id=response.request_id, error="result_too_large").model_dump_json()

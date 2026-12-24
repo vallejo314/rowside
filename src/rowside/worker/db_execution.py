@@ -1,4 +1,9 @@
-"""Translate shared database operation results and domain failures."""
+"""Shared domain-error response mapper for database worker engines.
+
+`database_operation_response` wraps database and snapshot operations so both
+PostgreSQL and StarRocks workers emit the same `DatabaseWorkerResponse` error
+codes for shared domain failures.
+"""
 
 from collections.abc import Callable
 
@@ -16,7 +21,17 @@ from rowside.worker.db_protocol import DatabaseOperationResult, DatabaseWorkerRe
 def database_operation_response(
     request_id: str, operation: Callable[[], DatabaseOperationResult]
 ) -> DatabaseWorkerResponse:
-    """Run an operation and map shared failures, leaving driver errors to the engine."""
+    """Run `operation` and map shared domain errors to `DatabaseWorkerResponse`.
+
+    Serializes successful results with `model_dump(mode="json")` and maps
+    `InvalidSqlError` to `"invalid_sql"`, `SqlSnapshotTooLargeError` /
+    `RowBlockTooLargeError` / `ExcelExportError` to `"result_too_large"`,
+    `UnknownSqlSnapshotError` to `"expired_result"`,
+    `DatabaseAccessDeniedError` to `"access_denied"`, and
+    `DatabaseQueryInterruptedError` to `"timeout"`. Other errors (including
+    `DatabaseSourceUnavailableError` and driver errors) propagate to the
+    caller.
+    """
     try:
         result = operation()
         return DatabaseWorkerResponse(request_id=request_id, result=result.model_dump(mode="json"))

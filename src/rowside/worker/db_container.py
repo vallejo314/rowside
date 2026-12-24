@@ -1,4 +1,9 @@
-"""Keep one database worker attached and correlate concurrent responses."""
+"""Multiplexed Docker session for one database worker container.
+
+`DatabaseContainerSession` keeps one container attached across concurrent
+callers, correlates out-of-order stdout responses by `request_id`, and delivers
+targeted cancellations over stdin.
+"""
 
 import asyncio
 import json
@@ -33,9 +38,14 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class DatabaseContainerSession:
-    """Own a resource container whose stdout can answer requests out of order.
+    """Own one database worker container and multiplex concurrent requests over stdin/stdout.
 
-    Instances cannot restart; the supervisor replaces failed sessions.
+    Single-use: cannot be restarted once started or closed (the supervisor
+    replaces dead sessions). Defaults to `DEFAULT_PG_WORKER_IMAGE` or
+    `DEFAULT_STARROCKS_WORKER_IMAGE` by `resource.kind` when `image` is
+    omitted. Caps stdout response lines at `limits.max_response_bytes + 1024`;
+    oversized or invalid stdout lines stop the session and fail pending
+    requests.
     """
 
     def __init__(
@@ -46,7 +56,7 @@ class DatabaseContainerSession:
         image: str | None = None,
         limits: WorkerLimits | None = None,
     ) -> None:
-        """Build a host-only container session for a registered source."""
+        """Configure the container lifecycle without opening Docker or reading the secret file."""
         self._resource = resource
         self._root = root
         self._limits = limits if limits is not None else WorkerLimits()
@@ -82,7 +92,21 @@ class DatabaseContainerSession:
         return len(self._pending)
 
     async def start(self) -> None:
-        """Attach and send the assigned secret only over stdin after start."""
+        """Verify network isolation, start the container, send the secret on stdin, and wait for `READY`.
+
+        Reads the stripped password from `root / resource.password_file` and
+        delivers it only inside the `DatabaseWorkerStart` stdin line (never via
+        env vars or CLI args). Enforces a 25-second startup timeout, requires
+        `resource.docker_network` to be internal with IPv6 disabled (plus
+        `com.docker.network.bridge.gateway_mode_ipv4 == "isolated"` for
+        `isolated_local` and `starrocks_demo`), and starts the background
+        stdout reader once ready.
+
+        If Docker startup or the handshake fails or is cancelled, calls
+        `close()` (logging any cleanup error), wraps unexpected exceptions as
+        `WorkerProcessError`, and re-raises `BaseException` (such as
+        `CancelledError`).
+        """
         if self._started or self._closed:
             raise WorkerProcessError("Database worker session cannot be restarted")
         self._started = True
@@ -136,7 +160,18 @@ class DatabaseContainerSession:
             raise WorkerProcessError("Could not start database worker") from error
 
     async def request(self, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
-        """Wait for this request's response without serializing other callers."""
+        """Send one correlated request and await its matching response.
+
+        Allows concurrent callers without serializing execution. Uses a
+        35-second timeout (or `limits.export_timeout_seconds + 5` for
+        `"export"`). On timeout (`WorkerTimeoutError`) or caller
+        `CancelledError`, sends a shielded best-effort `cancel` before raising.
+
+        Raises:
+            WorkerProcessError: If the worker is not running, `request_id` is
+                already active, or the worker stops mid-request.
+            WorkerTimeoutError: If the request exceeds its deadline.
+        """
         if not self._running:
             raise WorkerProcessError("Database worker is unavailable")
         if request.request_id in self._pending:
@@ -163,7 +198,12 @@ class DatabaseContainerSession:
                 future.exception()
 
     async def cancel(self, request_id: str) -> None:
-        """Send a targeted cancellation while keeping other leases alive."""
+        """Send a targeted cancellation for `request_id` while leaving other requests running.
+
+        No-op if the worker is not running. Times out after 5 seconds; if
+        writing times out or fails, marks the worker stopped, fails all pending
+        futures, and raises `WorkerProcessError`.
+        """
         if self._running:
             try:
                 async with asyncio.timeout(_CANCEL_SECONDS):
@@ -174,7 +214,11 @@ class DatabaseContainerSession:
                 raise WorkerProcessError("Database worker cancellation timed out") from error
 
     async def close(self) -> None:
-        """Stop this container and fail its pending requests without replay."""
+        """Stop this container, fail pending requests without replay, and clean up under `complete_cleanup`.
+
+        Concurrent callers share one close task; if an earlier close failed, a
+        later call retries cleanup.
+        """
         self._running = False
         self._closed = True
         self._fail_pending()

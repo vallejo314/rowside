@@ -1,4 +1,10 @@
-"""Keep one isolated worker per provisioned database resource."""
+"""Resource-scoped database worker supervisor and idle-expiry settings.
+
+Defines `DatabaseWorkerSupervisor` and `DATABASE_WORKER_IDLE_SECONDS` (600).
+Shares one `DatabaseContainerSession` per configured `resource_id` across
+authorized viewers, starting workers on demand and reaping idle or failed
+sessions.
+"""
 
 import asyncio
 import logging
@@ -25,7 +31,12 @@ class _Managed:
 
 
 class DatabaseWorkerSupervisor:
-    """Resolve only registry IDs and share each resource worker across viewers."""
+    """Start, reuse, cancel, and reap one container worker per registered database resource.
+
+    Only `resource_id` values present in `registry` can launch a worker.
+    Selects `image` for PostgreSQL resources and `starrocks_image` for
+    StarRocks resources unless the caller passes `session_factory`.
+    """
 
     def __init__(
         self,
@@ -37,7 +48,7 @@ class DatabaseWorkerSupervisor:
         limits: WorkerLimits | None = None,
         session_factory: Callable[[DatabaseResource], DatabaseContainerSession] | None = None,
     ) -> None:
-        """Configure worker launch from supervisor-owned profiles."""
+        """Bind the resource registry, secret-file root, and worker image defaults."""
         self._registry = registry
         self._factory = session_factory or (
             lambda resource: DatabaseContainerSession(
@@ -51,20 +62,33 @@ class DatabaseWorkerSupervisor:
         self._lock = asyncio.Lock()
 
     async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
-        """Start or reuse the assigned resource worker, never replaying a request."""
+        """Run `request` on the worker for `resource_id`, starting one if needed.
+
+        Raises `LookupError` if `resource_id` is not registered. If an earlier
+        session stopped, closes and replaces it before running. Failed or
+        cancelled startups run `session.close()` under `complete_cleanup` and
+        drop the entry only if cleanup succeeds. Never replays `request` after
+        a worker failure.
+        """
         entry = await self._get(resource_id)
         response = await entry.session.request(request)
         entry.last_used = monotonic()
         return response
 
     async def cancel(self, resource_id: str, request_id: str) -> None:
-        """Cancel only a live request on a registered worker."""
+        """Forward a cancellation for `request_id` to `resource_id`'s session if one exists."""
         entry = self._sessions.get(resource_id)
         if entry is not None:
             await entry.session.cancel(request_id)
 
     async def reap_idle(self) -> None:
-        """Remove idle or failed resource workers without interrupting active jobs."""
+        """Close idle or stopped workers with no active requests.
+
+        Selects sessions with `active_count == 0` that are either not running
+        or idle for at least `DATABASE_WORKER_IDLE_SECONDS` (600s). Failed
+        sessions stay registered for retry; raises the error directly for one
+        failure or an `ExceptionGroup` for multiple.
+        """
         async with self._lock:
             expired = tuple(
                 (resource_id, entry)
@@ -75,10 +99,10 @@ class DatabaseWorkerSupervisor:
             await self._close_entries(expired)
 
     async def close_all(self) -> None:
-        """Attempt all owned cleanups before reporting errors or caller cancellation.
+        """Close every registered database worker under `complete_cleanup`.
 
-        Failed sessions remain registered for retry. Multiple failures are raised
-        together as an ExceptionGroup.
+        Failed sessions stay registered for retry; raises the error directly
+        for one failure or an `ExceptionGroup` for multiple.
         """
         await complete_cleanup(asyncio.create_task(self._close_all()))
 

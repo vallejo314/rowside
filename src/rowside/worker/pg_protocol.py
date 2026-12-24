@@ -1,4 +1,4 @@
-"""Preserve PostgreSQL worker imports through the shared database protocol."""
+"""Compatibility re-exports of the shared database protocol types under `Pg*` aliases."""
 
 from rowside.worker.db_protocol import (
     DatabaseOperation,

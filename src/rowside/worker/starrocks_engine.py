@@ -1,4 +1,10 @@
-"""Schedule bounded StarRocks reads and serve shared snapshot operations."""
+"""In-container StarRocks worker engine and stdin entrypoint.
+
+Defines `StarRocksWorkerEngine` and `serve_starrocks_worker`. Schedules fair
+round-robin StarRocks reads using per-operation PyMySQL connections and serves
+paging, JSON, value pickers, and exports from DuckDB snapshots in
+`DatabaseSnapshotStore`.
+"""
 
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -40,10 +46,24 @@ class _Active:
 
 
 class StarRocksWorkerEngine:
-    """Schedule reads fairly against one configured StarRocks database."""
+    """Fair-scheduled StarRocks execution engine using per-operation PyMySQL connections.
+
+    Requires `start.kind == "starrocks"` and `transport` in
+    `{"starrocks_demo", "verify_full"}` (`ValueError` otherwise). Runs up to
+    `pool_max` active jobs (at most one per `viewer_key` via
+    `FairRequestQueue`) on a `ThreadPoolExecutor`.
+
+    Opens a fresh connection via `connect_starrocks` for each `run` or
+    `metadata` (500-column cap) operation and closes it in `finally`; snapshot
+    operations (`rows`, `json`, `values`, `export`) run against DuckDB without
+    contacting StarRocks. Maps `pymysql.OperationalError` and
+    `DatabaseSourceUnavailableError` to `"source_unavailable"`, other
+    `pymysql.Error` failures to `"invalid_sql"`, and unexpected worker failures
+    to `"internal"`.
+    """
 
     def __init__(self, start: DatabaseWorkerStart, store: DatabaseSnapshotStore) -> None:
-        """Keep source credentials inside the resource worker."""
+        """Validate `start` and initialize the executor and fair request queue."""
         if start.kind != "starrocks" or start.transport not in {"starrocks_demo", "verify_full"}:
             raise ValueError("StarRocks worker requires a StarRocks source")
         self._start = start
@@ -59,7 +79,12 @@ class StarRocksWorkerEngine:
         self._closing = False
 
     def submit(self, request: DatabaseWorkerRequest) -> None:
-        """Limit pending requests per viewer and schedule them fairly."""
+        """Enqueue `request` and dispatch eligible jobs, writing immediate error replies on rejection.
+
+        Writes `error="source_unavailable"` once `close()` has started, or
+        `error="capacity"` if the queue is full or `request_id` is already
+        active/queued.
+        """
         with self._lock:
             if self._closing:
                 self._write(DatabaseWorkerResponse(request_id=request.request_id, error="source_unavailable"))
@@ -74,7 +99,11 @@ class StarRocksWorkerEngine:
             self._dispatch()
 
     def cancel(self, request_id: str) -> None:
-        """Cancel a queued job or close the active job's connection."""
+        """Cancel a queued job immediately or close the active job's PyMySQL connection.
+
+        If an active `run` finishes after cancellation, removes its newly
+        published snapshot before writing `error="cancelled"`.
+        """
         with self._lock:
             if self._queue.cancel(request_id):
                 self._write(DatabaseWorkerResponse(request_id=request_id, error="cancelled"))
@@ -89,7 +118,7 @@ class StarRocksWorkerEngine:
                         pass
 
     def close(self) -> None:
-        """Reject new jobs and release connections and snapshots."""
+        """Reject new jobs, cancel queued and active work, and close executor and snapshots."""
         with self._lock:
             self._closing = True
             for request in self._queue.drain():
@@ -230,7 +259,13 @@ class StarRocksWorkerEngine:
 
 
 def serve_starrocks_worker() -> None:
-    """Read startup material and correlated requests from the attached stream."""
+    """Read `DatabaseWorkerStart` from stdin, probe StarRocks connectivity, and serve requests.
+
+    Returns without emitting `READY` if stdin is empty, startup JSON fails
+    validation, `start` is not a supported StarRocks configuration, or the
+    initial `connect_starrocks` probe fails with
+    `DatabaseSourceUnavailableError`.
+    """
     first = sys.stdin.readline()
     if not first:
         return

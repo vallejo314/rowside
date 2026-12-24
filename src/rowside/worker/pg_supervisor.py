@@ -1,4 +1,4 @@
-"""Keep the old database supervisor imports available."""
+"""Compatibility re-exports of `DatabaseWorkerSupervisor` and `PG_WORKER_IDLE_SECONDS`."""
 
 from rowside.worker.db_supervisor import DATABASE_WORKER_IDLE_SECONDS as PG_WORKER_IDLE_SECONDS
 from rowside.worker.db_supervisor import DatabaseWorkerSupervisor

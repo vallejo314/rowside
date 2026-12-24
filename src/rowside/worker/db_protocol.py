@@ -1,4 +1,11 @@
-"""Correlate concurrent database worker requests without exposing credentials."""
+"""Wire protocol models and type aliases for database worker containers.
+
+Defines `DatabaseWorkerStart`, `DatabaseWorkerRequest`, `DatabaseWorkerCancel`,
+`DatabaseWorkerResponse`, `DatabaseOperation`, `DatabaseSnapshotResult`, and
+`DatabaseOperationResult` for the newline-delimited JSON stdin/stdout protocol
+shared by PostgreSQL and StarRocks workers. All models freeze fields and reject
+unknown keys.
+"""
 
 from typing import Any, Literal, Self
 
@@ -63,7 +70,11 @@ class DatabaseWorkerRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_payload(self) -> Self:
-        """Reject ambiguous or incomplete worker operations."""
+        """Require the exact payload fields for `operation` (`ValueError` otherwise).
+
+        Expected fields: `run` (`sql`, `rows`), `rows`/`json` (`page`),
+        `values` (`values`), `export` (`export`, `format`), `metadata` (none).
+        """
         present = {
             name for name in ("sql", "rows", "page", "values", "export", "format") if getattr(self, name) is not None
         }

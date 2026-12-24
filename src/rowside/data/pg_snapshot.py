@@ -1,4 +1,9 @@
-"""Stream a guarded PostgreSQL read into a local snapshot before publishing it."""
+"""Server-guarded PostgreSQL snapshot builder (`materialize_pg_read`).
+
+Validates read-only SQL, configures a restricted read transaction, streams
+server-size-checked rows into a per-snapshot DuckDB connection, and publishes
+the finished result into `DatabaseSnapshotStore`.
+"""
 
 import json
 from collections.abc import Sequence
@@ -72,19 +77,41 @@ def materialize_pg_read(
     store: DatabaseSnapshotStore,
     first_page: RowRequest | None = None,
 ) -> str:
-    """Build a bounded snapshot, optionally validating its first page.
+    """Execute a guarded PostgreSQL read and publish its DuckDB snapshot to `store`.
 
-    The caller retains ownership of the source connection. The transaction and
-    cursor contexts end before publication. On success, the store takes ownership
-    of the local DuckDB connection. On failure, this function closes it without
-    publishing.
+    Validates `sql` via `validate_pg_read`, opens a `READ ONLY` transaction
+    (`statement_timeout = PG_TIMEOUT_MS`, `work_mem = '4MB'`, parallel workers
+    disabled, `search_path = pg_catalog, public`), and verifies the reader role
+    cannot execute functions outside `pg_catalog` and `information_schema`.
 
-    If ``first_page`` is provided, run its filter and sort against the local
-    snapshot before publication. A validation error leaves existing snapshots
-    in place.
+    Describes columns via a server-side cursor, then streams `PG_FETCH_ROWS`
+    (1) row at a time from a wrapped query that measures cell and row byte
+    lengths on the server and masks oversized rows to `NULL` before wire
+    transfer. Enforces `database_read_policy` row, column, cell, row-byte,
+    total-byte, and `TOTAL_SECONDS` deadline limits.
+
+    The caller retains ownership of `connection`, and its transaction ends
+    before `first_page` validation and publication. When `first_page` is given,
+    its sorts and filters are validated against the local snapshot before
+    calling `store.publish`, leaving existing snapshots untouched on failure.
+    Successful publication transfers ownership of the local DuckDB connection
+    to `store`; any failure closes it here.
 
     Returns:
-        The published result ID, scoped to its owner and database resource.
+        The published `result_id`, scoped to `owner` and `resource_id`.
+
+    Raises:
+        InvalidSqlError: If `sql` violates the read policy, returns no result
+            set description or duplicate/conflicting columns, fails `first_page`
+            validation, or triggers a general PostgreSQL or DuckDB error.
+        SqlSnapshotTooLargeError: If the result has zero columns or exceeds
+            column, row, cell, row-byte, result-byte, or store snapshot budgets.
+        DatabaseAccessDeniedError: If the reader role lacks privilege on an
+            object or can execute untrusted source functions.
+        DatabaseQueryInterruptedError: If PostgreSQL cancels the query or the
+            `TOTAL_SECONDS` deadline expires.
+        DatabaseSourceUnavailableError: If `connection` fails with a
+            `psycopg.OperationalError` other than `QueryCanceled`.
     """
     normalized_sql = validate_pg_read(sql)
     result_id = uuid4().hex

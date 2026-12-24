@@ -1,4 +1,8 @@
-"""Validate one PostgreSQL SELECT against the reader's SQL policy."""
+"""PostgreSQL `SELECT` AST validator (`validate_pg_read`) using `postgast`.
+
+Enforces the reader's read-only SQL policy before embedding user SQL inside the
+server-side transfer guard in `pg_snapshot`.
+"""
 
 from typing import Any
 
@@ -39,13 +43,23 @@ _SAFE_FUNCTIONS = frozenset(
 
 
 def validate_pg_read(sql: str) -> str:
-    """Normalize one accepted SELECT for the server-side transfer guard.
+    """Parse, validate, and deparse one read-only PostgreSQL `SELECT` statement.
+
+    Requires exactly one top-level `SELECT` and rejects write-capable or
+    locking clauses (`INTO`, `FOR UPDATE`/`SHARE`, or non-`SELECT` nested
+    statements such as data-modifying CTEs). Also rejects references to
+    `pg_catalog`, `information_schema`, or unqualified `pg_*` relations,
+    function calls not in the safe allowlist (only unqualified or
+    `pg_catalog`-qualified allowlisted calls are allowed), and `||`
+    concatenation operators.
 
     Returns:
-        SQL without comments or a statement terminator, ready to embed as a subquery.
+        Deparsed SQL without comments or a trailing semicolon, ready to embed
+        as a subquery.
 
     Raises:
-        InvalidSqlError: If the query violates the reader's SQL policy.
+        InvalidSqlError: If PostgreSQL cannot parse `sql` or the query
+            violates the read policy.
     """
     try:
         tree = postgast.parse(sql)

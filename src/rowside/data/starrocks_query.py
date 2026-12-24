@@ -1,4 +1,8 @@
-"""Validate a StarRocks SELECT before sending it to the source."""
+"""Scoped StarRocks `SELECT` policy checker (`validate_starrocks_read`) using `sqlglot`.
+
+Validates that user SQL is a single read-only `SELECT` or `UNION` scoped to the
+configured `database` before `starrocks_snapshot` wraps and executes it.
+"""
 
 import sqlglot
 from sqlglot import exp
@@ -40,10 +44,22 @@ _SAFE_FUNCTIONS = frozenset(
 
 
 def validate_starrocks_read(sql: str, database: str) -> str:
-    """Allow one scoped SELECT; reject comments, hints, and unsafe functions.
+    """Validate one read-only StarRocks `SELECT` or `UNION` scoped to `database`.
+
+    Rejects system databases (`STARROCKS_SYSTEM_DATABASES`), SQL comments or
+    hints (`--`, `#`, `/* ... */` outside quotes), multi-statement input, and
+    write/DDL/DML/session/locking clauses. Also rejects table references
+    outside exact-case `default_catalog` or `database` (as well as
+    non-identifier sources or table names matching `STARROCKS_SYSTEM_DATABASES`)
+    and function calls outside the safe allowlist.
+
+    Returns:
+        The original `sql` trimmed of outer whitespace and one trailing
+        semicolon, ready to embed as a subquery.
 
     Raises:
-        InvalidSqlError: If the statement falls outside the reader's SQL policy.
+        InvalidSqlError: If `database` is a system database, `sql` cannot be
+            parsed, or any clause violates the read policy.
     """
     if database.casefold() in STARROCKS_SYSTEM_DATABASES:
         raise InvalidSqlError("System databases are unavailable in read queries")

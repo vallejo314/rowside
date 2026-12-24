@@ -1,4 +1,9 @@
-"""Store bounded database results after their source connections close."""
+"""Thread-safe snapshot store (`DatabaseSnapshotStore`) for materialized database results.
+
+Retains completed PostgreSQL and StarRocks results in per-snapshot locked
+in-memory DuckDB connections after releasing the upstream database connections,
+enforcing per-viewer, aggregate count, byte, and idle-time budgets.
+"""
 
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -34,16 +39,35 @@ class _Entry:
 
 
 class DatabaseSnapshotStore:
-    """Enforce per-viewer and aggregate budgets for typed results."""
+    """Owner-scoped, thread-safe cache of materialized database snapshots.
+
+    Each published snapshot owns an isolated in-memory DuckDB connection and a
+    per-entry lock so concurrent readers on different snapshots run in parallel
+    while callers on the same snapshot serialize safely.
+
+    Enforces `MAX_DATABASE_SNAPSHOTS_PER_VIEWER` (2), `MAX_DATABASE_SNAPSHOTS`
+    (8), and `MAX_DATABASE_SNAPSHOT_BYTES` (64 MiB). Idle entries unused for at
+    least `DATABASE_SNAPSHOT_IDLE_SECONDS` (600 s) are expired on `publish()`
+    and `acquire()`; entries currently checked out via `acquire()` are never
+    expired or evicted.
+    """
 
     def __init__(self, *, export_directory: Path | None = None) -> None:
-        """Allow only an optional worker-owned export directory."""
+        """Initialize the store with an optional worker-owned `export_directory` for Parquet exports."""
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
         self._lock = Lock()
         self._export_directory = export_directory
 
     def new_connection(self, result_id: str) -> duckdb.DuckDBPyConnection:
-        """Create a result-local DuckDB store with no external reads."""
+        """Open a locked in-memory DuckDB connection for staging one snapshot.
+
+        Configures `threads = 1`, `memory_limit = '64MiB'`,
+        `max_temp_directory_size = '32MiB'`, disables external access and
+        extension auto-install/autoload, and sets `lock_configuration = true`.
+        When `export_directory` is configured, allows only `export_path(result_id)`
+        in `allowed_paths`. Closes the connection if setup fails; otherwise the
+        caller owns closing it until `publish()` succeeds.
+        """
         connection = duckdb.connect(":memory:")
         try:
             if self._export_directory is not None:
@@ -62,7 +86,11 @@ class DatabaseSnapshotStore:
         return connection
 
     def export_path(self, result_id: str) -> Path:
-        """Return the only file path a result connection may export to."""
+        """Return the resolved `<export_directory>/<result_id>.parquet` scratch path.
+
+        Raises:
+            ValueError: If `export_directory` was not configured on this store.
+        """
         if self._export_directory is None:
             raise ValueError("Export directory is not configured")
         return (self._export_directory / f"{result_id}.parquet").resolve()
@@ -80,7 +108,22 @@ class DatabaseSnapshotStore:
         connection: duckdb.DuckDBPyConnection,
         size_bytes: int,
     ) -> None:
-        """Publish a complete result, evicting idle entries only when admission can succeed."""
+        """Publish a materialized snapshot and take ownership of `connection`.
+
+        Rejects `size_bytes > MAX_DATABASE_SNAPSHOT_BYTES` before touching
+        existing entries. Otherwise expires inactive idle entries (which stay
+        removed even if admission later fails), then plans LRU evictions among
+        inactive entries (this `viewer_key`'s oldest entries first, then
+        globally) until per-viewer, aggregate count, and `size_bytes` budgets
+        fit. Evicts non-expired entries only after confirming the new snapshot
+        fits; on failure, the caller retains ownership of `connection` and must
+        close it.
+
+        Raises:
+            SqlSnapshotTooLargeError: If `size_bytes` exceeds
+                `MAX_DATABASE_SNAPSHOT_BYTES` or active checkouts prevent
+                freeing enough slots or bytes.
+        """
         if size_bytes > MAX_DATABASE_SNAPSHOT_BYTES:
             raise SqlSnapshotTooLargeError("Result exceeds the worker snapshot budget")
         with self._lock:
@@ -126,7 +169,17 @@ class DatabaseSnapshotStore:
     def acquire(
         self, owner: str, resource_id: str, result_id: str
     ) -> Iterator[tuple[SqlSnapshot, duckdb.DuckDBPyConnection]]:
-        """Bind result access to its owner and resource while it is in use."""
+        """Check out `(snapshot, connection)` for `owner`, `resource_id`, and `result_id`.
+
+        Expires idle entries, verifies ownership and resource scope, refreshes
+        LRU order and idle timestamp, pins the entry against expiry, eviction,
+        and `remove()`, and holds the entry's lock while yielded to serialize
+        queries on that connection.
+
+        Raises:
+            UnknownSqlSnapshotError: If `result_id` is unknown, expired, or
+                owned by a different `owner` or `resource_id`.
+        """
         with self._lock:
             self._expire()
             entry = self._entries.get(result_id)
@@ -143,13 +196,21 @@ class DatabaseSnapshotStore:
                 entry.active -= 1
 
     def close(self) -> None:
-        """Release every result when its worker stops."""
+        """Close and discard every stored snapshot connection during worker shutdown.
+
+        Callers must ensure all `acquire()` checkouts have exited first; this
+        method closes connections unconditionally without waiting on per-entry locks.
+        """
         with self._lock:
             for key in tuple(self._entries):
                 self._discard(key)
 
     def remove(self, owner: str, resource_id: str, result_id: str) -> None:
-        """Drop a result that could not complete its initial Run response."""
+        """Discard `result_id` if it matches `owner` and `resource_id` and is not checked out.
+
+        Used to roll back a newly published snapshot when building its initial
+        Run response fails. No-op if the entry is absent, mismatched, or active.
+        """
         with self._lock:
             entry = self._entries.get(result_id)
             if entry is not None and entry.owner == owner and entry.resource_id == resource_id and entry.active == 0:

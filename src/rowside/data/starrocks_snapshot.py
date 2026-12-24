@@ -1,4 +1,9 @@
-"""Copy a bounded StarRocks result into an owner-scoped DuckDB snapshot."""
+"""StarRocks snapshot builder (`materialize_starrocks_read`) over streaming PyMySQL cursors.
+
+Validates scoped StarRocks SQL, describes output columns, streams server-guarded
+rows via PyMySQL `SSCursor` into a local DuckDB snapshot connection, and
+publishes the completed result into `DatabaseSnapshotStore`.
+"""
 
 import json
 from collections.abc import Sequence
@@ -54,14 +59,43 @@ def materialize_starrocks_read(
     store: DatabaseSnapshotStore,
     first_page: RowRequest | None = None,
 ) -> str:
-    """Read guarded rows and publish a completed snapshot.
+    """Execute a guarded StarRocks read and publish its DuckDB snapshot to `store`.
 
-    The caller owns the source connection. Successful publication transfers the
-    local connection to the store; otherwise it is closed here. An optional
-    first page is validated before publication.
+    Validates `sql` against `database` via `validate_starrocks_read`, describes
+    output columns with a `LIMIT 0` wrapper, and runs a guarded `LIMIT
+    MAX_ROWS + 1` query that lifts any top-level `ORDER BY` (which must
+    reference output column names or 1-based positions) and measures cell and
+    row byte lengths on the server, masking oversized rows to `NULL` before
+    wire transfer.
+
+    Streams rows unbuffered via `SSCursor` into the local DuckDB table in
+    batches of 512, enforcing `database_read_policy` column, row, cell,
+    row-byte, total-byte, and `TOTAL_SECONDS` deadline limits. When `first_page`
+    is given, validates its sorts and filters against the local snapshot before
+    calling `store.publish` so invalid requests do not disturb existing
+    snapshots.
+
+    The caller retains ownership of `connection`. Successful publication
+    transfers ownership of the local DuckDB connection to `store`; any failure
+    closes it here.
 
     Returns:
-        The published result ID, scoped to its owner and database resource.
+        The published `result_id`, scoped to `owner` and `resource_id`.
+
+    Raises:
+        InvalidSqlError: If `sql` violates the read policy, uses non-output
+            `ORDER BY` expressions, has empty/duplicate/conflicting column
+            names, fails `first_page` validation, or triggers a general PyMySQL
+            or DuckDB error.
+        SqlSnapshotTooLargeError: If the result has zero columns or exceeds
+            column, row, cell, row-byte, result-byte, or store snapshot budgets.
+        DatabaseAccessDeniedError: If StarRocks reports access or permission
+            denied.
+        DatabaseQueryInterruptedError: If a PyMySQL error reports a timeout
+            (other than access/permission denied) or the `TOTAL_SECONDS`
+            deadline expires.
+        DatabaseSourceUnavailableError: If PyMySQL raises an operational error
+            other than access denied or timeout.
     """
     normalized = validate_starrocks_read(sql, database)
     result_id = uuid4().hex

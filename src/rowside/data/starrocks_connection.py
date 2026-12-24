@@ -1,4 +1,9 @@
-"""Connect to StarRocks for a single bounded read."""
+"""StarRocks reader connection and server fingerprint helpers (`connect_starrocks`, `is_starrocks_fingerprint`).
+
+Establishes a PyMySQL connection for one bounded read, verifies the remote
+server is StarRocks, pins catalog and database scope, and applies session
+dialect, timeout, and memory limits.
+"""
 
 import re
 from typing import Literal
@@ -24,10 +29,24 @@ def connect_starrocks(
     password: str,
     transport: Literal["starrocks_demo", "verify_full"],
 ) -> Connection:
-    """Check the server identity, then set session read limits.
+    """Connect to StarRocks, verify server identity, and configure session read limits.
+
+    Uses `transport="verify_full"` for full TLS certificate and hostname
+    verification, or `transport="starrocks_demo"` with TLS disabled for local
+    demo use. Connects with `utf8mb4`, `autocommit=True`, and short socket
+    timeouts (5s connect/write, 20s read). Verifies `@@version_comment` and
+    `current_version()` via `is_starrocks_fingerprint`, pins `default_catalog`
+    and `database` (confirming `catalog()` and `database()`), and sets
+    `sql_dialect = 'starrocks'`, `query_timeout = STARROCKS_TIMEOUT_SECONDS`,
+    and `query_mem_limit = STARROCKS_QUERY_MEMORY_BYTES`.
+
+    Closes the connection if any post-connect check or session statement fails;
+    the caller owns closing the returned connection.
 
     Raises:
-        DatabaseSourceUnavailableError: If TLS, identity, or session setup fails.
+        DatabaseSourceUnavailableError: If TCP/TLS connection, StarRocks
+            identity verification, catalog/database scoping, or session setup
+            fails.
     """
     verify_tls = transport == "verify_full"
     try:
@@ -79,7 +98,15 @@ def connect_starrocks(
 
 
 def is_starrocks_fingerprint(comment: object, current: object) -> bool:
-    """Accept the server only when its version comment matches current_version()."""
+    """Return whether `@@version_comment` (`comment`) and `current_version()` (`current`) match StarRocks.
+
+    Accepts two formats when both arguments are strings:
+    - a build fingerprint (`<major>.<minor>.<patch>-<7..40 lowercase hex chars>`) equal
+      to `current` (for example, `"4.0.1-abcdef0"` and `"4.0.1-abcdef0"`), or
+    - a release comment `"StarRocks version <major>.<minor>.<patch>"` where
+      `current` equals that version or starts with `"<version> "` (for example,
+      `"StarRocks version 4.0.1"` and `"4.0.1 abcdef0"`).
+    """
     if not isinstance(comment, str) or not isinstance(current, str):
         return False
     if _BUILD_VERSION.fullmatch(comment):

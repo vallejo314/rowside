@@ -1,6 +1,13 @@
+/** Request-body encoder for initial SQL runs across file and database APIs. */
+
 import { INITIAL_ROW_BLOCK_SIZE, type FileQueryRunRequest, type QueryRunBody } from "./types";
 
-/** Encode the initial query page, grid defaults, and optional file dataset. */
+/**
+ * Build the JSON payload for an initial SQL run starting at `startRow` (default `0`).
+ *
+ * Requests `INITIAL_ROW_BLOCK_SIZE` rows, defaults `sorts` to `[]` and
+ * `filters` to `{}`, and omits `dataset_id` when `datasetId` is falsy.
+ */
 function queryRunBody({ sql, state, datasetId, startRow = 0 }: FileQueryRunRequest): QueryRunBody {
   return {
     sql,

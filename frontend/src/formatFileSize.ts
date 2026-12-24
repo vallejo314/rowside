@@ -1,6 +1,13 @@
+/** Decimal byte-size formatting for file source headers. */
+
 const UNITS = ["bytes", "KB", "MB", "GB", "TB"] as const;
 
-/** Format a byte count with decimal units, capping the unit at TB. */
+/**
+ * Format `bytes` in base-1000 units capped at `TB`, with at most one decimal place.
+ *
+ * Formats the number with `Intl.NumberFormat(locale)` and uses the singular
+ * `"byte"` label when `bytes === 1`.
+ */
 function formatFileSize(bytes: number, locale?: string): string {
   let amount = bytes;
   let unitIndex = 0;

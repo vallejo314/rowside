@@ -1,3 +1,11 @@
+/**
+ * State and request hook for `DatabaseReader`.
+ *
+ * Coordinates resource grants, launch/shared-view bootstrap, per-resource
+ * catalogs, SQL runs, Resume Result flows, saved views, exports, local
+ * recovery checkpoints, and `401`/`404`/`410` error handling.
+ */
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "lodash";
 import { INITIAL_ROW_BLOCK_SIZE, type QueryRunResponse, type ResultViewState } from "../api/types";
@@ -41,8 +49,15 @@ type SourceSelection = { id: string; chosen: boolean; revision?: RecoveryRevisio
 const PREVIOUS_RESULT_NOTICE = "The previous query result is still shown. Export downloads that result.";
 
 /**
- * Coordinate database requests and retain each resource's session state.
- * The reader component owns theme, drawer visibility, and focus.
+ * Manage database reader requests, saved views, recovery checkpoints, and per-resource sessions.
+ *
+ * Retains separate drafts, catalogs, results, and saved views per `(id, kind)`
+ * resource. Evicts sessions when a grant refresh removes access or an endpoint
+ * reports `401` or resource-unavailable `404`. Aborts superseded resume
+ * requests when Run or saved-view open starts. On HTTP `410` for a live
+ * snapshot, clears the expired result while keeping the SQL draft and enables
+ * Resume Result when an active local recovery checkpoint is available. Leaves
+ * theme, drawer visibility, and focus to `DatabaseReader`.
  */
 function useDatabaseReaderSession(token: string, scope?: DatabaseScope, lease?: ViewerRecovery) {
   const [resources, setResources] = useState<DatabaseResource[] | null>(null);

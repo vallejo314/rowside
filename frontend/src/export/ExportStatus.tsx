@@ -1,3 +1,5 @@
+/** Status banner displaying a prepared one-time export download link and copy button. */
+
 import { type RefObject } from "react";
 import { Button, TextInput } from "@mantine/core";
 import { PreparedExport } from "./usePreparedExport";
@@ -11,7 +13,7 @@ type ExportStatusProps = {
   onCopy: () => void;
 };
 
-/** Show the download link for a prepared export. */
+/** Render a ready/copied status banner, selectable read-only download URL input, and `Copy Link` button. */
 function ExportStatus({ prepared, copied, copying, linkInputRef, onCopy }: ExportStatusProps) {
   const format = EXPORT_FORMATS.find(({ value }) => value === prepared.format)?.label ?? prepared.format;
   return (

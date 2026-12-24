@@ -1,3 +1,8 @@
+/**
+ * Top-level file viewer coordinating SQL editing, Table/JSON results,
+ * workbook selection, saved views, exports, and reading-position recovery.
+ */
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Button, Drawer, MantineProvider } from "@mantine/core";
@@ -28,7 +33,14 @@ import { COMPACT_QUERY } from "./viewer/compactReader";
 type ThemeMode = "light" | "dark";
 type ViewerSessionProps = { api: ViewerApi; embedded: boolean; recovery?: ViewerRecovery };
 
-/** Render the selected file with SQL, result views, and export controls. */
+/**
+ * Render the file viewer for `api` (defaulting to `demoApi`).
+ *
+ * Remounts the React Query client and `ViewerController` whenever
+ * `api.state?.sessionKey` changes. Set `embedded` for compact Slack iframe
+ * chrome and pass `recovery` to enable local draft, selection, and scroll
+ * bookmark persistence.
+ */
 function App({
   api = demoApi,
   embedded = false,

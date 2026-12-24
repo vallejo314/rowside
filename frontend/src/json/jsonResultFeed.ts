@@ -1,3 +1,11 @@
+/**
+ * Windowed JSON page feed with a bounded 8-page FIFO cache.
+ *
+ * Keeps up to `MAX_CACHED_JSON_PAGES` (8) decoded pages while retaining line
+ * counts for evicted pages so window-local physical line numbers stay stable
+ * across scrolling and refetches.
+ */
+
 import { type JsonResultPage } from "../api/types";
 
 type JsonFeedRecord = {
@@ -31,14 +39,24 @@ const EMPTY_JSON_FEED: JsonFeed = {
   endOfResult: false,
 };
 
-/** Start at a page boundary and count lines from the window's opening bracket. */
+/**
+ * Create an empty `JsonFeed` window starting at `startRow` (default `0`), with lines numbered from `2`.
+ *
+ * Throws `RangeError` unless `startRow` is a non-negative integer multiple of `JSON_PAGE_SIZE`.
+ */
 function createJsonFeed(startRow = 0): JsonFeed {
   if (!Number.isSafeInteger(startRow) || startRow < 0 || startRow % JSON_PAGE_SIZE !== 0)
     throw new RangeError("A JSON window must start at a nonnegative page boundary.");
   return { ...EMPTY_JSON_FEED, startRow, nextRow: startRow };
 }
 
-/** Add the next server page and retain its line counts after its text is evicted. */
+/**
+ * Append the next sequential `page` to `current`, evicting the oldest cached page past `MAX_CACHED_JSON_PAGES`.
+ *
+ * Retains per-record line counts in `pageLineCounts` even after text is evicted.
+ * Throws `Error(JSON_ROWS_CHANGED_MESSAGE)` if `current` already ended or
+ * `page` violates expected offset or page-size invariants.
+ */
 function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   if (
     current.endOfResult ||
@@ -68,7 +86,12 @@ function appendJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   };
 }
 
-/** Restore an evicted page at its original row and physical line numbers. */
+/**
+ * Refill a previously loaded page in `current`, verifying row count, line counts, and `end_of_result` still match.
+ *
+ * Throws `Error(JSON_ROWS_CHANGED_MESSAGE)` if the refetched page differs from
+ * the recorded window geometry.
+ */
 function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   const pageIndex = (page.start_row - current.startRow) / JSON_PAGE_SIZE;
   const lineCounts = current.pageLineCounts[pageIndex];
@@ -92,7 +115,12 @@ function restoreJsonPage(current: JsonFeed, page: JsonResultPage): JsonFeed {
   return { ...current, pages: _cachePage(current.pages, page.start_row, records) };
 }
 
-/** Refill missing pages near the viewport before loading more rows at the end. */
+/**
+ * Choose the next page start offset to fetch, or `null` if the viewport and prefetch buffer are satisfied.
+ *
+ * Refills missing evicted pages within `[startIndex - prefetchRows, endIndex + prefetchRows]`
+ * before advancing past `feed.nextRow`.
+ */
 function nextJsonPageStart(feed: JsonFeed, startIndex: number, endIndex: number, prefetchRows: number): number | null {
   if (feed.nextRow === feed.startRow) return feed.endOfResult ? null : feed.startRow;
   const firstRow = Math.max(feed.startRow, Math.min(startIndex, feed.nextRow - 1) - prefetchRows);

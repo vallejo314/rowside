@@ -1,3 +1,11 @@
+/**
+ * Lease-scoped `localStorage` recovery checkpoints for the database reader.
+ *
+ * Persists source selection, SQL drafts, and bounded result settings/bookmarks
+ * without storing credentials or result rows, isolating keys per team, user,
+ * exact card, writer instance, and lease reference.
+ */
+
 import type {
   DatabaseLaunch,
   DatabaseResource,
@@ -35,6 +43,15 @@ const WRITER = Math.random().toString(36);
 let sequence = 0;
 let writerSequence = 0;
 
+/**
+ * Create a scoped recovery store for a regular (non-shared) database reader card.
+ *
+ * Returns `null` when `scope`, `lease`, or `launch` is invalid, or when the
+ * launch opens a shared view or pre-selected resource. Isolates keys by team,
+ * user, exact message or launch card, writer instance, and lease reference.
+ * Caps serialized result records at 256 KiB (storing an unavailable marker when
+ * oversized) and ignores storage errors so the reader continues in memory.
+ */
 function createDatabaseRecovery(scope?: DatabaseScope, launch?: DatabaseLaunch, lease?: ViewerRecovery) {
   if (!scope?.team_id || !scope.user_id || !lease || !REFERENCE.test(lease.reference)) return null;
   if (
@@ -117,22 +134,27 @@ function createDatabaseRecovery(scope?: DatabaseScope, launch?: DatabaseLaunch, 
   };
 }
 
+/** Build a JSON key pairing a resource's `id` and engine `kind`. */
 function databaseResourceKey(resource: ResourceIdentity): string {
   return JSON.stringify([resource.id, resource.kind]);
 }
 
+/** Mint a revision token (`at`, `sequence`, `writer`) with a monotonic per-writer sequence for ordering checkpoints. */
 function recoveryRevision(): RecoveryRevision {
   return { at: Date.now(), sequence: ++sequence, writer: WRITER };
 }
 
+/** Remove expired or malformed database recovery records across all leases in `localStorage`. */
 function pruneDatabaseRecovery(): void {
   _prune(PREFIX);
 }
 
+/** Compare two `RecoveryRevision` tokens by timestamp, writer ID, and sequence number. */
 function compareRevisions(left: RecoveryRevision, right: RecoveryRevision): number {
   return left.at - right.at || left.writer.localeCompare(right.writer) || left.sequence - right.sequence;
 }
 
+/** Order two result checkpoints by execution revision first, then checkpoint revision and observation count. */
 function compareResultCheckpoints(
   left: Checkpoint<RecoverableDatabaseResult>,
   right: Checkpoint<RecoverableDatabaseResult>,

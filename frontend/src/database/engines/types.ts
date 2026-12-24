@@ -1,3 +1,5 @@
+/** Engine-specific dialect, catalog grouping, quoting, and saved-view compatibility contract. */
+
 import type { SQLConfig } from "@codemirror/lang-sql";
 import type { DatabaseCatalog, DatabaseResource, DatabaseSavedViewDefinition } from "../types";
 

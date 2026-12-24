@@ -1,3 +1,11 @@
+/**
+ * Browser entry point mounting the embedded Slack viewer, database reader landing,
+ * local demo thread, or default file viewer `<App />`.
+ *
+ * On `/embed/viewer`, extracts and strips the one-time launch ticket from
+ * browser history before rendering `<EmbeddedApp />`.
+ */
+
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

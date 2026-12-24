@@ -1,7 +1,9 @@
+/** Standalone `/reader` browser landing page directing visitors back to Slack. */
+
 import { MantineProvider, Paper, Text } from "@mantine/core";
 import classes from "./ReaderLanding.module.css";
 
-/** Explain the Slack-only entry point when an Item link opens in a browser. */
+/** Render the dark-mode landing message shown when the `/reader` Work Object URL opens outside Slack. */
 function ReaderLanding() {
   return (
     <MantineProvider forceColorScheme="dark">

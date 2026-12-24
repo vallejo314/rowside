@@ -1,3 +1,5 @@
+/** Syntax-highlighted JSON record and array bracket components for `JsonResultView`. */
+
 import { useMemo } from "react";
 import { JsonFeedRecord } from "./jsonResultFeed";
 import { highlightJsonLines, type JsonToken } from "./jsonSyntax";

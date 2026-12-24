@@ -1,9 +1,11 @@
+/** Shared JSON `POST` transport leaving response decoding and error policy to each endpoint. */
+
 type JsonRequestOptions = {
   headers?: Record<string, string>;
   signal?: AbortSignal;
 };
 
-/** Send JSON while leaving response decoding and error policy to the endpoint. */
+/** Send a `POST` request with a JSON-serialized body and `Content-Type: application/json`. */
 async function postJson(
   url: string,
   body: unknown,

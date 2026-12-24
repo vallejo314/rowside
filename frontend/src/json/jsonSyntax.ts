@@ -1,3 +1,5 @@
+/** Lezer-based JSON line highlighting that preserves raw numeric text. */
+
 import { jsonLanguage } from "@codemirror/lang-json";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
 

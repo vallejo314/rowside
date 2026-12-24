@@ -1,3 +1,7 @@
+/**
+ * Database reader scroll and position tracking across compact outer scrolling and Table/JSON panes.
+ */
+
 import { useCallback, useLayoutEffect, useRef, type SyntheticEvent } from "react";
 import type { DatabaseReadingPosition, RecoveryRevision } from "../database/types";
 import type { GridPosition, JsonPosition } from "../viewer/types";
@@ -24,6 +28,15 @@ const SCROLL_KEYS = new Set([
   " ",
 ]);
 
+/**
+ * Track and restore outer compact-page scroll plus Table/JSON bookmarks for one database result `key`.
+ *
+ * Timestamps user scroll/pointer/keyboard input via `noteInput` so passive
+ * resize callbacks and programmatic scroll restorations do not emit checkpoints
+ * or overwrite newer bookmarks. Once the user manually scrolls the outer page
+ * for `key`, explicit `restorePage()` calls stop overriding it (while
+ * `ResizeObserver` continues syncing to the latest saved page position).
+ */
 function useDatabaseReaderPosition({ key, enabled, compact, getPagePosition, observe }: PositionOptions) {
   const mainRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);

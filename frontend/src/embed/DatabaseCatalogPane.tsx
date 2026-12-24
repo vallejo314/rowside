@@ -1,3 +1,11 @@
+/**
+ * Collapsible database catalog explorer pane.
+ *
+ * Displays searchable schemas, tables, views, and columns with toolbar
+ * controls, a table `Query...` context menu, and `Use Query` starter SQL
+ * insertion.
+ */
+
 import { useEffect, useMemo, useState } from "react";
 import {
   ActionIcon,
@@ -37,7 +45,12 @@ type TreeContentProps = Pick<
   onMenuChange: (opened: boolean) => void;
 };
 
-/** Browse database relations and prepare a query for the selected target. */
+/**
+ * Render the database schema explorer pane with loading/error states, search, and query triggers.
+ *
+ * Restores tree search, expanded, and selected state from `initialState` and
+ * reports updates via `onStateChange`.
+ */
 function DatabaseCatalogPane({
   sourceLabel,
   engine,

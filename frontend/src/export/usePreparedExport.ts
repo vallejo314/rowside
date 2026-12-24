@@ -1,3 +1,7 @@
+/**
+ * Export link preparation, expiry tracking, invalidation, and clipboard copying.
+ */
+
 import dayjs from "dayjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ExportFormat, ResultApi, ResultViewState } from "../api/types";
@@ -14,7 +18,16 @@ const EXPIRED_EXPORT_MESSAGE = "This export link expired. Prepare the export aga
 // Browser timeout delays must fit a signed 32-bit millisecond value.
 const MAX_TTL_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
 
-/** Track a prepared download across query changes and clipboard requests. */
+/**
+ * Manage preparing, expiring, invalidating, and copying one-time export links for `(resultId, gridState)`.
+ *
+ * Validates that `download_path` stays same-origin under `/api/` (no
+ * backslashes, spaces, or ASCII control characters) and that
+ * `expires_in_seconds` is a positive integer fitting a 32-bit timer. Aborts
+ * in-flight requests on `invalidate()` or unmount, hides links once `resultId`
+ * or `gridState` changes, and tries `document.execCommand("copy")` before
+ * falling back to `navigator.clipboard.writeText`.
+ */
 function usePreparedExport(
   api: Pick<ResultApi, "fetchExport">,
   resultId: string | undefined,

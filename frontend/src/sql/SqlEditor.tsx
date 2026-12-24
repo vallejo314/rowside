@@ -1,3 +1,8 @@
+/**
+ * CodeMirror SQL editor with schema completion, `Ctrl+Enter` execution, and
+ * microtask-coalesced draft updates that suppress `ExternalChange` parent echoes.
+ */
+
 import { insertNewlineKeepIndent } from "@codemirror/commands";
 import { type SQLConfig } from "@codemirror/lang-sql";
 import CodeMirror, { EditorView, ExternalChange, keymap, Prec } from "@uiw/react-codemirror";
@@ -33,7 +38,14 @@ const EDITOR_EXTENSIONS = [
 ];
 const EMPTY_SQL_CONFIG: SQLConfig = {};
 
-/** Edit and run a SQL SELECT with completion from the current source schema. */
+/**
+ * Render the SQL editor with `Reset`, `Run` (`Ctrl+Enter`), and schema-aware completion.
+ *
+ * Uses `sqlConfig` directly when provided; otherwise fetches schema via
+ * `fetchSchema` (defaulting to `fetchDemoSchema`) with abort-on-change and a
+ * `Retry Suggestions` control on failure. When `focusOnMount` is set, focuses
+ * the section heading on mount.
+ */
 function SqlEditor({
   mode,
   sqlDraft,

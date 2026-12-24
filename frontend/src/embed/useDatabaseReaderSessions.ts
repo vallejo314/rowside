@@ -1,3 +1,10 @@
+/**
+ * Per-resource database session map and empty-state defaults.
+ *
+ * Holds drafts, catalogs, results, and saved views keyed by resource identity
+ * with synchronous ref reads and grant-allowlist pruning.
+ */
+
 import { useCallback, useRef, useState } from "react";
 import type { ResultViewState } from "../api/types";
 import type { DatabaseReaderSession, DatabaseReadingPosition } from "../database/types";
@@ -25,7 +32,13 @@ const EMPTY_SESSION: DatabaseReaderSession = {
   notice: null,
 };
 
-/** Store drafts and results by resource ID, applying updates to the latest session. */
+/**
+ * Maintain a map of per-resource `DatabaseReaderSession` entries and return the active entry for `selectedId`.
+ *
+ * `getSession` reads the latest map synchronously via a ref. `updateSession`
+ * ignores updates for keys excluded by the last `retainSessions(keys)` call.
+ * `retainSessions` prunes dropped resources from both the ref and state.
+ */
 function useDatabaseReaderSessions(selectedId: string) {
   const [sessions, setSessions] = useState(() => new Map<string, DatabaseReaderSession>());
   const currentSessions = useRef(sessions);

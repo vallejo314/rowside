@@ -1,3 +1,10 @@
+/**
+ * Catalog tree transformation for `DatabaseCatalogPane`.
+ *
+ * Groups flat `DatabaseColumn` metadata into Mantine `TreeNodeData` nodes,
+ * node metadata, query targets, and default expanded paths.
+ */
+
 import type { TreeNodeData } from "@mantine/core";
 import type { DatabaseCatalog, DatabaseColumn, DatabaseQueryTarget } from "../database/types";
 import type { DatabaseEngine } from "../database/engines";
@@ -25,7 +32,14 @@ type DatabaseTreeOptions = {
   grouping: DatabaseEngine["catalogGrouping"];
 };
 
-/** Build catalog nodes and query targets in their metadata order. */
+/**
+ * Build filtered Mantine tree nodes, metadata, query targets, and default expanded keys from `catalog`.
+ *
+ * Preserves server column ordering and filters relations case-insensitively by
+ * schema, relation, or column name. Maps both relation and column nodes to
+ * `queryTargets`, grouping under `Schemas` (`"schema"`) or directly under the
+ * database (`"database"`).
+ */
 function buildDatabaseTree({ catalog, sourceLabel, search, grouping }: DatabaseTreeOptions): ExplorerData {
   const meta = new Map<string, NodeMeta>();
   const queryTargets = new Map<string, DatabaseQueryTarget>();

@@ -1,6 +1,14 @@
+/** Local demo shared-reply fetcher with viewer-path validation. */
+
 import type { DemoThreadReply } from "./types";
 
-/** Read local thread replies with checked viewer paths. */
+/**
+ * Fetch synthetic shared-view thread replies from `/api/example/shared-replies`.
+ *
+ * Validates that every reply has string `ts` and `text` fields and a
+ * `viewer_path` matching `/?shared_view=<32 lowercase hex chars>`, throwing
+ * `Error` on non-OK HTTP responses or malformed payloads.
+ */
 async function fetchDemoThreadReplies(signal?: AbortSignal): Promise<DemoThreadReply[]> {
   const response = await fetch("/api/example/shared-replies", { signal });
   if (!response.ok) throw new Error("Could not read the example thread.");

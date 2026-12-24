@@ -1,3 +1,7 @@
+/**
+ * Slack iframe entry component handling launch exchange and file-vs-database routing.
+ */
+
 import { useEffect, useMemo, useState } from "react";
 import { Button, MantineProvider } from "@mantine/core";
 import { App } from "../App";
@@ -9,7 +13,13 @@ type EmbeddedAppProps = { ticket: string | null; reference?: string | null };
 
 let launchExchange: { ticket: string | null; reference: string | null; exchange: LaunchExchange } | null = null;
 
-/** Retire the current viewer when its ticket or launch reference changes. */
+/**
+ * Mount an embedded Slack viewer session for `ticket` and/or `reference`, remounting if either changes.
+ *
+ * Shares one `LaunchExchange` across React Strict Mode effect replays and keeps
+ * the bearer token in memory. Renders a `Retry Opening` button disabled until
+ * `LaunchError.retryAt` when a failure is retryable.
+ */
 function EmbeddedApp({ ticket, reference = null }: EmbeddedAppProps) {
   return <EmbeddedLaunch key={JSON.stringify([ticket, reference])} ticket={ticket} reference={reference} />;
 }

@@ -1,3 +1,10 @@
+/**
+ * CodeMirror SQL schema completion adapters.
+ *
+ * Turns file schemas and database catalogs into dialect-aware `SQLConfig`
+ * objects whose completions insert properly escaped quoted identifiers.
+ */
+
 import { schemaCompletionSource, sql, StandardSQL, type SQLConfig } from "@codemirror/lang-sql";
 import type { Completion, CompletionSource } from "@codemirror/autocomplete";
 import { type ResultSchema } from "../api/types";
@@ -10,7 +17,11 @@ type SchemaNamespace = { self: IdentifierCompletion; children: Record<string, Ta
 
 const RAW_IDENTIFIER = Symbol("sqlIdentifier");
 
-/** Expose the selected dataset's columns under the editor's data table. */
+/**
+ * Build a CodeMirror `SQLConfig` exposing `schema.columns` under the default `data` table.
+ *
+ * Throws `Error` if `schema.columns` is missing or contains non-string column metadata.
+ */
 function sqlConfigForSchema(schema: ResultSchema): SQLConfig {
   if (
     !schema ||
@@ -30,7 +41,12 @@ function sqlConfigForSchema(schema: ResultSchema): SQLConfig {
   };
 }
 
-/** Group literal schema and table names using the selected engine's identifier quotes. */
+/**
+ * Build a dialect-aware `SQLConfig` grouping `catalog.columns` by schema and table.
+ *
+ * Uses `engine.editorDialect`'s identifier quote character (defaulting to `"`)
+ * and sets `defaultSchema` from `engine.defaultSchema(catalog)`.
+ */
 function sqlConfigForDatabaseCatalog(catalog: DatabaseCatalog, engine: DatabaseEngine): SQLConfig {
   const schemas: Record<string, SchemaNamespace> = Object.create(null);
   const quote = engine.editorDialect?.spec.identifierQuotes?.[0] ?? '"';
@@ -52,7 +68,12 @@ function sqlConfigForDatabaseCatalog(catalog: DatabaseCatalog, engine: DatabaseE
   };
 }
 
-/** Keep CodeMirror's SQL parsing while inserting metadata names as quoted identifiers. */
+/**
+ * Create CodeMirror SQL extensions whose completions preserve escaped quoted identifiers.
+ *
+ * Wraps `schemaCompletionSource` so completions triggered inside opening quotes
+ * still apply doubled-quote escaping from the original identifier name.
+ */
 function sqlWithSchemaCompletion(config: SQLConfig) {
   if (!config.schema) return [sql(config)];
   const dialect = config.dialect ?? StandardSQL;

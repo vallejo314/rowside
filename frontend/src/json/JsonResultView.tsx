@@ -1,3 +1,11 @@
+/**
+ * Virtualized JSON result viewer backed by `react-virtuoso`.
+ *
+ * Streams paginated JSON records with window-local line numbering, restores
+ * saved reading positions, handles shortened results with a reset notice, and
+ * pauses fetches while hidden.
+ */
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@mantine/core";
 import { Virtuoso, type Components, type ListRange } from "react-virtuoso";
@@ -52,7 +60,13 @@ const JSON_COMPONENTS: Components<JsonFeedRecord, JsonDisplayContext> = {
   Footer: JsonDocumentFooter,
 };
 
-/** Reset the reader when its result, grid settings, or restore request changes. */
+/**
+ * Render a virtualized JSON array view for `resultId`, resetting when `resultId`, `gridState`, or `restoreKey` changes.
+ *
+ * Starts at the `JSON_PAGE_SIZE` boundary containing `initialPosition.row`. If
+ * a resumed nonzero window returns an empty final page, resets to row `0` with
+ * a shortened-result notice; offers `Start From Beginning` whenever `startRow > 0`.
+ */
 function JsonResultView(props: JsonResultViewProps) {
   return <JsonResultSession key={JSON.stringify([props.resultId, props.gridState, props.restoreKey])} {...props} />;
 }

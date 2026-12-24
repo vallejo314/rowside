@@ -1,3 +1,10 @@
+/**
+ * Fractional scroll-anchor tracking for the virtualized JSON reader.
+ *
+ * Preserves the visible object and fractional offset across width/height
+ * resizes and tab visibility toggles while deferring to user scroll input.
+ */
+
 import { useCallback, useLayoutEffect, useRef, type UIEvent } from "react";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { JsonPosition } from "../viewer/types";
@@ -11,7 +18,14 @@ type JsonPositionOptions = {
 };
 type PendingPosition = "restore" | "restore-after-scroll" | "capture" | null;
 
-/** Keep the same fraction of an object in view when its text wraps differently. */
+/**
+ * Track and restore a `JsonPosition` anchor across resizes, tab switches, and Virtuoso re-renders.
+ *
+ * Schedules restore/capture work in `requestAnimationFrame`, ignores scroll
+ * events matching its own programmatic scroll adjustments, defers resize
+ * restoration until active scrolling settles, and cancels pending restores on
+ * `interrupt()`.
+ */
 function useJsonPosition({
   initialPosition,
   startRow,
@@ -165,7 +179,12 @@ function useJsonPosition({
   return { virtuosoRef, scrollerRef, interrupt, onScroll, onScrollingChange, refresh };
 }
 
-/** Measure the first visible object, excluding Virtuoso's buffered rows. */
+/**
+ * Measure the first visible `[data-json-row]` element in `scroller`, excluding Virtuoso's upper overscan buffer.
+ *
+ * Clamps the returned fractional `offset` to `[0, 0.999999]`, or returns `null`
+ * if no rendered record intersects the viewport.
+ */
 function readJsonPosition(scroller: HTMLElement): JsonPosition | null {
   const viewport = scroller.getBoundingClientRect();
   const top = viewport.top;

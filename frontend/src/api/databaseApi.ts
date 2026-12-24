@@ -1,3 +1,10 @@
+/**
+ * Authenticated HTTP client for database catalogs, SQL queries, and exports.
+ *
+ * Binds database endpoints to an in-memory bearer token and routes expired
+ * snapshots (`410`) and revoked grants (`401`/`404`) through callbacks.
+ */
+
 import {
   type ExportRequest,
   type ExportLink,
@@ -16,7 +23,13 @@ import type { DatabaseResource, DatabaseCatalog, DatabaseQueryApi } from "../dat
 
 type DatabaseAccessError = (status: 401 | 404) => void;
 
-/** Create a query client for one database resource using the given bearer token. */
+/**
+ * Create a query client for one database resource using an in-memory bearer token.
+ *
+ * Calls `onResultExpired(resultId)` when a result-bound query POST returns HTTP
+ * `410` while not aborted, and forwards `401` or resource-unavailable `404`
+ * failures to `onAccessError` before rejecting.
+ */
 function createDatabaseApi(
   token: string,
   resourceId: string,
@@ -61,6 +74,7 @@ function createDatabaseApi(
   };
 }
 
+/** Fetch the database resources granted to the authenticated Slack user. */
 async function fetchDatabaseResources(token: string, signal?: AbortSignal): Promise<DatabaseResource[]> {
   return readMetadataResponse(
     await fetch("/api/viewer/database/resources", {
@@ -70,6 +84,12 @@ async function fetchDatabaseResources(token: string, signal?: AbortSignal): Prom
   );
 }
 
+/**
+ * Forward `401` or resource-unavailable `404` `ApiRequestError`s to `onAccessError` when not aborted, then rethrow.
+ *
+ * Only `404` errors whose message is `"Database resource is unavailable"` trigger
+ * `onAccessError`; other `404` responses pass through untouched.
+ */
 async function reportDatabaseAccessError<T>(
   request: Promise<T>,
   onAccessError?: DatabaseAccessError,

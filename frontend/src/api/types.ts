@@ -1,3 +1,10 @@
+/**
+ * Shared viewer HTTP request, response, filter, and export type definitions and constants.
+ *
+ * Defines `ViewerApi`, `ResultApi`, `EXPORT_FORMATS`, and row/value limits
+ * aligned with the backend domain schemas.
+ */
+
 import type { WorkbookApi, WorkbookDataset } from "../workbook/types";
 import type { SavedViewDefinition, ViewerStateApi } from "../viewer/types";
 

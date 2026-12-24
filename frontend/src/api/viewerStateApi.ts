@@ -1,3 +1,7 @@
+/**
+ * Saved-view and viewer-preference HTTP client shared by the local demo and hosted viewer.
+ */
+
 import type {
   DeletedView,
   Preferences,
@@ -11,7 +15,13 @@ import { postJson } from "./jsonRequest";
 
 let sessionSequence = 0;
 
-/** Keep the demo and authenticated host on the same metadata contract. */
+/**
+ * Create a `ViewerStateApi` bound to `prefix` and optional auth headers.
+ *
+ * Assigns a unique monotonic `sessionKey` per call so React can remount viewer
+ * state when switching API instances, and appends `initialSharedView` as
+ * `?shared_view=...` on `load()` when provided.
+ */
 function createViewerStateApi(
   prefix: string,
   authorization: Record<string, string> = {},

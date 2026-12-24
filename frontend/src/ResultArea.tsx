@@ -1,3 +1,5 @@
+/** Two-slot result region separating query feedback banners from result controls and views. */
+
 import { type ReactNode } from "react";
 
 type ResultAreaProps = {
@@ -5,7 +7,7 @@ type ResultAreaProps = {
   children: ReactNode;
 };
 
-/** Keep query feedback and result actions in separate slots. */
+/** Render query `feedback` and result `children` in distinct slots, or `null` when both are empty. */
 function ResultArea({ feedback, children }: ResultAreaProps) {
   if (!feedback && !children) return null;
 

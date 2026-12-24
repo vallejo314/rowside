@@ -1,3 +1,10 @@
+/**
+ * Database reader domain, saved-view, recovery, session, and API client type definitions.
+ *
+ * Shared across database engines, catalog/explorer UI, local recovery storage,
+ * and authenticated database API clients.
+ */
+
 import type { ResultApi, QueryRunResponse, QueryRunRequest, ResultViewState } from "../api/types";
 import type {
   ColumnLayout,

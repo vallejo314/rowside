@@ -1,3 +1,7 @@
+/**
+ * Authenticated `/api/viewer/*` transport implementing `ViewerApi` for Slack embeds.
+ */
+
 import {
   type ResultSchema,
   type HostedSourceInfo,
@@ -13,7 +17,12 @@ import { createViewerStateApi } from "./viewerStateApi";
 import { postJson } from "./jsonRequest";
 import { queryRunBody } from "./queryRun";
 
-/** Bind all hosted viewer requests to one in-memory bearer token. */
+/**
+ * Create a hosted `ViewerApi` client authenticated with an in-memory bearer token.
+ *
+ * Tags `/api/viewer/source` responses with `kind: "viewer_file"` and decodes
+ * export links through `readExportLink`.
+ */
 function createHostedApi(token: string): ViewerApi {
   const authorization = { Authorization: `Bearer ${token}` };
   return {

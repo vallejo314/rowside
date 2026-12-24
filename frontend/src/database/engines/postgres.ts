@@ -1,6 +1,14 @@
+/** PostgreSQL engine definition for the database reader and SQL editor. */
+
 import { PostgreSQL } from "@codemirror/lang-sql";
 import type { DatabaseEngine } from "./types";
 
+/**
+ * PostgreSQL engine config using double-quoted `schema.relation` starter queries.
+ *
+ * Groups the catalog by schema (defaulting to `"demo"` when present) and
+ * accepts version-2 or PostgreSQL version-3 database saved views.
+ */
 const postgresEngine: DatabaseEngine = {
   kind: "postgres",
   readerTitle: "PostgreSQL Reader",

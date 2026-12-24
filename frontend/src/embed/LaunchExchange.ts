@@ -1,3 +1,11 @@
+/**
+ * Embedded viewer launch ticket exchange and session-resume state machine.
+ *
+ * Exchanges a one-time Slack launch ticket for an in-memory bearer token, or
+ * resumes an existing session by launch reference, then confirms scope via
+ * `GET /api/viewer/session` and computes `Retry-After` backoff windows.
+ */
+
 import dayjs from "dayjs";
 import type { ViewerRecovery } from "../viewer/types";
 import type { DatabaseScope } from "../database/types";
@@ -12,6 +20,7 @@ const CONFIRM_FAILED = "The viewer session could not be confirmed. Try again.";
 const SESSION_UNAVAILABLE = "The viewer session expired or cannot be restored. Reopen the Rowside card in Slack.";
 const LAUNCH_REFERENCE_PATTERN = /^[a-f0-9]{64}$/;
 
+/** Launch failure carrying an optional `retryAt` epoch millisecond timestamp when retryable. */
 class LaunchError extends Error {
   constructor(
     message: string,
@@ -21,7 +30,16 @@ class LaunchError extends Error {
   }
 }
 
-/** Retain a received bearer and share each attempt across concurrent callers. */
+/**
+ * Deduplicated launch-ticket exchange and session confirmation controller.
+ *
+ * Shares one in-flight `open()` promise across concurrent callers. When a
+ * ticket POST returns `401` and its SHA-256 digest matches the launch
+ * `reference`, clears the spent ticket and falls back to
+ * `POST /api/viewer/session/<reference>/resume`. Ticket POSTs are only
+ * retryable on `503` (`viewer_capacity`), while session resume and confirmation
+ * retry transient network or server errors without re-posting the ticket.
+ */
 class LaunchExchange {
   private _attempt: Promise<ViewerLaunch> | null = null;
   private _credentials: ViewerCredentials | null = null;
@@ -32,11 +50,12 @@ class LaunchExchange {
     private readonly _reference: string | null = null,
   ) {}
 
+  /** Start the launch exchange once, or return the active or settled attempt. */
   open(): Promise<ViewerLaunch> {
     return this._attempt ?? this._start();
   }
 
-  /** Retry POSTs only after a known capacity refusal; reuse the bearer for retryable lookups. */
+  /** Start a new attempt when the previous failure is retryable and `Date.now() >= retryAt`, else return `open()`. */
   retry(): Promise<ViewerLaunch> {
     const retryAt = this._failure?.retryAt;
     if (retryAt !== undefined && retryAt !== null && Date.now() >= retryAt) return this._start();

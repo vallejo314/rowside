@@ -1,3 +1,8 @@
+/**
+ * Embedded SQL database reader UI combining catalog browsing, SQL editing,
+ * Table/JSON result views, saved views, exports, and responsive drawers.
+ */
+
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import _ from "lodash";
 import { Button, Drawer, Loader, LoadingOverlay, MantineProvider, Skeleton, TextInput } from "@mantine/core";
@@ -25,7 +30,12 @@ type DatabaseReaderProps = { token: string; scope?: DatabaseScope; recovery?: Vi
 
 const NARROW_QUERY = "(max-width: 64rem)";
 
-/** Reset database state when the authorization token changes. */
+/**
+ * Render the authenticated database reader, resetting session state whenever `token` changes.
+ *
+ * Retains per-resource drafts, catalogs, and results while switching among
+ * granted PostgreSQL and StarRocks resources under the same bearer `token`.
+ */
 function DatabaseReader(props: DatabaseReaderProps) {
   return <DatabaseReaderSession key={props.token} {...props} />;
 }

@@ -1,3 +1,10 @@
+/**
+ * Database saved-view persistence and launch-context HTTP client.
+ *
+ * Scopes saved-view CRUD and sharing endpoints to one database resource and
+ * forwards `401` / resource-unavailable `404` errors via `reportDatabaseAccessError`.
+ */
+
 import type { DeletedView } from "../viewer/types";
 import type {
   DatabaseStateApi,
@@ -10,7 +17,12 @@ import { readMetadataResponse } from "./responses";
 import { postJson } from "./jsonRequest";
 import { reportDatabaseAccessError, type DatabaseAccessError } from "./databaseApi";
 
-/** Create a saved-view client for one database resource using the given bearer token. */
+/**
+ * Create a saved-view state client for one database resource using an in-memory bearer token.
+ *
+ * Routes `401` and resource-unavailable `404` failures on all requests (when not
+ * aborted on `load` / `getShared`) to `onAccessError` before rejecting.
+ */
 function createDatabaseStateApi(
   token: string,
   resourceId: string,
@@ -47,6 +59,7 @@ function createDatabaseStateApi(
   };
 }
 
+/** Fetch the initial database resource, thread context, and shared-view target for this launch. */
 async function fetchDatabaseLaunch(token: string, signal?: AbortSignal): Promise<DatabaseLaunch> {
   return readMetadataResponse(
     await fetch("/api/viewer/database/launch", {

@@ -1,3 +1,7 @@
+/**
+ * Unauthenticated local demo routes implementing `ViewerApi` over `/api/example/*`.
+ */
+
 import {
   type DemoSourceInfo,
   type ResultSchema,
@@ -63,7 +67,12 @@ async function fetchDemoExport({ format, resultId, state }: ExportRequest, signa
   return readExportLink(response);
 }
 
-/** Keep the generated-file demo on its existing API routes. */
+/**
+ * Local demo `ViewerApi` instance pinned to `/api/example`.
+ *
+ * Captures any `shared_view` query parameter from `window.location.search` at
+ * module initialization for `state.load()`.
+ */
 const demoApi: ViewerApi = {
   state: createViewerStateApi(
     "/api/example",

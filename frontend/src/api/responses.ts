@@ -1,10 +1,20 @@
+/**
+ * Response decoders and HTTP error classes shared across viewer API clients.
+ *
+ * Normalizes FastAPI `detail` payloads (string, object `message`, or
+ * `excel_import` failure detail) and distinguishes expired SQL snapshots from
+ * general request errors.
+ */
+
 import _ from "lodash";
 import type { ExportLink } from "./types";
 
 const EXPIRED_RESULT_MESSAGE = "This SQL result expired. Run the query again.";
 
+/** Thrown when a server-side SQL snapshot expired (`HTTP 410` outside `excel_import` errors). */
 class ExpiredResultError extends Error {}
 
+/** HTTP error carrying the server's status code and extracted detail message. */
 class ApiRequestError extends Error {
   constructor(
     message: string,
@@ -14,7 +24,13 @@ class ApiRequestError extends Error {
   }
 }
 
-/** Decode an API response and surface a useful expired-result message. */
+/**
+ * Decode a query-endpoint JSON response, throwing `ExpiredResultError` or `ApiRequestError` on failure.
+ *
+ * Throws `ExpiredResultError` on HTTP `410` unless `detail.kind === "excel_import"`
+ * (which falls through as `ApiRequestError`), and surfaces a service-unavailable
+ * fallback message when a `404` body carries no detail.
+ */
 async function readQueryResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
@@ -30,7 +46,7 @@ async function readQueryResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** Decode metadata JSON and surface server-provided error messages. */
+/** Decode a metadata-endpoint JSON response, throwing `ApiRequestError` with server detail on failure. */
 async function readMetadataResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
@@ -40,6 +56,12 @@ async function readMetadataResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/**
+ * Decode a prepared export-link response, detecting outdated backend servers before `readQueryResponse`.
+ *
+ * Rejects with restart guidance if an older backend returns a successful
+ * `text/csv` response or a `422` `literal_error` on `["path", "format"]`.
+ */
 async function readExportLink(response: Response): Promise<ExportLink> {
   if (response.ok && response.headers.get("Content-Type")?.toLowerCase().startsWith("text/csv")) {
     throw new Error("Restart hosted-demo to enable export downloads, then reopen the file card.");

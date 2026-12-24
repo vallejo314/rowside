@@ -1,4 +1,8 @@
-"""Run a fixed synthetic read through the isolated PostgreSQL worker."""
+"""Standalone smoke-test CLI for the isolated local PostgreSQL worker.
+
+Runs a fixed 5-row query against the `demo-analytics` resource in
+`.tools/db-resources.local.json` and closes the container session when done.
+"""
 
 import asyncio
 from pathlib import Path
@@ -15,7 +19,15 @@ REGISTRY = Path(".tools/db-resources.local.json")
 
 
 def main() -> None:
-    """Print five seeded orders without opening a persistent hosted service."""
+    """Run a 5-row smoke query against `demo-analytics` and print the rows and snapshot ID.
+
+    Loads `.tools/db-resources.local.json`, requires `demo-analytics` with
+    `transport="isolated_local"`, starts a short-lived
+    `DatabaseContainerSession`, and closes it in `finally`. Raises `ValueError`
+    if the resource registry or its secret file is missing or invalid,
+    `TimeoutError` on startup or query timeout, or `RuntimeError` if
+    `demo-analytics` is unconfigured or the worker returns an error.
+    """
     asyncio.run(_run())
 
 

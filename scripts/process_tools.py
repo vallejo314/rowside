@@ -1,4 +1,8 @@
-"""Start and stop related local demo servers as process groups."""
+"""Cross-platform process-group lifecycle and port parsing helpers for local demo launchers.
+
+Provides `spawn`, `stop`, and `port_from_env` so multi-server dev scripts start
+and tear down child trees together on Windows and POSIX.
+"""
 
 import os
 import signal
@@ -9,7 +13,11 @@ from pathlib import Path
 
 
 def spawn(command: list[str], *, cwd: Path, env: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:
-    """Start a local server in a separate process group."""
+    """Start `command` in its own process group with `stdin` redirected to `DEVNULL`.
+
+    Uses `CREATE_NEW_PROCESS_GROUP` on Windows and `start_new_session=True` on
+    POSIX so `stop()` can signal the full child process tree.
+    """
     if sys.platform == "win32":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
@@ -25,7 +33,13 @@ def spawn(command: list[str], *, cwd: Path, env: Mapping[str, str] | None = None
 
 
 def stop(processes: list[subprocess.Popen[bytes]]) -> None:
-    """Signal each server group, then reap the direct child processes."""
+    """Signal each process group to shut down, wait up to 5 s, then force-kill stragglers.
+
+    Sends `CTRL_BREAK_EVENT` on Windows or `SIGTERM` to the process group on
+    POSIX, falling back to `terminate()` on `OSError` if the child is still
+    alive. Timed-out processes escalate to `taskkill /T /F` on Windows or
+    `SIGKILL` on POSIX before each child is reaped.
+    """
     for process in processes:
         try:
             if sys.platform == "win32":
@@ -47,7 +61,11 @@ def stop(processes: list[subprocess.Popen[bytes]]) -> None:
 
 
 def port_from_env(name: str, default: int, values: Mapping[str, str] | None = None) -> int:
-    """Read a valid TCP port or raise a clear configuration error."""
+    """Parse a TCP port in `1..65535` from `values` (or `os.environ`), falling back to `default` when unset.
+
+    Raises:
+        ValueError: If the configured value is not an integer in `1..65535`.
+    """
     source = os.environ if values is None else values
     value = source.get(name, str(default))
     try:

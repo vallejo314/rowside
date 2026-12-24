@@ -1,4 +1,10 @@
-"""Run the hosted-flow pilot API and Docker supervisor on loopback."""
+"""Loopback launcher for the hosted Slack pilot API and private worker supervisor.
+
+Starts both Uvicorn services with access logging disabled (keeping OAuth codes
+and launch tickets out of logs), passes a stripped environment without Slack or
+viewer credentials to the supervisor, and stops both process groups together on
+exit.
+"""
 
 import argparse
 import json
@@ -51,7 +57,20 @@ _SUPERVISOR_HOST_KEYS = (
 
 
 def main() -> int:
-    """Start both pilot services until interrupted or one process exits."""
+    """Run the hosted pilot API and worker supervisor until interrupted or either exits.
+
+    Supports `--env-file` for an isolated profile and `--dry-run` to print a
+    credential-free JSON summary and return `0`. Live runs require a built
+    frontend (`ROWSIDE_FRONTEND_DIST/index.html`), create runtime directories
+    (`0o700`), and generate ephemeral signing/supervisor tokens when unset.
+    Discovers the workspace via `auth.test` (checking `ROWSIDE_TEAM_ID` if
+    set), then starts both Uvicorn processes on `127.0.0.1`.
+
+    Returns `130` on `KeyboardInterrupt` or the exiting child's nonzero status
+    (mapping exit `0` to `1`), stopping both process groups in `finally`.
+    Raises `ValueError` for invalid or missing settings or an unbuilt frontend,
+    and `RuntimeError` if Slack workspace discovery fails.
+    """
     parser = argparse.ArgumentParser(description="Run the hosted Rowside pilot")
     parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
     parser.add_argument(

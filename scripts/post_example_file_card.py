@@ -1,4 +1,9 @@
-"""Upload a synthetic file and reply to its Slack post with a Work Object card."""
+"""Slack CLI for uploading a synthetic fixture and replying with its Work Object file card.
+
+Generates Parquet, CSV, JSON, or XLSX demo data, uploads it via
+`files_upload_v2`, polls for the channel share timestamp, and posts a thread
+reply carrying `file_card_metadata`.
+"""
 
 import argparse
 import re
@@ -30,7 +35,26 @@ _SHARE_RETRY_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Upload a new fixture as a Slack post and reply with its Work Object card."""
+    """Generate, upload, and attach a Work Object card for a synthetic fixture.
+
+    Parses `argv` (or `sys.argv[1:]`) for optional `channel_id` (defaulting to
+    the last recorded card or upload record), `--format` (`parquet`, `csv`,
+    `json`, `xlsx`), `--dry-run`, and `--env-file`. `--dry-run` writes the
+    local fixture and prints its size and destination channel without
+    contacting Slack or requiring `ROWSIDE_PUBLIC_ORIGIN` / `SLACK_BOT_TOKEN`.
+
+    Live runs require a valid `ROWSIDE_PUBLIC_ORIGIN` and `xoxb-` bot token.
+    They persist intermediate states (`uploading`, `uploaded`, `card_pending`,
+    `posted`) in `example-file-card.json` and file history in
+    `example-<format>-upload.json`. After uploading, the CLI polls `files.info`
+    briefly for the share message timestamp and replies in that thread with
+    `file_card_metadata`.
+
+    Raises:
+        ValueError: If `--env-file`, the channel ID, origin, or bot token is
+            missing or invalid.
+        RuntimeError: If upload, share-post lookup, or card posting fails.
+    """
     parser = argparse.ArgumentParser(
         prog="pixi run post-example-card file", description="Post a synthetic file and its Work Object card"
     )

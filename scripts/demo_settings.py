@@ -1,4 +1,9 @@
-"""Prepare local demo credentials and reader-file mount paths."""
+"""Local demo `.env` and reader secret mount-path bootstrapper (`prepare_local_settings`).
+
+Migrates legacy `.tools` demo passwords once, syncs host UID/GID settings,
+validates reader passwords, and creates missing secret mount files before
+Docker Compose runs.
+"""
 
 import os
 import re
@@ -12,13 +17,26 @@ from sql.starrocks_demo.reader_password import validate_reader_password
 
 
 def prepare_local_settings(root: Path) -> None:
-    """Prepare private settings and reader-file mount paths for a checkout.
+    """Prepare private `.tools` state, `.env` overrides, and reader secret mount paths under `root`.
 
-    Validate passwords and mount paths before updating .env. Preserve existing
-    reader files; Compose setup refreshes their contents.
+    Creates `<root>/.tools` (`0o700` on POSIX) and imports legacy password files
+    into `.env` once until `.tools/.compose-migrated` exists; after migration,
+    `.tools/pg-demo.env`'s admin password is still checked against the retained
+    database volume. Validates host UID/GID settings, reader passwords
+    (`ROWSIDE_PG_READER_PASSWORD` >= 16 chars and
+    `ROWSIDE_STARROCKS_READER_PASSWORD` via `validate_reader_password`), and
+    mount paths before atomically updating `<root>/.env` (`0o600` on POSIX).
 
-    Args:
-        root: Repository checkout containing .env.example.
+    Preserves existing reader secret files and creates empty placeholders when
+    missing so Compose does not bind-mount directories; Compose setup refreshes
+    their contents.
+
+    Raises:
+        ValueError: If `.tools`, `.env`, or a password path is a symlink,
+            `.tools` is unwritable on POSIX, a reader secret mount path is a
+            directory, a password is missing, invalid, or unquotable, `.env` or
+            `os.environ` conflicts with migrated passwords, or `os.environ`
+            conflicts with host UID/GID.
     """
     private = root / ".tools"
     if private.is_symlink():

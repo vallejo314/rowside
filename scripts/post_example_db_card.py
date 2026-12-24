@@ -1,4 +1,9 @@
-"""Post one synthetic database-reader Item card when explicitly invoked."""
+"""Slack CLI for posting a synthetic database-reader Item Work Object card.
+
+Posts public `database_reader_card_metadata` to a chosen (or last-used) Slack
+channel and tracks pending/posted state and confirmed message timestamps in
+local posting records.
+"""
 
 import argparse
 import re
@@ -20,7 +25,21 @@ _DB_CARD_RECORD = ROOT / ".tools" / "rowside" / "example-db-card.json"
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Post a Rowside Item card only after the caller chooses a channel."""
+    """Post a synthetic database-reader Item card to Slack from `argv` (or `sys.argv[1:]`).
+
+    Accepts optional `channel_id` (defaulting to the last recorded
+    `example-db-card.json` or `example-file-card.json` entry, matching
+    `[CG][A-Z0-9]+`), `--dry-run`, and `--env-file`. `--dry-run` validates
+    `ROWSIDE_PUBLIC_ORIGIN` and prints the canonical `/reader` URL without
+    contacting Slack or needing `SLACK_BOT_TOKEN`. Live posts record
+    `state="pending"` before calling `chat.postMessage` (`mrkdwn=False`) and
+    update the record to `state="posted"` once Slack returns `ts`.
+
+    Raises:
+        ValueError: If `--env-file`, the channel ID, `ROWSIDE_PUBLIC_ORIGIN`,
+            or the `xoxb-` bot token is missing or invalid.
+        RuntimeError: If Slack rejects `chat.postMessage` or omits `ts`.
+    """
     parser = argparse.ArgumentParser(
         prog="pixi run post-example-card db", description="Post a synthetic database-reader Work Object card"
     )

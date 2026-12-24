@@ -1,4 +1,8 @@
-"""Run the local demo servers and stop their process groups together."""
+"""Local web demo launcher for the FastAPI backend and Vite dev server.
+
+Runs `api`, `frontend`, or `both` in managed process groups, restarts the API
+when Python files under `src/` change, and stops all child trees together.
+"""
 
 import argparse
 import shutil
@@ -17,10 +21,18 @@ DEFAULT_FRONTEND_PORT = 5173
 
 
 def main() -> int:
-    """Run one or both dev servers until interrupted or one exits.
+    """Run `api`, `frontend`, or `both` dev servers until interrupted or one exits.
 
-    Returns:
-        A nonzero status if a server exits or the user interrupts it.
+    Reads `ROWSIDE_DEMO_API_PORT` (default `8000`) and
+    `ROWSIDE_DEMO_FRONTEND_PORT` (default `5173`), exiting via `parser.error`
+    on invalid settings or colliding ports in `both` mode. Exports both ports
+    to child processes so frontend `.env` files cannot override them, and polls
+    `src/**/*.py` mtimes every 0.5 s to restart Uvicorn on edits. Starts Vite
+    directly via `node` (raising `RuntimeError` if `node` or
+    `frontend/node_modules/vite/bin/vite.js` is missing).
+
+    Returns `130` on `KeyboardInterrupt` or the exiting server's nonzero status
+    (mapping exit `0` to `1`), stopping all child process groups in `finally`.
     """
     parser = argparse.ArgumentParser(description="Run the local web demo")
     parser.add_argument("server", choices=("api", "frontend", "both"))

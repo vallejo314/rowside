@@ -1,4 +1,8 @@
-"""Choose a synthetic Slack card type and forward its options."""
+"""CLI dispatcher for posting synthetic file or database-reader Slack cards.
+
+Routes `file` and `db` subcommands to `post_example_file_card` and
+`post_example_db_card`, forwarding all remaining options unchanged.
+"""
 
 import argparse
 import sys
@@ -7,7 +11,7 @@ from scripts import post_example_db_card, post_example_file_card
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Post a file or database card using its existing CLI options."""
+    """Parse the card `kind` (`file` or `db`) from `argv` (or `sys.argv[1:]`) and dispatch remaining arguments."""
     arguments = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="pixi run post-example-card", description="Post a synthetic Rowside card")
     parser.add_argument("kind", choices=("file", "db"), help="Card type")

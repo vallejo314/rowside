@@ -1,4 +1,9 @@
-"""Prepare worker images, frontend tools, and local demo fixtures."""
+"""Local demo environment bootstrap CLI (`setup_demo`).
+
+Prepares `.env` and secret mount paths, builds the Docker worker images
+(`WORKER_IMAGES`), installs and builds the frontend, and generates synthetic
+Parquet, CSV, JSON, and XLSX fixtures.
+"""
 
 import argparse
 import shutil
@@ -24,10 +29,19 @@ WORKER_IMAGES = {
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Build the demo assets or one worker image.
+    """Prepare all local demo assets, or build one worker image via `--build-image`.
 
-    Args:
-        argv: Optional CLI arguments. Uses process arguments when omitted.
+    Parses `argv` (or `sys.argv[1:]`). When `--build-image` is set (`file`,
+    `postgres`, or `starrocks`), builds only that `linux/amd64` Docker image.
+    Otherwise runs `prepare_local_settings(ROOT)`, builds all three worker
+    images, runs `npm ci`, `browser:install`, and `build` in `frontend/`, and
+    writes the Parquet, CSV, JSON, and XLSX fixtures under `data/`.
+
+    Raises:
+        RuntimeError: If `npm` is not on `PATH`.
+        ValueError: If `prepare_local_settings` rejects local `.env`,
+            passwords, or secret mount paths.
+        subprocess.CalledProcessError: If a Docker or npm command fails.
     """
     parser = argparse.ArgumentParser(description="Prepare the local Rowside demos")
     parser.add_argument("--build-image", choices=tuple(WORKER_IMAGES))

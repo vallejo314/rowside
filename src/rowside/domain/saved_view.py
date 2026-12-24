@@ -1,4 +1,9 @@
-"""Validate durable viewer definitions and personal preferences."""
+"""Versioned saved-view, preference, and viewer-state models (`SavedViewDefinition`, `SavedView`).
+
+Defines strict (`extra="forbid"`, `allow_inf_nan=False`) durable viewer state
+contracts and `normalize_view_name`, without storing result rows, credentials,
+or transient IDs.
+"""
 
 from typing import Annotated, Literal, Self
 
@@ -82,7 +87,13 @@ class ColumnLayout(StateModel):
 
 
 class SavedViewDefinition(StateModel):
-    """Store a versioned query and display state without rows, credentials, or transient IDs."""
+    """Versioned query, grid, and column-layout definition without rows, credentials, or transient IDs.
+
+    Version 1 pairs with `SavedSource` (migrating legacy v1 payloads lacking
+    `source.kind`), version 2 pairs with PostgreSQL `DatabaseSavedSource`, and
+    version 3 pairs with `DatabaseSavedSource` with an explicitly supplied
+    `engine`. Rejects duplicate layout column names and blank SQL.
+    """
 
     version: Literal[1, 2, 3] = 1
     source: ViewSource
@@ -92,7 +103,12 @@ class SavedViewDefinition(StateModel):
     result_view: Literal["table", "json"] = "table"
 
     def query_request(self) -> QueryApplyRequest:
-        """Translate durable state into one bounded worker execution."""
+        """Convert a file-backed view into a 50-row `QueryApplyRequest`.
+
+        Raises:
+            ValueError: If `self.source` is not a `SavedSource` (database views
+                cannot run in a file worker).
+        """
         if not isinstance(self.source, SavedSource):
             raise ValueError("A database view cannot run in a file worker")
         return QueryApplyRequest(
@@ -228,9 +244,10 @@ class ViewerStoredState(StateModel):
 
 
 def normalize_view_name(name: str) -> str:
-    """Trim and casefold a valid name for uniqueness comparisons.
+    """Strip whitespace, validate `1..MAX_VIEW_NAME_CHARACTERS`, and casefold `name` for uniqueness checks.
 
     Raises:
-        ValueError: If the trimmed name is empty or exceeds the name limit.
+        ValueError: If `name` is blank or exceeds `MAX_VIEW_NAME_CHARACTERS`
+            after stripping whitespace.
     """
     return _VIEW_NAME_ADAPTER.validate_python(name).casefold()

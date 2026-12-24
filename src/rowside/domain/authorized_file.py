@@ -1,4 +1,8 @@
-"""Describe a Slack file checked with the requesting user's token."""
+"""Authorized Slack file descriptor (`AuthorizedSlackFile`) shared across launch and worker setup.
+
+Pairs a verified `ViewerScope` with checked filename, byte size, and
+`FileReader`, excluding the Slack OAuth token and private download URL.
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 

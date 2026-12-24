@@ -1,4 +1,8 @@
-"""Define supported export formats and their download metadata."""
+"""Export format definitions (`ExportFormat`, `ExportFileSpec`, `EXPORT_FILE_SPECS`) and re-exported worker limits.
+
+Centralizes file extensions, HTTP media types, and `DEFAULT_PENDING_EXPORT_MIB`
+for CSV, Parquet, and XLSX downloads.
+"""
 
 from dataclasses import dataclass
 from typing import Literal

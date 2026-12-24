@@ -1,4 +1,8 @@
-"""Fence asynchronous query publication within each viewer launch."""
+"""Per-launch asynchronous selection and query fencer (`ViewerPublication`, `ViewerOperationSupersededError`).
+
+Prevents stale workbook selections, SQL queries, or saved-view applies from
+overwriting newer state or reactivating downloads for the same viewer card.
+"""
 
 from dataclasses import dataclass
 from threading import Lock
@@ -13,7 +17,15 @@ class ViewerOperationSupersededError(RuntimeError):
 
 
 class ViewerPublication:
-    """Keep selection and query attempts separate for each card."""
+    """Thread-safe per-owner attempt fencer backed by a 2,048-entry, 1,200 s TTL cache.
+
+    Tracks the committed `dataset_id`, latest selection attempt, and latest
+    query attempt separately for each card `owner`. Publishing a selection
+    commits `dataset_id` and clears any pending query attempt; `begin_view` /
+    `publish_view` fences both selection and query slots together. All
+    `publish_*` methods raise `ViewerOperationSupersededError` if the owner
+    entry expired, was evicted for capacity, or was superseded.
+    """
 
     def __init__(self) -> None:
         """Bound launch state independently of the shared source workers."""
@@ -30,7 +42,7 @@ class ViewerPublication:
             return attempt
 
     def publish_selection(self, owner: str, attempt: object, dataset_id: str) -> None:
-        """Commit only the newest candidate and supersede pending queries."""
+        """Commit `dataset_id` if `attempt` is still the latest selection, superseding pending queries."""
         with self._lock:
             state = self._entries.get(owner)
             if state is None or state.selection_attempt is not attempt:
@@ -40,7 +52,12 @@ class ViewerPublication:
             self._entries[owner] = state
 
     def begin_query(self, owner: str, dataset_id: str | None) -> object:
-        """Require the card's committed selection before starting a query."""
+        """Verify `dataset_id` matches the card's committed selection and register a new query attempt.
+
+        Raises:
+            WorkbookError: With reason `"expired_dataset"` if `dataset_id` does
+                not match the committed selection.
+        """
         with self._lock:
             state = self._entries.get(owner) or _ViewerState()
             if state.dataset_id != dataset_id:
@@ -51,7 +68,11 @@ class ViewerPublication:
             return attempt
 
     def publish_query(self, owner: str, attempt: object) -> None:
-        """Reject late results before they can reactivate downloads."""
+        """Confirm `attempt` is still the latest query before activating its downloads.
+
+        Superseded by a published selection or a newer query or view (not by an
+        uncommitted `begin_selection()`).
+        """
         with self._lock:
             state = self._entries.get(owner)
             if state is None or state.query_attempt is not attempt:
@@ -69,7 +90,7 @@ class ViewerPublication:
             return attempt
 
     def publish_view(self, owner: str, attempt: object, dataset_id: str | None) -> None:
-        """Commit a complete view only if no newer query or selection replaced it."""
+        """Commit `dataset_id` only if `attempt` still holds both selection and query slots."""
         with self._lock:
             state = self._entries.get(owner)
             if state is None or state.selection_attempt is not attempt or state.query_attempt is not attempt:

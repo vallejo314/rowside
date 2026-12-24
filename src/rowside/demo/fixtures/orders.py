@@ -1,4 +1,8 @@
-"""Write repeatable order fixtures for local viewer and Slack trials."""
+"""Synthetic 400-row order fixture writers for Parquet, CSV, and JSON.
+
+Generates repeatable local demo and Slack trial files from one deterministic
+DuckDB query, creating parent directories and overwriting existing output.
+"""
 
 from pathlib import Path
 
@@ -39,22 +43,22 @@ _ORDERS_SQL = """
 
 
 def write_example_parquet(path: Path) -> Path:
-    """Write 400 synthetic orders as Parquet for demo and Slack trials."""
+    """Write the 400-row synthetic orders dataset as Parquet and return `path`."""
     return _write_example(path, FileFormat.PARQUET)
 
 
 def write_example_csv(path: Path) -> Path:
-    """Write the same orders as a headered CSV for Slack trials."""
+    """Write the 400-row synthetic orders dataset as headered CSV and return `path`."""
     return _write_example(path, FileFormat.CSV)
 
 
 def write_example_json(path: Path) -> Path:
-    """Write the same orders as a JSON array for Slack trials."""
+    """Write the 400-row synthetic orders dataset as a JSON array and return `path`."""
     return _write_example(path, FileFormat.JSON)
 
 
 def main() -> None:
-    """Generate the ignored local fixture from the Pixi dev task."""
+    """Generate `DEFAULT_FIXTURE_PATH` for the Pixi dev task and print its resolved path."""
     path = write_example_parquet(DEFAULT_FIXTURE_PATH)
     print(path.resolve())
 

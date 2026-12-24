@@ -1,4 +1,8 @@
-"""Validated requests and responses for a worker-local SQL result."""
+"""Worker-local SQL snapshot request and response models (`RESULT_ID_PATTERN` and session payloads).
+
+Defines validated run, apply, paging, JSON-page, base64 export, and
+value-picker schemas shared across the API and worker transports.
+"""
 
 from base64 import b64encode
 from typing import Self

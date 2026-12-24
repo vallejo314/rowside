@@ -1,4 +1,9 @@
-"""Describe workbook discovery, coordinate previews, and immutable selections."""
+"""Excel workbook catalog, preview, selection, inspection, and error models.
+
+Defines budget constants, inclusive 1-based `CellRectangle` coordinates, strict
+transport schemas, and user-safe `WorkbookError` categories with HTTP status
+mapping.
+"""
 
 from typing import Literal, Self
 
@@ -182,7 +187,7 @@ class WorkbookError(ValueError):
 
     @property
     def status_code(self) -> int:
-        """Select a transport status for the known failure category."""
+        """Map `expired_dataset` to `410`, `limit` to `413`, `invalid_workbook` to `415`, and other reasons to `422`."""
         if self.failure.reason == "expired_dataset":
             return 410
         if self.failure.reason == "limit":

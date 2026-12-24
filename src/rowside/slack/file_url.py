@@ -1,13 +1,20 @@
-"""Validate Slack download URLs before attaching an OAuth token."""
+"""Private Slack download URL validator (`private_slack_file_target`).
+
+Extracts a request target (`path` plus optional `?query`) only for plain HTTPS
+URLs on `files.slack.com` so OAuth tokens are never sent to another host or port.
+"""
 
 from urllib.parse import urlsplit
 
 
 def private_slack_file_target(url: str) -> str:
-    """Return the path and query for an HTTPS URL on files.slack.com.
+    """Validate an `https://files.slack.com/...` URL and return its `path[?query]` target.
+
+    Rejects non-HTTPS schemes, other hostnames, explicit ports, credentials,
+    fragments, or paths not starting with `/`.
 
     Raises:
-        ValueError: If the URL could send the token to a different host or port.
+        ValueError: If `url` fails parsing or any host/scheme/path restriction.
     """
     try:
         parts = urlsplit(url)

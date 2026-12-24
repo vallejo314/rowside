@@ -1,4 +1,4 @@
-"""Describe a source file separately from the rows displayed for it."""
+"""Source file metadata model (`FileInfo`) and preview file-size ceiling (`MAX_PREVIEW_FILE_BYTES`)."""
 
 from pydantic import BaseModel, ConfigDict, Field
 

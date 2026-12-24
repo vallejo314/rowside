@@ -1,4 +1,8 @@
-"""Manage the row-worker session used by the local demo."""
+"""Lazy Docker container worker manager (`DemoSessionManager`) for the local demo web API.
+
+Maintains one reusable `ContainerWorkerSession` for a startup-selected local
+file and restarts it on the next request if the container stops.
+"""
 
 import asyncio
 import os
@@ -35,14 +39,18 @@ from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
 
 
 class DemoSessionManager:
-    """Keep one reusable container worker for the selected local demo file.
+    """Reusable single-container worker controller for one local demo source file.
 
-    This local-demo process runs on the Docker host and uses its Docker access.
-    A hosted API needs a separate worker supervisor and credential boundary.
+    Runs on the Docker host with local Docker access (unlike the hosted API,
+    which uses a separate worker supervisor and credential boundary). Uses
+    `ROWSIDE_DEMO_WORKER_IMAGE` (or `DEFAULT_WORKER_IMAGE`) when `image` is
+    omitted, serializes container startup and restart under an `asyncio.Lock`,
+    and wraps `ContainerWorkerSession.start()` `OSError` into `WorkerProcessError`. Call `close()` on
+    application shutdown to stop the container.
     """
 
     def __init__(self, path: Path, *, image: str | None = None, limits: WorkerLimits | None = None) -> None:
-        """Record the fixed example source and prebuilt image."""
+        """Record the fixed source `path`, Docker `image`, and `limits` without starting the container yet."""
         self._path = path
         self._image = image if image is not None else os.environ.get("ROWSIDE_DEMO_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)
         self._limits = limits if limits is not None else WorkerLimits()

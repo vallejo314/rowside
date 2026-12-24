@@ -1,4 +1,8 @@
-"""Issue a viewer ticket after verifying the Slack event and file access."""
+"""Verified file-launch ticket helpers (`AuthorizedFileLaunch`, `issue_verified_file_launch`, `issue_file_launch`).
+
+Pairs Slack Work Object signature/payload verification and per-user file access
+checks with one-time `ViewerSessions` launch ticket issuance.
+"""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -15,7 +19,7 @@ from rowside.slack.work_object_open import parse_verified_work_object_open
 
 @dataclass(frozen=True)
 class AuthorizedFileLaunch:
-    """Pair one verified click, checked file, and private launch ticket."""
+    """Verified Work Object click, authorized file metadata, and one-time launch ticket (`repr=False`)."""
 
     opened: WorkObjectOpen
     file: AuthorizedSlackFile
@@ -30,25 +34,19 @@ async def issue_verified_file_launch(
     user_client: AsyncWebClient,
     sessions: ViewerSessions,
 ) -> AuthorizedFileLaunch:
-    """Verify the signed Slack event, check file access, then issue a ticket.
+    """Verify raw Slack event bytes, authorize file access, and issue a one-time launch ticket.
 
-    Args:
-        body: Raw Slack event body, unchanged before signature verification.
-        headers: Slack event request headers.
-        verifier: SDK verifier configured with the app signing secret.
-        user_client: SDK client configured with the requesting user's stored token.
-        sessions: Launch store configured with a separate viewer signing key.
-
-    Returns:
-        Verified click, checked file, and one-time launch ticket.
+    Verifies `body` and `headers` via `parse_verified_work_object_open`, then
+    delegates to `issue_file_launch`.
 
     Raises:
-        UntrustedSlackRequestError: If Slack did not sign the request.
-        InvalidWorkObjectEventError: If the signed body is not a supported open event.
-        SlackFileAccessDeniedError: If the user token does not see the file.
-        UnsupportedSlackFileError: If the file is too large or its format is unsupported.
-        SlackFileLookupUnavailableError: If Slack cannot check the file right now.
-        ViewerCapacityError: If the launch cache is full.
+        UntrustedSlackRequestError: If Slack's signature or timestamp is invalid.
+        InvalidWorkObjectEventError: If the signed payload is not a supported open event.
+        SlackFileAccessDeniedError: If the user token cannot access the file.
+        SlackUserReauthorizationRequiredError: If the user token needs re-auth.
+        UnsupportedSlackFileError: If the file is external, oversized, or unsupported.
+        SlackFileLookupUnavailableError: If Slack cannot verify file access right now.
+        ViewerCapacityError: If the launch session store is at capacity.
     """
     opened = parse_verified_work_object_open(body, headers, verifier)
     return await issue_file_launch(opened, user_client=user_client, sessions=sessions)
@@ -57,13 +55,16 @@ async def issue_verified_file_launch(
 async def issue_file_launch(
     opened: WorkObjectOpen, *, user_client: AsyncWebClient, sessions: ViewerSessions
 ) -> AuthorizedFileLaunch:
-    """Issue a ticket after the caller has verified this Slack event.
+    """Authorize `opened` via `user_client` and issue a one-time launch ticket from `sessions`.
+
+    Caller must have already verified Slack's HTTP signature for `opened`.
 
     Raises:
-        SlackFileAccessDeniedError: If the user token does not see the file.
-        UnsupportedSlackFileError: If the file is too large or its format is unsupported.
-        SlackFileLookupUnavailableError: If Slack cannot check the file right now.
-        ViewerCapacityError: If the launch cache is full.
+        SlackFileAccessDeniedError: If the user token cannot access the file.
+        SlackUserReauthorizationRequiredError: If the user token needs re-auth.
+        UnsupportedSlackFileError: If the file is external, oversized, or unsupported.
+        SlackFileLookupUnavailableError: If Slack cannot verify file access right now.
+        ViewerCapacityError: If the launch session store is at capacity.
     """
     file = await authorize_work_object_file(opened, user_client)
     return AuthorizedFileLaunch(

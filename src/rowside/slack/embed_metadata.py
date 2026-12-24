@@ -1,4 +1,9 @@
-"""Build the common preview attributes used by Rowside Work Objects."""
+"""Shared Slack Work Object `attributes` builder (`embed_attributes`).
+
+Produces the title, `Rowside` product name, optional display type, and
+`application/vnd.slack-embed` preview block shared by file, reader, and
+shared-view cards.
+"""
 
 from typing import Any
 
@@ -7,7 +12,11 @@ _EMBED_MIME_TYPE = "application/vnd.slack-embed"
 
 
 def embed_attributes(title: str, *, display_type: str | None = None, preview_url: str | None = None) -> dict[str, Any]:
-    """Build fresh attributes, optionally including a checked per-click preview URL."""
+    """Build a Slack Work Object `attributes` dict with embed preview metadata.
+
+    Omits `display_type` when `None` and omits `preview_url` when `None` (for
+    public unfurl cards before per-click authorization).
+    """
     attributes: dict[str, Any] = {"title": {"text": title}}
     if display_type is not None:
         attributes["display_type"] = display_type

@@ -1,4 +1,9 @@
-"""Check a Slack user's file access before a click or download."""
+"""Per-user Slack file authorization helpers (`authorize_work_object_file`, `authorize_viewer_file`).
+
+Verifies that a Slack user OAuth token matches the requesting actor and can see
+an eligible non-external preview file before returning bounded metadata and the
+host-only private download URL.
+"""
 
 import logging
 from collections.abc import Awaitable, Callable
@@ -37,24 +42,24 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SlackFileAccessDeniedError(PermissionError):
-    """Report a file that this Slack user could not access."""
+    """Raised when the token's actor mismatches or Slack denies access to the file."""
 
 
 class SlackUserReauthorizationRequiredError(PermissionError):
-    """Report a user token that needs a fresh Slack authorization."""
+    """Raised when the user's Slack token is invalid, expired, revoked, or missing scope."""
 
 
 class UnsupportedSlackFileError(ValueError):
-    """Report a visible Slack file outside the supported preview limits."""
+    """Raised when a visible Slack file is external, oversized, malformed, or an unsupported format."""
 
 
 class SlackFileLookupUnavailableError(RuntimeError):
-    """Report that Slack is unavailable or the SDK cannot read its response."""
+    """Raised when Slack is unreachable or returns a non-auth, non-permission API failure."""
 
 
 @dataclass(frozen=True)
 class AuthorizedSlackDownload:
-    """Keep checked file metadata with its host-only private download URL."""
+    """Validated Slack file metadata paired with its host-only private download URL (`repr=False`)."""
 
     file: AuthorizedSlackFile
     private_url: str = field(repr=False)
@@ -76,20 +81,20 @@ class _SlackFile(BaseModel):
 
 
 async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebClient) -> AuthorizedSlackFile:
-    """Check the clicked file using a client configured with the requesting user's token.
+    """Authorize the file referenced by `opened` using `client` configured with that user's token.
 
-    Args:
-        opened: Context parsed from a signed Slack Work Object event.
-        client: Slack SDK client configured with the requesting user's token on the API host.
-
-    Returns:
-        The user's workspace and file scope with bounded file metadata.
+    Rejects entity types other than `APP_FILE_REF_TYPE` before delegating to
+    `authorize_viewer_file`, returning only `AuthorizedSlackFile` without the
+    private download URL.
 
     Raises:
-        SlackFileAccessDeniedError: If the token's user differs or Slack denies the file.
-        SlackUserReauthorizationRequiredError: If the user's token is invalid or lacks scope.
-        UnsupportedSlackFileError: If the file is too large or has an unsupported format.
-        SlackFileLookupUnavailableError: If Slack is unavailable or the SDK cannot read its response.
+        SlackFileAccessDeniedError: If `opened.entity_type` is wrong, the token
+            is a bot token or mismatches the actor, or Slack denies the file.
+        SlackUserReauthorizationRequiredError: If the user's token needs re-auth.
+        UnsupportedSlackFileError: If the file is external, oversized, invalid,
+            or has an unsupported extension.
+        SlackFileLookupUnavailableError: If Slack is unavailable or fails
+            unexpectedly.
     """
     if opened.entity_type != APP_FILE_REF_TYPE:
         _LOGGER.warning("viewer_file_access denied reason=entity_type")
@@ -99,20 +104,22 @@ async def authorize_work_object_file(opened: WorkObjectOpen, client: AsyncWebCli
 
 
 async def authorize_viewer_file(scope: ViewerScope, client: AsyncWebClient) -> AuthorizedSlackDownload:
-    """Require an exact team and user match, then return a validated download URL.
+    """Verify actor identity via `auth.test`, then check file visibility and limits via `files.info`.
 
-    Args:
-        scope: User and file identity assigned to the viewer session.
-        client: Slack client configured with that user's token.
-
-    Returns:
-        Checked file metadata and a host-only private download URL.
+    Requires a non-bot token whose `team_id` and `user_id` match `scope`, a
+    visible non-external file with `size` in `(0, MAX_PREVIEW_FILE_BYTES]`, a
+    supported format (`.parquet`, `.csv`, `.json`, `.jsonl`, `.ndjson`, or
+    `.xlsx`), and a valid `https://files.slack.com/` `url_private_download`.
 
     Raises:
-        SlackFileAccessDeniedError: If the token is a bot token, its team or user differs, or the file is not visible.
-        SlackUserReauthorizationRequiredError: If the user's token is invalid or lacks scope.
-        UnsupportedSlackFileError: If the file is too large or has an unsupported format.
-        SlackFileLookupUnavailableError: If Slack is unavailable or the SDK cannot read its response.
+        SlackFileAccessDeniedError: If `client` uses a bot token, mismatches
+            `scope`, returns malformed identity data, or Slack denies the file.
+        SlackUserReauthorizationRequiredError: If Slack reports an auth or
+            scope error on the user token.
+        UnsupportedSlackFileError: If file metadata is malformed, external,
+            oversized, unsupported, or has an invalid private download URL.
+        SlackFileLookupUnavailableError: If Slack is unavailable or fails
+            outside auth and permission errors.
     """
     try:
         auth_response = await client.auth_test()

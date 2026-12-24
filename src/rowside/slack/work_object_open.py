@@ -1,4 +1,9 @@
-"""Verify and parse a Slack Work Object open event."""
+"""Slack Work Object request-signature verifier and event parser.
+
+Checks raw Slack signatures and timestamps separately from file or database
+authorization, then parses `entity_details_requested` payloads into
+`WorkObjectOpen`.
+"""
 
 from __future__ import annotations
 
@@ -12,11 +17,11 @@ from rowside.domain.work_object_open import WorkObjectOpen
 
 
 class UntrustedSlackRequestError(ValueError):
-    """Report a request with an invalid Slack signature or timestamp."""
+    """Raised when a Slack HTTP request fails signature or timestamp verification."""
 
 
 class InvalidWorkObjectEventError(ValueError):
-    """Report a signed request that lacks the required Work Object fields."""
+    """Raised when a signed Slack event lacks valid `entity_details_requested` fields."""
 
 
 class _ExternalRef(BaseModel):
@@ -44,20 +49,16 @@ class _EventEnvelope(BaseModel):
 def parse_verified_work_object_open(
     body: bytes, headers: Mapping[str, str], verifier: SignatureVerifier
 ) -> WorkObjectOpen:
-    """Verify Slack's raw request before reading the Work Object fields.
+    """Verify Slack's raw HTTP signature and parse an `entity_details_requested` event.
 
-    Args:
-        body: Unmodified HTTP request bytes.
-        headers: HTTP headers containing Slack's signature and timestamp.
-        verifier: SDK verifier configured with this app's signing secret.
-
-    Returns:
-        The actor, entity reference, and callback context. This does not
-        authorize file access or later iframe and browser requests.
+    Checks `body` and `headers` via `verify_slack_request` before validating
+    the JSON envelope. Returning `WorkObjectOpen` proves Slack signed the click
+    payload; it does not authorize file, database, or browser access.
 
     Raises:
         UntrustedSlackRequestError: If the signature or timestamp is invalid.
-        InvalidWorkObjectEventError: If a signed request lacks required event fields.
+        InvalidWorkObjectEventError: If the signed JSON is not a valid Work
+            Object open event.
     """
     verify_slack_request(body, headers, verifier)
 
@@ -69,10 +70,11 @@ def parse_verified_work_object_open(
 
 
 def parse_work_object_open_from_bolt(body: Mapping[str, object]) -> WorkObjectOpen:
-    """Read typed click context after Bolt has verified the Slack request.
+    """Parse a Bolt-verified event mapping into `WorkObjectOpen`.
 
     Raises:
-        InvalidWorkObjectEventError: If the signed body lacks required click fields.
+        InvalidWorkObjectEventError: If `body` is not a valid
+            `entity_details_requested` event payload.
     """
     try:
         envelope = _EventEnvelope.model_validate(body)
@@ -82,7 +84,12 @@ def parse_work_object_open_from_bolt(body: Mapping[str, object]) -> WorkObjectOp
 
 
 def verify_slack_request(body: bytes, headers: Mapping[str, str], verifier: SignatureVerifier) -> None:
-    """Reject an HTTP request with an invalid signature or timestamp."""
+    """Verify raw Slack request bytes and headers via `verifier.is_valid_request`.
+
+    Raises:
+        UntrustedSlackRequestError: If verification returns `False` or raises
+            `ValueError` / `UnicodeError`.
+    """
     try:
         valid = verifier.is_valid_request(body, headers)
     except (ValueError, UnicodeError) as error:

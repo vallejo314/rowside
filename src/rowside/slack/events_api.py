@@ -1,4 +1,8 @@
-"""Expose Bolt's bounded Slack Events API endpoint through FastAPI."""
+"""FastAPI router adapter (`create_slack_events_router`) for Slack's Events API.
+
+Enforces `MAX_SLACK_EVENT_BYTES` (64 KiB) before forwarding raw signed request
+bytes to a Bolt `AsyncApp` on `POST /slack/events`.
+"""
 
 import logging
 
@@ -12,13 +16,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def create_slack_events_router(bolt_app: AsyncApp) -> APIRouter:
-    """Let Bolt verify, acknowledge, and dispatch bounded Slack events.
+    """Build an `APIRouter` exposing `POST /slack/events` backed by `bolt_app`.
 
-    Args:
-        bolt_app: App with request verification and Work Object listener enabled.
-
-    Returns:
-        A router for Slack's event subscription URL.
+    Reads the raw request stream up to `MAX_SLACK_EVENT_BYTES` (`413` if
+    exceeded) and rejects malformed Bolt request payloads with `400`. Maps Bolt
+    `404` responses for unhandled events to empty `200` so Slack does not retry
+    them, and sets `Cache-Control: no-store` on all Bolt-dispatched responses.
     """
     router = APIRouter()
 

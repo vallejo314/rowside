@@ -1,4 +1,4 @@
-"""Name the file formats accepted by a query worker."""
+"""Supported source file format enum (`FileFormat`) for file workers."""
 
 from enum import StrEnum
 

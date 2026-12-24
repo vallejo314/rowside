@@ -1,4 +1,4 @@
-"""Ordered column metadata shared by file schemas and query results."""
+"""Ordered column schema models (`Column`, `ResultSchema`) shared by files and query results."""
 
 from pydantic import BaseModel, ConfigDict, Field
 

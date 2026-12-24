@@ -1,4 +1,9 @@
-"""Generate a workbook with native Tables and a separate loose cell block."""
+"""Synthetic `.xlsx` workbook fixture generator (`write_example_workbook`).
+
+Creates an `Orders` sheet (native Tables `Rates` and `OrdersData` with cached
+formula totals, plus a loose cell block at `B30:D35`), `Another sheet`, and
+`Hidden example` (hidden) for workbook picker demos.
+"""
 
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -9,7 +14,7 @@ from rowside.demo.fixtures.paths import DEFAULT_XLSX_FIXTURE_PATH
 
 
 def write_example_workbook(path: Path = DEFAULT_XLSX_FIXTURE_PATH) -> Path:
-    """Write synthetic orders, rates, and a manual-range example for the picker."""
+    """Write the synthetic multi-sheet example workbook to `path` (creating parent dirs) and return `path`."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with xlsxwriter.Workbook(path) as book:
         sheet = book.add_worksheet("Orders")
@@ -84,7 +89,7 @@ def write_example_workbook(path: Path = DEFAULT_XLSX_FIXTURE_PATH) -> Path:
 
 
 def main() -> None:
-    """Generate the local workbook without contacting Slack."""
+    """Generate `DEFAULT_XLSX_FIXTURE_PATH` locally without contacting Slack and print its path."""
     print(write_example_workbook())
 
 

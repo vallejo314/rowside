@@ -1,4 +1,9 @@
-"""Render shared-view cards and open them after the recipient's source access is checked."""
+"""Shared-view Slack card publisher, URL/card helpers, and recipient detail presenters.
+
+Publishes and renames shared-view thread replies via `SlackViewPublisher`,
+builds public card URLs and metadata without SQL or credentials, and verifies
+each recipient's current file or database access before presenting details.
+"""
 
 import asyncio
 from typing import Any
@@ -51,15 +56,28 @@ _DEFINITE_FAILURES = {
 
 
 class SlackViewPublisher:
-    """Use the app's bot to maintain its shared-view replies."""
+    """Bot-backed publisher for creating and renaming shared-view thread replies.
+
+    Expects `client` to be configured without automatic posting retries so
+    ambiguous network failures do not create duplicate thread replies. Both
+    `post` and `rename` enforce a 15-second timeout.
+    """
 
     def __init__(self, client: AsyncWebClient, viewer_origin: str) -> None:
-        """Use a client configured without automatic posting retries."""
+        """Store a non-retrying bot `client` and caller-validated `viewer_origin` (checked on metadata build)."""
         self._client = client
         self._origin = viewer_origin
 
     async def post(self, view: SavedView, thread: SlackThread, operation_id: str) -> ViewMessage:
-        """Post one reserved view and classify whether Slack may have accepted it."""
+        """Post a non-broadcast plain-text thread reply carrying public shared-view metadata.
+
+        `operation_id` is accepted for publisher protocol compatibility. Raises
+        `PublicationError(uncertain=False)` when Slack returns a known definite
+        rejection (such as channel, auth, permission, rate-limit, or argument
+        errors) and `PublicationError(uncertain=True)` for timeouts, non-`ok`
+        responses, malformed replies, or unknown API errors where Slack may
+        still have posted the message.
+        """
         try:
             async with asyncio.timeout(15):
                 response = await self._client.chat_postMessage(
@@ -88,7 +106,11 @@ class SlackViewPublisher:
             ) from None
 
     async def rename(self, view: SavedView, message: ViewMessage) -> None:
-        """Refresh the original reply while preserving its entity reference."""
+        """Update the original thread reply's title and card metadata via `chat.update`.
+
+        Raises `RuntimeError` if Slack does not confirm `ok=True`; propagates
+        `SlackApiError` and `TimeoutError`.
+        """
         async with asyncio.timeout(15):
             response = await self._client.chat_update(
                 channel=message.channel_id,
@@ -102,18 +124,30 @@ class SlackViewPublisher:
 
 
 def shared_view_url(viewer_origin: str, file_id: str, view_id: str) -> str:
-    """Give a shared record a stable URL independent of its name or revision."""
+    """Build the canonical shared-view URL `<origin>/files/<file_id>/views/<view_id>`.
+
+    Stable across renames and revisions; raises `ValueError` if `viewer_origin`
+    or `file_id` is invalid.
+    """
     return f"{file_entity_url(viewer_origin, file_id)}/views/{quote(view_id, safe='')}"
 
 
 def database_shared_view_url(viewer_origin: str, resource_id: str, view_id: str) -> str:
-    """Give a shared database definition a stable Item URL."""
+    """Build the canonical database shared-view URL `<origin>/reader/resources/<resource_id>/views/<view_id>`.
+
+    Raises `ValueError` if `viewer_origin` is invalid.
+    """
     reader = database_reader_entity_url(viewer_origin)
     return f"{reader}/resources/{quote(resource_id, safe='')}/views/{quote(view_id, safe='')}"
 
 
 def shared_card_metadata(viewer_origin: str, view: SavedView) -> dict[str, Any]:
-    """Render the name and public reference without SQL or viewer credentials."""
+    """Build public unfurl metadata (`{"entities": [...]}`) for a file or database shared view.
+
+    Includes only the view name, canonical URL, `external_ref`, and (for
+    database views) engine label and `resource_id`; omits SQL, database
+    endpoints, and credentials.
+    """
     if isinstance(view.definition.source, DatabaseSavedSource):
         source = view.definition.source
         metadata = database_reader_card_metadata(viewer_origin)
@@ -134,7 +168,12 @@ def shared_card_metadata(viewer_origin: str, view: SavedView) -> dict[str, Any]:
 
 
 def require_shared_card(opened: WorkObjectOpen, viewer_origin: str, file_id: str) -> None:
-    """Match the shared reference and canonical URL to its stored source."""
+    """Verify `opened` matches `SHARED_VIEW_REF_TYPE` and `shared_view_url(...)`.
+
+    Raises:
+        InvalidFileCardError: If entity type or canonical URL mismatches.
+        ValueError: If `viewer_origin` or `file_id` is invalid.
+    """
     if opened.entity_type != SHARED_VIEW_REF_TYPE or opened.entity_url != shared_view_url(
         viewer_origin, file_id, opened.entity_id
     ):
@@ -142,7 +181,12 @@ def require_shared_card(opened: WorkObjectOpen, viewer_origin: str, file_id: str
 
 
 def require_database_shared_card(opened: WorkObjectOpen, viewer_origin: str, resource_id: str) -> None:
-    """Match a database Item reference to its stored source."""
+    """Verify `opened` matches `DB_SHARED_VIEW_REF_TYPE` and `database_shared_view_url(...)`.
+
+    Raises:
+        InvalidFileCardError: If entity type or canonical URL mismatches.
+        ValueError: If `viewer_origin` is invalid.
+    """
     if opened.entity_type != DB_SHARED_VIEW_REF_TYPE or opened.entity_url != database_shared_view_url(
         viewer_origin, resource_id, opened.entity_id
     ):
@@ -158,7 +202,26 @@ async def present_database_shared_details(
     sessions: ViewerSessions,
     viewer_origin: str,
 ) -> None:
-    """Check current source access before launching a shared database view."""
+    """Authorize the recipient's database resource access and present a shared database view.
+
+    Caller must have already verified Slack's HTTP signature for `opened`.
+    Locates the shared source in `store`, validates the card URL, verifies the
+    clicking user's access via `resources.require(...)` and matching engine
+    kind, issues a `DatabaseViewerScope` launch ticket carrying `shared_view_id`,
+    and calls `entity.presentDetails`. Falls back to generic reader card
+    metadata if the shared view was deleted.
+
+    Raises:
+        InvalidFileCardError: If the source kind, card URL, or database engine
+            does not match.
+        ValueError: If `viewer_origin` is invalid.
+        LookupError: If the resource is unknown or denied to this user.
+        StateNotFoundError: If no shared record exists for `opened.entity_id`.
+        StateDataError: If stored viewer state is corrupted.
+        StateStoreClosedError: If `store` has been closed.
+        ViewerCapacityError: If `sessions` cannot issue another launch ticket.
+        SlackApiError: If Slack rejects `entity.presentDetails`.
+    """
     source = await store.locate_shared_source(opened.team_id, opened.entity_id)
     if not isinstance(source, DatabaseSavedSource):
         raise InvalidFileCardError("Shared view has a different source kind")
@@ -193,7 +256,28 @@ async def present_shared_details(
     sessions: ViewerSessions,
     viewer_origin: str,
 ) -> None:
-    """Authorize the source before issuing a shared-view or deletion-fallback launch."""
+    """Authorize the recipient's Slack file access and present a shared file view.
+
+    Caller must have already verified Slack's HTTP signature for `opened`.
+    Locates the shared file source in `store`, validates the card URL, verifies
+    the clicking user's access via `authorize_viewer_file`, issues a
+    `ViewerScope` launch ticket carrying `shared_view_id`, and calls
+    `entity.presentDetails`. Falls back to the file's filename if the shared
+    view was deleted.
+
+    Raises:
+        InvalidFileCardError: If the source kind or card URL does not match.
+        ValueError: If `viewer_origin` is invalid.
+        StateNotFoundError: If no shared record exists for `opened.entity_id`.
+        StateDataError: If stored viewer state is corrupted.
+        StateStoreClosedError: If `store` has been closed.
+        SlackFileAccessDeniedError: If the user token cannot access the file.
+        SlackUserReauthorizationRequiredError: If the user token needs re-auth.
+        UnsupportedSlackFileError: If the file is external, oversized, or unsupported.
+        SlackFileLookupUnavailableError: If Slack cannot verify file access.
+        ViewerCapacityError: If `sessions` cannot issue another launch ticket.
+        SlackApiError: If Slack rejects `entity.presentDetails`.
+    """
     source = await store.locate_shared_source(opened.team_id, opened.entity_id)
     if not isinstance(source, SavedSource):
         raise InvalidFileCardError("Shared view has a different source kind")

@@ -1,4 +1,9 @@
-"""Download the recorded synthetic Parquet upload for the local demo."""
+"""Local demo downloader (`download_example_slack_file`) for the recorded Slack Parquet upload.
+
+Reads the JSON upload record written by the posting task, checks Slack
+`files.info` metadata using a host-only `xoxb-` bot token, and streams the
+file through `download_slack_file`.
+"""
 
 import argparse
 from pathlib import Path
@@ -35,19 +40,20 @@ class _DownloadableFile(BaseModel):
 
 
 def download_example_slack_file(record_path: Path, destination: Path, *, token: str) -> Path:
-    """Download the recorded synthetic Slack file for the local demo.
+    """Download the recorded synthetic `example-orders.parquet` upload into `destination`.
 
-    Args:
-        record_path: Upload record containing the file ID from the posting task.
-        destination: Local Parquet path that the demo worker mounts read-only.
-        token: Development bot token, used on the host and not passed to the Docker worker.
-
-    Returns:
-        Path to the complete downloaded Parquet file.
+    Requires a host-only `xoxb-` bot `token` and an existing JSON upload record
+    at `record_path` containing a valid Slack `file_id`. Verifies via
+    `files.info` that Slack returns a visible, non-external
+    `example-orders.parquet` file within `MAX_PREVIEW_FILE_BYTES` matching the
+    recorded ID, then writes it via `download_slack_file` (never passing the
+    token to worker containers) and returns `destination`.
 
     Raises:
-        ValueError: If the token is missing or the upload record is invalid.
-        RuntimeError: If Slack metadata, the download URL, or file bytes fail validation.
+        ValueError: If `token` does not start with `xoxb-`, `record_path` is
+            missing, or the upload record JSON is invalid.
+        RuntimeError: If `files.info`, file metadata, private URL validation,
+            or the file download (`SlackFileDownloadError`) fails.
     """
     if not token.startswith("xoxb-"):
         raise ValueError("SLACK_BOT_TOKEN is required")
@@ -81,7 +87,7 @@ def download_example_slack_file(record_path: Path, destination: Path, *, token: 
 
 
 def main() -> None:
-    """Download the recorded synthetic fixture using the local bot token."""
+    """CLI entry point that loads `SLACK_BOT_TOKEN` (optionally via `--env-file`) and downloads the fixture."""
     parser = argparse.ArgumentParser(description="Download the recorded synthetic Rowside fixture")
     parser.add_argument("--env-file", type=Path, help="Use only this profile's Slack and Rowside values")
     args = parser.parse_args()

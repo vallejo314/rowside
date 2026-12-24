@@ -1,4 +1,4 @@
-"""Describe the validated reader selected for an authorized file."""
+"""Discriminated source-reader models (`FileReader`) and filename extension resolver."""
 
 from typing import Annotated, Literal
 
@@ -44,7 +44,12 @@ type FileReader = Annotated[ParquetReader | CsvReader | JsonReader | XlsxReader,
 
 
 def file_reader_from_filename(filename: str) -> FileReader | None:
-    """Choose a validated reader from a Slack file's final extension."""
+    """Select a `FileReader` case-insensitively from `filename`'s final extension, or `None` if unsupported.
+
+    Maps `.parquet` to `ParquetReader`, `.csv` to `CsvReader`, `.jsonl`/`.ndjson`
+    to `JsonReader(layout="newline_delimited")`, `.json` to `JsonReader()`, and
+    `.xlsx` to `XlsxReader`.
+    """
     name = filename.casefold()
     if name.endswith(".parquet"):
         return ParquetReader()

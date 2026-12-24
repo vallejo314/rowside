@@ -1,4 +1,9 @@
-"""Register Work Object opens with Bolt's Events API dispatcher."""
+"""Bolt Events API app factory (`create_work_object_bolt_app`) for Slack Work Object clicks.
+
+Restricts event authorization to one configured workspace, parses
+`entity_details_requested` payloads, and dispatches verified clicks to the
+caller's handler without logging tokens or raw event bodies.
+"""
 
 import logging
 from collections.abc import Awaitable, Callable
@@ -50,18 +55,17 @@ def create_work_object_bolt_app(
     on_open: Callable[[WorkObjectOpen], Awaitable[None]],
     process_before_response: bool = False,
 ) -> AsyncApp:
-    """Let Bolt verify, acknowledge, and dispatch one workspace's file clicks.
+    """Build a single-workspace Bolt `AsyncApp` for Work Object `entity_details_requested` events.
 
-    Args:
-        signing_secret: Slack signing secret for HTTP request verification.
-        bot_token: Existing bot token used for this workspace's event context.
-        team_id: Workspace allowed to invoke the local pilot.
-        oauth: Bolt flow shared with the app's OAuth routes.
-        on_open: Callback that checks file access and presents details.
-        process_before_response: Wait for the callback before ACK; by default, Bolt ACKs first and runs the listener.
+    Shares `oauth.flow` with the app's OAuth routes and authorizes only events
+    for `team_id`, rejecting other workspaces before listener execution. Invalid
+    payloads log a warning and return early; handler failures log only the
+    Slack API error code or exception class name and re-raise. Set
+    `process_before_response=True` to wait for `on_open` before ACKing Slack
+    (by default Bolt ACKs first).
 
-    Returns:
-        A Bolt app with the Work Object event listener registered.
+    Raises:
+        ValueError: If `signing_secret`, `bot_token`, or `team_id` is empty.
     """
     if not signing_secret or not bot_token or not team_id:
         raise ValueError("Slack signing secret, bot token, and team ID are required")

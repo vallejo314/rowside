@@ -1,4 +1,8 @@
-"""Represent actor and entity fields from a Work Object open event."""
+"""Parsed Slack Work Object open-event model (`WorkObjectOpen`).
+
+Captures actor, entity, and Slack message coordinates from a signed
+`entity_details_requested` payload without granting source access.
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,7 +35,11 @@ class WorkObjectOpen(BaseModel):
     trigger_id: str = Field(min_length=1)
 
     def launch_context(self, *, shared_view_id: str | None = None) -> ViewerLaunchContext:
-        """Retain the clicked message separately from its sharing thread."""
+        """Build a `ViewerLaunchContext` preserving the clicked message and root sharing thread.
+
+        Populates `thread` (using `thread_ts` when present, else `message_ts`)
+        and `message` only when both `channel_id` and `message_ts` are set.
+        """
         thread = (
             SlackThread(channel_id=self.channel_id, thread_ts=self.thread_ts or self.message_ts)
             if self.channel_id and self.message_ts

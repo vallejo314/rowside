@@ -1,4 +1,8 @@
-"""Download a checked Slack file without giving the worker a token."""
+"""Host-side bounded Slack private file downloader (`download_slack_file`, `download_slack_file_async`).
+
+Streams authorized files directly from `files.slack.com` using a host-only
+token so worker processes never see Slack credentials.
+"""
 
 import asyncio
 import logging
@@ -19,25 +23,29 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SlackFileDownloadError(RuntimeError):
-    """Report a failed, incomplete, or invalid private Slack file transfer."""
+    """Raised when a private Slack file download fails, times out, or fails size/format checks."""
 
 
 def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader) -> Path:
-    """Write one validated private Slack file through a bounded temporary file.
+    """Download a validated private Slack file into `destination` via an atomic temp file.
 
-    Args:
-        url: Private Slack file URL returned by a checked `files.info` call.
-        destination: Host-owned path, never supplied by a browser request.
-        token: Checked Slack user or development bot token used only on the host.
-        size_bytes: File size reported by the checked `files.info` response.
-        reader: Reader selected from the checked file metadata.
-
-    Returns:
-        The complete file at `destination`.
+    Connects directly to `files.slack.com` over HTTPS with host-only `token`
+    and without following redirects, enforcing a `DOWNLOAD_DEADLINE_SECONDS`
+    (120 s) total deadline, per-read socket timeouts capped at 30 s, exact byte
+    count matching `size_bytes`, and the `MAX_PREVIEW_FILE_BYTES` ceiling.
+    Creates `destination.parent` with mode `0o700` (propagating `OSError` if
+    directory creation fails). For `FileFormat.PARQUET`, verifies the 4-byte
+    `PAR1` header and footer before calling `os.replace` and returning
+    `destination`. Always closes the HTTPS connection and unlinks any leftover
+    temp file in `finally`.
 
     Raises:
-        ValueError: If the token, file size, or URL is invalid.
-        SlackFileDownloadError: If the transfer fails or the downloaded file fails validation.
+        ValueError: If `token` is empty, `size_bytes` is outside
+            `(0, MAX_PREVIEW_FILE_BYTES]`, or `url` is not a valid private
+            `files.slack.com` URL.
+        SlackFileDownloadError: If HTTP status is not 200, transfer/OS errors
+            occur, the deadline expires, byte count mismatches, or a Parquet
+            file lacks `PAR1` header/footer magic.
     """
     if not token:
         raise ValueError("Slack user token is required")
@@ -101,7 +109,15 @@ def download_slack_file(url: str, destination: Path, *, token: str, size_bytes: 
 async def download_slack_file_async(
     url: str, destination: Path, *, token: str, size_bytes: int, reader: FileReader
 ) -> Path:
-    """Wait for the writer, preserving caller cancellation over a late transfer failure."""
+    """Run `download_slack_file` in a worker thread, letting cleanup finish if cancelled.
+
+    Shields the background download task so temp-file and socket cleanup always
+    complete. Because the worker thread is not interrupted, a cancelled call
+    still waits for it to exit (up to `DOWNLOAD_DEADLINE_SECONDS`) and may
+    finish writing `destination`, so callers must clean up `destination` on
+    `asyncio.CancelledError`. Consumes any late thread exception before
+    re-raising `asyncio.CancelledError`.
+    """
     task = asyncio.create_task(
         asyncio.to_thread(download_slack_file, url, destination, token=token, size_bytes=size_bytes, reader=reader)
     )

@@ -1,8 +1,12 @@
-"""Describe query failures shared by worker and HTTP transports."""
+"""Shared query and snapshot error classes for worker and HTTP transports.
+
+Defines `InvalidSqlError`, `SqlSnapshotTooLargeError`,
+`UnknownSqlSnapshotError`, and `RowBlockTooLargeError`.
+"""
 
 
 class InvalidSqlError(ValueError):
-    """Report a non-SELECT statement or a query DuckDB cannot execute."""
+    """Report an invalid, policy-rejected, or unexecutable SQL query."""
 
 
 class SqlSnapshotTooLargeError(ValueError):

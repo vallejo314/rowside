@@ -1,4 +1,4 @@
-"""Validated string filters shared by grid query requests."""
+"""Grid string-filter models (`StringFilter`) and value-picker responses (`ValueOptionsResult`)."""
 
 from typing import Annotated, Literal
 

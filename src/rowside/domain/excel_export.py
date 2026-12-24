@@ -1,4 +1,9 @@
-"""Define Excel's representation limits and the worker's workbook budget."""
+"""Excel export budget constants and user-safe rejection models.
+
+Maps bounded Excel export failures (`ExcelExportReason`, `ExcelExportError`,
+`ExcelExportFailure`) to server-owned messages and HTTP status codes without
+exposing cell values or host paths.
+"""
 
 from enum import StrEnum
 from typing import Literal
@@ -37,7 +42,7 @@ class ExcelExportError(ValueError):
 
     @property
     def status_code(self) -> Literal[413, 422]:
-        """Distinguish workbook budgets from unrepresentable cell content."""
+        """Return `413` for capacity rejections (`CELL_COUNT`, `CONTENT_SIZE`, `RESOURCES`) and `422` otherwise."""
         if self.reason in (ExcelExportReason.CELL_COUNT, ExcelExportReason.CONTENT_SIZE, ExcelExportReason.RESOURCES):
             return 413
         return 422

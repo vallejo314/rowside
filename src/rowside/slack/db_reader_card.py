@@ -1,4 +1,9 @@
-"""Build and validate the synthetic database-reader Item Work Object."""
+"""Synthetic database-reader Item Work Object metadata and validation helpers.
+
+Builds public unfurl and per-click `entity.presentDetails` payloads for
+`DB_READER_REF_TYPE` (`reader`) without exposing SQL, endpoints, or
+credentials, and checks clicked cards against the canonical `/reader` URL.
+"""
 
 from typing import Any
 
@@ -12,22 +17,37 @@ _ITEM_TYPE = "slack#/entities/item"
 
 
 class InvalidReaderCardError(ValueError):
-    """Report an Item click that does not match Rowside's reader card."""
+    """Raised when a clicked Item Work Object does not match Rowside's database reader card."""
 
 
 def database_reader_card_metadata(viewer_origin: str) -> dict[str, Any]:
-    """Create a public card with no SQL, DB endpoint, or credentials."""
+    """Build public unfurl metadata (`{"entities": [...]}`) for the database reader Item card.
+
+    Contains no preview ticket, SQL, database endpoint, or credentials. Raises
+    `ValueError` if `viewer_origin` is invalid.
+    """
     return {"entities": [_entity(viewer_origin)]}
 
 
 def database_reader_details_metadata(opened: WorkObjectOpen, viewer_origin: str, ticket: str) -> dict[str, Any]:
-    """Present an authorized per-click embed URL in the reader Item."""
+    """Build per-click `entity.presentDetails` metadata for an authorized database reader click.
+
+    Validates `opened` with `require_database_reader_card` and returns a single
+    `slack#/entities/item` object carrying an embed `preview_url` for `ticket`.
+    Raises `InvalidReaderCardError` on card mismatch, or `ValueError` if
+    `viewer_origin` or `ticket` is invalid.
+    """
     require_database_reader_card(opened, viewer_origin)
     return _entity(viewer_origin, preview_url=embed_preview_url(viewer_origin, ticket))
 
 
 def require_database_reader_card(opened: WorkObjectOpen, viewer_origin: str) -> None:
-    """Reject another entity reference or a mismatched canonical URL."""
+    """Verify that `opened` matches Rowside's database reader ref and canonical `/reader` URL.
+
+    Raises:
+        InvalidReaderCardError: If entity type, entity ID, or canonical URL mismatches.
+        ValueError: If `viewer_origin` is invalid.
+    """
     if (
         opened.entity_type != DB_READER_REF_TYPE
         or opened.entity_id != DB_READER_ENTITY_ID

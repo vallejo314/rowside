@@ -1,4 +1,8 @@
-"""Validate server-owned resource budgets shared by the API and worker."""
+"""Server-owned worker memory, scratch, and export budget model (`WorkerLimits`, `worker_limits_from_env`).
+
+Validates that Docker container memory covers DuckDB memory, scratch space,
+base64/JSON export transport overhead, and base worker headroom.
+"""
 
 from collections.abc import Mapping
 from typing import Self
@@ -38,7 +42,10 @@ class WorkerLimits(BaseModel):
 
     @model_validator(mode="after")
     def reserve_export_memory(self) -> Self:
-        """Reserve memory for DuckDB, bounded Excel writing, and export transport."""
+        """Ensure `memory_mib` covers DuckDB, scratch, export buffers, and base headroom.
+
+        Requires `memory_mib >= duckdb_memory_mib + scratch_mib + max(8 * max_export_mib, 256) + 128`.
+        """
         export_memory = max(_EXPORT_MEMORY_MULTIPLIER * self.max_export_mib, _MIN_EXPORT_MEMORY_MIB)
         reserved = self.scratch_mib + export_memory + 128
         if self.memory_mib < reserved + self.duckdb_memory_mib:
@@ -52,7 +59,7 @@ class WorkerLimits(BaseModel):
 
     @property
     def max_response_bytes(self) -> int:
-        """Return the response limit for a base64 export and JSON envelope."""
+        """Return the worker response byte cap: `max(24 MiB, base64(max_export_bytes) + 1 MiB)`."""
         encoded_size = 4 * ((self.max_export_bytes + 2) // 3)
         return max(24 * MIB, encoded_size + MIB)
 
@@ -63,12 +70,19 @@ class WorkerLimits(BaseModel):
 
     @property
     def duckdb_temp_limit(self) -> str:
-        """Return the portion of scratch space available for DuckDB spill files."""
+        """Return DuckDB's spill-directory limit string (`scratch_mib * 3 // 4` MiB)."""
         return f"{self.scratch_mib * 3 // 4}MiB"
 
 
 def worker_limits_from_env(environ: Mapping[str, str]) -> WorkerLimits:
-    """Read server-owned worker and export settings at startup."""
+    """Validate `WorkerLimits` from `WORKER_LIMIT_ENV_KEYS` in `environ`, using model defaults when unset.
+
+    Rejects legacy environment variable names first (`reject_legacy_settings`).
+
+    Raises:
+        ValueError: If legacy settings are present or any configured limit is
+            malformed or under-provisioned.
+    """
     reject_legacy_settings(environ)
     return WorkerLimits.model_validate(
         {field: environ.get(name, default) for field, (name, default) in _ENVIRONMENT_FIELDS.items()}

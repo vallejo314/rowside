@@ -1,4 +1,9 @@
-"""Build Work Object file metadata and per-click embed URLs."""
+"""Work Object card URL, embed-URL, and metadata builders.
+
+Generates canonical public URLs and unfurl payloads without credentials,
+validates clicked file cards against expected URLs, and builds per-click
+embed preview URLs carrying one-time launch tickets.
+"""
 
 from typing import Any
 from urllib.parse import quote
@@ -12,23 +17,33 @@ from rowside.slack.file_access import APP_FILE_REF_TYPE
 
 
 class InvalidFileCardError(ValueError):
-    """Report a Work Object click that does not match this app's file card."""
+    """Raised when a Work Object click does not match the expected Rowside card."""
 
 
 def file_entity_url(viewer_origin: str, file_id: str) -> str:
-    """Identify a Slack file card without putting credentials in its public URL."""
+    """Return the public file-card URL `<origin>/files/<file_id>` with no credentials.
+
+    Raises `ValueError` if `file_id` is empty or `viewer_origin` is invalid.
+    """
     if not file_id:
         raise ValueError("File ID is required")
     return f"{validate_viewer_origin(viewer_origin)}/files/{quote(file_id, safe='')}"
 
 
 def database_reader_entity_url(viewer_origin: str) -> str:
-    """Identify a Rowside database reader independently of any Slack file."""
+    """Return the canonical database-reader card URL `<origin>/reader`.
+
+    Raises `ValueError` if `viewer_origin` is invalid.
+    """
     return f"{validate_viewer_origin(viewer_origin)}/reader"
 
 
 def embed_preview_url(viewer_origin: str, ticket: str) -> str:
-    """Place one short-lived launch ticket in the per-click iframe URL."""
+    """Build the per-click iframe URL `<origin>/embed/viewer?ticket=...&launch=...`.
+
+    Requires a non-empty `ticket` of at most 256 characters and a valid
+    `viewer_origin`; raises `ValueError` otherwise.
+    """
     if not ticket or len(ticket) > 256:
         raise ValueError("Viewer launch ticket is invalid")
     return (
@@ -38,13 +53,11 @@ def embed_preview_url(viewer_origin: str, ticket: str) -> str:
 
 
 def require_file_card(opened: WorkObjectOpen, viewer_origin: str) -> str:
-    """Check the clicked entity against the card URL this app generates.
-
-    Returns:
-        The validated entity URL.
+    """Verify `opened` matches `APP_FILE_REF_TYPE` and `file_entity_url(...)`, returning that URL.
 
     Raises:
-        InvalidFileCardError: If the click refers to another card or entity type.
+        InvalidFileCardError: If entity type or entity URL does not match.
+        ValueError: If `viewer_origin` or `opened.entity_id` is invalid.
     """
     expected_url = file_entity_url(viewer_origin, opened.entity_id)
     if opened.entity_type != APP_FILE_REF_TYPE or opened.entity_url != expected_url:
@@ -53,7 +66,11 @@ def require_file_card(opened: WorkObjectOpen, viewer_origin: str) -> str:
 
 
 def file_card_metadata(viewer_origin: str, file_id: str, filename: str) -> dict[str, Any]:
-    """Build file-card metadata with embed support and no viewer ticket."""
+    """Build public `slack#/entities/file` unfurl metadata (`{"entities": [...]}`) without a preview ticket.
+
+    Raises `ValueError` if `filename` or `file_id` is empty or `viewer_origin`
+    is invalid.
+    """
     if not filename:
         raise ValueError("File name is required")
     return {
@@ -74,10 +91,16 @@ def file_card_metadata(viewer_origin: str, file_id: str, filename: str) -> dict[
 def file_details_metadata(
     opened: WorkObjectOpen, file: AuthorizedSlackFile, viewer_origin: str, ticket: str
 ) -> dict[str, Any]:
-    """Return per-viewer metadata only for the card and file that were checked.
+    """Build per-click `entity.presentDetails` metadata for an authorized file click.
+
+    Validates the card via `require_file_card` and verifies `opened` matches
+    `file.scope` (`file_id`, `team_id`, and `user_id`) before embedding
+    `ticket` in `preview_url`.
 
     Raises:
-        ValueError: If the click and authorized file refer to different users or entities.
+        InvalidFileCardError: If `opened` does not match this app's file card.
+        ValueError: If `opened` and `file.scope` differ, or `viewer_origin` or
+            `ticket` is invalid.
     """
     scope = file.scope
     expected_url = require_file_card(opened, viewer_origin)

@@ -1,4 +1,4 @@
-"""Identify the Slack user and file assigned to a viewer session."""
+"""Authenticated viewer scope models (`ViewerScope`, `DatabaseViewerScope`) for file and database sessions."""
 
 from typing import Literal
 

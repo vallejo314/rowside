@@ -1,4 +1,9 @@
-"""Preview shared-view thread replies locally without sending Slack messages."""
+"""In-memory shared-view reply preview publisher (`DemoReply`, `DemoViewPublisher`) for the local demo.
+
+Captures the same `shared_card_metadata` payloads that `SlackViewPublisher`
+sends without contacting Slack, retaining up to 100 synthetic thread replies
+per process.
+"""
 
 from collections import OrderedDict
 
@@ -25,7 +30,15 @@ class DemoReply(BaseModel):
 
 
 class DemoViewPublisher:
-    """Keep a bounded preview of replies created by the current demo process."""
+    """Bounded in-memory publisher for synthetic shared-view thread replies.
+
+    Retains at most 100 replies in insertion order (evicting the oldest on
+    `post()`), using `"https://demo.invalid"` as the synthetic card origin and
+    `"/?shared_view=<view.id>"` as the local preview path. Replies are keyed by
+    `view.id`; `post()` accepts `operation_id` for protocol compatibility with
+    `SlackViewPublisher`, and `rename()` ignores `message` and is a no-op if
+    the view is absent or evicted.
+    """
 
     def __init__(self) -> None:
         """Start with an empty synthetic thread."""

@@ -1,4 +1,4 @@
-"""Validated row ranges and ordered blocks for the viewer API."""
+"""Bounded row-range and row-block models (`RowRange`, `RowBlock`) and block response limits."""
 
 from typing import Self
 
@@ -20,14 +20,7 @@ class RowRange(BaseModel):
 
     @model_validator(mode="after")
     def validate_size(self) -> Self:
-        """Reject reversed, empty, or oversized ranges.
-
-        Returns:
-            The validated range.
-
-        Raises:
-            ValueError: If the range does not fit in one response block.
-        """
+        """Reject empty, reversed, or oversized ranges outside `1..MAX_BLOCK_ROWS`."""
         if not 0 < self.end_row - self.start_row <= MAX_BLOCK_ROWS:
             raise ValueError(f"Request between 1 and {MAX_BLOCK_ROWS} rows")
         return self

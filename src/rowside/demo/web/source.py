@@ -1,4 +1,8 @@
-"""Select the fixed source file for the local web demo."""
+"""Startup demo source selector (`selected_demo_source`, `SelectedDemoSource`, `DemoSourceInfo`).
+
+Resolves the fixed local demo file from environment variables while rejecting
+legacy settings.
+"""
 
 import os
 from pathlib import Path
@@ -29,10 +33,17 @@ class DemoSourceInfo(BaseModel):
 
 
 def selected_demo_source() -> SelectedDemoSource:
-    """Choose the generated fixture or its downloaded Slack copy.
+    """Resolve the startup demo file path and source kind from `os.environ`.
+
+    Rejects legacy environment variables first (`reject_legacy_settings`).
+    Prefers a non-empty `ROWSIDE_DEMO_FILE` (expanded and resolved,
+    `kind="generated"`); otherwise checks `ROWSIDE_DEMO_USE_SLACK_FILE`
+    (default `"0"` -> `DEFAULT_FIXTURE_PATH` / `"generated"`, `"1"` ->
+    `DOWNLOADED_FIXTURE_PATH` / `"slack_file"`).
 
     Raises:
-        ValueError: If ``ROWSIDE_DEMO_USE_SLACK_FILE`` is neither ``0`` nor ``1``.
+        ValueError: If legacy settings are present or
+            `ROWSIDE_DEMO_USE_SLACK_FILE` is neither `"0"` nor `"1"`.
     """
     reject_legacy_settings(os.environ)
     configured = os.environ.get("ROWSIDE_DEMO_FILE")

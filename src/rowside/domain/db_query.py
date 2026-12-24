@@ -1,4 +1,9 @@
-"""Validate viewer requests and bounded database metadata responses."""
+"""Database query request, catalog metadata, and reader error models.
+
+Defines resource-scoped query/page/export/values requests, bounded
+`DatabaseCatalog` / `DatabaseColumnInfo` schemas, and runtime errors shared by
+PostgreSQL and StarRocks workers.
+"""
 
 from typing import Literal
 

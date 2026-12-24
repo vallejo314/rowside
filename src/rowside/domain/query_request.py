@@ -1,4 +1,4 @@
-"""Validated SQL row requests for a bounded preview."""
+"""Initial SQL run request model (`QueryRowRequest`) and query-length cap (`MAX_SQL_CHARACTERS`)."""
 
 from pydantic import Field
 

@@ -1,4 +1,10 @@
-"""Serve the selected local source file through the demo API."""
+"""Local demo FastAPI server (`create_app` and module-level `app`) for one startup-selected source file.
+
+Exposes `/api/example/*` routes backed by `DemoSessionManager`,
+`ViewerStateStore`, `DemoViewPublisher`, `ViewerPublication`, and
+`ExportDownloadTickets`. Importing the module constructs `app` from the current
+environment variables.
+"""
 
 import os
 import re
@@ -69,17 +75,15 @@ def create_app(
     pending_export_mib: int = DEFAULT_PENDING_EXPORT_MIB,
     state_directory: Path = Path("data/demo-viewer-state"),
 ) -> FastAPI:
-    """Build a local demo API for one fixed source file.
+    """Build the local demo FastAPI app pinned to `source_path`.
 
-    Args:
-        source_path: Local file selected at startup, never from a request.
-        source_kind: Whether the source is generated locally or downloaded from Slack.
-        limits: Worker memory, scratch, export size, and deadline settings.
-        pending_export_mib: API memory reserved for prepared download links.
-        state_directory: Persistent demo preferences and view definitions.
-
-    Returns:
-        A FastAPI app that serves schema and query results from the source.
+    `source_path` is fixed at startup rather than read from browser requests.
+    Wires a lazy `DemoSessionManager`, `ViewerStateStore` under
+    `state_directory`, in-memory `DemoViewPublisher` reply previews,
+    `ViewerPublication` fencing (`409` on superseded runs/selections), and
+    single-use `ExportDownloadTickets` bounded by `pending_export_mib` and
+    `limits.max_export_bytes`. Closes the worker session and state store during
+    FastAPI lifespan shutdown.
     """
     limits = limits if limits is not None else WorkerLimits()
     session_manager = DemoSessionManager(source_path, limits=limits)
@@ -109,7 +113,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        """Close the lazy row worker when the demo API stops."""
+        """Close the lazy row worker and viewer state store when the demo API stops."""
         try:
             yield
         finally:
@@ -199,14 +203,7 @@ def create_app(
     async def get_example_schema(
         dataset_id: str | None = Query(default=None, pattern=DATASET_ID_PATTERN, max_length=32),
     ) -> ResultSchema:
-        """Return the selected source's columns in order.
-
-        Returns:
-            Column names and DuckDB types for this example dataset.
-
-        Raises:
-            HTTPException: If the source is missing or the worker cannot read its schema.
-        """
+        """Return the selected source's ordered columns and DuckDB types."""
         if not source_path.is_file():
             raise HTTPException(status_code=503, detail=missing_source_message)
         with _worker_errors(size_detail="Schema is too large to preview", timeout_detail="Schema request timed out"):

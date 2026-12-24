@@ -1,4 +1,10 @@
-"""Handle verified Slack Work Object clicks for authorization and file or database previews."""
+"""Slack Work Object click dispatcher (`create_work_object_handler`, `AuthUrlBuilder`).
+
+Routes verified `entity_details_requested` clicks across database-reader cards,
+shared database views, shared file views, and direct file cards, translating
+authorization, card, and state errors into Slack `entity.presentDetails`
+prompts or error statuses.
+"""
 
 import logging
 from collections.abc import Awaitable, Callable
@@ -53,10 +59,29 @@ def create_work_object_handler(
     user_client_factory: UserClientFactory = AsyncWebClient,
     state_store: ViewerStateStore | None = None,
 ) -> Callable[[WorkObjectOpen], Awaitable[None]]:
-    """Build a callback that presents authorized file or database details.
+    """Build an async `WorkObjectOpen` handler that presents previews, auth prompts, or Slack errors.
 
-    The caller must verify Slack's HTTP signature before invoking the callback.
-    Token lookup and auth URL generation must use server-owned state.
+    Callers must verify Slack's HTTP signature before invoking the returned
+    callback, and `user_token_for` / `auth_url_for` must rely on server-owned
+    state. `db_resources` defaults to an empty `DatabaseResourceRegistry`;
+    shared database and shared file cards require `state_store`.
+
+    Handles reader, shared-view, and file cards:
+    - `DB_READER_REF_TYPE`: verifies the reader card and `db_resources.allowed`,
+      then presents a `DatabaseViewerScope` embed.
+    - `DB_SHARED_VIEW_REF_TYPE`: delegates to `present_database_shared_details`.
+    - `SHARED_VIEW_REF_TYPE` (with `state_store`) and direct `APP_FILE_REF_TYPE`
+      file cards: validates the card first, looks up the user's Slack token
+      (prompting with an HTTPS-validated URL from `auth_url_for` if missing or
+      requiring re-authorization), then presents the checked shared or file
+      preview.
+
+    Maps domain/card/access/capacity/store failures into Slack
+    `entity.presentDetails` error statuses (`not_found`, `restricted`,
+    `custom`, or `internal_error`). Propagates `SlackApiError` from
+    `bot_client`'s `entity.presentDetails` calls, and `ValueError` if
+    `viewer_origin` is invalid or `auth_url_for` returns an unsafe or
+    non-HTTPS URL.
     """
     resources = db_resources if db_resources is not None else DatabaseResourceRegistry()
 

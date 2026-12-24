@@ -1,4 +1,9 @@
-"""Validate operator-owned database reader resources and Slack access."""
+"""Operator-configured database resource models, registry, and startup loader.
+
+Defines `DatabaseResource`, `DatabaseResourceRegistry`, `DatabaseResourceInfo`,
+`database_scope_key`, and `load_database_resources` to bind Slack user grants
+to dedicated Docker networks and transport policies without leaking secrets.
+"""
 
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -25,7 +30,13 @@ class DatabaseResourceInfo(BaseModel):
 
 
 class DatabaseResource(BaseModel):
-    """Bind one configured resource to a reader secret and network policy."""
+    """Provisioned PostgreSQL or StarRocks reader resource with grant, network, and transport rules.
+
+    `password_file` is excluded from `repr`. Rejects shared Docker networks
+    (`bridge`, `host`, `none`), StarRocks system databases, PostgreSQL database
+    names over 128 characters, and plaintext transports outside their exact
+    isolated local demo host and network.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -74,7 +85,7 @@ class DatabaseResource(BaseModel):
 
 
 class DatabaseResourceRegistry(BaseModel):
-    """Hold only provisioned resources with unique public IDs."""
+    """Immutable registry of up to 64 configured database resources with unique IDs."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -105,7 +116,11 @@ class DatabaseResourceRegistry(BaseModel):
 
 
 def database_scope_key(resource_id: str, kind: DatabaseKind) -> str:
-    """Preserve PostgreSQL view keys while separating other database engines."""
+    """Build the viewer-state scope key for a database resource.
+
+    Returns `"db:<resource_id>"` for PostgreSQL (preserving existing saved-view
+    keys) and `"db:<kind>:<resource_id>"` for other engines.
+    """
     return (
         f"{DATABASE_SCOPE_PREFIX}{resource_id}"
         if kind == "postgres"
@@ -116,21 +131,18 @@ def database_scope_key(resource_id: str, kind: DatabaseKind) -> str:
 def load_database_resources(
     root: Path, registry_path: Path | None, *, expected_team_id: str | None = None
 ) -> DatabaseResourceRegistry:
-    """Read an optional operator file and reject missing secret references.
+    """Load and validate an optional JSON database resource registry relative to `root`.
 
-    Invalid registry contents are excluded from error messages and displayed
-    exception chains.
-
-    Args:
-        root: Checkout root for relative credential paths.
-        registry_path: Trusted path to a JSON registry, or absent for file-only mode.
-        expected_team_id: The hosted pilot's single Slack workspace, when known.
-
-    Returns:
-        Validated resources without loading credential values.
+    Returns an empty `DatabaseResourceRegistry` when `registry_path` is `None`.
+    Verifies every resource matches `expected_team_id` (when given) and that
+    each `password_file` exists as a regular non-symlink file without reading
+    its contents. Suppresses Pydantic exception chains so raw config values
+    never appear in startup tracebacks.
 
     Raises:
-        ValueError: If a configured profile is missing, invalid, or incomplete.
+        ValueError: If `registry_path` is missing or invalid, a resource
+            belongs to another team, or a `password_file` is missing or a
+            symlink.
     """
     if registry_path is None:
         return DatabaseResourceRegistry()

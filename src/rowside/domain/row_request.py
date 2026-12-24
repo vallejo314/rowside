@@ -1,4 +1,4 @@
-"""Validated row requests independent of a particular dataset."""
+"""Sorted and filtered row-request models (`SortKey`, `RowRequest`) and sort-column validation."""
 
 from typing import Literal, Self
 
@@ -27,14 +27,7 @@ class SortableRowRange(RowRange):
 
     @model_validator(mode="after")
     def validate_sorts(self) -> Self:
-        """Reject repeated sort columns that would give ambiguous priorities.
-
-        Returns:
-            The validated request.
-
-        Raises:
-            ValueError: If a column is sorted more than once.
-        """
+        """Reject duplicate sort columns via `validate_sort_columns`."""
         validate_sort_columns(self.sorts)
         return self
 

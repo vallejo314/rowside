@@ -1,4 +1,8 @@
-"""Hold bounded exports behind short-lived, single-use download links."""
+"""Single-use, byte-bounded export download ticket cache and link models.
+
+Holds prepared export bytes in memory behind expiring, SHA-256-digested
+single-use tickets scoped to each viewer launch's active result.
+"""
 
 import hashlib
 import re
@@ -56,7 +60,16 @@ class _PendingExport:
 
 
 class ExportDownloadTickets:
-    """Keep prepared exports in a bounded, expiring memory cache."""
+    """Thread-safe, expiring memory cache of single-use export download tickets.
+
+    Tracks up to `DEFAULT_MAX_ACTIVE_RESULTS` (4,096) viewer owners' active
+    result IDs, stores only SHA-256 digests of 43-character URL-safe tickets,
+    and bounds both total pending slot count (`max_pending`) and aggregate
+    in-flight plus ready bytes (`max_pending_bytes`). Activating a new result
+    (`activate_result()`), clearing a result (`clear_result()`), or beginning a
+    new export (`prepare()`) revokes that owner's earlier pending links and
+    supersedes any in-flight export.
+    """
 
     def __init__(
         self,
@@ -67,7 +80,11 @@ class ExportDownloadTickets:
         max_pending_bytes: int = DEFAULT_PENDING_EXPORT_MIB * MIB,
         clock: Callable[[], float] = monotonic,
     ) -> None:
-        """Set the lifetime and limits for pending downloads."""
+        """Configure TTL, slot, single-export, and total pending byte budgets.
+
+        Raises:
+            ValueError: If any limit is below 1 or `max_pending_bytes < max_export_bytes`.
+        """
         if ttl_seconds < 1 or max_pending < 1 or max_export_bytes < 1 or max_pending_bytes < max_export_bytes:
             raise ValueError("Export download limits must be positive")
         self._max_export_bytes = max_export_bytes
@@ -100,7 +117,18 @@ class ExportDownloadTickets:
         format: ExportFormat,
         produce: Callable[[], Awaitable[bytes]],
     ) -> str:
-        """Prepare a file only while this viewer's result and attempt stay current."""
+        """Run `produce` while `owner`'s `result_id` and attempt remain active, returning a one-time ticket.
+
+        Reserves `max_export_bytes` before awaiting `produce` and releases the
+        reservation in `finally`.
+
+        Raises:
+            ExportSupersededError: If `result_id` is not `owner`'s active
+                result or a newer query/export supersedes this attempt.
+            ExportDownloadCapacityError: If pending/in-flight slots or memory
+                budgets are exhausted.
+            ExportTooLargeError: If `produce` returns more than `max_export_bytes`.
+        """
         attempt = self._begin_export(owner, result_id)
         try:
             content = await produce()
@@ -109,7 +137,12 @@ class ExportDownloadTickets:
             self._cancel_export(owner, attempt)
 
     def consume(self, ticket: str, *, format: ExportFormat) -> tuple[str, bytes]:
-        """Return a matching export once, then remove the pending link."""
+        """Consume `ticket` once for `format` and return `(result_id, content)`.
+
+        Raises:
+            InvalidExportDownloadError: If `ticket` is malformed, unknown,
+                expired, already consumed, or belongs to a different `format`.
+        """
         if _TICKET_PATTERN.fullmatch(ticket) is None:
             raise InvalidExportDownloadError("Invalid or expired export download")
         with self._lock:

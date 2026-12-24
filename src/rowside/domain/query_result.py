@@ -1,4 +1,4 @@
-"""Bounded, ordered rows returned by an internal preview or user SQL query."""
+"""Bounded query result model (`QueryResult`), `CellValue`, and `MAX_SAFE_JSON_INTEGER`."""
 
 from typing import Self
 
@@ -26,14 +26,7 @@ class QueryResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_rows(self) -> Self:
-        """Reject rows whose width differs from the output schema.
-
-        Returns:
-            The validated result.
-
-        Raises:
-            ValueError: If any row has the wrong number of cells.
-        """
+        """Reject rows whose cell count differs from `len(self.columns)`."""
         if any(len(row) != len(self.columns) for row in self.rows):
             raise ValueError("Every query result row must match the output columns")
         return self

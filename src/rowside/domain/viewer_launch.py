@@ -1,4 +1,4 @@
-"""Keep server-verified viewer destinations separate from worker scope."""
+"""Server-verified Slack thread, message, launch-context, and shared-view target models."""
 
 from pydantic import BaseModel, ConfigDict, Field
 

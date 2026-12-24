@@ -1,4 +1,8 @@
-"""Keep local fixture locations independent of generation and download code."""
+"""Default relative filesystem paths for local demo fixtures and Slack upload records.
+
+Shared by fixture generation, Slack upload and download helpers, and the local
+demo web server.
+"""
 
 from pathlib import Path
 

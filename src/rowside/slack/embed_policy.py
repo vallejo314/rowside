@@ -1,4 +1,8 @@
-"""Keep Slack frame ancestors and the app's viewer-origin rules together."""
+"""Slack iframe embedding policy (`SLACK_FRAME_ANCESTORS`, `validate_viewer_origin`).
+
+Keeps the CSP `frame-ancestors` directive value for Slack desktop/web/mobile
+clients alongside the HTTPS origin check for Rowside's viewer host.
+"""
 
 from urllib.parse import urlsplit
 
@@ -12,9 +16,15 @@ SLACK_FRAME_ANCESTORS = " ".join(
 
 
 def validate_viewer_origin(viewer_origin: str) -> str:
-    """Return a plain HTTPS origin outside Slack's domains, without a trailing slash.
+    """Validate and normalize `viewer_origin` as a plain HTTPS origin outside Slack's domains.
 
-    This checks URL structure, not public reachability or domain ownership.
+    Requires `https`, a hostname outside Slack's client and mobile domains (and
+    their subdomains), no path beyond `/`, no query, fragment, or credentials,
+    and no port other than default `443`. Strips any trailing slash. Checks URL
+    structure only, not public reachability or domain ownership.
+
+    Raises:
+        ValueError: If `viewer_origin` fails parsing or any origin rule.
     """
     try:
         parts = urlsplit(viewer_origin)

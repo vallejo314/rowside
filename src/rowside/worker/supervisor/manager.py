@@ -253,8 +253,14 @@ class WorkerSupervisor:
         return await self._call(session_id, lambda worker: worker.workbook_import(request), WORKBOOK_IMPORT_TIMEOUT)
 
     async def apply_query(self, session_id: str, request: QueryApplyRequest) -> QueryApplyResult:
-        """Apply a durable query in the assigned worker."""
-        return await self._call(session_id, lambda worker: worker.apply_query(request))
+        """Apply a durable query in the assigned worker.
+
+        Extends the supervisor deadline by `WORKBOOK_IMPORT_TIMEOUT` when
+        `request.workbook` is set, matching `WorkerSession` and
+        `SupervisorHttpClient`.
+        """
+        timeout_seconds = DEFAULT_TIMEOUT_SECONDS + (WORKBOOK_IMPORT_TIMEOUT if request.workbook else 0)
+        return await self._call(session_id, lambda worker: worker.apply_query(request), timeout_seconds)
 
     async def run_query(self, session_id: str, request: QueryRowRequest) -> QueryRunResult:
         """Run SQL inside the worker assigned to this session."""

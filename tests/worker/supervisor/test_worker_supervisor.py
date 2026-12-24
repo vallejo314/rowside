@@ -505,6 +505,55 @@ def test_export_outlasts_the_ordinary_budget_and_allows_subsequent_requests(
     asyncio.run(exercise())
 
 
+def test_workbook_apply_query_outlasts_the_ordinary_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(supervisor_module, "WORKBOOK_IMPORT_TIMEOUT", 1.0)
+    _source(tmp_path, "a" * 32)
+    worker = _FakeWorker(tmp_path / ("a" * 32) / "source", ParquetReader())
+    began = asyncio.Event()
+    release = asyncio.Event()
+
+    async def apply_query(request: QueryApplyRequest) -> QueryApplyResult:
+        began.set()
+        await release.wait()
+        return QueryApplyResult(
+            result_id="1" * 32,
+            block=EmptyRowBlockFactory.build(start_row=request.start_row),
+        )
+
+    monkeypatch.setattr(worker, "apply_query", apply_query)
+    supervisor = WorkerSupervisor(tmp_path, worker_factory=lambda _path, _reader: worker)
+
+    async def exercise() -> None:
+        session_id = await supervisor.open("a" * 32, ParquetReader())
+        workbook_request = QueryApplyRequest(
+            sql="SELECT 1",
+            start_row=0,
+            end_row=1,
+            workbook=WorkbookSelection(sheet_id="1", table_name="OrdersData"),
+        )
+        pending = asyncio.create_task(supervisor.apply_query(session_id, workbook_request))
+        try:
+            await asyncio.wait_for(began.wait(), 1)
+            with pytest.raises(WorkerTimeoutError):
+                await supervisor.fetch_schema(session_id)
+            assert not pending.done()
+            release.set()
+            assert (await pending).result_id == "1" * 32
+            release.clear()
+            with pytest.raises(WorkerTimeoutError, match="deadline"):
+                await asyncio.wait_for(
+                    supervisor.apply_query(session_id, QueryApplyRequest(sql="SELECT 1", start_row=0, end_row=1)),
+                    timeout=0.5,
+                )
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await supervisor.close_all()
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("cancel", [False, True], ids=["deadline", "cancellation"])
 def test_dispatched_request_still_stops_its_worker_on_interruption(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool

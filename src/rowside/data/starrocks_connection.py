@@ -6,6 +6,8 @@ dialect, timeout, and memory limits.
 """
 
 import re
+import socket
+import ssl
 from typing import Literal
 
 import pymysql
@@ -13,11 +15,13 @@ from pymysql.connections import Connection
 
 from rowside.data.sql_identifiers import starrocks_identifier
 from rowside.domain.db_query import DatabaseSourceUnavailableError
+from rowside.domain.db_resource import validate_database_connection_overrides
 
 STARROCKS_TIMEOUT_SECONDS = 15
 STARROCKS_QUERY_MEMORY_BYTES = 128 * 1024 * 1024
 _BUILD_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7,40}$")
 _RELEASE_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+type StarRocksTransport = Literal["starrocks_demo", "verify_full"]
 
 
 def connect_starrocks(
@@ -27,16 +31,24 @@ def connect_starrocks(
     database: str,
     username: str,
     password: str,
-    transport: Literal["starrocks_demo", "verify_full"],
+    transport: StarRocksTransport,
+    connect_host: str | None = None,
+    connect_port: int | None = None,
+    ca_cert_path: str | None = None,
 ) -> Connection:
     """Connect to StarRocks, verify server identity, and configure session read limits.
 
-    Uses `transport="verify_full"` for full TLS certificate and hostname
-    verification, or `transport="starrocks_demo"` with TLS disabled for local
-    demo use. Connects with `utf8mb4`, `autocommit=True`, and short socket
-    timeouts (5s connect/write, 20s read). Verifies `@@version_comment` and
-    `current_version()` via `is_starrocks_fingerprint`, pins `default_catalog`
-    and `database` (confirming `catalog()` and `database()`), and sets
+    Uses `transport="verify_full"` for full TLS 1.2+ certificate and hostname
+    verification via an explicit `ssl.SSLContext` (loading `ca_cert_path` when
+    provided, or system CAs otherwise), or `transport="starrocks_demo"` with
+    TLS disabled for local demo use. When `connect_host` is provided, dials the
+    internal L4 TCP forwarder at `(connect_host, connect_port or port)` and
+    passes the connected socket to PyMySQL while keeping `host` for TLS SNI and
+    certificate hostname verification. Connects with `utf8mb4`,
+    `autocommit=True`, and short socket timeouts (5s connect/write, 20s read).
+    Verifies `@@version_comment` and `current_version()` via
+    `is_starrocks_fingerprint`, pins `default_catalog` and `database`
+    (confirming `catalog()` and `database()`), and sets
     `sql_dialect = 'starrocks'`, `query_timeout = STARROCKS_TIMEOUT_SECONDS`,
     and `query_mem_limit = STARROCKS_QUERY_MEMORY_BYTES`.
 
@@ -44,26 +56,32 @@ def connect_starrocks(
     the caller owns closing the returned connection.
 
     Raises:
+        ValueError: If `connect_port` is given without `connect_host`, or if
+            `connect_host`, `connect_port`, or `ca_cert_path` is passed outside
+            `verify_full`.
         DatabaseSourceUnavailableError: If TCP/TLS connection, StarRocks
             identity verification, catalog/database scoping, or session setup
             fails.
     """
-    verify_tls = transport == "verify_full"
+    if ca_cert_path == "":
+        raise ValueError("ca_cert_path must not be empty")
+    validate_database_connection_overrides(
+        transport=transport,
+        connect_host=connect_host,
+        connect_port=connect_port,
+        has_ca_cert=ca_cert_path is not None,
+    )
     try:
-        connection = pymysql.connect(
+        connection = _open_starrocks_connection(
             host=host,
             port=port,
             database=database,
-            user=username,
+            username=username,
             password=password,
-            charset="utf8mb4",
-            autocommit=True,
-            connect_timeout=5,
-            read_timeout=20,
-            write_timeout=5,
-            ssl_disabled=not verify_tls,
-            ssl_verify_cert=verify_tls,
-            ssl_verify_identity=verify_tls,
+            transport=transport,
+            connect_host=connect_host,
+            connect_port=connect_port,
+            ca_cert_path=ca_cert_path,
         )
     except (pymysql.Error, OSError) as error:
         raise DatabaseSourceUnavailableError("Could not connect to StarRocks") from error
@@ -116,3 +134,69 @@ def is_starrocks_fingerprint(comment: object, current: object) -> bool:
         return False
     release = comment.removeprefix(prefix)
     return bool(_RELEASE_VERSION.fullmatch(release) and (current == release or current.startswith(release + " ")))
+
+
+def _open_starrocks_connection(
+    *,
+    host: str,
+    port: int,
+    database: str,
+    username: str,
+    password: str,
+    transport: StarRocksTransport,
+    connect_host: str | None,
+    connect_port: int | None,
+    ca_cert_path: str | None,
+) -> Connection:
+    """Open the PyMySQL connection directly or through an internal TCP forwarder."""
+    verify_tls = transport == "verify_full"
+    ssl_context = _build_ssl_context(ca_cert_path) if verify_tls else None
+    sock = (
+        _open_tcp_socket(connect_host, connect_port if connect_port is not None else port, timeout=5)
+        if connect_host is not None
+        else None
+    )
+    try:
+        connection = pymysql.connect(
+            host=host,
+            port=port,
+            database=database,
+            user=username,
+            password=password,
+            charset="utf8mb4",
+            autocommit=True,
+            connect_timeout=5,
+            read_timeout=20,
+            write_timeout=5,
+            ssl=ssl_context,
+            ssl_disabled=not verify_tls,
+            defer_connect=sock is not None,
+        )
+        if sock is not None:
+            connection.connect(sock=sock)
+    except BaseException:
+        if sock is not None:
+            sock.close()
+        raise
+    return connection
+
+
+def _build_ssl_context(ca_cert_path: str | None) -> ssl.SSLContext:
+    """Build a strict TLS 1.2+ context verifying both certificate chain and hostname."""
+    context = ssl.create_default_context(cafile=ca_cert_path)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    return context
+
+
+def _open_tcp_socket(host: str, port: int, *, timeout: float) -> socket.socket:
+    """Dial an internal L4 TCP forwarder with low-latency keepalive options."""
+    sock = socket.create_connection((host, port), timeout=timeout)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except BaseException:
+        sock.close()
+        raise
+    return sock

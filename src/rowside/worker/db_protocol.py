@@ -12,7 +12,13 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from rowside.domain.db_query import DatabaseCatalog
-from rowside.domain.db_resource import RESOURCE_ID_PATTERN, DatabaseKind
+from rowside.domain.db_resource import (
+    CONNECT_HOST_PATTERN,
+    RESOURCE_ID_PATTERN,
+    DatabaseKind,
+    DatabaseTransport,
+    validate_database_connection_overrides,
+)
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_request import MAX_SQL_CHARACTERS
 from rowside.domain.query_session import (
@@ -42,14 +48,28 @@ class DatabaseWorkerStart(BaseModel):
     kind: DatabaseKind = "postgres"
     host: str
     port: int = Field(ge=1, le=65535)
+    connect_host: str | None = Field(default=None, pattern=CONNECT_HOST_PATTERN, max_length=253)
+    connect_port: int | None = Field(default=None, ge=1, le=65535)
+    ca_cert_path: str | None = Field(default=None, min_length=1, max_length=256)
     database: str
     username: str
     password: SecretStr
-    transport: Literal["isolated_local", "starrocks_demo", "verify_full"]
+    transport: DatabaseTransport
     pool_max: int = Field(default=3, ge=1, le=8)
     max_export_bytes: int = Field(default=32 * MIB, ge=MIB)
     max_response_bytes: int = Field(default=48 * MIB, ge=24 * MIB)
     export_timeout_seconds: int = Field(default=60, ge=1, le=600)
+
+    @model_validator(mode="after")
+    def validate_connection_overrides(self) -> Self:
+        """Keep forwarder and CA overrides restricted to `verify_full`."""
+        validate_database_connection_overrides(
+            transport=self.transport,
+            connect_host=self.connect_host,
+            connect_port=self.connect_port,
+            has_ca_cert=self.ca_cert_path is not None,
+        )
+        return self
 
 
 class DatabaseWorkerRequest(BaseModel):

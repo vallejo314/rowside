@@ -1,5 +1,7 @@
 """Check StarRocks worker admission and restricted catalog queries."""
 
+import json
+from io import StringIO
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -8,7 +10,7 @@ from pydantic import SecretStr
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse, DatabaseWorkerStart
-from rowside.worker.starrocks_engine import StarRocksWorkerEngine
+from rowside.worker.starrocks_engine import StarRocksWorkerEngine, serve_starrocks_worker
 
 
 class _Cursor:
@@ -70,6 +72,63 @@ def test_starrocks_metadata_uses_configured_database_and_closes_connection(monke
         assert "t.TABLE_CATALOG = 'def'" in connection.statements[0][0]
     finally:
         engine.close()
+
+
+def test_starrocks_engine_and_probe_forward_tls_and_forwarder_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = DatabaseWorkerStart(
+        resource_id="warehouse",
+        kind="starrocks",
+        host="starrocks.corp.example.com",
+        port=9030,
+        connect_host="egress-warehouse",
+        connect_port=19030,
+        ca_cert_path="/certs/ca.pem",
+        database="rowside_demo",
+        username="reader",
+        password=SecretStr("secret"),
+        transport="verify_full",
+    )
+    calls: list[dict[str, object]] = []
+
+    def fake_connect(**kwargs: object) -> _Connection:
+        calls.append(dict(kwargs))
+        return _Connection()
+
+    monkeypatch.setattr("rowside.worker.starrocks_engine.connect_starrocks", fake_connect)
+    handshake = start.model_dump(mode="json")
+    handshake["password"] = "secret"
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(handshake) + "\n"))
+    output = StringIO()
+    monkeypatch.setattr("sys.stdout", output)
+
+    serve_starrocks_worker()
+
+    assert output.getvalue() == "READY\n"
+    assert len(calls) == 1
+    assert calls[0]["host"] == "starrocks.corp.example.com"
+    assert calls[0]["port"] == 9030
+    assert calls[0]["connect_host"] == "egress-warehouse"
+    assert calls[0]["connect_port"] == 19030
+    assert calls[0]["ca_cert_path"] == "/certs/ca.pem"
+    assert calls[0]["transport"] == "verify_full"
+
+    engine = StarRocksWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path(".")))
+    replies: list[DatabaseWorkerResponse] = []
+    monkeypatch.setattr(engine, "_write", replies.append)
+    try:
+        engine.submit(
+            DatabaseWorkerRequest(request_id="b" * 32, owner="owner", viewer_key="T123:U123", operation="metadata")
+        )
+        deadline = monotonic() + 2
+        while not replies and monotonic() < deadline:
+            sleep(0.01)
+    finally:
+        engine.close()
+
+    assert len(replies) == 1
+    assert replies[0].error is None
+    assert len(calls) == 2
+    assert calls[1] == calls[0]
 
 
 def _start() -> DatabaseWorkerStart:

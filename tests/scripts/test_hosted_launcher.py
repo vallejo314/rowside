@@ -68,6 +68,7 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
             "ROWSIDE_PRIVATE_FILE_ROOT": "data/hosted-files",
             "ROWSIDE_WORKER_IMAGE": "custom/file:test",
             "ROWSIDE_PG_WORKER_IMAGE": "custom/postgres:test",
+            "ROWSIDE_STARROCKS_WORKER_IMAGE": "custom/starrocks:test",
         }
     )
 
@@ -78,6 +79,7 @@ def test_supervisor_process_receives_no_slack_or_viewer_secret() -> None:
         "ROWSIDE_DB_RESOURCES_FILE": "private-resource-registry.json",
         "ROWSIDE_WORKER_IMAGE": "custom/file:test",
         "ROWSIDE_PG_WORKER_IMAGE": "custom/postgres:test",
+        "ROWSIDE_STARROCKS_WORKER_IMAGE": "custom/starrocks:test",
     }
 
 
@@ -105,7 +107,8 @@ def test_dry_run_reports_isolated_paths_without_network_or_secrets(
     profile = tmp_path / "rowside.env"
     profile.write_text(
         "ROWSIDE_PUBLIC_ORIGIN=https://viewer.example.com\nROWSIDE_STATE_DIRECTORY=custom/state\n"
-        "ROWSIDE_PG_WORKER_IMAGE=custom/postgres:test\n",
+        "ROWSIDE_PG_WORKER_IMAGE=custom/postgres:test\n"
+        "ROWSIDE_STARROCKS_WORKER_IMAGE=custom/starrocks:test\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(hosted_demo, "ROOT", tmp_path)
@@ -123,6 +126,7 @@ def test_dry_run_reports_isolated_paths_without_network_or_secrets(
     assert summary["state_directory"] == str(tmp_path / "custom/state")
     assert summary["oauth_database"] == str(tmp_path / "data/rowside/oauth.sqlite3")
     assert summary["pg_worker_image"] == "custom/postgres:test"
+    assert summary["starrocks_worker_image"] == "custom/starrocks:test"
     assert not (tmp_path / "data").exists()
     assert not (tmp_path / "custom").exists()
 

@@ -3,11 +3,14 @@
 import json
 import traceback
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from rowside.hosted.app import create_hosted_app
 from rowside.hosted.config import HostedPilotConfig
+from rowside.worker.container.runtime import DEFAULT_STARROCKS_WORKER_IMAGE
+from rowside.worker.db_supervisor import DatabaseWorkerSupervisor
 from rowside.worker.supervisor import entrypoint as supervisor_entrypoint
 from tests.factories.hosted_config import HostedPilotConfigFactory
 
@@ -39,6 +42,38 @@ def test_supervisor_loads_the_same_registry_without_slack_credentials(
     app = supervisor_entrypoint.create_app_from_env()
 
     assert [item.id for item in app.state.db_resources.allowed("T123", "U123")] == ["demo-analytics"]
+
+
+@pytest.mark.parametrize(
+    ("env_value", "expected"),
+    [
+        (None, DEFAULT_STARROCKS_WORKER_IMAGE),
+        ("ghcr.io/example/rowside-starrocks-worker:v1.0.0", "ghcr.io/example/rowside-starrocks-worker:v1.0.0"),
+    ],
+    ids=["default", "override"],
+)
+def test_supervisor_entrypoint_wires_starrocks_worker_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_value: str | None, expected: str
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def record_supervisor(*args: Any, **kwargs: Any) -> DatabaseWorkerSupervisor:
+        captured.update(kwargs)
+        return DatabaseWorkerSupervisor(*args, **kwargs)
+
+    monkeypatch.setattr(supervisor_entrypoint, "ROOT", tmp_path)
+    monkeypatch.setattr(supervisor_entrypoint, "DatabaseWorkerSupervisor", record_supervisor)
+    monkeypatch.setenv("ROWSIDE_SUPERVISOR_API_TOKEN", "s" * 32)
+    monkeypatch.setenv("ROWSIDE_PRIVATE_FILE_ROOT", str(tmp_path / "files"))
+    monkeypatch.delenv("ROWSIDE_DB_RESOURCES_FILE", raising=False)
+    if env_value is None:
+        monkeypatch.delenv("ROWSIDE_STARROCKS_WORKER_IMAGE", raising=False)
+    else:
+        monkeypatch.setenv("ROWSIDE_STARROCKS_WORKER_IMAGE", env_value)
+
+    supervisor_entrypoint.create_app_from_env()
+
+    assert captured["starrocks_image"] == expected
 
 
 @pytest.mark.parametrize("consumer", ["hosted", "supervisor"])

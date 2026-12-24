@@ -161,6 +161,82 @@ def test_secret_paths_follow_checkout_when_registry_and_cwd_are_elsewhere(
     assert resource.password_file == Path(data["resources"][0]["password_file"])
 
 
+def test_verify_full_supports_forwarder_and_ca_cert_with_strict_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "reader.secret").write_text("fictional", encoding="utf-8")
+    ca_file = tmp_path / "ca.pem"
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n", encoding="utf-8")
+    base = {
+        "id": "prod-pg",
+        "label": "Prod Postgres",
+        "kind": "postgres",
+        "team_id": "T123",
+        "allowed_user_ids": ["U123"],
+        "host": "db.corp.example.com",
+        "port": 25060,
+        "connect_host": "egress-prod-pg",
+        "connect_port": 15432,
+        "database": "analytics",
+        "username": "reader",
+        "password_file": "reader.secret",
+        "ca_cert_file": "ca.pem",
+        "docker_network": "rowside-egress-prod-pg",
+        "transport": "verify_full",
+    }
+    resource = DatabaseResource.model_validate(base)
+    assert resource.connect_host == "egress-prod-pg"
+    assert resource.connect_port == 15432
+    assert resource.ca_cert_file == Path("ca.pem")
+    assert "ca.pem" not in repr(resource)
+    assert "reader.secret" not in repr(resource)
+
+    without_connect_port = DatabaseResource.model_validate({k: v for k, v in base.items() if k != "connect_port"})
+    assert without_connect_port.connect_host == "egress-prod-pg"
+    assert without_connect_port.connect_port is None
+
+    with pytest.raises(ValueError, match="connect_port requires connect_host"):
+        DatabaseResource.model_validate({k: v for k, v in base.items() if k != "connect_host"})
+    with pytest.raises(ValueError, match="verify_full"):
+        DatabaseResource.model_validate(
+            {
+                **base,
+                "host": "db",
+                "docker_network": "rowside-pg-demo_database",
+                "transport": "isolated_local",
+                "ca_cert_file": None,
+            }
+        )
+    with pytest.raises(ValueError, match="verify_full"):
+        DatabaseResource.model_validate(
+            {
+                **base,
+                "host": "db",
+                "docker_network": "rowside-pg-demo_database",
+                "transport": "isolated_local",
+                "connect_host": None,
+                "connect_port": None,
+            }
+        )
+    with pytest.raises(ValueError):
+        DatabaseResource.model_validate({**base, "connect_host": "-invalid"})
+
+    registry_file = tmp_path / "resources.json"
+    registry_file.write_text(json.dumps({"resources": [base]}), encoding="utf-8")
+    loaded = load_database_resources(tmp_path, registry_file, expected_team_id="T123")
+    assert loaded.require("prod-pg", "T123", "U123") == resource
+
+    ca_file.unlink()
+    with pytest.raises(ValueError, match="CA certificate file is unavailable"):
+        load_database_resources(tmp_path, registry_file, expected_team_id="T123")
+
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n", encoding="utf-8")
+    original_is_symlink = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: True if self == ca_file else original_is_symlink(self))
+    with pytest.raises(ValueError, match="CA certificate file is unavailable"):
+        load_database_resources(tmp_path, registry_file, expected_team_id="T123")
+
+
 def _config(root: Path) -> Path:
     (root / "reader.secret").write_text("fictional", encoding="utf-8")
     config = root / "resources.json"

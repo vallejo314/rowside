@@ -18,6 +18,7 @@ from rowside.domain.worker_limits import MIB, WorkerLimits
 CONTAINER_SOURCE_PATH = "/input/source"
 CONTAINER_SCRATCH_PATH = "/scratch"
 CONTAINER_EXPORT_PATH = "/export"
+CONTAINER_CA_CERT_PATH = "/certs/ca.pem"
 DEFAULT_WORKER_IMAGE = "rowside-worker:local"
 DEFAULT_PG_WORKER_IMAGE = "rowside-pg-worker:local"
 DEFAULT_STARROCKS_WORKER_IMAGE = "rowside-starrocks-worker:local"
@@ -49,27 +50,58 @@ def docker_worker_config(source: Path, *, image: str, limits: WorkerLimits | Non
 
 
 def docker_pg_worker_config(
-    resource: DatabaseResource, *, image: str = DEFAULT_PG_WORKER_IMAGE, limits: WorkerLimits | None = None
+    resource: DatabaseResource,
+    *,
+    image: str = DEFAULT_PG_WORKER_IMAGE,
+    limits: WorkerLimits | None = None,
+    ca_cert_host_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build a PostgreSQL worker config on `resource.docker_network`.
 
-    Raises `ValueError` if `resource.kind != "postgres"` or `image` is invalid.
+    Raises `ValueError` if `resource.kind != "postgres"`, `image` is invalid,
+    or `ca_cert_host_path` does not match `resource.ca_cert_file`.
     """
     if resource.kind != "postgres":
         raise ValueError("PostgreSQL worker requires a PostgreSQL resource")
-    return docker_database_worker_config(resource, image=image, limits=limits)
+    return docker_database_worker_config(resource, image=image, limits=limits, ca_cert_host_path=ca_cert_host_path)
 
 
 def docker_database_worker_config(
-    resource: DatabaseResource, *, image: str, limits: WorkerLimits | None = None
+    resource: DatabaseResource,
+    *,
+    image: str,
+    limits: WorkerLimits | None = None,
+    ca_cert_host_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build a database worker config attached only to `resource.docker_network`.
 
-    Applies the shared resource and isolation baseline without any host file
-    bind mount. Raises `ValueError` if `image` is invalid.
+    Applies the shared resource and isolation baseline. When `resource.ca_cert_file`
+    is set, bind-mounts `ca_cert_host_path` read-only at `CONTAINER_CA_CERT_PATH`
+    after verifying it is a regular non-symlink file. The host CA file contains
+    public PEM certificates and must be readable by `WORKER_UID` (`65532:65532`,
+    such as mode `0644`).
+
+    Raises:
+        FileNotFoundError: If `ca_cert_host_path` does not exist.
+        ValueError: If `image` is invalid, `ca_cert_host_path` is a symlink or
+            not a file, or `ca_cert_host_path` disagrees with
+            `resource.ca_cert_file`.
     """
     config = _base_worker_config(image=image, limits=limits)
     config["HostConfig"]["NetworkMode"] = resource.docker_network
+    if resource.ca_cert_file is None and ca_cert_host_path is not None:
+        raise ValueError("Unexpected CA certificate mount for a resource without ca_cert_file")
+    if resource.ca_cert_file is not None and ca_cert_host_path is None:
+        raise ValueError("Database resource CA certificate host path is required")
+    if ca_cert_host_path is not None:
+        if ca_cert_host_path.is_symlink():
+            raise ValueError("Container CA certificate cannot be a symlink")
+        path = ca_cert_host_path.resolve(strict=True)
+        if not path.is_file():
+            raise ValueError("Container CA certificate must be a file")
+        config["HostConfig"]["Mounts"] = [
+            {"Type": "bind", "Source": str(path), "Target": CONTAINER_CA_CERT_PATH, "ReadOnly": True}
+        ]
     return config
 
 

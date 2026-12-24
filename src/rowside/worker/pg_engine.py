@@ -5,7 +5,10 @@ reads across a bounded `psycopg_pool.ConnectionPool` and serves paging, JSON,
 value pickers, and exports from DuckDB snapshots in `DatabaseSnapshotStore`.
 """
 
+import socket
+import ssl
 import sys
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -50,8 +53,13 @@ class PgWorkerEngine:
     Requires `start.kind == "postgres"` and rejects `transport == "starrocks_demo"`
     (`ValueError`). Opens a `psycopg_pool.ConnectionPool` (`min_size=0`,
     `max_size=pool_max`, `autocommit=True`, `sslmode="disable"` for
-    `isolated_local` else `"verify-full"`, 5s connect timeout, 7s pool wait)
-    and a `ThreadPoolExecutor(max_workers=pool_max)`.
+    `isolated_local` else `"verify-full"` with `sslrootcert` set to
+    `start.ca_cert_path`, the active Python CA bundle when present, or
+    `"system"`, 5s connect timeout, 7s pool wait) and a
+    `ThreadPoolExecutor(max_workers=pool_max)`. When `start.connect_host` is
+    configured, resolves the internal forwarder address per connection into
+    libpq `hostaddr` while keeping `host=start.host` for TLS SNI and
+    `verify-full` hostname verification.
 
     Dispatches up to `pool_max` active jobs at once (at most one per
     `viewer_key` via `FairRequestQueue`). Leases a PostgreSQL connection only
@@ -72,16 +80,7 @@ class PgWorkerEngine:
         self._max_export_bytes = start.max_export_bytes
         self._max_response_bytes = start.max_response_bytes
         self._pool: ConnectionPool[psycopg.Connection[Any]] = ConnectionPool(
-            kwargs={
-                "host": start.host,
-                "port": start.port,
-                "dbname": start.database,
-                "user": start.username,
-                "password": start.password.get_secret_value(),
-                "sslmode": "disable" if start.transport == "isolated_local" else "verify-full",
-                "autocommit": True,
-                "connect_timeout": 5,
-            },
+            kwargs=_pg_pool_kwargs(start),
             min_size=0,
             max_size=start.pool_max,
             max_waiting=start.pool_max,
@@ -302,3 +301,51 @@ def serve_pg_worker() -> None:
         return
     engine = PgWorkerEngine(start, DatabaseSnapshotStore(export_directory=Path("/export")))
     serve_database_requests(engine)
+
+
+def _pg_pool_kwargs(start: DatabaseWorkerStart) -> dict[str, Any] | Callable[[], dict[str, Any]]:
+    """Build libpq connection kwargs, resolving `connect_host` per connection when set."""
+    connect_port = (
+        start.connect_port if start.connect_host is not None and start.connect_port is not None else start.port
+    )
+    base_kwargs: dict[str, Any] = {
+        "host": start.host,
+        "port": connect_port,
+        "dbname": start.database,
+        "user": start.username,
+        "password": start.password.get_secret_value(),
+        "sslmode": "disable" if start.transport == "isolated_local" else "verify-full",
+        "autocommit": True,
+        "connect_timeout": 5,
+    }
+    if start.transport == "verify_full":
+        base_kwargs["sslrootcert"] = start.ca_cert_path if start.ca_cert_path is not None else _default_sslrootcert()
+    if start.connect_host is None:
+        return base_kwargs
+    return partial(_pg_forwarder_kwargs, base_kwargs, start.connect_host, connect_port)
+
+
+def _default_sslrootcert() -> str:
+    """Resolve Python's active CA bundle when present so `psycopg[binary]` finds trusted roots."""
+    cafile = ssl.get_default_verify_paths().cafile
+    return cafile if cafile is not None and Path(cafile).is_file() else "system"
+
+
+def _pg_forwarder_kwargs(base_kwargs: dict[str, Any], connect_host: str, connect_port: int) -> dict[str, Any]:
+    """Attach the forwarder's resolved IP as `hostaddr` while keeping `host` for TLS SNI/hostname checks."""
+    return {**base_kwargs, "hostaddr": _resolve_hostaddr(connect_host, connect_port)}
+
+
+def _resolve_hostaddr(connect_host: str, connect_port: int) -> str:
+    """Resolve `connect_host` to an IP literal for libpq `hostaddr`, preferring IPv4."""
+    try:
+        entries = socket.getaddrinfo(connect_host, connect_port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    except OSError as error:
+        raise psycopg.OperationalError("Could not resolve database forwarder") from error
+    for family, _socktype, _proto, _canonname, sockaddr in entries:
+        if family == socket.AF_INET and isinstance(sockaddr[0], str):
+            return sockaddr[0]
+    for _family, _socktype, _proto, _canonname, sockaddr in entries:
+        if isinstance(sockaddr[0], str):
+            return sockaddr[0]
+    raise psycopg.OperationalError("Could not resolve database forwarder")

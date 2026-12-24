@@ -345,6 +345,46 @@ def test_oauth_click_and_ticket_exchange_share_one_user_scope(
     assert token not in caplog.text
 
 
+@pytest.mark.parametrize("with_frontend", [False, True], ids=["api-only", "with-frontend"])
+def test_healthz_and_landing_page_work_without_authentication_or_secrets(tmp_path: Path, with_frontend: bool) -> None:
+    config = HostedPilotConfigFactory.build(
+        team_id="T123",
+        bot_token=SecretStr("xoxb-secret-token"),
+        signing_secret=SecretStr("top-secret-signing"),
+        oauth_database=tmp_path / "oauth.sqlite3",
+        private_file_root=tmp_path / "private",
+        state_directory=tmp_path / "viewer-state",
+    )
+    frontend_dist: Path | None = None
+    if with_frontend:
+        frontend_dist = tmp_path / "dist"
+        (frontend_dist / "assets").mkdir(parents=True)
+        (frontend_dist / "index.html").write_text("<html>viewer</html>", encoding="utf-8")
+    app = create_hosted_app(config, frontend_dist=frontend_dist)
+
+    with TestClient(app, base_url="https://viewer.example.com") as client:
+        health = client.get("/healthz")
+        landing = client.get("/")
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+    assert health.headers["cache-control"] == "no-store"
+
+    assert landing.status_code == 200
+    assert landing.headers["content-type"].startswith("text/html")
+    assert landing.headers["cache-control"] == "no-store"
+    assert landing.headers["referrer-policy"] == "no-referrer"
+    assert landing.headers["x-content-type-options"] == "nosniff"
+    csp = landing.headers["content-security-policy"]
+    assert "default-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "Rowside" in landing.text
+    assert "Slack" in landing.text
+    for forbidden in ("T123", "xoxb-secret-token", "top-secret-signing"):
+        assert forbidden not in landing.text
+        assert forbidden not in health.text
+
+
 def _work_object_event() -> bytes:
     return work_object_event_body(WorkObjectOpenFactory.build(entity_id="F123"))
 

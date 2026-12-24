@@ -8,7 +8,9 @@ targeted cancellations over stdin.
 import asyncio
 import json
 import logging
+import ssl
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from aiodocker.stream import Stream
@@ -19,6 +21,7 @@ from rowside.domain.db_resource import DatabaseResource
 from rowside.domain.worker_limits import WorkerLimits
 from rowside.worker.container.lifecycle import ContainerLifecycle
 from rowside.worker.container.runtime import (
+    CONTAINER_CA_CERT_PATH,
     DEFAULT_PG_WORKER_IMAGE,
     DEFAULT_STARROCKS_WORKER_IMAGE,
     docker_database_worker_config,
@@ -56,16 +59,20 @@ class DatabaseContainerSession:
         image: str | None = None,
         limits: WorkerLimits | None = None,
     ) -> None:
-        """Configure the container lifecycle without opening Docker or reading the secret file."""
+        """Configure the container lifecycle without opening Docker or reading host files."""
         self._resource = resource
         self._root = root
         self._limits = limits if limits is not None else WorkerLimits()
-        selected_image = image or (
-            DEFAULT_PG_WORKER_IMAGE if resource.kind == "postgres" else DEFAULT_STARROCKS_WORKER_IMAGE
+        if image is not None and (not image or image.startswith("-")):
+            raise ValueError("Container image reference is invalid")
+        self._image = (
+            image
+            if image is not None
+            else (DEFAULT_PG_WORKER_IMAGE if resource.kind == "postgres" else DEFAULT_STARROCKS_WORKER_IMAGE)
         )
-        config = docker_database_worker_config(resource, image=selected_image, limits=self._limits)
+        self._container_name = f"rowside-{resource.kind}-{resource.id}-{uuid4().hex}"
         self._response_limit = self._limits.max_response_bytes + 1024
-        self._lifecycle = ContainerLifecycle(f"rowside-{resource.kind}-{resource.id}-{uuid4().hex}", config)
+        self._lifecycle: ContainerLifecycle | None = None
         self._stream: Stream | None = None
         self._reader: asyncio.Task[None] | None = None
         self._close_task: asyncio.Task[None] | None = None
@@ -79,7 +86,7 @@ class DatabaseContainerSession:
     @property
     def container_name(self) -> str:
         """Return the owned container name for cleanup diagnostics."""
-        return self._lifecycle.name
+        return self._container_name
 
     @property
     def is_running(self) -> bool:
@@ -96,7 +103,9 @@ class DatabaseContainerSession:
 
         Reads the stripped password from `root / resource.password_file` and
         delivers it only inside the `DatabaseWorkerStart` stdin line (never via
-        env vars or CLI args). Enforces a 25-second startup timeout, requires
+        env vars or CLI args). When `resource.ca_cert_file` is configured,
+        validates it as a regular non-symlink file and mounts it read-only at
+        `CONTAINER_CA_CERT_PATH`. Enforces a 25-second startup timeout, requires
         `resource.docker_network` to be internal with IPv6 disabled (plus
         `com.docker.network.bridge.gateway_mode_ipv4 == "isolated"` for
         `isolated_local` and `starrocks_demo`), and starts the background
@@ -110,18 +119,16 @@ class DatabaseContainerSession:
         if self._started or self._closed:
             raise WorkerProcessError("Database worker session cannot be restarted")
         self._started = True
-        try:
-            password_path = (self._root / self._resource.password_file).resolve(strict=True)
-            password = password_path.read_text(encoding="utf-8").strip()
-        except OSError as error:
-            raise WorkerProcessError("Database reader secret is unavailable") from error
-        if not password:
-            raise WorkerProcessError("Database reader secret is empty")
+        password = self._read_password()
+        config, ca_cert_path = self._build_container_config()
         start = DatabaseWorkerStart(
             resource_id=self._resource.id,
             kind=self._resource.kind,
             host=self._resource.host,
             port=self._resource.port,
+            connect_host=self._resource.connect_host,
+            connect_port=self._resource.connect_port,
+            ca_cert_path=ca_cert_path,
             database=self._resource.database,
             username=self._resource.username,
             password=SecretStr(password),
@@ -132,9 +139,11 @@ class DatabaseContainerSession:
         )
         payload = start.model_dump(mode="json")
         payload["password"] = password
+        lifecycle = ContainerLifecycle(self._container_name, config)
+        self._lifecycle = lifecycle
         try:
             async with asyncio.timeout(_STARTUP_SECONDS):
-                docker = self._lifecycle.connect()
+                docker = lifecycle.connect()
                 network = await (await docker.networks.get(self._resource.docker_network)).show()
                 if not network.get("Internal") or network.get("EnableIPv6"):
                     raise WorkerProcessError("Database worker requires an internal Docker network")
@@ -142,7 +151,7 @@ class DatabaseContainerSession:
                     (network.get("Options") or {}).get("com.docker.network.bridge.gateway_mode_ipv4") != "isolated"
                 ):
                     raise WorkerProcessError("Local database network lacks an isolated gateway")
-                self._stream = await self._lifecycle.start()
+                self._stream = await lifecycle.start()
                 await self._write(json.dumps(payload), startup=True)
                 if await self._read_line() != b"READY\n":
                     raise WorkerProcessError("Database worker did not start")
@@ -240,7 +249,37 @@ class DatabaseContainerSession:
         finally:
             self._stream = None
             self._buffer.clear()
-            await self._lifecycle.close()
+            if self._lifecycle is not None:
+                await self._lifecycle.close()
+
+    def _read_password(self) -> str:
+        raw_path = self._root / self._resource.password_file
+        if raw_path.is_symlink():
+            raise WorkerProcessError("Database reader secret is unavailable")
+        try:
+            password_path = raw_path.resolve(strict=True)
+            password = password_path.read_text(encoding="utf-8").strip()
+        except OSError as error:
+            raise WorkerProcessError("Database reader secret is unavailable") from error
+        if not password:
+            raise WorkerProcessError("Database reader secret is empty")
+        return password
+
+    def _build_container_config(self) -> tuple[dict[str, Any], str | None]:
+        if self._resource.ca_cert_file is None:
+            return docker_database_worker_config(self._resource, image=self._image, limits=self._limits), None
+        raw_ca_path = self._root / self._resource.ca_cert_file
+        try:
+            config = docker_database_worker_config(
+                self._resource,
+                image=self._image,
+                limits=self._limits,
+                ca_cert_host_path=raw_ca_path,
+            )
+            ssl.create_default_context(cafile=str(raw_ca_path.resolve(strict=True)))
+        except (OSError, ValueError) as error:
+            raise WorkerProcessError("Database CA certificate is unavailable") from error
+        return config, CONTAINER_CA_CERT_PATH
 
     async def _cancel_request(self, request_id: str) -> None:
         """Bound cancellation delivery while preserving the caller's timeout or cancellation."""

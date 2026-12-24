@@ -14,9 +14,11 @@ LOCAL_DEMO_NETWORK = "rowside-pg-demo_database"
 STARROCKS_DEMO_NETWORK = "rowside-starrocks-demo_database"
 DATABASE_SCOPE_PREFIX = "db:"
 RESOURCE_ID_PATTERN = r"^[a-z][a-z0-9-]{1,63}$"
+CONNECT_HOST_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
 STARROCKS_SYSTEM_DATABASES = frozenset({"information_schema", "sys", "statistics", "mysql", "performance_schema"})
 type SlackUserId = Annotated[str, StringConstraints(pattern=r"^[UW][A-Z0-9]+$", max_length=32)]
 type DatabaseKind = Literal["postgres", "starrocks"]
+type DatabaseTransport = Literal["isolated_local", "starrocks_demo", "verify_full"]
 
 
 class DatabaseResourceInfo(BaseModel):
@@ -32,10 +34,14 @@ class DatabaseResourceInfo(BaseModel):
 class DatabaseResource(BaseModel):
     """Provisioned PostgreSQL or StarRocks reader resource with grant, network, and transport rules.
 
-    `password_file` is excluded from `repr`. Rejects shared Docker networks
-    (`bridge`, `host`, `none`), StarRocks system databases, PostgreSQL database
-    names over 128 characters, and plaintext transports outside their exact
-    isolated local demo host and network.
+    `password_file` and `ca_cert_file` are excluded from `repr`. Rejects shared
+    Docker networks (`bridge`, `host`, `none`), StarRocks system databases,
+    PostgreSQL database names over 128 characters, plaintext transports outside
+    their exact isolated local demo host and network, and custom CA or forwarder
+    connection overrides (`connect_host`, `connect_port`, `ca_cert_file`)
+    outside `verify_full`. Because `ca_cert_file` is public PEM material
+    bind-mounted read-only into unprivileged DB workers, it must be readable by
+    `WORKER_UID` (`65532:65532`, such as mode `0644`).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -47,11 +53,14 @@ class DatabaseResource(BaseModel):
     allowed_user_ids: frozenset[SlackUserId] = frozenset()
     host: str = Field(pattern=r"^[A-Za-z0-9.-]+$", max_length=253)
     port: int = Field(ge=1, le=65535)
+    connect_host: str | None = Field(default=None, pattern=CONNECT_HOST_PATTERN, max_length=253)
+    connect_port: int | None = Field(default=None, ge=1, le=65535)
     database: str = Field(min_length=1, max_length=256)
     username: str = Field(min_length=1, max_length=128)
     password_file: Path = Field(repr=False)
+    ca_cert_file: Path | None = Field(default=None, repr=False)
     docker_network: str = Field(pattern=r"^[A-Za-z0-9_.-]+$", max_length=128)
-    transport: Literal["isolated_local", "starrocks_demo", "verify_full"]
+    transport: DatabaseTransport
 
     def is_allowed(self, team_id: str, user_id: str) -> bool:
         """Check an explicit team and user grant for this resource."""
@@ -63,25 +72,37 @@ class DatabaseResource(BaseModel):
 
     @model_validator(mode="after")
     def validate_transport(self) -> Self:
-        """Enforce source-specific name and transport limits."""
+        """Enforce source-specific name, forwarder, CA, and transport limits."""
         if self.docker_network in {"bridge", "host", "none"}:
             raise ValueError("A database resource requires a dedicated Docker network")
+        validate_database_connection_overrides(
+            transport=self.transport,
+            connect_host=self.connect_host,
+            connect_port=self.connect_port,
+            has_ca_cert=self.ca_cert_file is not None,
+        )
         if self.kind == "starrocks":
-            if self.database.casefold() in STARROCKS_SYSTEM_DATABASES:
-                raise ValueError("StarRocks system databases cannot be reader sources")
-            if self.transport == "starrocks_demo":
-                if self.host != "starrocks" or self.docker_network != STARROCKS_DEMO_NETWORK:
-                    raise ValueError("Plaintext StarRocks is restricted to the isolated local demo")
-            elif self.transport != "verify_full":
-                raise ValueError("StarRocks requires verified TLS outside its isolated local demo")
+            self._validate_starrocks()
             return self
+        self._validate_postgres()
+        return self
+
+    def _validate_starrocks(self) -> None:
+        if self.database.casefold() in STARROCKS_SYSTEM_DATABASES:
+            raise ValueError("StarRocks system databases cannot be reader sources")
+        if self.transport == "starrocks_demo":
+            if self.host != "starrocks" or self.docker_network != STARROCKS_DEMO_NETWORK:
+                raise ValueError("Plaintext StarRocks is restricted to the isolated local demo")
+        elif self.transport != "verify_full":
+            raise ValueError("StarRocks requires verified TLS outside its isolated local demo")
+
+    def _validate_postgres(self) -> None:
         if len(self.database) > 128:
             raise ValueError("PostgreSQL database name exceeds 128 characters")
         if self.transport == "starrocks_demo":
             raise ValueError("The StarRocks demo transport requires a StarRocks resource")
         if self.transport == "isolated_local" and (self.host != "db" or self.docker_network != LOCAL_DEMO_NETWORK):
             raise ValueError("Plaintext PostgreSQL is restricted to the isolated local demo")
-        return self
 
 
 class DatabaseResourceRegistry(BaseModel):
@@ -115,6 +136,24 @@ class DatabaseResourceRegistry(BaseModel):
         return self
 
 
+def validate_database_connection_overrides(
+    *,
+    transport: DatabaseTransport,
+    connect_host: str | None,
+    connect_port: int | None,
+    has_ca_cert: bool,
+) -> None:
+    """Reject forwarder or custom CA overrides outside `verify_full` or without `connect_host`."""
+    if connect_host == "":
+        raise ValueError("connect_host must not be empty")
+    if connect_port is not None and connect_host is None:
+        raise ValueError("connect_port requires connect_host")
+    if (connect_host is not None or connect_port is not None) and transport != "verify_full":
+        raise ValueError("Forwarder connection overrides require verify_full transport")
+    if has_ca_cert and transport != "verify_full":
+        raise ValueError("A custom CA certificate requires verify_full transport")
+
+
 def database_scope_key(resource_id: str, kind: DatabaseKind) -> str:
     """Build the viewer-state scope key for a database resource.
 
@@ -135,14 +174,14 @@ def load_database_resources(
 
     Returns an empty `DatabaseResourceRegistry` when `registry_path` is `None`.
     Verifies every resource matches `expected_team_id` (when given) and that
-    each `password_file` exists as a regular non-symlink file without reading
-    its contents. Suppresses Pydantic exception chains so raw config values
-    never appear in startup tracebacks.
+    each `password_file` and optional `ca_cert_file` exists as a regular
+    non-symlink file without reading its contents. Suppresses Pydantic
+    exception chains so raw config values never appear in startup tracebacks.
 
     Raises:
         ValueError: If `registry_path` is missing or invalid, a resource
-            belongs to another team, or a `password_file` is missing or a
-            symlink.
+            belongs to another team, or a `password_file` or `ca_cert_file` is
+            missing or a symlink.
     """
     if registry_path is None:
         return DatabaseResourceRegistry()
@@ -160,4 +199,8 @@ def load_database_resources(
         password_path = root / resource.password_file
         if password_path.is_symlink() or not password_path.is_file():
             raise ValueError("Configured database reader secret file is unavailable")
+        if resource.ca_cert_file is not None:
+            ca_path = root / resource.ca_cert_file
+            if ca_path.is_symlink() or not ca_path.is_file():
+                raise ValueError("Configured database CA certificate file is unavailable")
     return registry

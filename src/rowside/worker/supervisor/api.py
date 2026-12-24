@@ -60,6 +60,7 @@ from rowside.worker.supervisor.transport import require_supervisor_token
 
 _LOGGER = logging.getLogger(__name__)
 _REAP_INTERVAL_SECONDS = 30
+_HEALTH_HEADERS = {"Cache-Control": "no-store"}
 
 
 def create_supervisor_app(
@@ -68,9 +69,10 @@ def create_supervisor_app(
     """Build the internal supervisor FastAPI app authenticated with `api_token`.
 
     Validates `api_token` via `require_supervisor_token` (`ValueError` if
-    invalid) and disables Swagger/ReDoc/OpenAPI routes. Every route requires
-    an exact ASCII `Authorization: Bearer <api_token>` match (HTTP 401
-    otherwise).
+    invalid) and disables Swagger/ReDoc/OpenAPI routes. Exposes unauthenticated
+    `GET /healthz` returning `{"status": "ok"}` for local liveness checks. Every
+    `/internal/*` route requires an exact ASCII
+    `Authorization: Bearer <api_token>` match (HTTP 401 otherwise).
 
     Mounts `/internal/workers` for file workers: `POST ""` returns 404 when the
     staged source is missing, invalid on disk, or reopened with a different
@@ -123,6 +125,11 @@ def create_supervisor_app(
     app = FastAPI(
         title="Private row worker supervisor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
+
+    @app.get("/healthz")
+    async def healthz() -> JSONResponse:
+        """Report supervisor liveness without exposing configuration or secrets."""
+        return JSONResponse({"status": "ok"}, headers=_HEALTH_HEADERS)
 
     def require_token(authorization: str | None = Header(default=None)) -> None:
         """Reject requests without the private API-to-supervisor token."""

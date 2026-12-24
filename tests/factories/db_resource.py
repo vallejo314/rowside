@@ -19,9 +19,12 @@ class DatabaseResourceFactory(ModelFactory[DatabaseResource]):
     allowed_user_ids: frozenset[str] = frozenset()
     host = "db"
     port = 5432
+    connect_host = None
+    connect_port = None
     database = "rowside_demo"
     username = "reader"
     password_file = Path("unused")
+    ca_cert_file = None
     docker_network = LOCAL_DEMO_NETWORK
     transport = "isolated_local"
 

@@ -187,6 +187,9 @@ class StarRocksWorkerEngine:
                 username=self._start.username,
                 password=self._start.password.get_secret_value(),
                 transport=transport,
+                connect_host=self._start.connect_host,
+                connect_port=self._start.connect_port,
+                ca_cert_path=self._start.ca_cert_path,
             )
             with self._lock:
                 active = self._active[request.request_id]
@@ -286,6 +289,9 @@ def serve_starrocks_worker() -> None:
             username=start.username,
             password=start.password.get_secret_value(),
             transport=transport,
+            connect_host=start.connect_host,
+            connect_port=start.connect_port,
+            ca_cert_path=start.ca_cert_path,
         )
     except DatabaseSourceUnavailableError:
         return

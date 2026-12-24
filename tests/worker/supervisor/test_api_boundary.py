@@ -33,6 +33,21 @@ def test_non_ascii_authorization_is_rejected_without_calling_workers(
     opened.assert_not_called()
 
 
+def test_supervisor_healthz_is_unauthenticated_while_internal_routes_require_token(tmp_path: Path) -> None:
+    app = create_supervisor_app(WorkerSupervisor(tmp_path), api_token="s" * 32)
+    with TestClient(app) as client:
+        health = client.get("/healthz")
+        unauthorized = client.post(
+            "/internal/workers",
+            json={"source_key": "a" * 32, "reader": {"format": "parquet"}},
+        )
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+    assert health.headers["cache-control"] == "no-store"
+    assert "s" * 32 not in health.text
+    assert unauthorized.status_code == 401
+
+
 @pytest.mark.parametrize("token", ["\xe9" * 32, "s" * 32 + "\r\n", "s" * 32 + " "])
 def test_server_rejects_tokens_that_cannot_be_sent_unchanged(tmp_path: Path, token: str) -> None:
     with pytest.raises(ValueError, match="token"):

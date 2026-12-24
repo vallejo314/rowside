@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 from slack_sdk.web.async_client import AsyncWebClient
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.cors import CORSMiddleware
@@ -61,6 +62,65 @@ from rowside.viewer_state.store import ViewerStateStore
 from rowside.worker.supervisor.client import SupervisorHttpClient
 
 _LOGGER = logging.getLogger(__name__)
+_HEALTH_HEADERS = {"Cache-Control": "no-store"}
+_LANDING_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+}
+_LANDING_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rowside</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; background: #1a1d21; color: #f8f8f8; }
+      main { min-height: 100dvh; padding: clamp(1rem, 2.5vw, 1.5rem); }
+      .content { width: min(100%, 54rem); margin-inline: auto; }
+      .eyebrow {
+        margin: 0 0 0.5rem;
+        color: #b9bbbe;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      h1 { margin: 0 0 0.5rem; font-size: 1.5rem; line-height: 1.2; }
+      .card {
+        margin-top: 1rem;
+        padding: 1rem;
+        background: #222529;
+        border: 0.0625rem solid #3d4044;
+        border-radius: 0.5rem;
+        line-height: 1.5;
+      }
+      .card p { margin: 0; }
+      .card p + p { margin-top: 0.5rem; color: #b9bbbe; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="content">
+        <p class="eyebrow">Rowside</p>
+        <h1>Slack Data Viewer</h1>
+        <section class="card">
+          <p>Rowside is running and ready for Slack.</p>
+          <p>Open a file or database reader card in Slack to explore data, run SQL, and share views.</p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
+"""
 
 
 def create_hosted_app(
@@ -76,12 +136,13 @@ def create_hosted_app(
 ) -> FastAPI:
     """Build the hosted FastAPI app with OAuth, Work Object events, and scoped SQL routes.
 
-    Disables Swagger/ReDoc/OpenAPI endpoints. Mounts Slack event and OAuth
-    routes at the app root, mounts all viewer APIs under `/api/viewer`, and
-    serves `/embed/viewer`, `/embed/csp-report`, `/reader`, and `/assets` when
-    `frontend_dist` is set. Mounts database query routes only when
-    `database_client` is set or `db_resources_file` configures at least one
-    resource.
+    Disables Swagger/ReDoc/OpenAPI endpoints. Exposes unauthenticated
+    `GET /healthz` (`{"status": "ok"}`) and static `GET /` landing page routes,
+    mounts Slack event and OAuth routes at the app root, mounts all viewer APIs
+    under `/api/viewer`, and serves `/embed/viewer`, `/embed/csp-report`,
+    `/reader`, and `/assets` when `frontend_dist` is set. Mounts database query
+    routes only when `database_client` is set or `db_resources_file` configures
+    at least one resource.
 
     On shutdown, the app lifespan runs `_close_hosted_resources` under
     `complete_cleanup` to close file workers (including an injected
@@ -228,6 +289,16 @@ def create_hosted_app(
         if route is not None:
             _LOGGER.info("viewer_http route=%s method=%s status=%s", route, request.method, response.status_code)
         return response
+
+    @app.get("/healthz")
+    async def healthz() -> JSONResponse:
+        """Report process liveness without exposing configuration or secrets."""
+        return JSONResponse({"status": "ok"}, headers=_HEALTH_HEADERS)
+
+    @app.get("/", response_class=HTMLResponse)
+    async def landing() -> HTMLResponse:
+        """Serve a static dark-mode landing page confirming routing and pointing visitors to Slack."""
+        return HTMLResponse(_LANDING_HTML, headers=_LANDING_HEADERS)
 
     app.include_router(create_slack_events_router(bolt_app))
     app.include_router(create_slack_oauth_router(oauth))

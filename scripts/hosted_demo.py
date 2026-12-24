@@ -28,7 +28,11 @@ from rowside.settings import (
     DEFAULT_STATE_DIRECTORY,
 )
 from rowside.slack.embed_policy import validate_viewer_origin
-from rowside.worker.container.runtime import DEFAULT_PG_WORKER_IMAGE, DEFAULT_WORKER_IMAGE
+from rowside.worker.container.runtime import (
+    DEFAULT_PG_WORKER_IMAGE,
+    DEFAULT_STARROCKS_WORKER_IMAGE,
+    DEFAULT_WORKER_IMAGE,
+)
 from scripts.process_tools import port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -175,6 +179,7 @@ def _environment_summary(env: dict[str, str], env_file: Path | None) -> dict[str
         "post_record_directory": env["ROWSIDE_POST_RECORD_DIRECTORY"],
         "worker_image": env.get("ROWSIDE_WORKER_IMAGE", DEFAULT_WORKER_IMAGE),
         "pg_worker_image": env.get("ROWSIDE_PG_WORKER_IMAGE", DEFAULT_PG_WORKER_IMAGE),
+        "starrocks_worker_image": env.get("ROWSIDE_STARROCKS_WORKER_IMAGE", DEFAULT_STARROCKS_WORKER_IMAGE),
         "db_resources_file": env.get("ROWSIDE_DB_RESOURCES_FILE"),
         "missing_values": [name for name in _REQUIRED_KEYS if not env.get(name)],
     }
@@ -196,7 +201,7 @@ def _supervisor_environment(env: dict[str, str]) -> dict[str, str]:
     supervisor_env = {name: env[name] for name in _SUPERVISOR_HOST_KEYS if name in env}
     supervisor_env["ROWSIDE_SUPERVISOR_API_TOKEN"] = env["ROWSIDE_SUPERVISOR_API_TOKEN"]
     supervisor_env["ROWSIDE_PRIVATE_FILE_ROOT"] = env["ROWSIDE_PRIVATE_FILE_ROOT"]
-    for name in ("ROWSIDE_WORKER_IMAGE", "ROWSIDE_PG_WORKER_IMAGE"):
+    for name in ("ROWSIDE_WORKER_IMAGE", "ROWSIDE_PG_WORKER_IMAGE", "ROWSIDE_STARROCKS_WORKER_IMAGE"):
         if name in env:
             supervisor_env[name] = env[name]
     if env.get("ROWSIDE_DB_RESOURCES_FILE"):

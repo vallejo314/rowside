@@ -1,4 +1,9 @@
-"""Load the private Docker supervisor for the local hosted-flow pilot."""
+"""Uvicorn ASGI entrypoint for the private Docker supervisor process.
+
+`create_app_from_env` reads worker images, resource limits, private-file root,
+optional database resources, and the shared supervisor bearer token from
+`os.environ` without loading Slack credentials or public viewer routes.
+"""
 
 import os
 from pathlib import Path
@@ -18,7 +23,17 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 def create_app_from_env() -> FastAPI:
-    """Start a supervisor with no Slack credentials or public file routes."""
+    """Build the supervisor FastAPI app from `os.environ`.
+
+    Configures `[Supervisor]` console logging and initializes `WorkerSupervisor`
+    and `DatabaseWorkerSupervisor` using `ROWSIDE_PRIVATE_FILE_ROOT`,
+    `ROWSIDE_WORKER_IMAGE`, `ROWSIDE_PG_WORKER_IMAGE`,
+    `ROWSIDE_DB_RESOURCES_FILE`, and `worker_limits_from_env` (all optional
+    with defaults), attaching `app.state.db_resources`.
+
+    `ROWSIDE_SUPERVISOR_API_TOKEN` is required (`KeyError` if unset,
+    `ValueError` if invalid).
+    """
     configure_console_logging("Supervisor")
     root = Path(os.environ.get("ROWSIDE_PRIVATE_FILE_ROOT", DEFAULT_PRIVATE_FILE_ROOT))
     image = os.environ.get("ROWSIDE_WORKER_IMAGE", DEFAULT_WORKER_IMAGE)

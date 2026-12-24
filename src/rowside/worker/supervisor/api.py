@@ -1,4 +1,10 @@
-"""Expose Docker worker sessions only to the private API client."""
+"""Private loopback FastAPI app for supervised file and database workers.
+
+Provides `create_supervisor_app`, which mounts `/internal/workers` and
+(optionally) `/internal/database` behind a dedicated bearer token, runs
+30-second background idle reapers, and drains all workers and late Docker
+cleanups on shutdown.
+"""
 
 import asyncio
 import hmac
@@ -59,15 +65,41 @@ _REAP_INTERVAL_SECONDS = 30
 def create_supervisor_app(
     supervisor: WorkerSupervisor, *, api_token: str, database_supervisor: DatabaseWorkerSupervisor | None = None
 ) -> FastAPI:
-    """Build an internal worker API with a separate bearer credential.
+    """Build the internal supervisor FastAPI app authenticated with `api_token`.
+
+    Validates `api_token` via `require_supervisor_token` (`ValueError` if
+    invalid) and disables Swagger/ReDoc/OpenAPI routes. Every route requires
+    an exact ASCII `Authorization: Bearer <api_token>` match (HTTP 401
+    otherwise).
+
+    Mounts `/internal/workers` for file workers: `POST ""` returns 404 when the
+    staged source is missing, invalid on disk, or reopened with a different
+    reader, and 503 with `Retry-After: 1` on `SupervisorCapacityError`;
+    `DELETE /{session_id}` returns 204. When `database_supervisor` is provided,
+    also mounts `POST /internal/database/{resource_id}/execute` (404 on
+    `LookupError`) and `DELETE /internal/database/{resource_id}/executions/{request_id}`
+    (204).
+
+    Domain and worker error handlers map `WorkbookError` and `ExcelExportError`
+    to their structured JSON payloads, `InvalidSourceError` to 415,
+    `UnknownSupervisorSessionError` and `UnknownSqlSnapshotError` to 410 with
+    their `code`, `WorkerTimeoutError` to 504, oversized outputs or snapshots
+    to 413, `InvalidSqlError` to 422, and other `WorkerProcessError` failures
+    to 503.
+
+    On startup, runs one immediate `supervisor.reap_idle()` and starts
+    30-second reaper tasks for file and database supervisors. On shutdown,
+    cancels reapers, closes database then file supervisors, and runs
+    `drain_background_cleanups` under `complete_cleanup`.
 
     Args:
-        supervisor: Host-side owner of Docker workers and private source files.
-        api_token: Random API-to-supervisor secret of at least 32 characters.
+        supervisor: Host-side owner of file Docker workers and private files.
+        api_token: Random API-to-supervisor secret (at least 32 visible ASCII
+            characters).
         database_supervisor: Optional owner of provisioned database workers.
 
     Returns:
-        A FastAPI app for internal, authenticated worker requests.
+        FastAPI app for authenticated loopback worker requests.
     """
     require_supervisor_token(api_token)
 

@@ -1,4 +1,10 @@
-"""Keep Docker worker sessions behind a host-only supervisor boundary."""
+"""Host-side Docker file-worker supervisor, worker protocol, and pool defaults.
+
+Defines `WorkerSupervisor`, `SupervisorWorker`, `DEFAULT_MAX_SUPERVISED_WORKERS`
+(4), `DEFAULT_WORKER_IDLE_SECONDS` (600), and `DEFAULT_ORPHAN_FILE_AGE_SECONDS`
+(3600). Binds staged private source files inside one `0o700` root to isolated
+Docker workers and cleans up expired workers and orphaned files.
+"""
 
 import asyncio
 import logging
@@ -119,7 +125,18 @@ class _ManagedWorker:
 
 
 class WorkerSupervisor:
-    """Assign one private source file to each reusable Docker worker."""
+    """Own and supervise reusable file workers under one private source root.
+
+    Creates `root` with mode `0o700` on initialization and rejects non-positive
+    `max_workers` or `idle_seconds` (`ValueError`). Serializes `open`, `close`,
+    `close_all`, and `reap_idle` behind a supervisor-wide lifecycle lock, and
+    serializes commands for each session behind a per-session lock (counting
+    lock wait time toward each operation's deadline).
+
+    Every session command raises `UnknownSupervisorSessionError` if the session
+    is unknown, closed, or expired (closing an expired entry first), and
+    `WorkerTimeoutError` if the operation exceeds its deadline.
+    """
 
     def __init__(
         self,
@@ -133,7 +150,7 @@ class WorkerSupervisor:
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], float] = time,
     ) -> None:
-        """Keep worker capacity and idle time bounded for one supervisor."""
+        """Create a file-worker supervisor bounded by `max_workers` and `idle_seconds`."""
         if max_workers < 1 or idle_seconds < 1:
             raise ValueError("Supervisor worker and idle bounds must be positive")
         self._root = root.resolve()
@@ -151,12 +168,28 @@ class WorkerSupervisor:
         self._open_lock = asyncio.Lock()
 
     async def open(self, source_key: str, reader: FileReader) -> str:
-        """Start a worker only for a file inside the private source root.
+        """Start or reuse a worker for a validated 32-hex `source_key` under `root`.
+
+        Validates that `source_key` is a 32-character lowercase hex directory
+        containing a non-symlink `source` file inside `root`. Reaps expired
+        workers first; if `source_key` already has an available session with
+        the same `reader`, returns that `session_id`.
+
+        If `worker.start()` fails or is cancelled, closes the worker under
+        `complete_cleanup` without deleting the staged source file (ownership
+        transfers only after `start()` succeeds) and drops the entry only if
+        cleanup succeeds.
 
         Raises:
-            ValueError: If the source key or path is invalid.
-            SupervisorCapacityError: If all worker slots are in use.
-            WorkerProcessError: If startup fails or an earlier worker still needs cleanup.
+            FileNotFoundError: If `root / source_key / "source"` does not exist.
+            ValueError: If `source_key` is malformed, uses symlinks, points to
+                a non-regular file, escapes `root`, or reuses an active source
+                with a different `reader`.
+            SupervisorCapacityError: If `max_workers` slots remain occupied
+                after reaping expired workers.
+            WorkerTimeoutError: If worker startup exceeds its deadline.
+            WorkerProcessError: If an earlier failed worker for `source_key`
+                still awaits cleanup, or if worker startup fails.
         """
         source = self._source_path(source_key)
         async with self._open_lock:
@@ -248,15 +281,31 @@ class WorkerSupervisor:
         return await self._call(session_id, lambda worker: worker.fetch_query_values(request))
 
     async def close(self, session_id: str) -> None:
-        """Stop one worker and remove the private file it owned."""
+        """Stop one worker under `complete_cleanup` and remove its owned source file.
+
+        No-op if `session_id` is unknown. Deletes `source` and its parent
+        directory only if startup completed and transferred ownership. If
+        closing fails, propagates the error and keeps the entry tracked.
+        """
         await complete_cleanup(asyncio.create_task(self._close_owned(session_id)))
 
     async def close_all(self) -> None:
-        """Attempt every worker cleanup before propagating caller cancellation."""
+        """Stop every supervised worker under `complete_cleanup`.
+
+        Logs and continues if an individual worker fails to close (leaving
+        failed entries tracked rather than dropping them).
+        """
         await complete_cleanup(asyncio.create_task(self._close_all()))
 
     async def reap_idle(self) -> None:
-        """Stop idle workers even when no new source is opened."""
+        """Close expired or unavailable workers and delete stale orphaned source directories.
+
+        Skips busy sessions whose per-session lock is held. Removes untracked
+        32-hex directories under `root` older than
+        `DEFAULT_ORPHAN_FILE_AGE_SECONDS` (1 hour) when every child is a
+        regular, non-symlink `source`, `source.parquet`, or `.slack-file-*`
+        file.
+        """
         async with self._open_lock:
             await self._close_expired()
             self._reap_orphan_files()

@@ -1,4 +1,9 @@
-"""Call the host-only worker supervisor without exposing Docker to the API."""
+"""Async HTTP client for the host-only file-worker supervisor.
+
+`SupervisorHttpClient` keeps Docker access out of the public API process by
+sending typed file and workbook commands over loopback `SupervisorTransport`
+and translating private HTTP errors back into domain and worker exceptions.
+"""
 
 import httpx2
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -50,7 +55,25 @@ _RESPONSE_HEADROOM_BYTES = 1024
 
 
 class SupervisorHttpClient:
-    """Use one authenticated async HTTP connection pool for worker requests."""
+    """Loopback HTTP client for supervised file-worker sessions.
+
+    Caps responses at `limits.max_response_bytes + 1024`; exceeding that cap
+    raises `WorkerOutputTooLargeError`. Adds `TRANSPORT_MARGIN_SECONDS` (30s)
+    on top of each command's worker deadline: `DEFAULT_TIMEOUT_SECONDS` by
+    default, `WORKBOOK_PREVIEW_TIMEOUT` for catalog and preview,
+    `WORKBOOK_IMPORT_TIMEOUT` for import and inspect,
+    `DEFAULT_TIMEOUT_SECONDS + WORKBOOK_IMPORT_TIMEOUT` for workbook
+    `apply_query`, and `limits.export_timeout_seconds` for export.
+
+    On `open`, HTTP 415 raises `SupervisorSourceRejectedError` and any other
+    error status (`>= 400`) raises `SupervisorOpenRejectedError`. On session
+    commands, structured error bodies map to `WorkbookError`, `ExcelExportError`
+    (413/422), and `UnknownSqlSnapshotError` or `UnknownSupervisorSessionError`
+    (410 by `code`). Remaining HTTP failures map to `SqlSnapshotTooLargeError`
+    (413), `InvalidSqlError` (422), `WorkerTimeoutError` (504), or
+    `WorkerProcessError` for other unexpected statuses or invalid JSON. Call
+    `aclose` on shutdown.
+    """
 
     def __init__(
         self,
@@ -60,7 +83,11 @@ class SupervisorHttpClient:
         limits: WorkerLimits | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        """Require a loopback supervisor URL and a separate private token."""
+        """Create a loopback transport authenticated with `api_token`.
+
+        Raises `ValueError` if `base_url` is not a plain loopback HTTP origin
+        or `api_token` fails `require_supervisor_token`.
+        """
         self._limits = limits if limits is not None else WorkerLimits()
         self._max_response_bytes = self._limits.max_response_bytes + _RESPONSE_HEADROOM_BYTES
         self._transport = SupervisorTransport(base_url, api_token=api_token, transport=transport)

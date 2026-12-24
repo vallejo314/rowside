@@ -1,4 +1,9 @@
-"""Validate private requests to the Docker worker supervisor."""
+"""Pydantic request and response models for the internal supervisor HTTP API.
+
+Includes `OpenWorkerRequest`, `OpenWorkerResponse`, and `ExpiredWorkerResource`
+to validate 32-hex source keys, opaque 32-character session IDs, and HTTP 410
+expiry codes between `SupervisorHttpClient` and the supervisor FastAPI routes.
+"""
 
 from typing import Literal
 

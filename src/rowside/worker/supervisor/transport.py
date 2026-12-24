@@ -1,4 +1,10 @@
-"""Bound authenticated HTTP exchanges with the local worker supervisor."""
+"""Authenticated loopback HTTP transport and token validation for supervisor clients.
+
+Shared by `SupervisorHttpClient` (file workers) and `DatabaseSupervisorClient`
+(database workers) through `SupervisorTransport`, `SupervisorResponse`,
+`require_supervisor_token`, and `TRANSPORT_MARGIN_SECONDS` (30s) to enforce
+loopback origins, total wall-clock deadlines, and streamed response byte caps.
+"""
 
 import asyncio
 from dataclasses import dataclass
@@ -21,10 +27,17 @@ class SupervisorResponse:
 
 
 class SupervisorTransport:
-    """Own the loopback pool and enforce byte and total-time budgets."""
+    """Loopback `httpx2.AsyncClient` wrapper enforcing total deadlines and byte caps.
+
+    Validates `api_token` via `require_supervisor_token` and requires
+    `base_url` to be a plain `http://` loopback origin (`127.0.0.1`,
+    `localhost`, or `::1`) with an explicit port and no non-root path, query,
+    fragment, or credentials (`ValueError` otherwise). Disables environment
+    proxies (`trust_env=False`) and redirects (`follow_redirects=False`).
+    """
 
     def __init__(self, base_url: str, *, api_token: str, transport: httpx2.AsyncBaseTransport | None = None) -> None:
-        """Validate the private endpoint before creating its connection pool."""
+        """Validate `api_token` and loopback `base_url`, then open the HTTP pool."""
         require_supervisor_token(api_token)
         _require_loopback_url(base_url)
         self._client = httpx2.AsyncClient(
@@ -45,10 +58,18 @@ class SupervisorTransport:
         payload: BaseModel | None = None,
         params: dict[str, str] | None = None,
     ) -> SupervisorResponse:
-        """Read a bounded response without interpreting operation-specific statuses.
+        """Send one authenticated request and stream its response within `max_response_bytes`.
 
-        The total deadline includes connection acquisition, writing, and reading;
-        an intermittently progressing response cannot extend it.
+        Applies one outer `asyncio.timeout(timeout_seconds)` across connection
+        acquisition, request write, and full body read so slow trickling chunks
+        cannot extend the deadline. Returns status and body bytes without
+        interpreting HTTP error codes.
+
+        Raises:
+            WorkerOutputTooLargeError: If streamed bytes exceed
+                `max_response_bytes`.
+            WorkerTimeoutError: On total timeout or `httpx2.TimeoutException`.
+            WorkerProcessError: On `httpx2.RequestError` transport failures.
         """
         try:
             async with asyncio.timeout(timeout_seconds):
@@ -76,7 +97,7 @@ class SupervisorTransport:
 
 
 def require_supervisor_token(api_token: str) -> None:
-    """Require a private token that can be sent unchanged in an HTTP header."""
+    """Require `api_token` to be at least 32 characters, all visible ASCII (codes 33-126), or raise `ValueError`."""
     if len(api_token) < 32 or not api_token.isascii() or any(not 33 <= ord(char) <= 126 for char in api_token):
         raise ValueError("Supervisor API token must contain at least 32 visible ASCII characters")
 

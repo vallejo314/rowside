@@ -1,4 +1,9 @@
-"""Configure DuckDB access to one trusted source file."""
+"""Restricted in-memory DuckDB connection factory (`open_restricted_source_connection`).
+
+Configures per-worker thread, memory, spill-directory, and path allowlist limits,
+disables external access and automatic extension loading, and locks DuckDB
+configuration before returning the connection.
+"""
 
 from pathlib import Path
 
@@ -17,17 +22,24 @@ def open_restricted_source_connection(
     memory_limit: str = WORKER_MEMORY_LIMIT,
     temp_limit: str = WORKER_TEMP_LIMIT,
 ) -> duckdb.DuckDBPyConnection:
-    """Set file and DuckDB resource limits before locking the connection.
+    """Open an in-memory DuckDB connection locked to one source file and resource budget.
+
+    Resolves `path` (and `export_path`, when given) into `allowed_paths`, caps
+    threads at `WORKER_THREADS` (2), disables external access and extension
+    auto-install/autoload, and sets `lock_configuration = true` so later SQL
+    cannot loosen those limits. Closes the connection if any setup step fails.
+    The caller owns closing the returned connection and cleaning up
+    `temp_directory` or `export_path`.
 
     Args:
         path: Caller-trusted source file path to allow.
-        temp_directory: Optional private directory for DuckDB spill files; the caller owns cleanup.
+        temp_directory: Optional private directory for DuckDB spill files.
         export_path: Optional private path for a temporary Parquet export.
-        memory_limit: DuckDB allocation ceiling, below the container cap when containerized.
-        temp_limit: Maximum bytes DuckDB may write to its spill directory.
+        memory_limit: DuckDB memory ceiling (set below the container cap when containerized).
+        temp_limit: DuckDB size ceiling for the spill directory (such as `"1GiB"`).
 
     Returns:
-        A connection with its configuration locked after the file allowlist is set.
+        A locked in-memory connection ready for worker queries.
     """
     connection = duckdb.connect(":memory:")
     try:

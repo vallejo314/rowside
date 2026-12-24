@@ -1,4 +1,11 @@
-"""Page and export one materialized SQL result without rerunning its SELECT."""
+"""Snapshot paging, value-picker, and export queries over materialized DuckDB results.
+
+Provides `fetch_snapshot_rows`, `fetch_snapshot_json_rows`,
+`fetch_snapshot_export` (plus format helpers `fetch_snapshot_csv`,
+`fetch_snapshot_parquet`, `fetch_snapshot_xlsx`), and `fetch_snapshot_values`
+so grid navigation and exports reuse a stored `SqlSnapshot` without rerunning
+the user's `SELECT`.
+"""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -38,18 +45,14 @@ from rowside.domain.string_filter import (
 def fetch_snapshot_rows(
     request: RowRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
 ) -> RowBlock:
-    """Apply grid filters and sorts to a frozen result before paging.
+    """Fetch one display-bounded table page from `snapshot` with active sorts and filters.
 
-    Args:
-        request: Bounded row range and current grid state.
-        snapshot: Worker-local result created by a previous Run.
-        connection: Connection that owns the temporary result table.
-
-    Returns:
-        Ordered user columns and one display-bounded row block.
+    Runs on the `connection` that owns the snapshot result table. Bounds
+    variable-width cells inside DuckDB using `display_char_limit` and fetches
+    one extra row to set `end_of_result` accurately.
 
     Raises:
-        InvalidSqlError: If a requested sort or filter column is invalid.
+        InvalidSqlError: If a sort or filter column is invalid or DuckDB fails.
     """
     columns = snapshot.columns
     block_size = request.end_row - request.start_row
@@ -67,19 +70,17 @@ def fetch_snapshot_rows(
 def fetch_snapshot_json_rows(
     request: RowRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
 ) -> SnapshotJsonPage:
-    """Format one stored result page as JSON without truncating its cells.
+    """Fetch one untruncated JSON page from `snapshot` in the same order as the table view.
 
-    Args:
-        request: Bounded row range and the same grid state used by the table.
-        snapshot: Worker-local result created by a previous Run.
-        connection: Connection that owns the temporary result table.
-
-    Returns:
-        JSON row objects in the same order as the table page.
+    Runs on the `connection` that owns the snapshot result table. Serializes
+    each row via DuckDB `to_json(struct_pack(...))`, quotes non-finite numeric
+    tokens, and formats records within `MAX_BLOCK_RESPONSE_BYTES`, checking both
+    per-record formatting and the final serialized `SnapshotJsonPage`.
 
     Raises:
-        InvalidSqlError: If a sort or filter column is invalid.
-        RowBlockTooLargeError: If the serialized page exceeds the response limit.
+        InvalidSqlError: If a sort or filter column is invalid or DuckDB fails.
+        RowBlockTooLargeError: If the formatted records or serialized page
+            exceed `MAX_BLOCK_RESPONSE_BYTES`.
     """
     fields = ", ".join(
         f"{quoted_identifier(column.name)} := {column_sql(column.name, alias='result')}" for column in snapshot.columns
@@ -111,12 +112,16 @@ def fetch_snapshot_export(
     max_bytes: int,
     output_path: Path | None = None,
 ) -> SnapshotExportResult:
-    """Export using the caller's byte budget and scratch path when needed.
+    """Export all filtered, sorted rows from `snapshot` in the requested `format`.
 
-    CSV needs no path. Parquet writes to output_path; XLSX replaces its suffix with .xlsx.
+    CSV ignores `output_path` and streams in memory. Parquet uses `output_path`
+    as a temporary scratch file (unlinked on exit); XLSX uses
+    `output_path.with_suffix(".xlsx")` with the default temp directory for XML
+    scratch files. All formats return the exported bytes in
+    `SnapshotExportResult` and propagate format-specific export and SQL errors.
 
     Raises:
-        ValueError: If Parquet or XLSX has no output path.
+        ValueError: If `format` is `"parquet"` or `"xlsx"` and `output_path` is `None`.
     """
     if format == "csv":
         return fetch_snapshot_csv(request, snapshot, connection=connection, max_bytes=max_bytes)
@@ -136,11 +141,13 @@ def fetch_snapshot_export(
 def fetch_snapshot_csv(
     request: SnapshotExportRequest, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection, max_bytes: int
 ) -> SnapshotExportResult:
-    """Export all rows from the stored SQL result with the grid's sorts and filters.
+    """Export all filtered, sorted rows from `snapshot` as bounded, spreadsheet-safe CSV.
 
-    Cell text is not display-truncated. Formula-like text gains a leading tab
-    so spreadsheet apps treat it as text. Exports over the byte limit raise
-    an error instead of returning a partial file.
+    Cell text is not display-truncated. Keeps `BLOB`, `BOOLEAN`, and scalar
+    numeric columns uncast while casting other types to `VARCHAR` in DuckDB,
+    then streams rows in batches of 200 through `write_csv`. Raises
+    `InvalidSqlError` on invalid columns or DuckDB errors, and
+    `RowBlockTooLargeError` if output exceeds `max_bytes`.
     """
     projection = ", ".join(
         column_sql(column.name, alias="result") if column.data_type == "BLOB" else _export_column_sql(column)
@@ -166,10 +173,14 @@ def fetch_snapshot_parquet(
     output_path: Path,
     max_bytes: int,
 ) -> SnapshotExportResult:
-    """Export the full, typed result in the grid's order and filter state.
+    """Export all filtered, sorted rows from `snapshot` as Parquet via DuckDB `COPY`.
 
-    DuckDB writes only to a caller-allowed path. The function checks the
-    temporary file's size, reads it for transport, then removes it.
+    Preserves native DuckDB column types. `output_path` must be permitted by
+    `connection`; any prior file at `output_path` is removed before writing and
+    the temporary file is always unlinked in `finally`. Raises
+    `RowBlockTooLargeError` if the written file exceeds `max_bytes` or DuckDB
+    raises `duckdb.IOException`, and `InvalidSqlError` on invalid columns or
+    other DuckDB errors.
     """
     projection = ", ".join(column_sql(column.name, alias="result") for column in snapshot.columns)
     query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
@@ -197,12 +208,19 @@ def fetch_snapshot_xlsx(
     max_bytes: int,
     temp_directory: Path | None = None,
 ) -> SnapshotExportResult:
-    """Export the complete ordered result as a typed Excel table.
+    """Export all filtered, sorted rows from `snapshot` as a native Excel table.
 
-    Check cell count and text sizes in DuckDB before fetching values into Python.
-    Convert temporal and unsupported values to text in DuckDB before deciding
-    whether Excel can store them natively. This preserves timezone, nanosecond,
-    interval, and out-of-range date details.
+    Keeps `BOOLEAN` and scalar numeric columns native and casts other types
+    (including temporal, `BLOB`, and compound values) to `VARCHAR` in DuckDB so
+    timezone, sub-millisecond, interval, and out-of-range date details survive
+    before `write_xlsx` decides native Excel cells.
+
+    Preflights cell count, cell length, and UTF-8 bytes in DuckDB with
+    `validate_xlsx_size`, then streams rows one at a time into `write_xlsx`
+    (using `output_path` as a temporary ZIP file, unlinked on exit, and
+    `temp_directory` for XML scratch files when set). Raises `InvalidSqlError`
+    on invalid columns or DuckDB errors, and `ExcelExportError` on Excel limits,
+    disallowed header/encoding characters, or resource caps.
     """
     projection = ", ".join(_export_column_sql(column) for column in snapshot.columns)
     query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
@@ -224,18 +242,18 @@ def fetch_snapshot_xlsx(
 def fetch_snapshot_values(
     column: str, snapshot: SqlSnapshot, *, connection: duckdb.DuckDBPyConnection
 ) -> ValueOptionsResult:
-    """List complete string choices from a frozen SQL result.
+    """List distinct string values from a `VARCHAR` column across the full `snapshot`.
 
-    Args:
-        column: String result column selected by the filter picker.
-        snapshot: Worker-local result created by a previous Run.
-        connection: Connection that owns the temporary result table.
-
-    Returns:
-        Picker choices or a signal to use the text filter.
+    Runs on the `connection` that owns the snapshot result table. Values are
+    ordered `ASC NULLS LAST` without applying active grid filters. Fetches at
+    most `MAX_DISTINCT_VALUES + 1` distinct prefixes of up to
+    `MAX_PICKER_VALUE_CHARACTERS + 1` characters (counting `NULL` toward
+    `MAX_DISTINCT_VALUES`) so oversized columns are rejected before loading
+    unbounded text. Checks `TooManyValues` before `ValuesTooLong` and returns
+    `ValueChoices` when distinct values fit both caps.
 
     Raises:
-        InvalidSqlError: If the requested column is absent or non-string.
+        InvalidSqlError: If `column` is missing, not `VARCHAR`, or DuckDB fails.
     """
     if not any(item.name == column and item.data_type == "VARCHAR" for item in snapshot.columns):
         raise InvalidSqlError(f"Unknown or non-string query result column: {column}")
@@ -257,7 +275,7 @@ def fetch_snapshot_values(
 
 
 def _export_column_sql(column: Column) -> str:
-    """Keep native numeric types and preserve other values as DuckDB text."""
+    """Keep `BOOLEAN` and scalar numeric columns native; cast all other types to `VARCHAR`."""
     reference = column_sql(column.name, alias="result")
     if column.data_type == "BOOLEAN" or is_numeric_type(column.data_type):
         return reference
@@ -267,14 +285,14 @@ def _export_column_sql(column: Column) -> str:
 def _csv_rows(
     query: str, parameters: list[object], *, connection: duckdb.DuckDBPyConnection
 ) -> Iterator[tuple[object, ...]]:
-    """Run the query after the CSV header fits, then fetch rows in batches of 200."""
+    """Execute `query` and stream rows in batches of 200."""
     cursor = connection.execute(query, parameters)
     while rows := cursor.fetchmany(200):
         yield from rows
 
 
 def _xlsx_rows(connection: duckdb.DuckDBPyConnection) -> Iterator[tuple[object, ...]]:
-    """Fetch one preflight-bounded row at a time for the workbook writer."""
+    """Yield one row at a time from the active cursor on `connection`."""
     while (row := connection.fetchone()) is not None:
         yield row
 
@@ -282,22 +300,11 @@ def _xlsx_rows(connection: duckdb.DuckDBPyConnection) -> Iterator[tuple[object, 
 def _fetch_page(
     request: RowRequest, snapshot: SqlSnapshot, projection: str, *, connection: duckdb.DuckDBPyConnection
 ) -> list[tuple[object, ...]]:
-    """Apply one checked grid state to either result projection.
+    """Run a filtered, ordered snapshot page query and fetch `block_size + 1` rows.
 
-    The caller builds the projection from trusted result columns. Filter values
-    remain bound parameters.
-
-    Args:
-        request: Bounded row range and current grid state.
-        snapshot: Stored result whose columns validate sorts and filters.
-        projection: SQL expression for display cells or JSON row objects.
-        connection: Connection that owns the stored result.
-
-    Returns:
-        Projected rows plus one extra row for the end-of-result check.
-
-    Raises:
-        InvalidSqlError: If a column is invalid or DuckDB rejects the page.
+    The extra row lets callers detect `end_of_result` without a separate count
+    query. `projection` must be built from trusted snapshot columns referencing
+    the `result` alias.
     """
     query, parameters = ordered_snapshot_query(request.sorts, request.filters, snapshot, projection)
     block_size = request.end_row - request.start_row

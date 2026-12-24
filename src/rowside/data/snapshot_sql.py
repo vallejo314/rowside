@@ -1,4 +1,8 @@
-"""Build filtered snapshot queries with stable result ordering."""
+"""Filtered, deterministically ordered snapshot SQL builder (`ordered_snapshot_query`).
+
+Translates active grid sorts and string filters into a parameterized DuckDB
+`SELECT` over a materialized `SqlSnapshot` table aliased as `result`.
+"""
 
 from rowside.data.sql_identifiers import column_sql, quoted_identifier
 from rowside.data.sql_snapshot import SqlSnapshot
@@ -14,7 +18,20 @@ def ordered_snapshot_query(
     snapshot: SqlSnapshot,
     projection: str,
 ) -> tuple[str, list[object]]:
-    """Build the filtered, sorted query used by pages and full exports."""
+    """Build a parameterized `SELECT` over `snapshot` with grid filters and stable ordering.
+
+    Validates sort and filter columns against `snapshot.columns`, applies each
+    sort with `NULLS LAST`, and appends `snapshot.order_column ASC` as a final
+    tie-breaker so ties keep the query's original row order.
+
+    `projection` is interpolated directly after `SELECT`; callers must build it
+    from trusted snapshot columns referencing the `result` table alias. Returns
+    `(query_sql, parameters)` with all filter values bound positionally.
+
+    Raises:
+        InvalidSqlError: If any sort or filter column is missing from `snapshot`
+            or a filtered column is not `VARCHAR`.
+    """
     names = {column.name for column in snapshot.columns}
     if any(sort.column not in names for sort in sorts):
         raise InvalidSqlError("Unknown query result sort column")

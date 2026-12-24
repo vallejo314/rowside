@@ -1,28 +1,35 @@
-"""Compile validated string filters into bound DuckDB predicates."""
+"""DuckDB `WHERE`-clause compiler for validated grid string filters (`string_filter_sql`, `InvalidColumnError`).
+
+Compiles `TextFilter` and `ValuesFilter` models into parameterized DuckDB
+predicates over `VARCHAR` result columns.
+"""
 
 from rowside.data.sql_identifiers import column_sql
 from rowside.domain.string_filter import StringFilter, TextFilter
 
 
 class InvalidColumnError(ValueError):
-    """Report a requested column absent from or incompatible with a result."""
+    """Raised when a filter references an unknown or non-`VARCHAR` column."""
 
 
 def string_filter_sql(
     filters: dict[str, StringFilter], column_types: dict[str, str], *, alias: str
 ) -> tuple[str, list[object]]:
-    """Build predicates from result columns while binding every filter value.
+    """Compile active string filters into a DuckDB `WHERE` predicate and bound parameters.
 
-    Args:
-        filters: Active text or selected-value filters keyed by column name.
-        column_types: Types from the unformatted result schema.
-        alias: SQL alias for the result whose columns are filtered.
+    Each column in `filters` must appear in `column_types` (the unformatted
+    result schema) with type `VARCHAR`. `alias` is inserted unquoted and must
+    be a trusted internal SQL alias.
 
-    Returns:
-        The combined predicate and its positional parameter values.
+    `TextFilter` compiles to case-insensitive `contains` or equality using
+    `lower(...)` (excluding `NULL` rows). `ValuesFilter` compiles to exact
+    `IN (?, ...)` matches, `IS NULL` when `None` is included (combined with `OR`
+    if both are present), or `FALSE` when its selection is empty. Multiple
+    column filters are joined with `AND`; an empty `filters` mapping returns
+    `("TRUE", [])`.
 
     Raises:
-        InvalidColumnError: If a filter column is absent or not a string.
+        InvalidColumnError: If a filtered column is missing or not `VARCHAR`.
     """
     predicates: list[str] = []
     parameters: list[object] = []

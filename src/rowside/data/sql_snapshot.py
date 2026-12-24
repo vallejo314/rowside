@@ -1,4 +1,9 @@
-"""Hold recent SQL results in worker-local DuckDB tables."""
+"""Worker-local materialized SQL result cache (`SqlSnapshot`, `SqlSnapshotCache`).
+
+Stores bounded `SELECT` results in DuckDB temporary tables alongside a synthetic
+row-order column so subsequent grid paging, filtering, sorting, and exports
+operate on a frozen result without rerunning the query.
+"""
 
 import math
 from collections.abc import Callable, Iterator
@@ -25,7 +30,7 @@ MAX_SNAPSHOT_ROWS = 100_000
 
 @dataclass(frozen=True)
 class SqlSnapshot:
-    """Identify a frozen SQL result and its stored row order."""
+    """Descriptor for a materialized DuckDB result table and its synthetic row-order column."""
 
     result_id: str
     columns: tuple[Column, ...]
@@ -34,7 +39,20 @@ class SqlSnapshot:
 
 
 class SqlSnapshotCache:
-    """Keep SELECT results in worker-local temporary tables with idle and LRU eviction."""
+    """LRU and idle-expiring cache of materialized `SELECT` results on one DuckDB connection.
+
+    Each cached snapshot is stored in a DuckDB temporary table with a synthetic
+    `row_number()` tie-breaker column whose name avoids case-insensitive
+    collisions with user output columns. Materialization rejects non-`SELECT`
+    or failing SQL and case-insensitive duplicate column names
+    (`InvalidSqlError`), results wider than `MAX_DISPLAY_COLUMNS`
+    (`RowBlockTooLargeError`), and results exceeding `max_rows`
+    (`SqlSnapshotTooLargeError`).
+
+    Idle expiry (`now - last_access >= idle_seconds`) runs on `get()` and
+    commit, and LRU eviction runs on commit when full; both drop the underlying
+    DuckDB temporary tables.
+    """
 
     def __init__(
         self,
@@ -45,17 +63,11 @@ class SqlSnapshotCache:
         idle_seconds: float = DEFAULT_IDLE_SECONDS,
         clock: Callable[[], float] = monotonic,
     ) -> None:
-        """Configure the cache for one restricted worker connection.
-
-        Args:
-            connection: Worker-owned connection with its resource limits set.
-            max_snapshots: Maximum number of stored results in this worker.
-            max_rows: Maximum number of rows in one stored result.
-            idle_seconds: Time after the last access before a result expires.
-            clock: Monotonic clock used for expiry.
+        """Configure snapshot, row, and idle limits for `connection`.
 
         Raises:
-            ValueError: If a cache limit is not positive and finite.
+            ValueError: If `max_snapshots` or `max_rows` is below 1, or
+                `idle_seconds` is non-positive or non-finite.
         """
         if max_snapshots < 1 or max_rows < 1 or not math.isfinite(idle_seconds) or idle_seconds <= 0:
             raise ValueError("Snapshot limits must be positive and finite")
@@ -67,27 +79,26 @@ class SqlSnapshotCache:
         self._last_access: dict[str, float] = {}
 
     def create(self, sql: str) -> SqlSnapshot:
-        """Materialize one SELECT with its original row order in a temporary table.
+        """Materialize `sql` and publish it in the cache immediately.
 
-        Args:
-            sql: One SELECT against the assigned ``data`` view.
-
-        Returns:
-            An opaque result ID with the user's ordered output columns.
-
-        Raises:
-            InvalidSqlError: If the SELECT is invalid or its columns are ambiguous.
-            RowBlockTooLargeError: If the result exceeds the preview column limit.
-            SqlSnapshotTooLargeError: If the result exceeds the preview row limit.
+        Convenience wrapper around `stage(sql)` for callers that do not need to
+        fetch a first page or validate downstream work before evicting older
+        entries.
         """
         with self.stage(sql) as snapshot:
             return snapshot
 
     @contextmanager
     def stage(self, sql: str) -> Iterator[SqlSnapshot]:
-        """Keep a materialized result staged until the context exits normally.
+        """Materialize `sql` into a temporary table and publish it only on normal exit.
 
-        If the context body raises, drop the candidate and preserve existing cache entries.
+        Yields the new `SqlSnapshot` without modifying existing cache entries.
+        When the context exits normally, expires idle entries, evicts the least
+        recently used entry if full, and records the snapshot. If the context
+        body raises, drops the staged temporary table and leaves existing cached
+        snapshots intact. If publication raises during expiry or eviction, drops
+        the staged table, though entries already expired before the failure are
+        not restored.
         """
         snapshot = self._materialize(sql)
         try:
@@ -103,10 +114,10 @@ class SqlSnapshotCache:
             raise
 
     def get(self, result_id: str) -> SqlSnapshot:
-        """Return a live result and mark it recently used.
+        """Return the live snapshot for `result_id`, refreshing its LRU position and idle timer.
 
         Raises:
-            UnknownSqlSnapshotError: If the result expired or was evicted.
+            UnknownSqlSnapshotError: If `result_id` is unknown, expired, or evicted.
         """
         now = self._clock()
         self._expire(now)
@@ -117,7 +128,7 @@ class SqlSnapshotCache:
         return snapshot
 
     def close(self) -> None:
-        """Drop all cached tables before the worker connection closes."""
+        """Drop all cached temporary tables before closing the owning connection."""
         while self._entries:
             self._evict_oldest()
 

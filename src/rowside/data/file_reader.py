@@ -1,4 +1,8 @@
-"""Open one authorized file through its explicit DuckDB reader."""
+"""Explicit DuckDB file-reader dispatcher (`read_file_relation`).
+
+Opens an already authorized Parquet, CSV, or JSON file using the validated
+`FileReader` choice instead of letting DuckDB infer formats from filenames.
+"""
 
 from pathlib import Path
 
@@ -10,18 +14,18 @@ from rowside.domain.source_reader import CsvReader, FileReader, JsonReader, Parq
 def read_file_relation(
     path: Path, reader: FileReader, *, connection: duckdb.DuckDBPyConnection
 ) -> duckdb.DuckDBPyRelation:
-    """Read the assigned file without inferring its format from its path.
+    """Return a lazy DuckDB relation for `path` using the explicit `reader` configuration.
 
-    CSV uses commas and a header row. CSV and JSON sample the full file for
-    types; JSON Lines requires one complete value per line.
+    `path` must already be allowed by the restricted worker `connection`.
+    `CsvReader` expects comma-separated values with a header on line 1 and
+    samples the entire file (`sample_size=-1`) for type inference. `JsonReader`
+    also samples the full file, uses `reader.layout` (`"auto"` or
+    `"newline_delimited"`), rejects malformed records (`ignore_errors=False`),
+    and forces uncompressed input rather than inferring compression from the
+    filename.
 
-    Args:
-        path: File already allowed by the restricted worker connection.
-        reader: Validated reader chosen for the assigned file.
-        connection: Worker-owned DuckDB connection.
-
-    Returns:
-        A lazy relation over the assigned file.
+    Raises:
+        ValueError: If `reader` is not a direct DuckDB format (for example, `XlsxReader`).
     """
     if isinstance(reader, ParquetReader):
         return connection.read_parquet(str(path))

@@ -1,4 +1,10 @@
-"""Describe worker failures without importing execution implementations."""
+"""Shared exception types for file workers and the worker supervisor.
+
+Defines `WorkerTimeoutError`, `WorkerProcessError` (and its subclasses),
+`SupervisorCapacityError`, and `UnknownSupervisorSessionError`. Kept separate
+from Docker and HTTP execution modules so API routes, clients, and tests can
+catch worker failures without importing runtime transports.
+"""
 
 
 class WorkerTimeoutError(TimeoutError):
@@ -14,7 +20,7 @@ class WorkerOutputTooLargeError(WorkerProcessError):
 
 
 class InvalidSourceError(WorkerProcessError):
-    """Signal that DuckDB could not read the assigned file format."""
+    """Signal that the worker could not open or parse the assigned file."""
 
 
 class SupervisorCapacityError(RuntimeError):

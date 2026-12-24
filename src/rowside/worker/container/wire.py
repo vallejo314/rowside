@@ -1,4 +1,10 @@
-"""Encode file-worker results and recoverable request failures."""
+"""Wire response encoding and recoverable error framing for file workers.
+
+Defines `encode_response` and `command_response`. Maps domain query, workbook,
+and export errors into `WorkerErrorResponse` JSON bytes so the worker stays
+alive across user errors while letting unexpected failures terminate the
+process.
+"""
 
 from collections.abc import Callable
 
@@ -16,7 +22,13 @@ from rowside.worker.protocol import WorkerErrorResponse
 
 
 def command_response(operation: Callable[[], bytes]) -> bytes:
-    """Return encoded results or the file protocol's recoverable error response."""
+    """Run `operation` and serialize recoverable domain errors as `WorkerErrorResponse` JSON.
+
+    Catches `WorkbookError`, `ExcelExportError`, `InvalidSqlError`,
+    `SqlSnapshotTooLargeError`, `UnknownSqlSnapshotError`, and
+    `RowBlockTooLargeError`, returning a UTF-8 JSON `WorkerErrorResponse`. Any
+    other exception propagates so fatal worker bugs crash the child process.
+    """
     try:
         return operation()
     except WorkbookError as error:
@@ -35,7 +47,7 @@ def command_response(operation: Callable[[], bytes]) -> bytes:
 
 
 def encode_response(result: BaseModel, max_bytes: int) -> bytes:
-    """Encode a response and reject it if the wire output exceeds its byte limit."""
+    """Serialize `result` to UTF-8 JSON and raise `RowBlockTooLargeError` if over `max_bytes`."""
     response = result.model_dump_json().encode("utf-8")
     if len(response) > max_bytes:
         raise RowBlockTooLargeError("Worker response exceeds the output limit")

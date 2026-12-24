@@ -1,4 +1,10 @@
-"""Run the row protocol against fixed mounts inside a worker container."""
+"""In-container CLI entrypoint and fixed mount paths for the file-worker image.
+
+Defines `main` along with `CONTAINER_SOURCE`, `CONTAINER_SCRATCH`, and
+`CONTAINER_EXPORT`. Checks that the parent's `WorkerStart` message matches the
+container's fixed `/input/source`, `/scratch`, and `/export` mounts before
+handing off to `serve`.
+"""
 
 import sys
 from pathlib import Path
@@ -17,11 +23,14 @@ CONTAINER_EXPORT = Path(CONTAINER_EXPORT_PATH)
 
 
 def main() -> None:
-    """Serve requests only for the container's fixed source and scratch mounts.
+    """Read one `WorkerStart` JSON line from `stdin`, verify fixed mounts, and run `serve`.
 
     Raises:
-        ValueError: If the parent assigns different in-container paths.
-        FileNotFoundError: If an expected mount is missing.
+        ValidationError: If the startup JSON line is malformed.
+        ValueError: If `WorkerStart` specifies paths other than
+            `CONTAINER_SOURCE`, `CONTAINER_SCRATCH`, and `CONTAINER_EXPORT`.
+        FileNotFoundError: If `/input/source` is not a file or `/scratch` /
+            `/export` are not directories.
     """
     start = WorkerStart.model_validate_json(sys.stdin.buffer.readline())
     if (

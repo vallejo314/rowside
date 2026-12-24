@@ -1,4 +1,10 @@
-"""Define the typed request protocol for a file worker."""
+"""Newline-delimited JSON protocol models for file workers.
+
+Defines `WorkerStart`, `WorkerRequest` (discriminated by `kind`),
+`WorkerErrorResponse`, `WorkerValuesResponse`, and `MAX_RESPONSE_BYTES` for
+the stdin/stdout protocol between `ContainerWorkerSession` and the in-container
+`serve` loop. All models freeze fields and reject unknown keys.
+"""
 
 from pathlib import Path
 from typing import Annotated, Literal
@@ -149,7 +155,7 @@ type WorkerRequest = Annotated[
 
 
 class WorkerErrorResponse(_WorkerModel):
-    """Report a recoverable worker request failure."""
+    """Report a structured worker error (recoverable per-request, or fatal `invalid_source` on startup)."""
 
     kind: Literal["error"] = "error"
     code: Literal[

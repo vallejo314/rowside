@@ -1,4 +1,10 @@
-"""Own Docker attachments and reconcile container creation with cleanup."""
+"""Async Docker container lifecycle management and late-cleanup draining.
+
+Defines `ContainerLifecycle` and `drain_background_cleanups`. Owns one worker
+container's `aiodocker.Docker` client, attach stream, creation task, and forced
+removal, reconciling slow `containers.create` calls so failed or cancelled
+startups don't leak containers.
+"""
 
 import asyncio
 import logging
@@ -21,14 +27,16 @@ _BACKGROUND_CLEANUPS: set[asyncio.Task[None]] = set()
 
 
 class ContainerLifecycle:
-    """Own one container's Docker client, attachment, and removal tasks.
+    """Manage one worker container's Docker client, attach stream, and removal.
 
-    Callers handle protocol handshakes and must close this object after startup
-    failure or normal use. Cleanup can be retried after a Docker failure.
+    `start` is single-use (raises `WorkerProcessError` if already started or
+    closed). Callers run protocol handshakes over the returned stream and must
+    call `close` after startup failures or normal use; `close` can be retried
+    if Docker removal fails.
     """
 
     def __init__(self, name: str, config: dict[str, Any]) -> None:
-        """Record the owned container name and validated Docker configuration without opening a client."""
+        """Store the container name and Docker payload without opening a Docker client."""
         self.name = name
         self._config = config
         self._docker: aiodocker.Docker | None = None
@@ -40,7 +48,10 @@ class ContainerLifecycle:
         self._closed = False
 
     def connect(self) -> aiodocker.Docker:
-        """Return the owned client for preflight checks before creating the container."""
+        """Open or return the owned Docker client for preflight checks before `start`.
+
+        Raises `WorkerProcessError` once `close` has started.
+        """
         if self._closed:
             raise WorkerProcessError("Container lifecycle is closed")
         if self._docker is None:
@@ -48,7 +59,11 @@ class ContainerLifecycle:
         return self._docker
 
     async def start(self) -> Stream:
-        """Create and attach one container, then start it before the protocol handshake."""
+        """Create the container, attach `stdin`/`stdout` (no `stderr`), and start it.
+
+        Raises `WorkerProcessError` if already started or closed before or
+        during startup.
+        """
         if self._create_task is not None or self._closed:
             raise WorkerProcessError("Container lifecycle cannot be restarted")
         docker = self.connect()
@@ -66,7 +81,19 @@ class ContainerLifecycle:
         return self._stream
 
     async def close(self) -> None:
-        """Finish one cleanup attempt despite repeated caller cancellation."""
+        """Close the stream, force-remove the container, and close the Docker client.
+
+        Concurrent callers share one cleanup task shielded by
+        `complete_cleanup` (retrying if an earlier attempt failed). If
+        container creation doesn't settle within 5 seconds, it cancels creation
+        and schedules a background late-removal task tracked by
+        `drain_background_cleanups`.
+
+        Force removal runs with a 5-second timeout on a fresh Docker control
+        client, treating HTTP 404 as already removed and polling HTTP 409
+        "removal already in progress". Raises `WorkerProcessError` if cleanup
+        fails.
+        """
         self._closed = True
         if self._cleanup_task is None or (
             self._cleanup_task.done() and (self._cleanup_task.cancelled() or self._cleanup_task.exception() is not None)
@@ -166,7 +193,12 @@ class ContainerLifecycle:
 
 
 async def drain_background_cleanups() -> None:
-    """Wait for this event loop's scheduled late removals during orderly shutdown."""
+    """Wait for all scheduled late-removal tasks on the current event loop.
+
+    Yields once per iteration so done callbacks from settling create tasks can
+    register before exiting. Raises the single error or an `ExceptionGroup` if
+    any late cleanup task raised an unhandled `Exception`.
+    """
     loop = asyncio.get_running_loop()
     errors: list[Exception] = []
     while True:

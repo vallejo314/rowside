@@ -1,4 +1,10 @@
-"""Answer typed requests from one assigned file source."""
+"""In-container stdin/stdout request loop for one file or Excel workbook.
+
+Defines `serve`. Opens one restricted DuckDB connection bound to the
+container's mounts, signals readiness with a `READY` line, answers
+newline-delimited `WorkerRequest` messages until EOF, and closes snapshots,
+workbook handles, and DuckDB on exit.
+"""
 
 import sys
 from functools import partial
@@ -26,10 +32,21 @@ _REQUEST_ADAPTER: TypeAdapter[WorkerRequest] = TypeAdapter(WorkerRequest)
 
 
 def serve(start: WorkerStart) -> None:
-    """Answer requests after the caller has applied its isolation policy.
+    """Open the assigned source, emit a `READY` line, and answer requests until `stdin` EOF.
 
-    Args:
-        start: Assigned source and private scratch directory.
+    Expects the caller (`container/main.py` or a test) to have already enforced
+    container isolation and validated paths. Opens one restricted DuckDB
+    connection using `start.limits`, spilling under
+    `scratch_directory/duckdb-spill` and allowing DuckDB to write exports only
+    to `export_directory/query-result.parquet`. For Excel sources, opens
+    `ExcelReader`; for other formats, creates the `data` view.
+
+    If opening the source raises `duckdb.Error` or `WorkbookError`, writes a
+    single `WorkerErrorResponse(code="invalid_source")` line to `stdout`,
+    closes DuckDB, and returns. Malformed request JSON on `stdin` raises
+    `ValidationError` and exits the loop rather than returning an error line.
+    Once running, closes `SqlSnapshotCache`, `ExcelReader`, and DuckDB in a
+    `finally` chain on exit.
     """
     source = start.source
     export_path = start.export_directory / "query-result.parquet"

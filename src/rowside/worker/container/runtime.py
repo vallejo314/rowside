@@ -1,4 +1,13 @@
-"""Build a constrained Docker Engine configuration for a worker container."""
+"""Docker Engine container config builders and isolation constants for worker images.
+
+Provides `docker_worker_config`, `docker_pg_worker_config`, and
+`docker_database_worker_config`, along with the fixed mount paths
+(`CONTAINER_*`), default image names (`DEFAULT_*_IMAGE`), and non-root
+`WORKER_UID` (65532). Every payload enforces a read-only rootfs, 2 CPUs, 64
+PIDs, no swap, dropped capabilities, `no-new-privileges`, `AutoRemove`,
+disabled Docker logs, and bounded `nosuid,noexec` tmpfs mounts for `/scratch`
+and `/export`.
+"""
 
 from pathlib import Path
 from typing import Any
@@ -18,19 +27,16 @@ _WORKER_PIDS_LIMIT = 64
 
 
 def docker_worker_config(source: Path, *, image: str, limits: WorkerLimits | None = None) -> dict[str, Any]:
-    """Mount one trusted file and constrain a worker container's resources.
+    """Build a network-disabled file-worker container config mounting `source` read-only.
 
-    Args:
-        source: Trusted local file to mount read-only.
-        image: Prebuilt worker image to run.
-        limits: Memory, scratch, and export bounds for this worker.
-
-    Returns:
-        A Docker Engine create-container payload with no published ports.
+    Resolves `source` with `strict=True`, bind-mounts it at `/input/source`,
+    sets `NetworkMode: "none"`, and applies the shared resource and isolation
+    baseline with no published ports. `image` must be non-empty and not start
+    with `-`; `limits` defaults to `WorkerLimits()`.
 
     Raises:
-        FileNotFoundError: If the source path does not exist.
-        ValueError: If the source is not a file or the image reference is invalid.
+        FileNotFoundError: If `source` does not exist.
+        ValueError: If `source` is not a regular file or `image` is invalid.
     """
     path = source.resolve(strict=True)
     if not path.is_file():
@@ -45,7 +51,10 @@ def docker_worker_config(source: Path, *, image: str, limits: WorkerLimits | Non
 def docker_pg_worker_config(
     resource: DatabaseResource, *, image: str = DEFAULT_PG_WORKER_IMAGE, limits: WorkerLimits | None = None
 ) -> dict[str, Any]:
-    """Reject non-PostgreSQL resources before building a PostgreSQL worker."""
+    """Build a PostgreSQL worker config on `resource.docker_network`.
+
+    Raises `ValueError` if `resource.kind != "postgres"` or `image` is invalid.
+    """
     if resource.kind != "postgres":
         raise ValueError("PostgreSQL worker requires a PostgreSQL resource")
     return docker_database_worker_config(resource, image=image, limits=limits)
@@ -54,7 +63,11 @@ def docker_pg_worker_config(
 def docker_database_worker_config(
     resource: DatabaseResource, *, image: str, limits: WorkerLimits | None = None
 ) -> dict[str, Any]:
-    """Constrain one database worker to its provisioned network."""
+    """Build a database worker config attached only to `resource.docker_network`.
+
+    Applies the shared resource and isolation baseline without any host file
+    bind mount. Raises `ValueError` if `image` is invalid.
+    """
     config = _base_worker_config(image=image, limits=limits)
     config["HostConfig"]["NetworkMode"] = resource.docker_network
     return config

@@ -1,4 +1,10 @@
-"""Dispatch file-worker commands and encode their responses."""
+"""In-container file-worker command dispatch and response size caps.
+
+Provides `answer_command`, `FileCommandContext`, and
+`MAX_WORKBOOK_RESPONSE_BYTES` (1 MiB). Routes validated `WorkerRequest`
+messages to DuckDB snapshots or `ExcelReader` and enforces per-operation wire
+size limits.
+"""
 
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -51,7 +57,7 @@ type _WorkbookCommand = (
 
 @dataclass(frozen=True)
 class FileCommandContext:
-    """Hold source handles, paths, and limits; serve() owns cleanup of the live handles."""
+    """Hold source handles, paths, and limits; `serve()` owns cleanup of the live handles."""
 
     snapshots: SqlSnapshotCache
     columns: tuple[Column, ...]
@@ -62,9 +68,18 @@ class FileCommandContext:
 
 
 def answer_command(command: WorkerRequest, context: FileCommandContext) -> bytes:
-    """Dispatch a request and encode its response within the applicable byte limit.
+    """Execute one file-worker command and encode its response within its byte cap.
 
-    Run and Apply encode inside their staging contexts, before publishing results.
+    Response size limits: `MAX_WORKBOOK_RESPONSE_BYTES` (1 MiB) for workbook
+    catalog/preview/inspect/import, `context.limits.max_response_bytes` for
+    exports, and `MAX_RESPONSE_BYTES` for all other commands.
+
+    `WorkerQueryRunRequest` and `WorkerQueryApplyRequest` encode inside their
+    staging contexts (`snapshots.stage` and, for workbooks, `workbook.stage`)
+    so encoding or size failures roll back without publishing a new snapshot or
+    dataset. Raises `WorkbookError` when workbook commands or selections don't
+    match the open source, and `RowBlockTooLargeError` if `schema` exceeds
+    `MAX_DISPLAY_COLUMNS` or any encoded response exceeds its byte cap.
     """
     snapshots = context.snapshots
     columns = context.columns

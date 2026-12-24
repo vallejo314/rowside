@@ -1,4 +1,9 @@
-"""Supervise a reusable worker container through the async Docker API."""
+"""Docker-backed file-worker session over `aiodocker` attach streams.
+
+Defines `ContainerWorkerSession`. Launches a constrained container via
+`ContainerLifecycle`, completes the `WorkerStart` / `READY` handshake, and
+reads bounded newline-delimited JSON responses from stdout.
+"""
 
 import asyncio
 import json
@@ -31,7 +36,13 @@ _STARTUP_TIMEOUT_SECONDS = 20.0
 
 
 class ContainerWorkerSession(WorkerSession):
-    """Keep one Docker-isolated worker attached across nearby requests."""
+    """Run one Docker-isolated file worker across requests until closed.
+
+    Assigns a unique `spv-worker-<uuid>` container name and ignores non-stdout
+    frames (`stream != 1`). Each stdout response line is capped at
+    `limits.max_response_bytes + 1` bytes, raising `WorkerOutputTooLargeError`
+    if exceeded.
+    """
 
     def __init__(
         self,
@@ -78,7 +89,15 @@ class ContainerWorkerSession(WorkerSession):
         return not self._closed and self._ready
 
     async def start(self) -> Self:
-        """Create, attach, and start the worker before its protocol handshake."""
+        """Start the container, send `WorkerStart`, and wait for the `READY` line.
+
+        Single-use: raises `WorkerProcessError` if already started or closed.
+        Enforces a 20-second startup timeout (`WorkerTimeoutError`). Maps a
+        startup `WorkerErrorResponse(code="invalid_source")` to
+        `InvalidSourceError`; any timeout, error, or cancellation stops and
+        cleans up the container before raising (wrapping unexpected startup
+        errors in `WorkerProcessError`).
+        """
         if self._started or self._closed:
             raise WorkerProcessError("Container worker session cannot be restarted")
         self._started = True

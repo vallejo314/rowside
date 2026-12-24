@@ -1,4 +1,10 @@
-"""Exchange bounded requests with one isolated worker."""
+"""Abstract file-worker client and request timeout bounds.
+
+Defines `WorkerSession`, `DEFAULT_TIMEOUT_SECONDS`, and `MAX_TIMEOUT_SECONDS`.
+Serializes newline-delimited JSON requests over a subclass-provided transport,
+enforces per-request deadlines, and maps `WorkerErrorResponse` payloads back
+into domain exceptions.
+"""
 
 import asyncio
 import math
@@ -62,14 +68,32 @@ MAX_TIMEOUT_SECONDS = 600.0
 
 
 class WorkerSession(ABC):
-    """Serialize typed requests through one reusable worker connection."""
+    """Base async client for one reusable file-worker connection.
+
+    Supports `async with` (`start` on enter, `close` on exit). Serializes all
+    requests behind an `asyncio.Lock` and counts lock wait time toward each
+    request deadline. Timeouts must be finite and in `(0, MAX_TIMEOUT_SECONDS]`,
+    or `ValueError` is raised.
+
+    Timeouts (`WorkerTimeoutError`) or caller cancellation while waiting for
+    `_lock` leave the active worker running. Once `_lock` is acquired, timeouts,
+    cancellation, transport errors, empty EOF, or unparseable replies call
+    `_stop()` before raising.
+
+    Recoverable `WorkerErrorResponse` payloads leave the worker running and
+    raise the matching domain error (`InvalidSqlError`, `WorkbookError`,
+    `ExcelExportError`, `InvalidSourceError`, `SqlSnapshotTooLargeError`,
+    `UnknownSqlSnapshotError`, or `WorkerOutputTooLargeError`). Malformed
+    `invalid_workbook` or `invalid_export` error payloads raise
+    `WorkerProcessError` without stopping the worker.
+    """
 
     def __init__(
         self,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         export_timeout_seconds: float = DEFAULT_EXPORT_TIMEOUT_SECONDS,
     ) -> None:
-        """Validate the default request deadline without starting a child."""
+        """Validate default and export timeouts without starting a worker."""
         self._timeout_seconds = _validate_timeout(timeout_seconds)
         self._export_timeout_seconds = _validate_timeout(export_timeout_seconds)
         self._lock = asyncio.Lock()
@@ -130,7 +154,11 @@ class WorkerSession(ABC):
         )
 
     async def apply_query(self, request: QueryApplyRequest) -> QueryApplyResult:
-        """Roll back new workbook imports if SQL or response encoding fails."""
+        """Import any workbook selection and run SQL as one atomic worker step.
+
+        Extends the request deadline by `WORKBOOK_IMPORT_TIMEOUT` (capped at
+        `MAX_TIMEOUT_SECONDS`) when `request.workbook` is set.
+        """
         return await self._request(
             WorkerQueryApplyRequest(request=request),
             QueryApplyResult,
@@ -162,7 +190,7 @@ class WorkerSession(ABC):
     async def fetch_query_export(
         self, format: ExportFormat, request: SnapshotExportRequest, *, timeout_seconds: float | None = None
     ) -> SnapshotExportResult:
-        """Export a complete stored SQL result in the selected format."""
+        """Export a complete stored SQL result using `export_timeout_seconds` by default."""
         return await self._request(
             WorkerSnapshotExportRequest(format=format, request=request),
             SnapshotExportResult,
@@ -179,7 +207,7 @@ class WorkerSession(ABC):
         return response.result
 
     async def close(self) -> None:
-        """Stop the child and release its resources."""
+        """Wait for any in-flight request to release `_lock`, then stop the worker."""
         async with self._lock:
             await self._stop()
 

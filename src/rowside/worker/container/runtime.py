@@ -2,8 +2,8 @@
 
 Provides `docker_worker_config`, `docker_pg_worker_config`, and
 `docker_database_worker_config`, along with the fixed mount paths
-(`CONTAINER_*`), default image names (`DEFAULT_*_IMAGE`), and non-root
-`WORKER_UID` (65532). Every payload enforces a read-only rootfs, 2 CPUs, 64
+(`CONTAINER_*`), `DOCKER_STDOUT_STREAM`, default image names
+(`DEFAULT_*_IMAGE`), and non-root `WORKER_UID` (65532). Every payload enforces a read-only rootfs, 2 CPUs, 64
 PIDs, no swap, dropped capabilities, `no-new-privileges`, `AutoRemove`,
 disabled Docker logs, and bounded `nosuid,noexec` tmpfs mounts for `/scratch`
 and `/export`.
@@ -19,6 +19,7 @@ CONTAINER_SOURCE_PATH = "/input/source"
 CONTAINER_SCRATCH_PATH = "/scratch"
 CONTAINER_EXPORT_PATH = "/export"
 CONTAINER_CA_CERT_PATH = "/certs/ca.pem"
+DOCKER_STDOUT_STREAM = 1
 DEFAULT_WORKER_IMAGE = "rowside-worker:local"
 DEFAULT_PG_WORKER_IMAGE = "rowside-pg-worker:local"
 DEFAULT_STARROCKS_WORKER_IMAGE = "rowside-starrocks-worker:local"

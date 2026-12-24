@@ -14,6 +14,8 @@ from defusedxml.ElementTree import iterparse
 
 _NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+_UTF16_SURROGATE_START = 0xD800
+_UTF16_SURROGATE_END = 0xDFFF
 
 
 def decode_spreadsheet_text(value: str) -> str:
@@ -25,7 +27,7 @@ def decode_spreadsheet_text(value: str) -> str:
     if "_x" not in value:
         return value
     decoded = _ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), value)
-    if any(0xD800 <= ord(character) <= 0xDFFF for character in decoded):
+    if any(_UTF16_SURROGATE_START <= ord(character) <= _UTF16_SURROGATE_END for character in decoded):
         return decoded.encode("utf-16-le", errors="surrogatepass").decode("utf-16-le")
     return decoded
 

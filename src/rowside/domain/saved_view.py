@@ -21,6 +21,7 @@ MAX_VIEW_NAME_CHARACTERS = 100
 VIEW_ID_PATTERN = r"^[0-9a-f]{32}$"
 
 type ViewKind = Literal["private", "shared"]
+type ViewerTheme = Literal["dark", "light"]
 type ViewId = Annotated[str, Field(pattern=VIEW_ID_PATTERN)]
 type ViewName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_VIEW_NAME_CHARACTERS)
@@ -224,14 +225,14 @@ class UpdateSharedViewRequest(StateModel):
 class Preferences(StateModel):
     """Store personal theme independently of any shared view."""
 
-    theme: Literal["dark", "light"] = "dark"
+    theme: ViewerTheme = "dark"
     revision: int = Field(default=0, ge=0)
 
 
 class PreferenceUpdate(StateModel):
     """Replace preferences only if their stored revision still matches."""
 
-    theme: Literal["dark", "light"]
+    theme: ViewerTheme
     expected_revision: int = Field(ge=0)
 
 

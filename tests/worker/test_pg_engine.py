@@ -2,6 +2,7 @@
 
 import socket
 import ssl
+import struct
 import threading
 from collections import Counter
 from pathlib import Path
@@ -17,6 +18,11 @@ from rowside.domain.db_query import DatabaseCatalog
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse, DatabaseWorkerStart
 from rowside.worker.pg_engine import PgWorkerEngine, _pg_pool_kwargs
 from tests.factories.tls import write_self_signed_cert
+
+_PG_SSL_REQUEST_CODE = 80877103
+_PG_SSL_REQUEST = struct.pack("!II", 8, _PG_SSL_REQUEST_CODE)
+_PG_ERROR_RESPONSE_TAG = b"E"
+_PG_AUTH_SQLSTATE = (psycopg.errors.InvalidAuthorizationSpecification.sqlstate or "28000").encode("ascii")
 
 
 def test_twenty_viewers_share_three_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,7 +141,7 @@ def test_pg_pool_kwargs_configure_sslrootcert_and_forwarder_hostaddr(
     assert callable(proxied)
     monkeypatch.setattr(
         "rowside.worker.pg_engine.socket.getaddrinfo",
-        lambda host, port, *_args: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.28.0.9", port))],
+        lambda host, port, *_args: [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("172.28.0.9", port))],
     )
     resolved = proxied()
     assert resolved["host"] == "db.corp.example.com"
@@ -177,14 +183,14 @@ def test_pg_verify_full_through_forwarder_checks_sni_ca_and_hostname(
                 return
             try:
                 conn.settimeout(3)
-                if conn.recv(8) != b"\x00\x00\x00\x08\x04\xd2\x16\x2f":
+                if conn.recv(len(_PG_SSL_REQUEST)) != _PG_SSL_REQUEST:
                     continue
                 conn.sendall(b"S")
                 with server_ctx.wrap_socket(conn, server_side=True) as tls_sock:
                     if tls_sock.recv(1024):
                         verified_auth_attempts += 1
-                    payload = b"SERROR\x00VFATAL\x00C28000\x00Mverified_tls_ok\x00\x00"
-                    tls_sock.sendall(b"E" + (len(payload) + 4).to_bytes(4, "big") + payload)
+                    payload = b"SERROR\x00VFATAL\x00C" + _PG_AUTH_SQLSTATE + b"\x00Mverified_tls_ok\x00\x00"
+                    tls_sock.sendall(_PG_ERROR_RESPONSE_TAG + (len(payload) + 4).to_bytes(4, "big") + payload)
             except OSError:
                 pass
             finally:

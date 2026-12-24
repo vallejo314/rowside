@@ -31,7 +31,7 @@ from rowside.domain.source_reader import CsvReader, FileReader, JsonReader
 from rowside.domain.string_filter import ValuesFilter, ValuesTooLong
 from rowside.domain.worker_limits import WorkerLimits
 from rowside.worker.container.runner import ContainerWorkerSession
-from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE
+from rowside.worker.container.runtime import DEFAULT_WORKER_IMAGE, DOCKER_STDOUT_STREAM
 from rowside.worker.errors import (
     InvalidSourceError,
     WorkerOutputTooLargeError,
@@ -57,7 +57,9 @@ def test_attached_stream_preserves_split_and_following_lines(tmp_path: Path) -> 
     source = tmp_path / "rows.parquet"
     source.write_bytes(b"example")
     session = ContainerWorkerSession(source, image="worker:test")
-    session._stream = cast(Stream, _ChunkStream([Message(1, b"first\nsec"), Message(1, b"ond\n")]))
+    session._stream = cast(
+        Stream, _ChunkStream([Message(DOCKER_STDOUT_STREAM, b"first\nsec"), Message(DOCKER_STDOUT_STREAM, b"ond\n")])
+    )
 
     async def exercise() -> None:
         assert await session._read_line() == b"first\n"
@@ -71,7 +73,7 @@ def test_attached_stream_rejects_an_oversized_line(tmp_path: Path, monkeypatch: 
     source.write_bytes(b"example")
     session = ContainerWorkerSession(source, image="worker:test")
     monkeypatch.setattr(session, "_max_response_bytes", 32)
-    session._stream = cast(Stream, _ChunkStream([Message(1, b"x" * 34)]))
+    session._stream = cast(Stream, _ChunkStream([Message(DOCKER_STDOUT_STREAM, b"x" * 34)]))
 
     async def exercise() -> None:
         with pytest.raises(WorkerOutputTooLargeError):
@@ -88,7 +90,7 @@ def test_attached_stream_bounds_lines_separately_when_docker_combines_them(
     source.write_bytes(b"example")
     session = ContainerWorkerSession(source, image="worker:test")
     tail = b"TOO-LONG\n" if oversized_tail else b"YES\n"
-    session._stream = cast(Stream, _ChunkStream([Message(1, b"OK\n" + tail)]))
+    session._stream = cast(Stream, _ChunkStream([Message(DOCKER_STDOUT_STREAM, b"OK\n" + tail)]))
     monkeypatch.setattr(session, "_max_response_bytes", 3)
 
     async def exercise() -> None:

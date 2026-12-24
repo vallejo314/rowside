@@ -24,6 +24,7 @@ from rowside.worker.container.runtime import (
     CONTAINER_CA_CERT_PATH,
     DEFAULT_PG_WORKER_IMAGE,
     DEFAULT_STARROCKS_WORKER_IMAGE,
+    DOCKER_STDOUT_STREAM,
     docker_database_worker_config,
 )
 from rowside.worker.db_protocol import (
@@ -336,7 +337,7 @@ class DatabaseContainerSession:
             message = await stream.read_out()
             if message is None:
                 return b""
-            if message.stream == 1:
+            if message.stream == DOCKER_STDOUT_STREAM:
                 self._buffer.extend(message.data)
 
     def _fail_pending(self) -> None:

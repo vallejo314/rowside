@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import duckdb
 import psycopg
+from psycopg.postgres import types as pg_types
 
 from rowside.data.database_read_policy import (
     CELL_LIMIT_MESSAGE,
@@ -45,25 +46,27 @@ PG_FETCH_ROWS = 1
 PG_TIMEOUT_MS = 15_000
 _CELL_LIMIT_FLAG = 1
 _ROW_LIMIT_FLAG = 2
+_PG_BYTEA_OID = pg_types["bytea"].oid
+_PG_NUMERIC_OID = pg_types["numeric"].oid
 
 _PG_TYPES: dict[int, str] = {
-    16: "BOOLEAN",
-    17: "BLOB",
-    20: "BIGINT",
-    21: "SMALLINT",
-    23: "INTEGER",
-    25: "VARCHAR",
-    700: "FLOAT",
-    701: "DOUBLE",
-    1042: "VARCHAR",
-    1043: "VARCHAR",
-    1082: "DATE",
-    1083: "TIME",
-    1114: "TIMESTAMP",
-    1184: "TIMESTAMPTZ",
-    2950: "UUID",
-    114: "JSON",
-    3802: "JSON",
+    pg_types["bool"].oid: "BOOLEAN",
+    _PG_BYTEA_OID: "BLOB",
+    pg_types["int8"].oid: "BIGINT",
+    pg_types["int2"].oid: "SMALLINT",
+    pg_types["int4"].oid: "INTEGER",
+    pg_types["text"].oid: "VARCHAR",
+    pg_types["float4"].oid: "FLOAT",
+    pg_types["float8"].oid: "DOUBLE",
+    pg_types["bpchar"].oid: "VARCHAR",
+    pg_types["varchar"].oid: "VARCHAR",
+    pg_types["date"].oid: "DATE",
+    pg_types["time"].oid: "TIME",
+    pg_types["timestamp"].oid: "TIMESTAMP",
+    pg_types["timestamptz"].oid: "TIMESTAMPTZ",
+    pg_types["uuid"].oid: "UUID",
+    pg_types["json"].oid: "JSON",
+    pg_types["jsonb"].oid: "JSON",
 }
 
 
@@ -252,7 +255,7 @@ def _guarded_query(sql: str, columns: Sequence[psycopg.Column], marker: str) -> 
     for index, item in enumerate(columns):
         name = quoted_identifier(item.name)
         value = f"q.{name}"
-        measured = value if item.type_code == 17 else f"{value}::text"
+        measured = value if item.type_code == _PG_BYTEA_OID else f"{value}::text"
         size = quoted_identifier(f"size_{index}")
         measurements.append(f"COALESCE(octet_length({measured}), 0)::bigint AS {size}")
         sizes.append(f"spv_sizes.{size}")
@@ -273,7 +276,7 @@ def _guarded_query(sql: str, columns: Sequence[psycopg.Column], marker: str) -> 
 
 
 def _column_type(item: psycopg.Column) -> str:
-    if item.type_code == 1700:
+    if item.type_code == _PG_NUMERIC_OID:
         if item.precision is not None and item.scale is not None:
             if 1 <= item.precision <= 38 and 0 <= item.scale <= item.precision:
                 return f"DECIMAL({item.precision},{item.scale})"

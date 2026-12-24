@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from rowside.worker.container.runtime import CONTAINER_CA_CERT_PATH
+from rowside.worker.container.runtime import CONTAINER_CA_CERT_PATH, DOCKER_STDOUT_STREAM
 from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.errors import WorkerProcessError
 from tests.factories.db_resource import DatabaseResourceFactory, StarRocksResourceFactory
@@ -57,7 +57,7 @@ class _Docker:
 class _RecordingStream:
     def __init__(self) -> None:
         self.writes: list[bytes] = []
-        self._messages = iter([type("_Msg", (), {"stream": 1, "data": b"READY\n"})()])
+        self._messages = iter([type("_Msg", (), {"stream": DOCKER_STDOUT_STREAM, "data": b"READY\n"})()])
 
     async def __aenter__(self) -> "_RecordingStream":
         return self

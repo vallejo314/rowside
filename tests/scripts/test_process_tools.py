@@ -13,6 +13,7 @@ import pytest
 from scripts import process_tools
 
 ROOT = Path(__file__).resolve().parents[2]
+_TEST_SIGKILL = 9
 
 
 @pytest.mark.parametrize("mode", ["controller", "controller-stubborn"], ids=["exited-leader", "shutdown-timeout"])
@@ -85,7 +86,7 @@ def test_stop_kills_descendants_after_the_parent_times_out(monkeypatch: pytest.M
     monkeypatch.setattr(os, "kill", signal_group)
     monkeypatch.setattr(os, "killpg", signal_group, raising=False)
     monkeypatch.setattr(signal, "CTRL_BREAK_EVENT", 1, raising=False)
-    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    monkeypatch.setattr(signal, "SIGKILL", _TEST_SIGKILL, raising=False)
     monkeypatch.setattr(subprocess, "run", taskkill)
 
     process_tools.stop([cast(subprocess.Popen[bytes], process)])
@@ -93,7 +94,7 @@ def test_stop_kills_descendants_after_the_parent_times_out(monkeypatch: pytest.M
     if platform == "win32":
         taskkill.assert_called_once_with(["taskkill", "/PID", "123", "/T", "/F"], capture_output=True)
     else:
-        assert signal_group.call_args_list == [call(123, signal.SIGTERM), call(123, 9)]
+        assert signal_group.call_args_list == [call(123, signal.SIGTERM), call(123, _TEST_SIGKILL)]
         taskkill.assert_not_called()
     assert process.wait.call_args_list == [call(timeout=5), call()]
 

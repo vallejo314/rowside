@@ -1,7 +1,8 @@
 """Cross-platform process-group lifecycle and port parsing helpers for local demo launchers.
 
-Provides `spawn`, `stop`, and `port_from_env` so multi-server dev scripts start
-and tear down child trees together on Windows and POSIX.
+Provides `spawn`, `stop`, `port_from_env`, and `SIGINT_EXIT_CODE` so
+multi-server dev scripts start and tear down child trees together on Windows
+and POSIX.
 """
 
 import os
@@ -10,6 +11,8 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+
+SIGINT_EXIT_CODE = 128 + signal.SIGINT
 
 
 def spawn(command: list[str], *, cwd: Path, env: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:

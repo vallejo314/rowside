@@ -12,6 +12,7 @@ from aiodocker.exceptions import DockerError
 from aiodocker.stream import Message, Stream
 
 import rowside.worker.db_container as db_container
+from rowside.worker.container.runtime import DOCKER_STDOUT_STREAM
 from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.errors import WorkerProcessError, WorkerTimeoutError
@@ -292,7 +293,7 @@ def test_duplicate_pending_ids_do_not_replace_the_first_waiter(tmp_path: Path, m
             with pytest.raises(WorkerProcessError, match="already active"):
                 await asyncio.wait_for(harness.session.request(_request()), 0.3)
             response = DatabaseWorkerResponse(request_id="a" * 32, result={"source": "first"})
-            harness.messages.put_nowait(Message(1, response.model_dump_json().encode() + b"\n"))
+            harness.messages.put_nowait(Message(DOCKER_STDOUT_STREAM, response.model_dump_json().encode() + b"\n"))
             assert await asyncio.wait_for(first, 1) == response
         finally:
             first.cancel()
@@ -310,7 +311,7 @@ def test_response_limit_applies_to_each_line_not_the_combined_chunk(
         harness = _harness(tmp_path, monkeypatch)
         harness.messages.get_nowait()
         tail = b"TOO-LONG\n" if oversized_tail else b"YES\n"
-        harness.messages.put_nowait(Message(1, b"OK\n" + tail))
+        harness.messages.put_nowait(Message(DOCKER_STDOUT_STREAM, b"OK\n" + tail))
         harness.session._stream = cast(Stream, harness.stream)
         monkeypatch.setattr(harness.session, "_response_limit", 4)
 
@@ -374,7 +375,7 @@ def test_close_during_startup_cannot_publish_a_running_session(
         async def read() -> Message:
             entered.set()
             await release.wait()
-            return Message(1, b"READY\n")
+            return Message(DOCKER_STDOUT_STREAM, b"READY\n")
 
         if phase == "create":
             harness.containers.create.side_effect = create
@@ -450,7 +451,7 @@ def _request(request_id: str = "a" * 32) -> DatabaseWorkerRequest:
 def _harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Harness:
     (tmp_path / "reader.secret").write_text("synthetic-password", encoding="utf-8")
     messages: asyncio.Queue[Message | None] = asyncio.Queue()
-    messages.put_nowait(Message(1, b"READY\n"))
+    messages.put_nowait(Message(DOCKER_STDOUT_STREAM, b"READY\n"))
     stream = Mock()
     stream.__aenter__ = AsyncMock(return_value=stream)
     stream.read_out = AsyncMock(side_effect=messages.get)

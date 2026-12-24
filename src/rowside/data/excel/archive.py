@@ -46,6 +46,7 @@ _MAX_SHARED_STRING_ITEMS = 500_000
 _MAX_SHARED_STRING_BYTES = 32 * 1024 * 1024
 _MAX_STYLE_BYTES = 4 * 1024 * 1024
 _MAX_STYLE_ITEMS = 10_000
+_ZIP_FLAG_ENCRYPTED = 0x1
 
 
 @dataclass
@@ -276,7 +277,7 @@ def _validate_members(archive: ZipFile) -> None:
         if name in names or "\\" in name or name.startswith("/") or ".." in name.split("/"):
             raise WorkbookError("invalid_workbook", "Workbook contains invalid or duplicate package members")
         names.add(name)
-        if member.flag_bits & 1 or "vbaproject" in name.casefold():
+        if member.flag_bits & _ZIP_FLAG_ENCRYPTED or "vbaproject" in name.casefold():
             raise WorkbookError("invalid_workbook", "Encrypted or macro-enabled workbooks are unsupported")
         if member.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
             raise WorkbookError("invalid_workbook", "Workbook uses an unsupported ZIP compression method")

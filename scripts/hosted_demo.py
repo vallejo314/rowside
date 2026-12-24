@@ -33,7 +33,7 @@ from rowside.worker.container.runtime import (
     DEFAULT_STARROCKS_WORKER_IMAGE,
     DEFAULT_WORKER_IMAGE,
 )
-from scripts.process_tools import port_from_env, spawn, stop
+from scripts.process_tools import SIGINT_EXIT_CODE, port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_API_PORT = 8000
@@ -124,7 +124,7 @@ def main() -> int:
                     return status if status != 0 else 1
             time.sleep(0.5)
     except KeyboardInterrupt:
-        return 130
+        return SIGINT_EXIT_CODE
     finally:
         stop(processes)
 

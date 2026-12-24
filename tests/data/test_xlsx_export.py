@@ -315,7 +315,7 @@ def test_bounded_file_never_writes_past_quota_even_after_seek() -> None:
     bounded.write(b"12345")
     bounded.seek(0)
     bounded.write(b"abc")
-    bounded.seek(0, 2)
+    bounded.seek(0, io.SEEK_END)
     with pytest.raises(ExcelExportError):
         bounded.write(b"6")
     assert output.getvalue() == b"abc45"

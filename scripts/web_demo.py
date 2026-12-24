@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from rowside.runtime_environment import load_environment
-from scripts.process_tools import port_from_env, spawn, stop
+from scripts.process_tools import SIGINT_EXIT_CODE, port_from_env, spawn, stop
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
@@ -74,7 +74,7 @@ def main() -> int:
                     source_state = current_state
             time.sleep(0.5)
     except KeyboardInterrupt:
-        return 130
+        return SIGINT_EXIT_CODE
     finally:
         stop(processes)
 

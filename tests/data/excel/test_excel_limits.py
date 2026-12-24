@@ -15,6 +15,10 @@ from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
 from rowside.demo.fixtures.workbook import write_example_workbook
 from rowside.domain.workbook import WorkbookError, WorkbookPreviewRequest, WorkbookSelection
 
+_ZIP_LOCAL_FILE_HEADER = b"PK\x03\x04"
+_ZIP_CENTRAL_DIR_HEADER = b"PK\x01\x02"
+_UNSUPPORTED_ZIP_METHOD = 99
+
 
 def test_expanded_size_admission_happens_before_loading_openpyxl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -139,10 +143,11 @@ def test_shared_string_limits_follow_content_type_when_the_part_is_renamed(
 def test_unsupported_zip_compression_is_a_known_workbook_failure(tmp_path: Path) -> None:
     path = write_example_workbook(tmp_path / "compression.xlsx")
     data = bytearray(path.read_bytes())
-    first_local = data.index(b"PK\x03\x04")
-    first_central = data.index(b"PK\x01\x02")
-    data[first_local + 8 : first_local + 10] = (99).to_bytes(2, "little")
-    data[first_central + 10 : first_central + 12] = (99).to_bytes(2, "little")
+    first_local = data.index(_ZIP_LOCAL_FILE_HEADER)
+    first_central = data.index(_ZIP_CENTRAL_DIR_HEADER)
+    method = _UNSUPPORTED_ZIP_METHOD.to_bytes(2, "little")
+    data[first_local + 8 : first_local + 10] = method
+    data[first_central + 10 : first_central + 12] = method
     path.write_bytes(data)
     with duckdb.connect() as connection, pytest.raises(WorkbookError, match="compression"):
         OpenpyxlExcelReader(path, connection)

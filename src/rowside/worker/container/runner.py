@@ -21,6 +21,7 @@ from rowside.worker.container.runtime import (
     CONTAINER_EXPORT_PATH,
     CONTAINER_SCRATCH_PATH,
     CONTAINER_SOURCE_PATH,
+    DOCKER_STDOUT_STREAM,
     docker_worker_config,
 )
 from rowside.worker.errors import (
@@ -176,5 +177,5 @@ class ContainerWorkerSession(WorkerSession):
                 raise WorkerProcessError("Row worker communication failed") from error
             if message is None:
                 return b""
-            if message.stream == 1:
+            if message.stream == DOCKER_STDOUT_STREAM:
                 self._read_buffer.extend(message.data)

@@ -35,6 +35,17 @@ from rowside.domain.string_filter import ValueOptionsResult
 from rowside.domain.worker_limits import MIB
 
 type DatabaseOperation = Literal["run", "rows", "json", "values", "export", "metadata"]
+type DatabaseWorkerErrorCode = Literal[
+    "invalid_sql",
+    "result_too_large",
+    "expired_result",
+    "timeout",
+    "cancelled",
+    "source_unavailable",
+    "access_denied",
+    "capacity",
+    "internal",
+]
 type DatabaseSnapshotResult = RowBlock | SnapshotJsonPage | SnapshotExportResult | ValueOptionsResult
 type DatabaseOperationResult = DatabaseSnapshotResult | QueryRunResult | DatabaseCatalog
 
@@ -126,18 +137,5 @@ class DatabaseWorkerResponse(BaseModel):
 
     request_id: str
     result: Any = None
-    error: (
-        Literal[
-            "invalid_sql",
-            "result_too_large",
-            "expired_result",
-            "timeout",
-            "cancelled",
-            "source_unavailable",
-            "access_denied",
-            "capacity",
-            "internal",
-        ]
-        | None
-    ) = None
+    error: DatabaseWorkerErrorCode | None = None
     detail: str | None = None

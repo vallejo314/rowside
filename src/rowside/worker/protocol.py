@@ -31,6 +31,15 @@ from rowside.domain.workbook import (
 from rowside.domain.worker_limits import WorkerLimits
 
 MAX_RESPONSE_BYTES = MAX_BLOCK_RESPONSE_BYTES
+type WorkerErrorCode = Literal[
+    "response_too_large",
+    "result_too_large",
+    "unknown_result",
+    "invalid_sql",
+    "invalid_source",
+    "invalid_export",
+    "invalid_workbook",
+]
 
 
 class _WorkerModel(BaseModel):
@@ -158,14 +167,6 @@ class WorkerErrorResponse(_WorkerModel):
     """Report a structured worker error (recoverable per-request, or fatal `invalid_source` on startup)."""
 
     kind: Literal["error"] = "error"
-    code: Literal[
-        "response_too_large",
-        "result_too_large",
-        "unknown_result",
-        "invalid_sql",
-        "invalid_source",
-        "invalid_export",
-        "invalid_workbook",
-    ]
+    code: WorkerErrorCode
     detail: str | None = None
     workbook_failure: WorkbookFailure | None = None

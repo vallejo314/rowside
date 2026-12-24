@@ -1,4 +1,9 @@
-"""Serialize query rows as bounded, spreadsheet-safe CSV."""
+"""Bounded, spreadsheet-safe CSV export writer (`write_csv`).
+
+Quotes every field (`csv.QUOTE_ALL`), prefixes formula-like strings (including
+fullwidth `=`, `+`, `-`, `@` after leading whitespace, BOM, or NUL) with a tab,
+and fails with `RowBlockTooLargeError` before exceeding `max_bytes`.
+"""
 
 import csv
 from collections.abc import Iterable

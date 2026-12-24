@@ -1,4 +1,10 @@
-"""Preserve saved cell values while determining SQL column types."""
+"""Excel scalar normalization, SQL type inference, preview clipping, and header naming.
+
+Used by `OpenpyxlExcelReader` to convert cell values into DuckDB-compatible
+scalars (`normalize_value`, `typed_value`), classify column types (`value_type`,
+`combined_type`), bound preview strings (`preview_text`), and build unique SQL
+column names (`unique_headers`).
+"""
 
 import json
 import math
@@ -17,15 +23,19 @@ _MAX_HEADER_BYTES = 1024
 
 
 def normalize_value(value: object, number_format: str, *, date_epoch: datetime | None = None) -> ExcelValue:
-    """Preserve time components and normalize date-only cells.
+    """Normalize an Excel cell scalar, turning date-only datetimes into `date`.
+
+    Raises `WorkbookError("cell_error", ...)` on non-finite floats or
+    unsupported scalar types.
 
     Args:
-        value: The workbook reader's scalar value, with original text restored.
-        number_format: The source cell's Excel number format.
-        date_epoch: Workbook epoch for numeric serials in ``[0, 1)`` only.
-            Leave unset when the cell's numeric provenance is unknown or the
-            value came from explicit ISO time text; otherwise a date format
-            could invent a date.
+        value: Scalar value from the workbook reader, with original text
+            restored.
+        number_format: Source cell's Excel number format.
+        date_epoch: Workbook epoch for numeric serials in `[0, 1)` only. Leave
+            unset when the cell's numeric provenance is unknown or the value
+            came from explicit ISO time text; otherwise a date format could
+            invent a date.
     """
     if isinstance(value, time) and date_epoch is not None and is_datetime(number_format) in ("date", "datetime"):
         value = datetime.combine(date_epoch.date(), value)
@@ -41,7 +51,11 @@ def normalize_value(value: object, number_format: str, *, date_epoch: datetime |
 
 
 def value_type(value: ExcelValue) -> ExcelSqlType | None:
-    """Describe a nonblank scalar without converting text identifiers."""
+    """Infer the DuckDB SQL type for one scalar, or `None` for blanks.
+
+    Integers outside signed 64-bit `BIGINT` range fall back to `"VARCHAR"`,
+    and text identifiers are never parsed as numbers.
+    """
     if value is None:
         return None
     if isinstance(value, bool):
@@ -62,7 +76,12 @@ def value_type(value: ExcelValue) -> ExcelSqlType | None:
 
 
 def combined_type(current: ExcelSqlType | None, incoming: ExcelSqlType | None) -> ExcelSqlType | None:
-    """Widen numeric and date families; preserve other mixtures as text."""
+    """Merge two inferred column types into their common SQL type.
+
+    Widens `BIGINT` + `DOUBLE` to `DOUBLE` (callers separately guard integer
+    precision loss) and `DATE` + `TIMESTAMP` to `TIMESTAMP`; any other mismatch
+    falls back to `VARCHAR`.
+    """
     if current is None:
         return incoming
     if incoming is None or current == incoming:
@@ -75,7 +94,7 @@ def combined_type(current: ExcelSqlType | None, incoming: ExcelSqlType | None) -
 
 
 def text_value(value: ExcelValue) -> str | None:
-    """Use a stable text representation for mixed columns and source previews."""
+    """Format a scalar as stable text (`true`/`false` for booleans, ISO-8601 for dates and times), or `None`."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -86,7 +105,7 @@ def text_value(value: ExcelValue) -> str | None:
 
 
 def typed_value(value: ExcelValue, sql_type: ExcelSqlType) -> ExcelValue:
-    """Apply only conversions selected by the full-column classifier."""
+    """Coerce `value` to `sql_type`, converting to text for `VARCHAR` or promoting `DATE` to midnight `TIMESTAMP`."""
     if sql_type == "VARCHAR":
         return text_value(value)
     if sql_type == "TIMESTAMP" and isinstance(value, date) and not isinstance(value, datetime):
@@ -95,7 +114,7 @@ def typed_value(value: ExcelValue, sql_type: ExcelSqlType) -> ExcelValue:
 
 
 def preview_text(value: str) -> tuple[str, bool]:
-    """Bound serialized cell text, including JSON escaping of control characters."""
+    """Clip `value` so its UTF-8 JSON encoding fits within 512 bytes, returning `(text, truncated)`."""
     candidate = value[:_MAX_PREVIEW_TEXT_BYTES]
     if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) <= _MAX_PREVIEW_TEXT_BYTES:
         return candidate, len(candidate) < len(value)
@@ -110,7 +129,12 @@ def preview_text(value: str) -> tuple[str, bool]:
 
 
 def unique_headers(values: tuple[ExcelValue, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Choose distinct column names and report renamed headers."""
+    """Build case-insensitively unique SQL column names and rename notices.
+
+    Rejects raw headers over 1,024 UTF-8 bytes or containing NUL bytes
+    (`WorkbookError("limit", ...)`). Blank headers become `column_<index>`, and
+    collisions get `_2`, `_3`, ... suffixes.
+    """
     used: set[str] = set()
     names: list[str] = []
     notices: list[str] = []

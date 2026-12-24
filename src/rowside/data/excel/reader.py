@@ -1,4 +1,8 @@
-"""Keep workbook libraries behind a small worker-owned reader contract."""
+"""Worker-facing Excel reader protocol (`ExcelReader`) and factory (`open_excel_reader`).
+
+Keeps `openpyxl` and archive internals behind a small contract so worker
+command dispatch never imports workbook libraries directly.
+"""
 
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -49,7 +53,7 @@ class ExcelReader(Protocol):
 
 
 def open_excel_reader(path: Path, connection: duckdb.DuckDBPyConnection) -> ExcelReader:
-    """Open the workbook reader used by the worker."""
+    """Open an `OpenpyxlExcelReader` bound to `path` and the worker's DuckDB `connection`."""
     from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
 
     return OpenpyxlExcelReader(path, connection)

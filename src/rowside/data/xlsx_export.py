@@ -1,4 +1,10 @@
-"""Write bounded query results as a native Excel table."""
+"""Native Excel table writer (`write_xlsx`) for bounded query exports.
+
+Builds a single-sheet `Results` workbook (`QueryResults` native Excel table,
+frozen header row, banded rows) with `XlsxWriter` using disk-backed XML scratch
+files and a byte-capped ZIP writer so large exports fail cleanly within worker
+limits.
+"""
 
 import math
 import re
@@ -113,11 +119,21 @@ def write_xlsx(
     max_bytes: int,
     temp_directory: Path | None = None,
 ) -> bytes:
-    """Create an Excel table and remove its ZIP and XML scratch files.
+    """Build an `.xlsx` table workbook and remove all ZIP and XML scratch files.
 
-    Empty results have one blank table row because Excel tables require a data
-    row. The row contains no values. Values Excel cannot preserve as native
-    numbers or dates remain literal text.
+    Empty results include one blank table row because Excel tables require at
+    least one data row. `None` writes blank cells. Native Excel cells are used
+    for booleans, ints (`abs(v) < 10**15`), floats that stay finite and
+    non-subnormal (or zero) at 16 significant digits, finite decimals up to 15
+    significant digits that fit that float range without underflowing to zero,
+    and naive 1900+ millisecond-precision dates/times/timestamps in `DATE`,
+    `TIME`, `TIMESTAMP`, `TIMESTAMP_S`, or `TIMESTAMP_MS` columns (including
+    matching ISO strings). All other values stay literal text.
+
+    Disables `XlsxWriter` string conversion to formulas, URLs, or numbers.
+    Maps `OSError`, `FileCreateError`, and `MemoryError` to
+    `ExcelExportError(ExcelExportReason.RESOURCES)`, and always unlinks
+    `output_path` in `finally`.
 
     Args:
         columns: Ordered result headers and original DuckDB types.
@@ -127,10 +143,11 @@ def write_xlsx(
         temp_directory: Parent for a private directory containing XML scratch.
 
     Returns:
-        The complete XLSX file.
+        Complete `.xlsx` file bytes.
 
     Raises:
-        ExcelExportError: The result exceeds an Excel limit or worker budget.
+        ExcelExportError: If the result exceeds an Excel limit, contains
+            disallowed header/encoding characters, or hits a resource limit.
     """
     closing = False
     try:

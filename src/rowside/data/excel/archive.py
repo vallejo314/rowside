@@ -1,4 +1,9 @@
-"""Validate an XLSX package and discover its worksheet and Table metadata."""
+"""`.xlsx` ZIP/XML package validator and metadata reader.
+
+Provides `WorkbookArchive`, `CellMetadata`, and `workbook_errors`. Enforces
+archive member, expanded-size, XML depth/node, style, shared-string, and
+catalog budgets with `defusedxml` before `openpyxl` opens the workbook.
+"""
 
 import posixpath
 from collections.abc import Iterator
@@ -53,10 +58,24 @@ class CellMetadata:
 
 
 class WorkbookArchive:
-    """Own the validated archive and bounded worksheet metadata."""
+    """Validated `.xlsx` ZIP archive and its bounded worksheet/Table metadata.
+
+    Validates ZIP structure before reading XML: at most 4,096 members, 256 MiB
+    expanded total, 128 MiB per part, 32 MiB / 500,000 shared strings, and
+    4 MiB / 10,000 styles, stored/deflated only, with no encryption, macros, or
+    path traversal.
+
+    Parses internal package relationships with `defusedxml` (at most depth 64
+    and 4M XML elements per XML part) and builds `catalog` (at most 100 unique
+    sheets, 1,000 unique Tables, 512 KiB Table metadata, and 1 MiB catalog
+    JSON) plus per-sheet merge rectangles and escaped shared-string overrides.
+    Closes the ZIP handle if initialization fails. Callers should wrap both
+    initialization and `read_cell_metadata` in `with workbook_errors():` to
+    normalize raw ZIP/XML parser failures into `WorkbookError`.
+    """
 
     def __init__(self, path: Path) -> None:
-        """Validate package contents before handing them to a workbook reader."""
+        """Validate the `.xlsx` archive and load its catalog and escaped shared strings."""
         self.zip = ZipFile(path)
         try:
             _validate_members(self.zip)
@@ -83,10 +102,15 @@ class WorkbookArchive:
     def read_cell_metadata(
         self, sheet_id: str, rectangle: CellRectangle, *, include_epoch_day: bool = False
     ) -> CellMetadata:
-        """Read metadata for cells inside the selected rectangle.
+        """Stream worksheet XML for cells intersecting `rectangle` and return their metadata.
 
-        Numeric day-zero provenance is collected only when requested for a
-        1904-epoch workbook. The metadata stays within selection processing.
+        Records formula-cache presence, SpreadsheetML escape overrides for
+        shared (`t="s"`) and inline (`t="inlineStr"`) strings, decoded text for
+        all cached formula string (`t="str"`) cells, and, when
+        `include_epoch_day=True` (for 1904-epoch workbooks), numeric `[0, 1)`
+        cell coordinates. Raises `WorkbookError` if `sheet_id` is unknown or a
+        cell has an invalid address; wrap in `workbook_errors()` to normalize
+        raw ZIP or XML parser failures.
         """
         self.sheet(sheet_id)
         result = CellMetadata()
@@ -217,7 +241,10 @@ class WorkbookArchive:
 
 @contextmanager
 def workbook_errors() -> Iterator[None]:
-    """Replace parser failures with a bounded public message."""
+    """Translate ZIP, XML, and workbook parser errors into `WorkbookError("invalid_workbook", ...)`.
+
+    Passes existing `WorkbookError` instances through unchanged.
+    """
     try:
         yield
     except WorkbookError:

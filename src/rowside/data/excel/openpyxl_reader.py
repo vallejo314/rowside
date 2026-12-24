@@ -1,4 +1,9 @@
-"""Stream saved workbook values into bounded immutable DuckDB datasets."""
+"""Read-only `openpyxl` implementation of `ExcelReader` (`OpenpyxlExcelReader`).
+
+Validates `.xlsx` packages through `WorkbookArchive`, previews bounded windows,
+infers SQL column types across full selections, and imports admitted selections
+into immutable DuckDB temp tables.
+"""
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -100,10 +105,17 @@ class _SelectionProfile:
 
 
 class OpenpyxlExcelReader:
-    """Own one read-only workbook and its admitted selection registry."""
+    """Read-only workbook reader and bounded per-worker DuckDB dataset registry.
+
+    Validates the `.xlsx` archive before opening `openpyxl` with
+    `read_only=True, data_only=True, keep_links=False` (reading saved formula
+    results without recalculating). Tracks admitted datasets against
+    `MAX_DATASETS`, `MAX_REGISTRY_CELLS`, and `MAX_REGISTRY_BYTES` and drops
+    partially created temp tables on failure.
+    """
 
     def __init__(self, path: Path, connection: duckdb.DuckDBPyConnection) -> None:
-        """Open only after archive admission, releasing partial initialization on failure."""
+        """Validate the archive and open the read-only workbook, closing handles on failure."""
         self._connection = connection
         self._datasets: dict[str, _DatasetEntry] = {}
         self._selections: dict[str, str] = {}
@@ -116,11 +128,16 @@ class OpenpyxlExcelReader:
             cleanup.pop_all()
 
     def catalog(self) -> WorkbookCatalog:
-        """Return source metadata without creating a SQL relation."""
+        """Return the workbook's validated worksheet and native Table catalog."""
         return self._archive.catalog
 
     def preview(self, request: WorkbookPreviewRequest) -> WorkbookPreview:
-        """Show at most 50 by 20 cells with bounded text and cache indicators."""
+        """Read a bounded coordinate window with clipped text, merge ranges, and formula flags.
+
+        Clamps the window to Excel's sheet limits and marks each cell with
+        `formula`, `missing_cache`, `error`, and `truncated` indicators without
+        allocating a dataset slot.
+        """
         sheet = self._archive.sheet(request.sheet_id)
         rectangle = CellRectangle(
             top=request.top,
@@ -161,11 +178,23 @@ class OpenpyxlExcelReader:
             )
 
     def inspect(self, selection: WorkbookSelection) -> WorkbookInspection:
-        """Inspect a selection without allocating a SQL table or registry slot."""
+        """Validate and infer SQL column types for `selection` without creating a DuckDB table.
+
+        Rejects selections exceeding 500,000 cells, 200 columns, 16 MiB of
+        content and headers, or 768 KiB of inspection metadata, as well as
+        merged-cell intersections, missing cached formula values, and Excel
+        error cells (`WorkbookError`).
+        """
         return self._profile(selection).inspection
 
     def materialize(self, selection: WorkbookSelection) -> WorkbookDataset:
-        """Inspect all selected cells before staging a typed dataset."""
+        """Import `selection` into a typed DuckDB temp table or return an identical cached dataset.
+
+        Canonicalizes `has_headers=True` for native Tables when deduplicating
+        selections. Enforces `MAX_DATASETS`, `MAX_REGISTRY_CELLS`, and
+        `MAX_REGISTRY_BYTES`, streams rows in 512-row batches, and maps DuckDB
+        write failures to `WorkbookError("limit", ...)`.
+        """
         canonical = (
             selection.model_copy(update={"has_headers": True}) if selection.table_name is not None else selection
         )
@@ -202,7 +231,11 @@ class OpenpyxlExcelReader:
         return result
 
     def bind(self, dataset_id: str | None) -> WorkbookDataset:
-        """Bind a known dataset for the current serialized operation."""
+        """Point the `data` temp view at `dataset_id` for the current command.
+
+        Raises `WorkbookError("selection_required", ...)` if `dataset_id` is
+        `None`, or `WorkbookError("expired_dataset", ...)` if unknown.
+        """
         if dataset_id is None:
             raise WorkbookError("selection_required", "Choose an Excel Table or cell range first")
         entry = self._datasets.get(dataset_id)
@@ -215,7 +248,10 @@ class OpenpyxlExcelReader:
 
     @contextmanager
     def stage(self, selection: WorkbookSelection) -> Iterator[WorkbookDataset]:
-        """Keep reused selections and reclaim new imports when a query fails."""
+        """Materialize `selection` and roll back new imports if the enclosing block raises.
+
+        Leaves previously cached selections intact when a later operation fails.
+        """
         existing = set(self._datasets)
         dataset = self.materialize(selection)
         try:
@@ -230,7 +266,7 @@ class OpenpyxlExcelReader:
             raise
 
     def close(self) -> None:
-        """Close both parser handles; the worker connection owns the SQL tables."""
+        """Close the workbook, source stream, and archive; DuckDB owns the temp tables."""
         try:
             self._workbook.close()
         finally:

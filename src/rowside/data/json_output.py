@@ -1,4 +1,8 @@
-"""Indent database-generated JSON while retaining exact scalar tokens."""
+"""Token-preserving JSON formatter (`format_json_record`) and non-finite quoter (`quote_nonfinite_json_tokens`).
+
+Indents DuckDB-emitted JSON strings without parsing numbers into Python floats
+so high-precision decimals and 64-bit integers keep their exact SQL text.
+"""
 
 import re
 

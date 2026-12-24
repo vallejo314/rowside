@@ -1,4 +1,8 @@
-"""Check snapshot content sizes in DuckDB before writing an Excel workbook."""
+"""Pre-export DuckDB size validator (`validate_xlsx_size`) for Excel exports.
+
+Checks cell count, single-cell character length, and aggregate UTF-8 byte
+budget directly in DuckDB before Python streams rows into `write_xlsx`.
+"""
 
 import duckdb
 
@@ -20,7 +24,18 @@ def validate_xlsx_size(
     *,
     connection: duckdb.DuckDBPyConnection,
 ) -> None:
-    """Reject oversized cell content before Python or the workbook buffers it."""
+    """Reject results exceeding Excel export limits inside DuckDB before buffering rows.
+
+    Expects non-empty `columns`. Casts each column of `query` to `VARCHAR` and
+    checks:
+    - `(row_count + 1) * len(columns) <= MAX_EXCEL_CELLS` (`CELL_COUNT`)
+    - longest cell character length `<= MAX_EXCEL_CELL_CHARACTERS` (`CELL_LENGTH`)
+    - sum of UTF-8 cell and header bytes `<= MAX_EXCEL_CONTENT_BYTES` (`CONTENT_SIZE`)
+
+    `write_xlsx` separately enforces UTF-16 code-unit lengths, header rules,
+    and worksheet dimensions. Raises `ExcelExportError` with the matching
+    `ExcelExportReason` when any limit is exceeded.
+    """
     text = [f"CAST({column_sql(column.name, alias='checked')} AS VARCHAR)" for column in columns]
     byte_lengths = ", ".join(f"octet_length(encode({expression}))" for expression in text)
     character_lengths = ", ".join(f"length({expression})" for expression in text)

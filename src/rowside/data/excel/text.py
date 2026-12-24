@@ -1,4 +1,10 @@
-"""Restore escaped text from the original SpreadsheetML parts."""
+"""SpreadsheetML `_xHHHH_` escape decoder for `.xlsx` cell strings.
+
+`decode_spreadsheet_text`, `escaped_text_value`, and
+`read_escaped_shared_strings` recover original shared, inline, and cached
+formula strings from raw XML so `openpyxl`'s default unescaping does not
+corrupt protected `_x005F_` markers or UTF-16 surrogate pairs.
+"""
 
 import re
 from xml.etree.ElementTree import Element
@@ -25,9 +31,11 @@ def decode_spreadsheet_text(value: str) -> str:
 
 
 def escaped_text_value(node: Element) -> str | None:
-    """Restore escaped text, decoding rich-text runs separately.
+    """Decode escaped text from a `<si>` or `<is>` XML element, or return `None`.
 
-    Phonetic guides are excluded because they do not contribute to cell text.
+    Decodes `<t>` and rich-text `<r>/<t>` runs separately and ignores phonetic
+    guides. Returns `None` when the text contains no escape markers so callers
+    can keep `openpyxl`'s value without storing an override.
     """
     pieces: list[str] = []
     for child in node:
@@ -42,9 +50,10 @@ def escaped_text_value(node: Element) -> str | None:
 
 
 def read_escaped_shared_strings(archive: ZipFile, path: str | None) -> dict[int, str]:
-    """Read escaped shared strings from the validated ZIP package.
+    """Stream `sharedStrings.xml` and return `{index: text}` overrides for escaped entries.
 
-    These original values override the workbook reader's decoded values.
+    Returns an empty dict when `path` is `None`, and omits entries without
+    SpreadsheetML escape markers.
     """
     if path is None:
         return {}

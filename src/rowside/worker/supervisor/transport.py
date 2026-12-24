@@ -2,8 +2,9 @@
 
 Shared by `SupervisorHttpClient` (file workers) and `DatabaseSupervisorClient`
 (database workers) through `SupervisorTransport`, `SupervisorResponse`,
-`require_supervisor_token`, and `TRANSPORT_MARGIN_SECONDS` (30s) to enforce
-loopback origins, total wall-clock deadlines, and streamed response byte caps.
+`require_supervisor_token`, `require_supervisor_url`, and
+`TRANSPORT_MARGIN_SECONDS` (30s) to enforce loopback origins, total wall-clock
+deadlines, and streamed response byte caps.
 """
 
 import asyncio
@@ -39,7 +40,7 @@ class SupervisorTransport:
     def __init__(self, base_url: str, *, api_token: str, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         """Validate `api_token` and loopback `base_url`, then open the HTTP pool."""
         require_supervisor_token(api_token)
-        _require_loopback_url(base_url)
+        require_supervisor_url(base_url)
         self._client = httpx2.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {api_token}"},
@@ -102,8 +103,8 @@ def require_supervisor_token(api_token: str) -> None:
         raise ValueError("Supervisor API token must contain at least 32 visible ASCII characters")
 
 
-def _require_loopback_url(base_url: str) -> None:
-    """Keep the unencrypted supervisor connection on this host."""
+def require_supervisor_url(base_url: str) -> None:
+    """Require `base_url` to be a plain loopback `http://` origin with an explicit port, or raise `ValueError`."""
     try:
         parts = urlsplit(base_url)
         valid = (

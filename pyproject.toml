@@ -27,6 +27,9 @@ dependencies = [
     "sqlglot>=30.22,<31",
 ]
 
+[project.scripts]
+rowside = "rowside.cli:main"
+
 [tool.pixi.workspace]
 channels = ["conda-forge"]
 platforms = ["win-64", "linux-64", "osx-arm64"]

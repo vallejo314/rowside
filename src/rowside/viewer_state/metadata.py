@@ -1,4 +1,11 @@
-"""Validate persisted viewer metadata and keep invalid values out of errors."""
+"""Row validators and `StateDataError` for stored viewer-state records.
+
+Provides `read_view`, `read_definition`, `parse_source`, and `source_key` for
+`ViewerStateStore` when reading rows back from DuckDB. Parse and validation
+failures raise `StateDataError` with `from None`, and scope mismatches raise a
+bare `StateDataError`, keeping stored SQL, filters, and source JSON out of logs
+and HTTP responses.
+"""
 
 import json
 
@@ -32,7 +39,13 @@ def read_view(
     kind: ViewKind = "private",
     source: ViewSource | None = None,
 ) -> SavedView:
-    """Validate a stored view without including its contents in errors."""
+    """Validate one stored view row against `scope` and build a `SavedView`.
+
+    Validates `raw_definition` via `read_definition` first. If `source` is
+    supplied (for shared views), it must match `definition.source`. Raises
+    `StateDataError` with `from None` on Pydantic failures so raw stored values
+    stay out of error details.
+    """
     definition = read_definition(scope, raw_definition, source=source)
     try:
         return SavedView(id=view_id, name=name, definition=definition, revision=revision, kind=kind)
@@ -41,7 +54,12 @@ def read_view(
 
 
 def read_definition(scope: ViewerScope, raw: str, *, source: ViewSource | None = None) -> SavedViewDefinition:
-    """Reject invalid definitions without including stored JSON in errors."""
+    """Parse a stored definition JSON string and verify it belongs to `scope`.
+
+    Checks that `source_key(definition.source)` matches `scope.file_id`, and
+    that `definition.source == source` when `source` is given. Raises
+    `StateDataError` on parse failure (`from None`) or source mismatch.
+    """
     try:
         definition = SavedViewDefinition.model_validate_json(raw)
     except ValueError:
@@ -54,7 +72,12 @@ def read_definition(scope: ViewerScope, raw: str, *, source: ViewSource | None =
 
 
 def source_key(source: ViewSource) -> str:
-    """Return the saved source's file or database storage key."""
+    """Return the key stored in the `file_id` column.
+
+    File sources use `source.file_id`; database sources use
+    `database_scope_key(source.resource_id, source.engine)` so both source
+    kinds share the same table layout without colliding.
+    """
     if isinstance(source, SavedSource):
         return source.file_id
     assert isinstance(source, DatabaseSavedSource)
@@ -62,10 +85,12 @@ def source_key(source: ViewSource) -> str:
 
 
 def parse_source(raw: str, *, expected_key: str) -> ViewSource:
-    """Validate a stored source and require its recorded scope key.
+    """Parse a stored source JSON column and verify it matches `expected_key`.
 
-    Legacy file sources may omit their kind. Invalid contents are excluded
-    from the raised error and its displayed exception chain.
+    Older file source records predate the `"kind"` field; when `"file_id"` is
+    present without `"kind"`, inserts `"kind": "file"` before validating.
+    Raises `StateDataError` on invalid JSON/schema (`from None`) or if the
+    parsed source maps to a different storage key.
     """
     try:
         value = json.loads(raw)

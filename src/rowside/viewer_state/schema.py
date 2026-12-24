@@ -1,4 +1,9 @@
-"""Migrate viewer metadata without discarding saved definitions."""
+"""DuckDB schema setup and migration (`initialize_schema`) for `viewer.duckdb`.
+
+`ViewerStateStore` calls this once when opening the database. Handles fresh v2
+tables, v1-to-v2 private-name deduplication, and marking interrupted share
+posts as `'unknown'` after a crash or restart.
+"""
 
 from collections import defaultdict
 
@@ -9,7 +14,29 @@ from rowside.viewer_state.transactions import metadata_transaction
 
 
 def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
-    """Create or migrate the metadata schema in one transaction."""
+    """Create or migrate `viewer.duckdb` to schema v2 in one transaction.
+
+    Ensures `state_schema`, `preferences`, `saved_views`, `shared_views`, and
+    `view_publications` exist along with the `shared_view_identity` unique
+    index on `(team_id, id)`.
+
+    - Empty `state_schema`: creates fresh v2 tables.
+    - Version 1: rebuilds `saved_views` with unique `normalized_name` values,
+      appending `" (2)"`, `" (3)"`, ... to colliding legacy names instead of
+      dropping saved views.
+    - Version 2: leaves existing tables alone.
+
+    On every startup, marks `view_publications` rows in `'posting'` and
+    `shared_views` rows in `'pending'` as `'unknown'`, because the previous
+    process exited before confirming whether Slack accepted the post.
+
+    Args:
+        connection: Writable DuckDB connection owned and locked by the caller.
+
+    Raises:
+        ValueError: If `state_schema` has an unrecognized version or multiple
+            rows.
+    """
     with metadata_transaction(connection):
         connection.execute("CREATE TABLE IF NOT EXISTS state_schema (version INTEGER NOT NULL)")
         versions = connection.execute("SELECT version FROM state_schema").fetchall()
@@ -56,6 +83,7 @@ def _migrate_private_names(connection: duckdb.DuckDBPyConnection) -> None:
         "SELECT team_id, user_id, file_id, id, name, definition, revision FROM saved_views "
         "ORDER BY team_id, user_id, file_id, id"
     ).fetchall()
+    # Pre-seed existing base names so generated " (2)" suffixes do not collide with later rows.
     reserved: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     used: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     for team, user, file_id, _view_id, name, _definition, _revision in rows:

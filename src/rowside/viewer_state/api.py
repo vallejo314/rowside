@@ -1,4 +1,11 @@
-"""Expose private metadata using an API-derived viewer identity."""
+"""FastAPI router factory (`create_state_router`) for viewer state and saved views.
+
+Mounted by both the local demo and the hosted Slack file/database APIs. Each
+route derives the caller's `ViewerScope` from the injected `scope_for_request`
+dependency rather than client-supplied IDs, sets `Cache-Control: no-store` on
+successful responses, and maps store/publication errors to HTTP 404, 409, 410,
+422, 500, 502, and 503.
+"""
 
 from collections.abc import Awaitable, Callable
 from typing import Annotated
@@ -39,7 +46,15 @@ def create_state_router(
     sharing: ViewSharing | None = None,
     launch_context_for: Callable[[Request], ViewerLaunchContext] | None = None,
 ) -> APIRouter:
-    """Bind saved records to an authenticated scope or the fixed local demo."""
+    """Build a FastAPI router for saved views and user preferences.
+
+    Every route gets its `ViewerScope` from the `scope_for_request` dependency
+    (authenticated scope or fixed local demo scope). `POST /views/share`
+    requires both `sharing` and a `launch_context_for` callback returning a
+    verified `thread`, returning HTTP 409 otherwise. When `sharing` is omitted,
+    `POST /shared-views/update` writes to `store` without refreshing a Slack
+    reply.
+    """
     router = APIRouter(prefix=prefix, tags=["viewer-state"])
 
     @router.get("/state")

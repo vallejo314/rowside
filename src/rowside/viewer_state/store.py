@@ -1,4 +1,13 @@
-"""Serialize metadata access through one API-owned DuckDB connection."""
+"""DuckDB metadata store (`ViewerStateStore`) and error types for views and preferences.
+
+Each store owns one `viewer.duckdb` file in a `0o700` directory and runs all
+queries on worker threads behind a single lock so FastAPI's event loop stays
+responsive and DuckDB sees serialized access.
+
+Callers handle authentication and Slack file/database access checks first. This
+layer checks revisions on updates, prevents duplicate view names, enforces
+per-source caps, and tracks share attempts so retries don't double-post.
+"""
 
 import asyncio
 from functools import partial
@@ -60,10 +69,23 @@ class StateStoreClosedError(RuntimeError):
 
 
 class ViewerStateStore:
-    """Own one writable connection and run serialized calls off the event loop."""
+    """Async DuckDB store for scoped views, preferences, and share reservations.
+
+    Opens `viewer.duckdb` on first use. Every public method except `close` runs
+    behind the store lock in a threadpool and raises `StateStoreClosedError`
+    once `close` has started or `StateDataError` if stored rows fail validation.
+    Writes that check revisions raise `StateConflictError` on mismatch, and
+    mutations on missing or `'failed'` views raise `StateNotFoundError` (or
+    `StateDeletedError` for soft-deleted shared views).
+
+    Per-source caps: `MAX_SAVED_VIEWS` (50 private views per user),
+    `MAX_SHARED_VIEWS` (50 non-deleted, non-failed shared views),
+    `MAX_SHARED_RECORDS` (500 total shared rows including tombstones), and
+    `MAX_PENDING_PUBLICATIONS` (10 unresolved share operations per user).
+    """
 
     def __init__(self, directory: Path) -> None:
-        """Retain the storage directory without opening it before first use."""
+        """Record the storage directory without opening `viewer.duckdb` yet."""
         self._directory = directory
         self._lock = Lock()
         self._connection: duckdb.DuckDBPyConnection | None = None
@@ -71,20 +93,35 @@ class ViewerStateStore:
         self._close_task: asyncio.Task[None] | None = None
 
     async def load(self, scope: ViewerScope) -> ViewerStoredState:
-        """Read personal preferences and views for the current file."""
+        """Load the user's preferences, private views, and published shared views.
+
+        Returns default `Preferences()` if none are saved yet. Lists private
+        views before published shared views, each ordered by `(name, id)`, and
+        hides pending, unknown, failed, and deleted shared views.
+        """
         return await run_in_threadpool(partial(self._load, scope))
 
     async def save_view(self, scope: ViewerScope, request: SaveViewRequest) -> SavedView:
-        """Create or conditionally replace a private view."""
+        """Create a private view or update an existing one matching `expected_revision`.
+
+        Rejects definitions targeting another source or exceeding 256 KiB UTF-8
+        JSON (`ValueError`) before taking the DB lock. Enforces unique names
+        under `normalize_view_name` and caps new views at `MAX_SAVED_VIEWS`
+        (`StateCapacityError`).
+        """
         self._validate_definition(scope, request.definition)
         return await run_in_threadpool(partial(self._save_view, scope, request))
 
     async def save_preferences(self, scope: ViewerScope, request: PreferenceUpdate) -> Preferences:
-        """Reject stale preference writes instead of overwriting newer changes."""
+        """Save the user's workspace theme if `expected_revision` matches.
+
+        Preferences are scoped to `(team_id, user_id)` across all sources; the
+        initial revision before any save is `0`.
+        """
         return await run_in_threadpool(partial(self._save_preferences, scope, request))
 
     async def delete_view(self, scope: ViewerScope, request: DeleteViewRequest) -> str:
-        """Remove one matching private definition without changing query results."""
+        """Delete one private view matching `expected_revision` and return its ID."""
         return await run_in_threadpool(partial(self._delete_view, scope, request))
 
     async def close(self) -> None:
@@ -101,42 +138,101 @@ class ViewerStateStore:
         await complete_cleanup(self._close_task)
 
     async def get_shared(self, scope: ViewerScope, view_id: str) -> SharedViewTarget:
-        """Read a shared target inside the caller's authorized file scope."""
+        """Fetch a shared view or its deleted tombstone inside `scope`.
+
+        When a shared view was deleted, returns `SharedViewTarget` with
+        `view=None` and its original `source` intact so old Slack cards still
+        open the underlying file or database resource. Failed reservations are
+        treated as not found.
+        """
         return await run_in_threadpool(partial(self._get_shared, scope, view_id))
 
     async def locate_shared_source(self, team_id: str, view_id: str) -> ViewSource:
-        """Find the source for a verified Slack click before checking file access."""
+        """Look up a shared view's source from `team_id` and `view_id` alone.
+
+        Used on Slack Work Object clicks so the hosted API can check whether
+        the user has access to that file or database resource before opening it.
+        Still resolves `'deleted'`, `'pending'`, and `'unknown'` rows; raises
+        `StateNotFoundError` for missing or `'failed'` rows.
+        """
         return await run_in_threadpool(partial(self._locate_shared_source, team_id, view_id))
 
     async def update_shared(self, scope: ViewerScope, request: UpdateSharedViewRequest) -> SavedView:
-        """Update a shared revision using any authorized viewer's identity."""
+        """Update a published shared view's name and definition by revision.
+
+        Any authorized viewer in `scope` can save an update; `last_editor`
+        records `scope.user_id` and `revision` increments by 1. Rejects
+        mismatched sources or definitions over 256 KiB (`ValueError`),
+        non-published views, stale revisions, and colliding shared names.
+        """
         self._validate_definition(scope, request.definition)
         return await run_in_threadpool(partial(self._update_shared, scope, request))
 
     async def delete_shared(self, scope: ViewerScope, request: DeleteViewRequest) -> str:
-        """Delete shared settings and retain the source for old cards."""
+        """Soft-delete a published shared view and return its ID.
+
+        Clears `name`, `normalized_name`, and `definition` to `NULL` so the
+        name can be reused, bumps `revision`, and keeps `source` so old Slack
+        cards still open the source.
+        """
         return await run_in_threadpool(partial(self._delete_shared, scope, request))
 
     async def copy_to_private(self, scope: ViewerScope, request: CopyToPrivateRequest) -> SavedView:
-        """Replace the caller's same-name private view with a shared revision."""
+        """Copy a published shared view into the caller's private views.
+
+        If the caller already has a private view with the same normalized name
+        on this source, replaces it in place (incrementing its revision);
+        otherwise creates a new private view subject to `MAX_SAVED_VIEWS`.
+        """
         return await run_in_threadpool(partial(self._copy_to_private, scope, request))
 
     async def reserve_share(
         self, scope: ViewerScope, request: ShareViewRequest, thread: SlackThread
     ) -> ViewPublication:
-        """Reserve a name and publication before starting the Slack request."""
+        """Reserve a shared name and `operation_id` before posting to Slack.
+
+        Retries are keyed by `(team_id, user_id, operation_id)` across all
+        sources:
+        - Already `'posted'` with the same source, request, and thread: returns
+          the confirmed `ViewPublication` (`message` set) so the caller skips
+          reposting, or raises `StateDeletedError` if that shared view was later
+          deleted.
+        - Previously `'failed'` with the same source, request, and thread:
+          reuses the reserved `view_id` and moves it back to
+          `'pending'`/`'posting'`.
+        - Different source, request, or thread content, or a prior
+          `'posting'`/`'unknown'` attempt: raises `StateConflictError`.
+
+        Returns a `ViewPublication` with `message=None` when the caller should
+        post to Slack, or `message` populated if already confirmed. Also raises
+        `StateCapacityError` when `MAX_SHARED_VIEWS`, `MAX_SHARED_RECORDS`, or
+        `MAX_PENDING_PUBLICATIONS` would be exceeded.
+        """
         return await run_in_threadpool(partial(self._reserve_share, scope, request, thread))
 
     async def finish_share(self, scope: ViewerScope, operation_id: str, message: ViewMessage) -> SavedView:
-        """Record a confirmed reply and expose its shared view in file lists."""
+        """Mark a reserved share as published once Slack returns the reply.
+
+        Moves the view from `'pending'`/`'unknown'` to `'published'` and the
+        publication to `'posted'`. Confirming the same `message` again is a
+        no-op; a different `message`, a reply in another channel, or a `'failed'`
+        reservation raises `StateConflictError`.
+        """
         return await run_in_threadpool(partial(self._finish_share, scope, operation_id, message))
 
     async def fail_share(self, scope: ViewerScope, operation_id: str, *, uncertain: bool) -> None:
-        """Keep uncertain posts reserved; release names after definite failure."""
+        """Mark a `'posting'` share reservation as failed or unknown.
+
+        Does nothing if `operation_id` is missing or no longer `'posting'`.
+        With `uncertain=False`, sets both tables to `'failed'` and clears
+        `normalized_name` so the name can be reused; with `uncertain=True`,
+        sets both tables to `'unknown'` and keeps the name reserved so retries
+        won't double-post.
+        """
         await run_in_threadpool(partial(self._fail_share, scope, operation_id, uncertain))
 
     async def shared_message(self, scope: ViewerScope, view_id: str) -> ViewMessage | None:
-        """Read the app-owned reply location for a shared view."""
+        """Return the stored Slack reply location for `view_id`, or `None`."""
         return await run_in_threadpool(partial(self._shared_message, scope, view_id))
 
     def _load(self, scope: ViewerScope) -> ViewerStoredState:

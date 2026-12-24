@@ -1,4 +1,9 @@
-"""Translate export preparation failures and serve HTTP download responses."""
+"""HTTP helpers (`export_preparation_errors`, `export_download_response`) for query exports.
+
+Local demo, file-viewer, and database-viewer routes share these so export
+failures map to consistent status codes and downloads include no-store/nosniff
+headers.
+"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,12 +21,11 @@ def export_preparation_errors(
     capacity_detail: str = "Too many pending downloads; retry",
     superseded_detail: str = "Query or export was replaced; retry",
 ) -> Iterator[None]:
-    """Map ticket capacity, size, and replacement failures to HTTP errors using the supplied details.
+    """Turn export-preparation domain errors into FastAPI HTTP exceptions.
 
-    Args:
-        size_detail: Message for an export exceeding the byte limit.
-        capacity_detail: Message when pending downloads exhaust capacity.
-        superseded_detail: Message when the result or export was replaced.
+    Maps `ExportDownloadCapacityError` to 503, `ExportTooLargeError` to 413,
+    and `ExportSupersededError` to 409, using the supplied detail strings. Any
+    other exception passes through unchanged.
     """
     try:
         yield
@@ -34,7 +38,12 @@ def export_preparation_errors(
 
 
 def export_download_response(format: ExportFormat, content: bytes) -> Response:
-    """Return an attachment response with no-store and no-sniff headers."""
+    """Return a file download response for `query-result.<ext>`.
+
+    Sets `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and
+    `X-Content-Type-Options: nosniff` so exported query data isn't cached,
+    sniffed, or leaked through referrers.
+    """
     spec = EXPORT_FILE_SPECS[format]
     return Response(
         content=content,

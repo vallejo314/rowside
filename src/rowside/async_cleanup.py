@@ -1,15 +1,23 @@
-"""Finish owned work before propagating caller cancellation."""
+"""Async helper (`complete_cleanup`) for letting cleanup tasks finish if the caller is cancelled.
+
+Shutdown paths and shared-view publishing and updates use this so cancelling a
+request doesn't leave a database write or close call half-finished.
+"""
 
 import asyncio
 
 
 async def complete_cleanup[Result](task: asyncio.Task[Result]) -> Result:
-    """Wait for owned work, then propagate caller cancellation or task failure.
+    """Wait for `task` to finish before raising caller cancellation.
 
-    Task failures take precedence over cancellation of the waiting caller.
+    A single `asyncio.shield` call stops waiting on the first cancellation even
+    though the task keeps running. This loop keeps awaiting `task` until it
+    finishes, then re-raises the first `CancelledError` from the caller. If
+    `task` itself fails or is cancelled, that error wins over the caller's
+    cancellation.
 
     Returns:
-        The task's result when it succeeds and the caller was not cancelled.
+        The result of `task` if it succeeds and the caller wasn't cancelled.
     """
     interrupted: asyncio.CancelledError | None = None
     while True:

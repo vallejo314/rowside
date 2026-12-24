@@ -1,4 +1,9 @@
-"""Inspect the PostgreSQL fixture and configure its local reader grant."""
+"""Local PostgreSQL demo fixture inspection, isolation probe, and grant CLI.
+
+Verifies row counts, memory limits, negative reader grants, and internal Docker
+network isolation for the root Compose PostgreSQL fixture, and writes the
+initial `demo-analytics` entry in `.tools/db-resources.local.json`.
+"""
 
 import argparse
 import json
@@ -21,7 +26,16 @@ MAX_DEMO_DB_MEMORY_MIB = 768
 
 
 def main() -> int:
-    """Configure or inspect the PostgreSQL fixture launched by root Compose."""
+    """Run `check`, `probe`, or `configure` against the root Compose PostgreSQL fixture.
+
+    `check` verifies container memory caps, synthetic row counts, extension and
+    function restrictions, and denied writes, `pg_authid` reads, and
+    cross-database access. `probe` checks internal Docker network isolation.
+    `configure` requires `--team-id` and `--user-id` and writes a new
+    `.tools/db-resources.local.json` entry (refusing to overwrite an existing
+    file) without storing the password. Returns `0` on success or `1` on setup,
+    validation, or Docker failure.
+    """
     parser = argparse.ArgumentParser(
         prog="pixi run -e dev python -m sql.demo.manage", description="Manage the synthetic Rowside PostgreSQL fixture"
     )

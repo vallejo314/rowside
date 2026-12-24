@@ -1,8 +1,8 @@
-"""Prepare the StarRocks demo through either a local or Docker MySQL client.
+"""Standard-library StarRocks demo fixture bootstrapper.
 
-This module owns the fixture schema, seed data, upgrades, and reader grant. The
-caller owns process execution and reader-password storage. Keep dependencies in
-the standard library so the Compose sidecar can run without installing Rowside.
+Owns the `rowside_demo` schema, 240 synthetic orders, column additions,
+priority-type table swaps, and the `rowside_reader` SELECT grant. Stays
+stdlib-only so the Compose setup sidecar can run it without installing Rowside.
 """
 
 import json
@@ -34,16 +34,20 @@ _CAPACITY_ERRORS = (b"no available capacity", b"without enough disk space", b"al
 
 
 def prepare_database(query: SqlQuery, reader_password: str) -> None:
-    """Create or upgrade 240 synthetic orders and configure their reader account.
+    """Create or upgrade the 240-row `rowside_demo.orders` fixture and configure `rowside_reader`.
 
-    Args:
-        query: Execute SQL as the administrator and capture MySQL's output and
-            exit status. The caller selects the client and connection transport.
-        reader_password: Password to apply to the existing or new reader account.
+    Uses `query` to run admin SQL, retrying table creation up to 180 s on
+    transient backend-startup capacity errors. Adds missing columns with
+    `ALTER TABLE` (polling up to 180 s) and upgrades legacy `varchar`
+    `priority` columns to `boolean` via table swap.
+
+    Also creates `rowside_demo.private_orders` as an ungranted boundary table
+    for callers to probe, sets `reader_password` on `'rowside_reader'@'%'`, and
+    grants `SELECT` only on `rowside_demo.orders`.
 
     Raises:
-        RuntimeError: If SQL fails, an upgrade times out, or the fixture has an
-            unexpected schema, value, or row count.
+        RuntimeError: If SQL fails, a schema upgrade times out, or the fixture
+            has an unexpected schema, value, or row count.
     """
     _execute(query, "CREATE DATABASE IF NOT EXISTS rowside_demo;")
     _execute(query, _orders_table_sql("rowside_demo.orders", if_not_exists=True), retry_capacity=True)

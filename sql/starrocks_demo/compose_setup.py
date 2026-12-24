@@ -1,4 +1,9 @@
-"""Prepare StarRocks and check reader access from the Compose sidecar."""
+"""Compose setup sidecar for initializing and verifying the local StarRocks demo.
+
+Runs inside the root Compose stack without installing Rowside and exposes the
+verified reader secret to host workers only after setup and privilege probes
+succeed.
+"""
 
 import os
 import subprocess
@@ -11,7 +16,13 @@ READER_SECRET = Path("/local/starrocks-demo-reader.secret")
 
 
 def main() -> None:
-    """Store the reader password after setup and access checks succeed."""
+    """Bootstrap StarRocks and write `READER_SECRET` (`0o600`) only after all checks pass.
+
+    Reads and validates `ROWSIDE_STARROCKS_READER_PASSWORD` before contacting
+    StarRocks, runs `prepare_database`, and probes positive and negative
+    `rowside_reader` grants over `127.0.0.1:9030`. Leaves `READER_SECRET`
+    untouched if `KeyError`, `ValueError`, or `RuntimeError` is raised.
+    """
     password = os.environ["ROWSIDE_STARROCKS_READER_PASSWORD"]
     validate_reader_password(password)
 

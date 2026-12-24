@@ -1,4 +1,9 @@
-"""Configure the local StarRocks reader grant."""
+"""Local StarRocks demo resource registration CLI.
+
+Creates or updates `.tools/db-resources.local.json` with the `starrocks-demo`
+grant after validating `.tools/starrocks-demo-reader.secret` and existing
+workspace entries.
+"""
 
 import argparse
 import json
@@ -17,7 +22,14 @@ RESOURCES_PATH = ROOT / ".tools" / "db-resources.local.json"
 
 
 def main() -> int:
-    """Configure the StarRocks resource after root Compose startup."""
+    """Create or update `.tools/db-resources.local.json` with the `starrocks-demo` grant.
+
+    Requires `--team-id`, `--user-id`, and `.tools/starrocks-demo-reader.secret`
+    from root Compose startup. Preserves existing JSON entries when the
+    registry file already exists, rejects cross-team or duplicate
+    `starrocks-demo` grants, and writes atomically without storing the
+    password. Returns `0` on success or `1` on validation or OS errors.
+    """
     parser = argparse.ArgumentParser(prog="pixi run -e dev python -m sql.starrocks_demo.manage")
     parser.add_argument("action", choices=("configure",))
     parser.add_argument("--team-id")

@@ -1,3 +1,8 @@
+/**
+ * Infinite-scrolling AG Grid table wrapper with string filters, copy guards,
+ * spreadsheet-safe clipboard escaping, and scroll-position tracking.
+ */
+
 import _ from "lodash";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { type ColDef, type GridOptions, type GridApi, type StateUpdatedEvent } from "ag-grid-community";
@@ -61,7 +66,13 @@ const COPY_UNLOADED_MESSAGE =
 const COPY_BLOCKED_MESSAGE =
   "Copy was blocked by the browser. Allow clipboard access and try again, or use Export Query Result to download the result.";
 
-/** Give each SQL result its own grid, initial view state, and feedback. */
+/**
+ * Render an AG Grid infinite table for `firstBlock`, remounting whenever `resultId` changes.
+ *
+ * Applies `initialGridState`, `columnLayout`, and `initialPosition` on mount
+ * and reports sort/filter and column-layout updates with an `authored` flag.
+ * Guards Ctrl/Cmd+C against selections over `MAX_COPY_ROWS` or unloaded rows.
+ */
 function QueryGrid(props: QueryGridProps) {
   return <ResultGrid key={props.resultId} {...props} />;
 }

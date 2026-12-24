@@ -1,3 +1,5 @@
+/** Pure reducer tracking the SQL draft separately from the last executed query result. */
+
 import type { QueryRowBlock, QueryRunResponse } from "../api/types";
 
 type ExecutedQueryResult = {
@@ -17,6 +19,7 @@ type ViewerQueryAction =
   | { type: "querySucceeded"; sql: string; datasetId: string | null; response: QueryRunResponse }
   | { type: "resetQuery"; sql: string };
 
+/** Create initial query state with `sql` as the draft and no executed result. */
 function createViewerQueryState(sql: string): ViewerQueryState {
   return { sqlDraft: sql, queryResult: null };
 }

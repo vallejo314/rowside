@@ -1,10 +1,20 @@
+/** Outer page-scroll fraction tracking and restoration for the file viewer. */
+
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { ViewerController } from "./ViewerController";
 import type { GridPosition } from "./types";
 
 type ViewerPositionOptions = { viewer: ViewerController; generation: number; resultId?: string; enabled: boolean };
 
-/** Keep the outer reader's position as a fraction of its scrollable height. */
+/**
+ * Track and restore the outer reader's fractional scroll position alongside grid bookmarks.
+ *
+ * Observes both `mainRef` and `.viewer__query` via `ResizeObserver` to reapply
+ * `state.position.page` on layout changes while ignoring sub-pixel rounding
+ * drift. Also restores the saved position when a shrink in scrollable range
+ * (`scrollHeight - clientHeight`) clamps `scrollTop` to the bottom before
+ * `ResizeObserver` runs.
+ */
 function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPositionOptions) {
   const mainRef = useRef<HTMLElement>(null);
   const previousRange = useRef(0);
@@ -64,11 +74,13 @@ function useViewerPosition({ viewer, generation, resultId, enabled }: ViewerPosi
   return { mainRef, onPageScroll, onGridPositionChange, restorePage };
 }
 
+/** Read `element`'s vertical scroll progress as a fraction clamped to `[0, 1]` (or `0` if unscrollable). */
 function readPagePosition(element: HTMLElement): number {
   const range = element.scrollHeight - element.clientHeight;
   return range > 0 ? Math.max(0, Math.min(1, element.scrollTop / range)) : 0;
 }
 
+/** Convert a `[0, 1]` scroll `fraction` into a pixel `scrollTop` offset for `element`. */
 function pageScrollTop(element: HTMLElement, fraction: number): number {
   return fraction * Math.max(0, element.scrollHeight - element.clientHeight);
 }

@@ -1,3 +1,7 @@
+/**
+ * Render-prop coordinator for saved-view selection, saving, sharing, copying, and deletion.
+ */
+
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button, Menu, TextInput } from "@mantine/core";
 import type { ViewerController } from "./ViewerController";

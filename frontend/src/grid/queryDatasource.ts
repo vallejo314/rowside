@@ -1,3 +1,5 @@
+/** AG Grid `IDatasource` adapter for paging materialized SQL snapshots. */
+
 import { type IDatasource, type IGetRowsParams } from "ag-grid-community";
 import _ from "lodash";
 import {
@@ -29,7 +31,16 @@ type QueryDatasourceOptions = {
   firstBlockState?: ResultViewState;
 };
 
-/** Feed positional SQL results into an infinite grid with stable column keys. */
+/**
+ * Create an AG Grid infinite datasource backed by `firstBlock` and `fetchRows`.
+ *
+ * Serves `firstBlock` directly when a request matches `firstBlockState` and
+ * the initial block bounds (`firstBlock.start_row` through `+ INITIAL_ROW_BLOCK_SIZE`),
+ * disabling reuse if `firstBlock` fails validation. Aborts superseded reads
+ * when sorts/filters change or `destroy()` runs, latches `ExpiredResultError`
+ * or `ResultChangedError` as terminal, and clears retryable block errors via
+ * `resetErrors()`.
+ */
 function createQueryDatasource({
   resultId,
   firstBlock,

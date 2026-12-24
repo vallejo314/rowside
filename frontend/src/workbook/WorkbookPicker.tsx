@@ -1,3 +1,8 @@
+/**
+ * Multi-step Excel workbook dataset picker for choosing, previewing, inspecting,
+ * and importing a native Table or custom cell rectangle.
+ */
+
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Button, Checkbox, TextInput } from "@mantine/core";
 import { ControlSelect } from "../viewer/ControlSelect";
@@ -20,7 +25,14 @@ type PickerProps = {
   onCancel?: () => void;
 };
 
-/** Start a new picker session when the workbook API identity changes. */
+/**
+ * Render the workbook dataset picker, resetting all session state when `api` changes.
+ *
+ * Loads the workbook catalog and lets users pick a native Table or drag/type a
+ * cell range across preview windows. Requires inspection via `api.inspect`
+ * before importing with `api.select`, then reports the confirmed dataset
+ * through `onSelect`.
+ */
 function WorkbookPicker(props: PickerProps) {
   const [session, setSession] = useState({ api: props.api, revision: 0 });
   if (session.api !== props.api) setSession({ api: props.api, revision: session.revision + 1 });

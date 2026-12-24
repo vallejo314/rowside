@@ -1,8 +1,14 @@
+/** Local demo shared-view thread preview page mounted at `/demo-thread`. */
+
 import { useEffect, useState } from "react";
 import { fetchDemoThreadReplies } from "../api/demoThreadApi";
 import type { DemoThreadReply } from "../api/types";
 
-/** Preview local shared-view replies with links that open the normal viewer. */
+/**
+ * Poll `/api/example/shared-replies` every 2 seconds and render links to open each shared view.
+ *
+ * Keeps at most the latest 100 replies and aborts polling and pending timers on unmount.
+ */
 function DemoThread() {
   const [replies, setReplies] = useState<DemoThreadReply[]>([]);
   const [error, setError] = useState<string | null>(null);

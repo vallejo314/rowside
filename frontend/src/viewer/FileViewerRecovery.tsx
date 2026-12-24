@@ -1,3 +1,5 @@
+/** Headless `localStorage` recovery controller for file and workbook viewer sessions. */
+
 import { readLocalStorageValue, useLocalStorage } from "@mantine/hooks";
 import _ from "lodash";
 import { useEffect, useRef, type RefObject } from "react";
@@ -46,7 +48,16 @@ type FileViewerRecoveryProps = {
 };
 type WorkbookRecoveryStatus = "ready" | "recovered" | "failed";
 
-/** Restore the local checkpoint within its authenticated reader lease. */
+/**
+ * Restore and watch a lease-scoped file or workbook checkpoint in `localStorage` once `ready` is true.
+ *
+ * Prunes expired checkpoints across leases and removes the active checkpoint
+ * when the lease expires or a draft exceeds `MAX_SQL_CHARACTERS`. Timestamps
+ * passive result and viewport updates from `readerInputAt` so stale callbacks
+ * do not overwrite newer edits from another grant. Runs workbook selection
+ * recovery instead of direct file recovery when `onWorkbookRecoveryComplete`
+ * is provided.
+ */
 function FileViewerRecovery({
   viewer,
   recovery,

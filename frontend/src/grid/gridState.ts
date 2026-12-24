@@ -1,8 +1,19 @@
+/**
+ * Converters between AG Grid column/filter state and Rowside's `ResultViewState`
+ * and `ColumnLayout` models.
+ */
+
 import type { ColumnState, GridApi, GridState } from "ag-grid-community";
 import type { QueryRow, ResultSchema, ResultViewState } from "../api/types";
 import type { ColumnLayout } from "../viewer/types";
 
-/** Restore saved filters, sorts and column layout when a grid mounts. */
+/**
+ * Build an AG Grid `initialState` object from saved sorts, filters, and column layout.
+ *
+ * Sets `partialColumnState: true`, clones `grid.filters` so AG Grid does not
+ * mutate caller state, and omits column order/sizing/visibility/pinning blocks
+ * when `layout` is empty.
+ */
 function createInitialGridState(grid: ResultViewState, layout: ColumnLayout[]): GridState {
   return {
     partialColumnState: true,
@@ -30,7 +41,7 @@ function createInitialGridState(grid: ResultViewState, layout: ColumnLayout[]): 
   };
 }
 
-/** Read sort priority and copy the current filter model for saved view state. */
+/** Read active sorts in `sortIndex` priority order alongside a cloned AG Grid filter model. */
 function readResultViewState(api: GridApi<QueryRow>, columns: ColumnState[] = api.getColumnState()): ResultViewState {
   return {
     sorts: columns
@@ -41,7 +52,12 @@ function readResultViewState(api: GridApi<QueryRow>, columns: ColumnState[] = ap
   };
 }
 
-/** Capture column settings with their source types for later reconciliation. */
+/**
+ * Snapshot AG Grid `ColumnState` entries with their DuckDB `data_type` from `schema`.
+ *
+ * Defaults missing `width` to `120`, `flex` to `null`, `hide` to `false`, and
+ * maps any truthy non-`"right"` `pinned` value to `"left"`.
+ */
 function readColumnLayout(columns: ColumnState[], schema: ResultSchema): ColumnLayout[] {
   const types = new Map(schema.columns.map((column) => [column.name, column.data_type]));
   return columns.map((column) => ({

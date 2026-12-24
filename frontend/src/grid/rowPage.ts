@@ -1,3 +1,7 @@
+/**
+ * Row-block schema validation and positional key mapping for AG Grid infinite pages.
+ */
+
 import type { QueryRow, QueryRowBlock, ResultSchema } from "../api/types";
 
 type RowPageExpectation = ResultSchema & { startRow: number; endRow: number };
@@ -6,13 +10,21 @@ type GridRowPage = { rows: QueryRow[]; lastRow: number | undefined };
 const GRID_RESULT_CHANGED_MESSAGE = "The SQL result changed while loading rows. Run the query again.";
 const INVALID_ROW_PAGE_MESSAGE = "The server returned an invalid row page. Try again.";
 
+/** Thrown when a paged block's offset or column schema no longer matches the mounted result. */
 class ResultChangedError extends Error {
   constructor() {
     super(GRID_RESULT_CHANGED_MESSAGE);
   }
 }
 
-/** Validate a page against the original schema and map its cells to grid row keys. */
+/**
+ * Validate `block` against `{ columns, startRow, endRow }` and map each row to `c0`, `c1`, ... keys.
+ *
+ * Throws `Error(INVALID_ROW_PAGE_MESSAGE)` for malformed structure, row width
+ * mismatches, non-finite numbers, or partial non-final pages; throws
+ * `ResultChangedError` if `start_row` or column names/types differ from the
+ * expected schema. Returns `lastRow` only when `block.end_of_result` is true.
+ */
 function readRowPage(block: QueryRowBlock | undefined, { columns, startRow, endRow }: RowPageExpectation): GridRowPage {
   if (
     !block ||

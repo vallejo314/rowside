@@ -1,3 +1,5 @@
+/** TanStack Query cache and mutation hook for saved views and viewer preferences. */
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CopyToPrivateRequest,
@@ -12,7 +14,15 @@ import type {
   ViewKind,
 } from "./types";
 
-/** Cache private and shared records within the current authentication session. */
+/**
+ * Load and mutate saved views and theme preferences for `api` within the active auth session.
+ *
+ * Uses a two-stage query (`viewer-session` keyed by `api.sessionKey`, then
+ * `viewer-state` keyed by the server-confirmed `(team_id, user_id, file_id)`
+ * scope) with `retry: false`. Serializes `savePreferences` per `(team_id,
+ * user_id)` scope and cancels concurrent reads before each write and before
+ * committing a successful result, invalidating the cache on error.
+ */
 function useStoredViewer(api: ViewerStateApi | undefined) {
   const client = useQueryClient();
   const session = useQuery({

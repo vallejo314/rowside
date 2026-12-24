@@ -1,9 +1,16 @@
+/** A1-notation range parsing, formatting, and 1-based Excel column-letter helpers. */
+
 import type { CellRectangle } from "./types";
 
 const MAX_SHEET_ROWS = 1_048_576;
 const MAX_SHEET_COLUMNS = 16_384;
 
-/** Parse one rectangle and reject sheet references, reversed endpoints, and out-of-bounds cells. */
+/**
+ * Parse one A1 cell or range address (`A1`, `$B$2:$D$10`) into an inclusive `CellRectangle`, or `null` if invalid.
+ *
+ * Rejects sheet prefixes, reversed endpoints, and coordinates beyond
+ * `MAX_SHEET_ROWS` (1,048,576) or `MAX_SHEET_COLUMNS` (16,384).
+ */
 function parseRange(value: string): CellRectangle | null {
   const match = /^\$?([a-z]{1,3})\$?([1-9]\d{0,6})(?::\$?([a-z]{1,3})\$?([1-9]\d{0,6}))?$/i.exec(value.trim());
   if (!match) return null;
@@ -15,14 +22,14 @@ function parseRange(value: string): CellRectangle | null {
   return { top, left, bottom, right };
 }
 
-/** Format a rectangle for the range field and dataset summary. */
+/** Format an inclusive `CellRectangle` in A1 notation (collapsing single cells to e.g. `"B2"`). */
 function rangeAddress(rectangle: CellRectangle): string {
   const first = `${columnLetters(rectangle.left)}${rectangle.top}`;
   const last = `${columnLetters(rectangle.right)}${rectangle.bottom}`;
   return first === last ? first : `${first}:${last}`;
 }
 
-/** Convert a one-based column to its worksheet label. */
+/** Convert a 1-based Excel column index (`1` -> `"A"`, `27` -> `"AA"`) into column letters. */
 function columnLetters(column: number): string {
   let result = "";
   while (column > 0) {

@@ -1,3 +1,8 @@
+/**
+ * Shared viewer state, saved-view, column-layout, recovery, and operation-outcome
+ * type definitions used across file and database readers.
+ */
+
 import type { ResultViewState } from "../api/types";
 import type { WorkbookSelection } from "../workbook/types";
 

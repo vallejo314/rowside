@@ -1,3 +1,5 @@
+/** Grouped Mantine `Select` option builder for private and shared saved views. */
+
 type SavedViewOption = {
   id: string;
   kind: "private" | "shared";

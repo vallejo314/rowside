@@ -1,10 +1,18 @@
+/** Lease-scoped `localStorage` key builder isolating file viewer recovery checkpoints per card. */
+
 import type { StoredViewerState } from "./types";
 
 type ViewerDraftIdentity = Pick<StoredViewerState, "scope" | "launch">;
 
 const DRAFT_STORAGE_PREFIX = "rowside:viewer-draft:";
 
-/** Build reader-scoped lease keys from authenticated state, not URL parameters. */
+/**
+ * Build `{ prefix, key }` scoped to team, user, file, exact message (or launch reference), and shared view ID.
+ *
+ * `prefix` matches all leases for the same message-backed card (or only
+ * `reference` without message context) so newer checkpoints can be discovered
+ * across reloads, while `key` isolates writes to `reference`.
+ */
 function draftStorageKeys(identity: ViewerDraftIdentity, reference: string): { prefix: string; key: string } {
   const { scope, launch } = identity;
   const message = launch?.message;

@@ -1,3 +1,5 @@
+/** Row and horizontal-column scroll-anchor tracking for AG Grid's infinite row model. */
+
 import _ from "lodash";
 import { useRef, useState } from "react";
 import type { GridApi } from "ag-grid-community";
@@ -12,7 +14,15 @@ type GridPositionOptions = {
 type GridSize = { width: number; height: number };
 type PositionTracking = "following" | "settling" | "preserving";
 
-/** Restore an infinite grid by row and column, then report changes after rows load. */
+/**
+ * Coordinate initial scroll restoration, resize preservation, and position reporting for an infinite grid.
+ *
+ * Expands row count on `firstDataRendered` when needed to scroll to
+ * `initialPosition`, and switches to `"preserving"` on size changes (including
+ * clamps before `onGridSizeChanged`) or `resize()`. Reopens `"following"` on
+ * `interrupt()`, waits for loaded rows to settle after `scrollEnded()`, and
+ * resets the anchor row to `0` (keeping column) on `resetRow()`.
+ */
 function useGridPosition({ initialPosition, onPositionChange, onViewportReady }: GridPositionOptions) {
   const [target] = useState(() =>
     initialPosition ? { row: initialPosition.row, column: initialPosition.column } : null,

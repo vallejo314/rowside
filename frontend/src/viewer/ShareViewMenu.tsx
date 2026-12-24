@@ -1,3 +1,7 @@
+/**
+ * Modal confirmation dialog and trigger wrapper for sharing a private saved view into Slack.
+ */
+
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button, Group, Modal, Text, TextInput } from "@mantine/core";
 import classes from "./ShareViewMenu.module.css";

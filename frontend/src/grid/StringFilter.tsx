@@ -1,3 +1,8 @@
+/**
+ * Custom AG Grid filter component for `VARCHAR` columns with case-insensitive
+ * text matching and an on-demand distinct-value picker.
+ */
+
 import _ from "lodash";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, Checkbox, Select, TextInput } from "@mantine/core";
@@ -13,7 +18,14 @@ type StringFilterProps = {
 type ChoiceRequest = { controller: AbortController; timer: ReturnType<typeof setTimeout> };
 const INVALID_CHOICES_MESSAGE = "Could not load value choices. Try again or use the text filter.";
 
-/** Keep value choices within their query result and column. */
+/**
+ * Render text filter controls and a lazy value picker, remounting when `resultId` or `columnLabel` changes.
+ *
+ * Fetches and caches distinct choices when `Choose Values` opens (retrying on
+ * reopen after an error, and showing a loading status only after 200 ms).
+ * Aborts in-flight lookups on unmount and shifts the AG Grid popup upward via
+ * `ResizeObserver` if late choices overflow the viewport.
+ */
 function StringFilter(props: StringFilterProps) {
   return <StringFilterControls key={JSON.stringify([props.resultId, props.columnLabel])} {...props} />;
 }

@@ -1,3 +1,11 @@
+/**
+ * Strict client-side validators for saved-view definitions, workbook selections,
+ * grid filters/sorts, column layouts, and recovery positions.
+ *
+ * Every validator rejects unexpected object fields and throws `Error` with a
+ * user-facing message before invalid data mutates local state or leaves the browser.
+ */
+
 import { MAX_DISTINCT_VALUES, MAX_QUERY_ROWS, type ResultSchema, type ResultViewState } from "../api/types";
 import type { ColumnLayout, JsonPosition, ReaderPosition, ResultSettings, SavedViewDefinition } from "./types";
 import type { WorkbookSelection } from "../workbook/types";
@@ -5,7 +13,7 @@ import { MAX_SHEET_COLUMNS, MAX_SHEET_ROWS } from "../workbook/ranges";
 
 const MAX_SQL_CHARACTERS = 32_768;
 
-/** Validate commands before they change local state or send a request. */
+/** Validate a version-1 file `SavedViewDefinition`, including SQL, grid, layout, and nullable workbook selection. */
 function validateDefinition(value: SavedViewDefinition): void {
   _requireFields(value, ["version", "source", "sql", "grid", "columns", "result_view"]);
   _requireValue(value?.version === 1, "Unsupported saved view version.");
@@ -19,6 +27,7 @@ function validateDefinition(value: SavedViewDefinition): void {
   if (value.source.workbook !== null) validateWorkbookSelection(value.source.workbook);
 }
 
+/** Validate a `WorkbookSelection` (1-20 digit `sheet_id` string, boolean `has_headers`, and `table_name` or bounded `rectangle`). */
 function validateWorkbookSelection(selection: WorkbookSelection): void {
   _requireFields(selection, ["sheet_id", "table_name", "rectangle", "has_headers"]);
   _requireValue(
@@ -41,17 +50,20 @@ function validateWorkbookSelection(selection: WorkbookSelection): void {
   }
 }
 
+/** Require non-blank SQL within `1..MAX_SQL_CHARACTERS`. */
 function validateSql(sql: string): void {
   _requireText(sql, MAX_SQL_CHARACTERS, "SQL");
   _requireValue(Boolean(sql.trim()), "Enter SQL before running the query.");
 }
 
+/** Validate `{ grid, columns }` result settings against grid and column-layout rules. */
 function validateResultSettings(settings: ResultSettings): void {
   _requireFields(settings, ["grid", "columns"]);
   validateGridState(settings.grid);
   validateColumnLayout(settings.columns);
 }
 
+/** Validate a Table `ReaderPosition` (`row` in `0..MAX_QUERY_ROWS - 1`, `page` in `[0, 1]`, nullable `column`). */
 function validateReaderPosition(position: ReaderPosition): void {
   _requireFields(position, ["row", "column", "page"]);
   _requireValue(
@@ -62,6 +74,7 @@ function validateReaderPosition(position: ReaderPosition): void {
   if (position.column !== null) _requireText(position.column, 1024, "Scroll column");
 }
 
+/** Validate a `JsonPosition` (`row` in `0..MAX_QUERY_ROWS - 1`, finite `offset` in `[0, 1)`). */
 function validateJsonPosition(position: JsonPosition): void {
   _requireFields(position, ["row", "offset"]);
   _requireValue(
@@ -74,6 +87,12 @@ function validateJsonPosition(position: JsonPosition): void {
   );
 }
 
+/**
+ * Validate `grid` sorts (up to 10 unique columns) and string filters (up to 200 columns).
+ *
+ * When `schema` is provided, also requires every sort column to exist and every
+ * filtered column to have `VARCHAR` type.
+ */
 function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
   _requireFields(grid, ["sorts", "filters"]);
   _requireValue(Boolean(grid && Array.isArray(grid.sorts) && grid.sorts.length <= 10), "Use at most 10 sort columns.");
@@ -116,6 +135,7 @@ function validateGridState(grid: ResultViewState, schema?: ResultSchema): void {
   }
 }
 
+/** Validate up to 200 unique `ColumnLayout` entries (width `40..10000`, flex `0..100` or `null`, visibility, pinning). */
 function validateColumnLayout(layout: ColumnLayout[]): void {
   _requireValue(Array.isArray(layout) && layout.length <= 200, "Use at most 200 layout columns.");
   const names = new Set<string>();

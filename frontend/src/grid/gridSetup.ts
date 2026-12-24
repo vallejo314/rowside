@@ -1,3 +1,10 @@
+/**
+ * AG Grid module registration and Quartz theme bound to Rowside CSS variables.
+ *
+ * Importing this module registers the required AG Grid and LibreGrid modules
+ * globally via `ModuleRegistry.registerModules`.
+ */
+
 import { CellSelectionModule } from "@libregrid/cell-selection";
 import { ClipboardModule } from "@libregrid/clipboard";
 import {

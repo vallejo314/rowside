@@ -1,3 +1,5 @@
+/** Worksheet preview-window loader hook for `WorkbookPicker`. */
+
 import { useEffect, useState } from "react";
 import { WORKBOOK_PREVIEW_COLUMNS, WORKBOOK_PREVIEW_ROWS } from "./types";
 import type { CellRectangle, WorkbookApi, WorkbookPreview } from "./types";
@@ -8,7 +10,12 @@ type PreviewOptions = {
   windowStart: Pick<CellRectangle, "top" | "left">;
 };
 
-/** Load the current worksheet window within a picker session. */
+/**
+ * Fetch a `WORKBOOK_PREVIEW_ROWS` by `WORKBOOK_PREVIEW_COLUMNS` cell window at `windowStart` on `sheetId`.
+ *
+ * Aborts stale requests on sheet or window changes, hides outdated preview or
+ * error snapshots immediately when the window key changes, and exposes `retry()`.
+ */
 function useWorkbookPreview({ api, sheetId, windowStart }: PreviewOptions) {
   const [preview, setPreview] = useState<{ key: string; result: WorkbookPreview } | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);

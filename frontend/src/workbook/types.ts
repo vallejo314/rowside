@@ -1,3 +1,5 @@
+/** Workbook catalog, preview, selection, inspection, dataset, and API transport types. */
+
 import type { CellValue, ResultSchema } from "../api/types";
 
 type CellRectangle = { top: number; left: number; bottom: number; right: number };

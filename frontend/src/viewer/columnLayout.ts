@@ -1,3 +1,5 @@
+/** Column-layout reconciliation preserving user widths, visibility, and pinning across schema changes. */
+
 import type { ResultSchema } from "../api/types";
 import type { ColumnLayout } from "./types";
 

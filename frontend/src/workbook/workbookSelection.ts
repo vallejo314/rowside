@@ -1,8 +1,10 @@
 /**
- * Track workbook selection drafts and inspection validity. WorkbookPicker
- * owns preview navigation; useWorkbookPreview loads previews. The viewer owns
- * dataset publication.
+ * Workbook selection draft reducer and API-selection resolver.
+ *
+ * `WorkbookPicker` owns preview navigation, `useWorkbookPreview` loads preview
+ * windows, and `ViewerController` owns dataset publication.
  */
+
 import type { CellRectangle, WorkbookInspection, WorkbookSelection, WorkbookSheet, WorkbookTable } from "./types";
 import { parseRange, rangeAddress } from "./ranges";
 

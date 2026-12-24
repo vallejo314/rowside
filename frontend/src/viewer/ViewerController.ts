@@ -1,3 +1,8 @@
+/**
+ * External-store state machine coordinating file/workbook SQL runs, saved-view
+ * operations, grid/column layout reconciliation, and reading-position tracking.
+ */
+
 import _ from "lodash";
 import { INITIAL_ROW_BLOCK_SIZE, type QueryRunResponse, type ResultViewState, type ViewerApi } from "../api/types";
 import type { WorkbookDataset, WorkbookSelection } from "../workbook/types";
@@ -53,7 +58,17 @@ type ViewerSnapshot = ViewerQueryState & {
 const DEFAULT_SQL = "SELECT * FROM data";
 const EMPTY_GRID: ResultViewState = { sorts: [], filters: {} };
 
-/** Coordinate query execution, saved-record actions, and active-view state. */
+/**
+ * `useSyncExternalStore`-compatible controller for one file or workbook viewer session.
+ *
+ * Tracks SQL drafts, executed snapshots, workbook datasets, grid/column layout,
+ * reading positions, and active saved views. Rejects overlapping mutations
+ * while an exclusive operation is active (and rejects record saves, shares,
+ * copies, or deletes during an active query run) with `{ status: "error" }`,
+ * while cancelling superseded runs with `{ status: "cancelled" }`. Validates
+ * inputs and optional `expectedRevision` checks (returning `{ status: "conflict" }`
+ * on stale revisions) before mutating state or calling the API.
+ */
 class ViewerController {
   private _state: ViewerSnapshot = {
     ...createViewerQueryState(DEFAULT_SQL),

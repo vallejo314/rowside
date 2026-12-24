@@ -1,3 +1,7 @@
+/**
+ * Coordinate-locked AG Grid cell preview for selecting worksheet rectangles in `WorkbookPicker`.
+ */
+
 import _ from "lodash";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AgGridReact } from "ag-grid-react";
@@ -16,7 +20,14 @@ const DEFAULT_PREVIEW_COLUMN: ColDef<PreviewRow> = {
   suppressMovable: true,
 };
 
-/** Keep source coordinates fixed while selecting a rectangle within the loaded window. */
+/**
+ * Render a bounded worksheet preview window and synchronize single-range cell selection.
+ *
+ * Clips `selectedRectangle` to `preview.rectangle` when highlighting in AG Grid
+ * and suppresses feedback loops during programmatic sync. Renders formula,
+ * error, and truncation indicators, disabling interaction via `inert` when
+ * `disabled`.
+ */
 function WorkbookGrid({
   preview,
   selectedRectangle,

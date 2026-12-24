@@ -18,7 +18,7 @@ from xlsxwriter import Workbook
 from xlsxwriter.exceptions import FileCreateError
 from xlsxwriter.xmlwriter import XMLwriter
 
-import rowside.data.xlsx_export as module
+from rowside.data import xlsx_export
 from rowside.data.xlsx_export import write_xlsx
 from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
 from rowside.domain.schema import Column
@@ -278,7 +278,7 @@ def test_accepts_exact_header_and_cell_limits(tmp_path: Path) -> None:
 
 
 def test_guards_streaming_cell_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(module, "MAX_EXCEL_CELLS", 3)
+    monkeypatch.setattr(xlsx_export, "MAX_EXCEL_CELLS", 3)
     columns = (Column(name="a", data_type="INTEGER"),)
     assert _export(tmp_path, columns, [(1,), (2,)])
     with pytest.raises(ExcelExportError) as caught:
@@ -289,7 +289,7 @@ def test_guards_streaming_cell_count(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 def test_guards_streaming_content_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     columns = (Column(name="a", data_type="INTEGER"),)
-    monkeypatch.setattr(module, "MAX_EXCEL_CONTENT_BYTES", 5)
+    monkeypatch.setattr(xlsx_export, "MAX_EXCEL_CONTENT_BYTES", 5)
     assert _export(tmp_path, columns, [("雪",), (1,)])
     with pytest.raises(ExcelExportError) as caught:
         _export(tmp_path, columns, [("雪",), (12,)])
@@ -311,7 +311,7 @@ def test_output_quota_and_repeated_failures_leave_no_scratch_files(tmp_path: Pat
 
 def test_bounded_file_never_writes_past_quota_even_after_seek() -> None:
     output = io.BytesIO()
-    bounded = module._BoundedFile(output, 5)
+    bounded = xlsx_export._BoundedFile(output, 5)
     bounded.write(b"12345")
     bounded.seek(0)
     bounded.write(b"abc")
@@ -322,14 +322,14 @@ def test_bounded_file_never_writes_past_quota_even_after_seek() -> None:
 
 
 def test_exact_zip_size_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    workbook_class = module._Workbook
+    workbook_class = xlsx_export._Workbook
 
     def fixed_workbook(output: object, options: dict[str, object]) -> Workbook:
         workbook = workbook_class(output, options)
         workbook.set_properties({"created": datetime(2026, 10, 17, tzinfo=UTC)})
         return workbook
 
-    monkeypatch.setattr(module, "_Workbook", fixed_workbook)
+    monkeypatch.setattr(xlsx_export, "_Workbook", fixed_workbook)
     columns = (Column(name="a", data_type="INTEGER"),)
     content = _export(tmp_path, columns, [(1,)])
     assert write_xlsx(

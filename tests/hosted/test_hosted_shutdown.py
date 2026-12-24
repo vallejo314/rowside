@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-import rowside.hosted.app as app_module
+from rowside.hosted import app as hosted_app
 from rowside.hosted.db_query_api import DatabaseWorkerClient
 from rowside.hosted.query_manager import HostedQueryManager, PrivateWorkerClient
 from rowside.viewer_state.store import ViewerStateStore
@@ -28,9 +28,9 @@ def test_shutdown_attempts_every_resource_and_reports_both_failures(
     database.aclose = AsyncMock(side_effect=ValueError("database pool failed"))
     store = Mock(spec=ViewerStateStore)
     store.close = AsyncMock()
-    monkeypatch.setattr(app_module, "HostedQueryManager", lambda *_args: manager)
-    monkeypatch.setattr(app_module, "ViewerStateStore", lambda *_args: store)
-    app = app_module.create_hosted_app(
+    monkeypatch.setattr(hosted_app, "HostedQueryManager", lambda *_args: manager)
+    monkeypatch.setattr(hosted_app, "ViewerStateStore", lambda *_args: store)
+    app = hosted_app.create_hosted_app(
         HostedPilotConfigFactory.build(oauth_database=tmp_path / "oauth.sqlite3", private_file_root=tmp_path / "files"),
         supervisor_client=Mock(spec=PrivateWorkerClient),
         database_client=database,
@@ -56,9 +56,9 @@ def test_cleanup_cancellation_still_closes_remaining_resources(tmp_path: Path, m
     database.aclose = AsyncMock()
     store = Mock(spec=ViewerStateStore)
     store.close = AsyncMock()
-    monkeypatch.setattr(app_module, "HostedQueryManager", lambda *_args: manager)
-    monkeypatch.setattr(app_module, "ViewerStateStore", lambda *_args: store)
-    app = app_module.create_hosted_app(
+    monkeypatch.setattr(hosted_app, "HostedQueryManager", lambda *_args: manager)
+    monkeypatch.setattr(hosted_app, "ViewerStateStore", lambda *_args: store)
+    app = hosted_app.create_hosted_app(
         HostedPilotConfigFactory.build(oauth_database=tmp_path / "oauth.sqlite3", private_file_root=tmp_path / "files"),
         supervisor_client=Mock(spec=PrivateWorkerClient),
         database_client=database,
@@ -90,9 +90,9 @@ def test_repeated_cancellation_does_not_interrupt_hosted_shutdown(
         database.aclose = AsyncMock()
         store = Mock(spec=ViewerStateStore)
         store.close = AsyncMock()
-        monkeypatch.setattr(app_module, "HostedQueryManager", lambda *_args: manager)
-        monkeypatch.setattr(app_module, "ViewerStateStore", lambda *_args: store)
-        app = app_module.create_hosted_app(
+        monkeypatch.setattr(hosted_app, "HostedQueryManager", lambda *_args: manager)
+        monkeypatch.setattr(hosted_app, "ViewerStateStore", lambda *_args: store)
+        app = hosted_app.create_hosted_app(
             HostedPilotConfigFactory.build(
                 oauth_database=tmp_path / "oauth.sqlite3", private_file_root=tmp_path / "files"
             ),

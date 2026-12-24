@@ -8,8 +8,8 @@ import duckdb
 import pytest
 import xlsxwriter
 
-import rowside.data.excel.archive as archive_module
-import rowside.data.excel.openpyxl_reader as reader_module
+from rowside.data.excel import archive as excel_archive
+from rowside.data.excel import openpyxl_reader
 from rowside.data.excel.coordinates import parse_rectangle
 from rowside.data.excel.openpyxl_reader import OpenpyxlExcelReader
 from rowside.demo.fixtures.workbook import write_example_workbook
@@ -24,9 +24,9 @@ def test_expanded_size_admission_happens_before_loading_openpyxl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = write_example_workbook(tmp_path / "large.xlsx")
-    monkeypatch.setattr(archive_module, "_MAX_EXPANDED_BYTES", 100)
+    monkeypatch.setattr(excel_archive, "_MAX_EXPANDED_BYTES", 100)
     loader = Mock(side_effect=AssertionError("Workbook loading must follow archive admission"))
-    monkeypatch.setattr(reader_module, "load_workbook", loader)
+    monkeypatch.setattr(openpyxl_reader, "load_workbook", loader)
     with duckdb.connect() as connection, pytest.raises(WorkbookError, match="expanded-size"):
         OpenpyxlExcelReader(path, connection)
     loader.assert_not_called()
@@ -59,7 +59,7 @@ def test_unsupported_packages_are_rejected(tmp_path: Path, case: str) -> None:
 
 def test_registry_capacity_rejection_keeps_existing_datasets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = write_example_workbook(tmp_path / "selections.xlsx")
-    monkeypatch.setattr(reader_module, "MAX_DATASETS", 1)
+    monkeypatch.setattr(openpyxl_reader, "MAX_DATASETS", 1)
     with duckdb.connect() as connection:
         reader = OpenpyxlExcelReader(path, connection)
         try:
@@ -135,7 +135,7 @@ def test_shared_string_limits_follow_content_type_when_the_part_is_renamed(
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         for name, value in parts.items():
             archive.writestr(name, value)
-    monkeypatch.setattr(archive_module, "_MAX_SHARED_STRING_ITEMS", 2)
+    monkeypatch.setattr(excel_archive, "_MAX_SHARED_STRING_ITEMS", 2)
     with duckdb.connect() as connection, pytest.raises(WorkbookError, match="item limit"):
         OpenpyxlExcelReader(path, connection)
 

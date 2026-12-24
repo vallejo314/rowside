@@ -6,6 +6,7 @@ catalog budgets with `defusedxml` before `openpyxl` opens the workbook.
 """
 
 import posixpath
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -13,7 +14,6 @@ from pathlib import Path
 from typing import IO, Literal
 from xml.etree.ElementTree import Element
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
-from zlib import error as zlib_error
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import iterparse
@@ -253,7 +253,7 @@ def workbook_errors() -> Iterator[None]:
     except (
         BadZipFile,
         NotImplementedError,
-        zlib_error,
+        zlib.error,
         KeyError,
         IndexError,
         OverflowError,

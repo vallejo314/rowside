@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-import rowside.worker.supervisor.manager as supervisor_module
 from rowside.domain.excel_export import ExcelExportError, ExcelExportReason
 from rowside.domain.export import ExportFormat
 from rowside.domain.query_errors import UnknownSqlSnapshotError
@@ -44,6 +43,7 @@ from rowside.worker.errors import (
     UnknownSupervisorSessionError,
     WorkerTimeoutError,
 )
+from rowside.worker.supervisor import manager as supervisor_manager
 from rowside.worker.supervisor.api import create_supervisor_app
 from rowside.worker.supervisor.manager import WorkerSupervisor
 from tests.factories.row_block import EmptyRowBlockFactory
@@ -386,7 +386,7 @@ def test_supervisor_rejects_untrusted_source_keys(tmp_path: Path, source_key: st
 def test_workbook_deadline_includes_waiting_for_the_shared_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(supervisor_module, "WORKBOOK_PREVIEW_TIMEOUT", 0.01)
+    monkeypatch.setattr(supervisor_manager, "WORKBOOK_PREVIEW_TIMEOUT", 0.01)
     source = tmp_path / ("a" * 32) / "source"
     source.parent.mkdir()
     source.write_bytes(b"source")
@@ -411,7 +411,7 @@ def test_workbook_deadline_includes_waiting_for_the_shared_worker(
 def test_query_deadlines_include_queue_time_without_dispatching(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
-    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(supervisor_manager, "DEFAULT_TIMEOUT_SECONDS", 0.01)
     _source(tmp_path, "a" * 32)
     worker = _FakeWorker(tmp_path / ("a" * 32) / "source", ParquetReader())
     supervisor = WorkerSupervisor(
@@ -468,7 +468,7 @@ def test_query_deadlines_include_queue_time_without_dispatching(
 def test_export_outlasts_the_ordinary_budget_and_allows_subsequent_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(supervisor_manager, "DEFAULT_TIMEOUT_SECONDS", 0.01)
     _source(tmp_path, "a" * 32)
     worker = _FakeWorker(tmp_path / ("a" * 32) / "source", ParquetReader())
     began = asyncio.Event()
@@ -506,8 +506,8 @@ def test_export_outlasts_the_ordinary_budget_and_allows_subsequent_requests(
 
 
 def test_workbook_apply_query_outlasts_the_ordinary_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
-    monkeypatch.setattr(supervisor_module, "WORKBOOK_IMPORT_TIMEOUT", 1.0)
+    monkeypatch.setattr(supervisor_manager, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(supervisor_manager, "WORKBOOK_IMPORT_TIMEOUT", 1.0)
     _source(tmp_path, "a" * 32)
     worker = _FakeWorker(tmp_path / ("a" * 32) / "source", ParquetReader())
     began = asyncio.Event()
@@ -558,7 +558,7 @@ def test_workbook_apply_query_outlasts_the_ordinary_budget(tmp_path: Path, monke
 def test_dispatched_request_still_stops_its_worker_on_interruption(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool
 ) -> None:
-    monkeypatch.setattr(supervisor_module, "DEFAULT_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(supervisor_manager, "DEFAULT_TIMEOUT_SECONDS", 0.01)
     source = _source(tmp_path, "a" * 32)
     worker = ContainerWorkerSession(source, image="synthetic:unused")
     worker._ready = True

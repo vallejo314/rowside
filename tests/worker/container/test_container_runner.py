@@ -39,8 +39,7 @@ from rowside.worker.errors import (
     WorkerTimeoutError,
 )
 from rowside.worker.protocol import MAX_RESPONSE_BYTES, WorkerErrorResponse
-from tests.worker.async_helpers import finish_test_task as _finish_test_task
-from tests.worker.async_helpers import wait_for_task_event as _wait_for_task_event
+from tests.worker.async_helpers import finish_test_task, wait_for_task_event
 
 _SLOW_QUERY = QueryRowRequest(sql="SELECT sum(random()) FROM range(10000000000)", start_row=0, end_row=1)
 
@@ -644,13 +643,13 @@ def test_cancelled_close_still_removes_container(
         monkeypatch.setattr(session._lifecycle, "_cleanup", delayed_cleanup)
         closing = asyncio.create_task(session.close())
         try:
-            await _wait_for_task_event(closing, started)
+            await wait_for_task_event(closing, started)
             closing.cancel()
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await closing
         finally:
-            await _finish_test_task(closing, release)
+            await finish_test_task(closing, release)
         _assert_removed(name)
 
     asyncio.run(exercise())
@@ -703,13 +702,13 @@ def test_cancelled_start_removes_container_before_create_assignment(
         monkeypatch.setattr(DockerContainers, "create", delayed_create)
         starting = asyncio.create_task(session.start())
         try:
-            await _wait_for_task_event(starting, spawned)
+            await wait_for_task_event(starting, spawned)
             starting.cancel()
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await starting
         finally:
-            await _finish_test_task(starting, release)
+            await finish_test_task(starting, release)
         _assert_removed(session.container_name)
 
     asyncio.run(exercise())
@@ -763,11 +762,11 @@ def test_stalled_create_respects_startup_deadline_and_reconciles_late_container(
         monkeypatch.setattr(session._lifecycle, "_remove_container", intermittent_remove)
         starting = asyncio.create_task(session.start())
         try:
-            await _wait_for_task_event(starting, spawned)
+            await wait_for_task_event(starting, spawned)
             with pytest.raises(WorkerTimeoutError, match="did not start"):
                 await asyncio.wait_for(asyncio.shield(starting), 10)
         finally:
-            await _finish_test_task(starting, release)
+            await finish_test_task(starting, release)
         assert session._lifecycle._create_task is not None
         await session._lifecycle._create_task
         await asyncio.sleep(0)
@@ -813,7 +812,7 @@ def test_task_readiness_wait_propagates_failure_before_the_event() -> None:
 
         pending = asyncio.create_task(fail())
         with pytest.raises(RuntimeError, match="Synthetic startup failure"):
-            await _wait_for_task_event(pending, asyncio.Event())
+            await wait_for_task_event(pending, asyncio.Event())
 
     asyncio.run(exercise())
 
@@ -839,7 +838,7 @@ def test_task_readiness_wait_rejects_completion_without_the_event() -> None:
     async def exercise() -> None:
         pending = asyncio.create_task(asyncio.sleep(0))
         with pytest.raises(AssertionError, match="before signaling"):
-            await _wait_for_task_event(pending, asyncio.Event())
+            await wait_for_task_event(pending, asyncio.Event())
 
     asyncio.run(exercise())
 

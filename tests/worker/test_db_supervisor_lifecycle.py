@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-import rowside.worker.db_supervisor as db_supervisor
 from rowside.domain.db_resource import DatabaseResourceRegistry
+from rowside.worker import db_supervisor
 from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse
 from rowside.worker.db_supervisor import DatabaseWorkerSupervisor

@@ -11,7 +11,7 @@ import pytest
 from aiodocker.exceptions import DockerError
 from aiodocker.stream import Message, Stream
 
-import rowside.worker.db_container as db_container
+from rowside.worker import db_container
 from rowside.worker.container.runtime import DOCKER_STDOUT_STREAM
 from rowside.worker.db_container import DatabaseContainerSession
 from rowside.worker.db_protocol import DatabaseWorkerRequest, DatabaseWorkerResponse

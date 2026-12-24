@@ -6,8 +6,8 @@ from typing import Any, cast
 from unittest.mock import Mock
 from uuid import UUID
 
-import pymysql
 import pytest
+from pymysql.connections import Connection
 from pymysql.constants import FIELD_TYPE
 
 from rowside.data.db_snapshot import DatabaseSnapshotStore
@@ -64,7 +64,7 @@ def test_starrocks_snapshot_preserves_large_int_decimal_unicode_and_null() -> No
     first = RowRequest(start_row=0, end_row=10)
     try:
         result_id = materialize_starrocks_read(
-            cast(pymysql.connections.Connection, connection),
+            cast(Connection, connection),
             "SELECT number, amount, note FROM orders",
             database="rowside_demo",
             owner="session",
@@ -90,7 +90,7 @@ def test_starrocks_guard_marker_rejects_oversized_cells_before_publish() -> None
     try:
         with pytest.raises(SqlSnapshotTooLargeError, match="cell over"):
             materialize_starrocks_read(
-                cast(pymysql.connections.Connection, connection),
+                cast(Connection, connection),
                 "SELECT * FROM orders",
                 database="rowside_demo",
                 owner="session",
@@ -109,7 +109,7 @@ def test_starrocks_snapshot_publishes_exact_row_limit_in_order(monkeypatch: pyte
     last = RowRequest(start_row=9_998, end_row=10_000)
     try:
         result_id = materialize_starrocks_read(
-            cast(pymysql.connections.Connection, connection),
+            cast(Connection, connection),
             "SELECT number, amount, note FROM orders",
             database="rowside_demo",
             owner="session",
@@ -134,7 +134,7 @@ def test_starrocks_snapshot_discards_rows_after_late_limit_failure(monkeypatch: 
     try:
         with pytest.raises(SqlSnapshotTooLargeError, match="more than 10,000 rows"):
             materialize_starrocks_read(
-                cast(pymysql.connections.Connection, connection),
+                cast(Connection, connection),
                 "SELECT number, amount, note FROM orders",
                 database="rowside_demo",
                 owner="session",
@@ -172,7 +172,7 @@ def test_starrocks_deadline_rejects_rows_before_and_after_a_flush(
     try:
         with pytest.raises(DatabaseQueryInterruptedError, match="deadline"):
             materialize_starrocks_read(
-                cast(pymysql.connections.Connection, connection),
+                cast(Connection, connection),
                 "SELECT number, amount, note FROM orders",
                 database="rowside_demo",
                 owner="session",
@@ -199,7 +199,7 @@ def test_starrocks_snapshot_discards_flushed_rows_when_total_bytes_exceed_limit(
     try:
         with pytest.raises(SqlSnapshotTooLargeError, match="Result exceeds 16 MiB"):
             materialize_starrocks_read(
-                cast(pymysql.connections.Connection, connection),
+                cast(Connection, connection),
                 "SELECT number, amount, note FROM orders",
                 database="rowside_demo",
                 owner="session",
@@ -219,7 +219,7 @@ def test_starrocks_snapshot_publishes_empty_result() -> None:
     first = RowRequest(start_row=0, end_row=1)
     try:
         result_id = materialize_starrocks_read(
-            cast(pymysql.connections.Connection, _Connection(())),
+            cast(Connection, _Connection(())),
             "SELECT number, amount, note FROM orders WHERE FALSE",
             database="rowside_demo",
             owner="session",
@@ -241,7 +241,7 @@ def test_starrocks_guard_marker_rejects_oversized_rows_before_publish() -> None:
     try:
         with pytest.raises(SqlSnapshotTooLargeError, match="row over"):
             materialize_starrocks_read(
-                cast(pymysql.connections.Connection, connection),
+                cast(Connection, connection),
                 "SELECT * FROM orders",
                 database="rowside_demo",
                 owner="session",

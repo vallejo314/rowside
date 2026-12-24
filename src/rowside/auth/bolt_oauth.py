@@ -1,4 +1,9 @@
-"""Configure Bolt's OAuth flow for per-user Slack file access."""
+"""Per-user Slack Bolt OAuth setup and token lookup for `files:read` grants.
+
+Configures Bolt's local SQLite OAuth flow (`create_bolt_user_oauth`,
+`BoltUserOAuth`, `oauth_response_headers`) and filters temporary authorization
+codes out of Bolt's exchange-failure logs.
+"""
 
 import logging
 from pathlib import Path
@@ -33,11 +38,16 @@ class BoltUserOAuth:
         self._origin = _validated_origin(viewer_origin)
 
     async def auth_url_for(self, opened: WorkObjectOpen) -> str:
-        """Send the clicking user to Bolt's installation route for their team."""
+        """Build the `/slack/install?team=<team_id>` authorization URL for `opened`."""
         return f"{self._origin}{self.flow.install_path}?{urlencode({'team': opened.team_id})}"
 
     async def user_token_for(self, team_id: str, user_id: str) -> str | None:
-        """Find a user grant stored by Bolt for this workspace and actor."""
+        """Return the stored user token for `(team_id, user_id)` if it includes `files:read`.
+
+        Looks up workspace-only (non-enterprise) Bolt installations and verifies
+        that the stored `team_id`, `user_id`, and `files:read` scope all match,
+        returning `None` otherwise.
+        """
         installation = await self.flow.settings.installation_store.async_find_installation(
             enterprise_id=None,
             team_id=team_id,
@@ -86,18 +96,32 @@ def create_bolt_user_oauth(
     slack_client: AsyncWebClient | None = None,
     max_pending_states: int = DEFAULT_MAX_PENDING_OAUTH_STATES,
 ) -> BoltUserOAuth:
-    """Set up Bolt's OAuth handshake and SQLite stores for a local pilot.
+    """Configure Bolt's `files:read` OAuth flow backed by local SQLite stores.
+
+    Configures `/slack/install` (direct redirect; install page disabled) and
+    `/slack/oauth_redirect` with a 600-second state TTL and a log filter that
+    strips temporary OAuth codes from exchange-failure messages. Rejects grants
+    missing `files:read` before saving; successful callbacks redirect (303) to
+    `/slack/auth/complete` so the temporary code leaves the browser URL, and
+    failures return a generic HTTP 400.
 
     Args:
-        client_id: Slack app client ID.
-        client_secret: Slack app client secret, kept on the API host.
-        viewer_origin: HTTPS origin registered for the OAuth redirect.
-        database: Private SQLite path for OAuth state and installation data.
-        slack_client: Optional client for Slack OAuth API calls.
-        max_pending_states: Maximum live OAuth states accepted in this process.
+        client_id: Slack app client ID (must be non-empty).
+        client_secret: Slack app client secret, kept on the API host (must be
+            non-empty).
+        viewer_origin: Plain HTTPS origin (default port 443, no non-root path,
+            query, fragment, or credentials) used for the OAuth redirect.
+        database: SQLite file path for OAuth state and installations; its
+            parent directory must already exist.
+        slack_client: Optional `AsyncWebClient` override for OAuth API calls.
+        max_pending_states: Positive cap on concurrent pending OAuth states.
 
     Returns:
-        Bolt OAuth flow with Work Object token lookup helpers.
+        Configured `BoltUserOAuth` wrapper with Work Object lookup helpers.
+
+    Raises:
+        ValueError: If `viewer_origin`, client credentials, `database.parent`,
+            or `max_pending_states` is invalid.
     """
     origin = _validated_origin(viewer_origin)
     if not client_id or not client_secret:
@@ -129,7 +153,7 @@ def create_bolt_user_oauth(
 
 
 def oauth_response_headers() -> dict[str, str]:
-    """Return fresh privacy headers for an OAuth response."""
+    """Return a fresh `Cache-Control: no-store` and `Referrer-Policy: no-referrer` dict."""
     return {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 

@@ -1,4 +1,10 @@
-"""Exchange signed one-time launches for scoped viewer sessions."""
+"""Process-local launch tickets, short-lived bearer sessions, and identity records.
+
+`ViewerSessions` issues HMAC-signed one-time Work Object launch tickets and
+exchanges them for bearer tokens stored only by SHA-256 digest. Also exports
+`ViewerSessionIdentity`, `DatabaseSessionIdentity`, `launch_reference`,
+lifetime and cache defaults, and session or launch error types.
+"""
 
 import hashlib
 import hmac
@@ -68,10 +74,12 @@ class _ActiveSession:
 
 
 class ViewerSessions:
-    """Keep launch tickets and bearer sessions in process-local caches.
+    """In-memory launch ticket and bearer session store backed by bounded `TTLCache`s.
 
-    Callers must check file access with the Slack user's token before issuing a
-    ticket. Multi-replica hosting requires shared state.
+    All operations synchronize behind a threading lock and store active
+    sessions keyed by the bearer token's SHA-256 digest rather than raw tokens.
+    Callers must verify Slack file or database access before calling
+    `issue_launch`. Multi-replica deployments require shared session state.
     """
 
     def __init__(
@@ -120,17 +128,22 @@ class ViewerSessions:
         )
 
     def issue_launch(self, scope: ViewerScope | DatabaseViewerScope, launch: ViewerLaunchContext | None = None) -> str:
-        """Issue a signed opaque ticket after the caller checks source access.
+        """Issue an HMAC-SHA256 signed one-time ticket after the caller checks access.
+
+        Prunes expired tickets first, then encodes `v1.<nonce>.<expires_at>.<sig>`
+        and records the pending launch until `exchange` consumes it or it
+        expires.
 
         Args:
             scope: Slack user and file or database source whose access was checked.
             launch: Verified message destination and optional shared-view target.
 
         Returns:
-            An HMAC-signed, one-time ticket for the Work Object preview URL.
+            Signed opaque ticket for the Work Object preview URL.
 
         Raises:
-            ViewerCapacityError: If the pending-ticket cache is full.
+            ViewerCapacityError: If the pending-ticket cache is still full
+                after pruning expired entries.
         """
         with self._lock:
             now = self._wall_clock()
@@ -189,10 +202,11 @@ class ViewerSessions:
             return self._pending_launch(nonce, expiration, self._wall_clock()).scope
 
     def authenticate(self, session_token: str) -> ViewerScope:
-        """Return the assigned scope of a live bearer session.
+        """Return the `ViewerScope` of a live file-viewer bearer session.
 
         Raises:
-            InvalidViewerSessionError: If the token is absent, expired, or revoked.
+            InvalidViewerSessionError: If the token is absent, expired,
+                revoked, or belongs to a database session.
         """
         identity = self.authenticate_identity(session_token)
         if not isinstance(identity, ViewerSessionIdentity):
@@ -200,7 +214,12 @@ class ViewerSessions:
         return identity.scope
 
     def authenticate_identity(self, session_token: str) -> ViewerSessionIdentity | DatabaseSessionIdentity:
-        """Return a live launch's ID and its checked worker scope."""
+        """Authenticate `session_token` and return its file or database session identity.
+
+        `session_id` is the token's 64-hex SHA-256 digest. Raises
+        `InvalidViewerSessionError` if the token is empty, over 128 chars,
+        unknown, or expired (removing the expired entry).
+        """
         with self._lock:
             key, session = self._active_session(session_token)
             if isinstance(session.scope, DatabaseViewerScope):
@@ -270,7 +289,7 @@ class ViewerSessions:
 
 
 def launch_reference(ticket: str) -> str:
-    """Identify a launch without exposing a credential that grants access."""
+    """Return the 64-hex SHA-256 digest of `ticket` to scope recovery cookies without exposing it."""
     return _token_digest(ticket)
 
 

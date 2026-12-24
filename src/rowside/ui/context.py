@@ -1,4 +1,8 @@
-"""Slack identifiers carried between interaction requests."""
+"""Typed Slack channel ID and message timestamp models for modal interactions.
+
+Defines `SlackChannelId`, `SlackMessageTs`, and `SourceContext` so non-empty
+channel and message identifiers pass unchanged across Slack modal submissions.
+"""
 
 from typing import NewType
 

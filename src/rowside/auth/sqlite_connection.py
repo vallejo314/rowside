@@ -1,4 +1,9 @@
-"""Close OAuth operation connections after SQLite finishes their transaction."""
+"""Auto-closing `sqlite3.Connection` subclass (`ClosingSQLiteConnection`) for OAuth stores.
+
+Python's default `sqlite3.Connection.__exit__` commits or rolls back a
+transaction without closing the connection; `ClosingSQLiteConnection` closes it
+in `finally` so per-operation SQLite connections don't leak file descriptors.
+"""
 
 from sqlite3 import Connection
 from types import TracebackType

@@ -1,4 +1,9 @@
-"""Mount Bolt's OAuth flow in the FastAPI service."""
+"""FastAPI router factory for Slack OAuth install, callback, and completion routes.
+
+`create_slack_oauth_router` mounts Bolt's install and callback handlers beside
+the static `/slack/auth/complete` page and applies `oauth_response_headers()`
+to Bolt responses and the completion page.
+"""
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
@@ -9,7 +14,20 @@ from rowside.auth.bolt_state_store import OAuthStateCapacityError
 
 
 def create_slack_oauth_router(oauth: BoltUserOAuth) -> APIRouter:
-    """Expose Bolt's installation and callback routes through FastAPI."""
+    """Build FastAPI routes for Bolt's install, OAuth callback, and completion pages.
+
+    - `GET <install_path>`: requires one `team` query param (`T[A-Z0-9]+`,
+      3-32 chars). Duplicate `team` params raise HTTP 400 and malformed or
+      missing values fail FastAPI validation with HTTP 422 (neither sets
+      privacy headers). `OAuthStateCapacityError` raises HTTP 503 with
+      `Retry-After: 1` and `Cache-Control: no-store`.
+    - `GET <redirect_uri_path>`: delegates to Bolt's callback handler.
+    - `GET /slack/auth/complete`: returns plain-text confirmation.
+
+    Applies `oauth_response_headers()` (`Cache-Control: no-store` and
+    `Referrer-Policy: no-referrer`) to all Bolt responses (including OAuth
+    callback failures) and `/slack/auth/complete`.
+    """
     router = APIRouter(tags=["slack-auth"])
 
     @router.get(oauth.flow.install_path)

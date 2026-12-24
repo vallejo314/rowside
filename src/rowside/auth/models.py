@@ -1,4 +1,9 @@
-"""Validated API payloads for viewer-session exchange."""
+"""Pydantic payloads for viewer launch exchange, session recovery, and capacity errors.
+
+`LaunchExchangeRequest` and `ViewerSessionCredentials` are frozen, forbid extra
+fields, and hide `ticket` and `token` from `repr` so credentials stay out of
+logs. `LaunchCapacityResponse` carries the HTTP 503 capacity body.
+"""
 
 from typing import Literal
 

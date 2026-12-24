@@ -1,4 +1,11 @@
-"""Expose one-time launch exchange, browser recovery, and bearer lookup."""
+"""FastAPI viewer-auth routes and bearer-session dependencies.
+
+Mounts one-time launch ticket exchange, cookie-backed browser recovery, and
+session inspection via `create_viewer_auth_router`, alongside FastAPI header
+helpers (`viewer_scope_from_authorization`, `viewer_identity_from_authorization`,
+`database_identity_from_authorization`, and
+`any_viewer_identity_from_authorization`).
+"""
 
 from datetime import UTC, datetime
 
@@ -23,16 +30,33 @@ _RESUME_COOKIE = "__Secure-rowside-session"
 def create_viewer_auth_router(
     sessions: ViewerSessions, *, prefix: str = "/api/viewer", viewer_origin: str | None = None
 ) -> APIRouter:
-    """Build launch exchange, browser recovery, and session lookup routes.
+    """Build launch-exchange, browser-recovery, and session-lookup routes.
+
+    Validates `viewer_origin` as a URL when set and mounts three routes:
+
+    - `POST /session`: consumes a one-time launch ticket (HTTP 401 if invalid
+      or expired; HTTP 503 with `Retry-After: 1` and `LaunchCapacityResponse`
+      on `ViewerCapacityError`, leaving the ticket unused). Sets
+      `Cache-Control: no-store` on 200 and 503 responses. When `viewer_origin`
+      is configured and matches `Origin`, sets a launch-scoped
+      `__Secure-rowside-session` cookie (`Secure`, `HttpOnly`, `SameSite=None`,
+      `Partitioned`) expiring at the session's original `expires_at`.
+    - `POST /session/{reference}/resume`: requires `viewer_origin` to be
+      configured and match `Origin` (HTTP 403 otherwise) and recovers the
+      session's bearer from the `__Secure-rowside-session` cookie without
+      extending expiry (HTTP 401 if expired or mismatched). Sets
+      `Cache-Control: no-store` on all handler responses (200, 401, 403).
+    - `GET /session`: returns the live `ViewerScope` or `DatabaseViewerScope`
+      for a valid bearer token with `Cache-Control: no-store`.
 
     Args:
-        sessions: Launch and session store; state is process-local.
+        sessions: Process-local launch and session store.
         prefix: Route prefix when mounted directly or inside a viewer sub-app.
-        viewer_origin: HTTPS origin allowed to establish and resume browser sessions.
-            Omit it to retain bearer-only launches.
+        viewer_origin: HTTPS origin allowed to set and use browser recovery
+            cookies. Omit for bearer-only launches.
 
     Returns:
-        Routes for one-time exchange, fixed-expiry recovery, and bearer-session scope.
+        FastAPI router exposing launch exchange, recovery, and scope lookup.
     """
     if viewer_origin is not None:
         viewer_origin = str(HttpUrl(viewer_origin)).rstrip("/")
@@ -98,16 +122,20 @@ def create_viewer_auth_router(
 
 
 def viewer_scope_from_authorization(authorization: str | None, sessions: ViewerSessions) -> ViewerScope:
-    """Require a bearer token before a viewer API uses its assigned worker scope.
+    """Authenticate a file-viewer bearer header and return its `ViewerScope`.
 
-    Raises:
-        HTTPException: If the header has no live bearer session.
+    Raises HTTP 401 (`WWW-Authenticate: Bearer`) when missing, malformed, or
+    expired, or HTTP 403 when the token belongs to a database session.
     """
     return viewer_identity_from_authorization(authorization, sessions).scope
 
 
 def viewer_identity_from_authorization(authorization: str | None, sessions: ViewerSessions) -> ViewerSessionIdentity:
-    """Require a bearer and return its launch identity with the worker scope."""
+    """Authenticate a file-viewer bearer header and return its full session identity.
+
+    Raises HTTP 401 on invalid or expired credentials, or HTTP 403 for database
+    sessions.
+    """
     identity = any_viewer_identity_from_authorization(authorization, sessions)
     if not isinstance(identity, ViewerSessionIdentity):
         raise HTTPException(status_code=403, detail="Viewer session belongs to another source type")
@@ -117,7 +145,11 @@ def viewer_identity_from_authorization(authorization: str | None, sessions: View
 def database_identity_from_authorization(
     authorization: str | None, sessions: ViewerSessions
 ) -> DatabaseSessionIdentity:
-    """Require a database-reader bearer instead of a file session."""
+    """Authenticate a database-viewer bearer header and return its session identity.
+
+    Raises HTTP 401 on invalid or expired credentials, or HTTP 403 for file
+    sessions.
+    """
     identity = any_viewer_identity_from_authorization(authorization, sessions)
     if not isinstance(identity, DatabaseSessionIdentity):
         raise HTTPException(status_code=403, detail="Viewer session belongs to another source type")
@@ -127,7 +159,11 @@ def database_identity_from_authorization(
 def any_viewer_identity_from_authorization(
     authorization: str | None, sessions: ViewerSessions
 ) -> ViewerSessionIdentity | DatabaseSessionIdentity:
-    """Authenticate a live bearer session for either source type."""
+    """Parse an `Authorization: Bearer <token>` header and authenticate either session kind.
+
+    Rejects missing headers, non-Bearer schemes, tokens containing spaces, or
+    unknown and expired sessions with HTTP 401 and `WWW-Authenticate: Bearer`.
+    """
     if authorization is None:
         raise HTTPException(status_code=401, detail="Viewer session required", headers={"WWW-Authenticate": "Bearer"})
     scheme, separator, token = authorization.partition(" ")

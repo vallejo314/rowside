@@ -1,4 +1,10 @@
-"""Bound Bolt's process-local SQLite OAuth state records."""
+"""Bounded process-local SQLite OAuth state store for Slack Bolt.
+
+`BoundedSQLiteOAuthStateStore` prunes expired states, caps pending
+authorizations at `DEFAULT_MAX_PENDING_OAUTH_STATES` (1024, raising
+`OAuthStateCapacityError` when full), serializes issuance and consumption, and
+strips state tokens from Slack SDK log lines.
+"""
 
 import asyncio
 import logging
@@ -37,9 +43,14 @@ class OAuthStateCapacityError(RuntimeError):
 
 
 class BoundedSQLiteOAuthStateStore(SQLite3OAuthStateStore):
-    """Prune expired states and cap new state issuance within one process.
+    """Prune expired OAuth states and cap pending issuance within one process.
 
-    Multiple processes need a shared store with an atomic admission limit.
+    Rejects `max_pending < 1` (`ValueError`) and uses `ClosingSQLiteConnection`
+    for every `self.connect()` operation. Serializes `issue` and `consume`
+    behind one lock so concurrent callbacks cannot double-consume a state;
+    `async_issue` and `async_consume` offload both methods via
+    `asyncio.to_thread`. Multiple API processes require a shared store with
+    atomic admission limits.
     """
 
     def __init__(self, *, database: str, expiration_seconds: int, max_pending: int) -> None:

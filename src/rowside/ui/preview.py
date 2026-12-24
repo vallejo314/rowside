@@ -1,4 +1,9 @@
-"""Format supplied query rows and file metadata for Slack."""
+"""Slack Block Kit table preview formatter and display budgets.
+
+`render_preview` formats query rows within `MAX_ROWS` (50), `MAX_COLUMNS` (10),
+`MAX_CELL_CHARS` (120), `TABLE_CHAR_BUDGET` (19,000), and `SCHEMA_CHAR_BUDGET`
+(2,800) so messages stay under Slack's Block Kit text and table limits.
+"""
 
 import math
 from collections.abc import Sequence
@@ -39,7 +44,13 @@ def render_preview(
 ) -> dict[str, object]:
     """Build a Slack message with file information and a bounded result table.
 
-    Rows retain the supplied order when display limits are applied.
+    Retains row order while enforcing `MAX_ROWS`, `MAX_COLUMNS`,
+    `MAX_CELL_CHARS`, `TABLE_CHAR_BUDGET`, and `SCHEMA_CHAR_BUDGET`. Neutralizes
+    newlines, backticks, and `&`/`<`/`>` in filenames and schema entries,
+    formats integers beyond `MAX_SAFE_JSON_INTEGER` and non-finite floats as
+    `raw_text`, and replaces empty strings with a non-breaking space for Slack
+    table cells. `title`, `description`, and `row_label` are interpolated as-is
+    without escaping or clipping, so callers must pass trusted, bounded text.
 
     Args:
         file_info: Source-file information and full schema.
@@ -51,10 +62,11 @@ def render_preview(
         row_label: Phrase describing the displayed rows in the scope and fallback text.
 
     Returns:
-        A Slack message payload with bounded blocks and fallback text.
+        Slack message payload with `text` fallback and Block Kit `blocks`.
 
     Raises:
-        ValueError: If selected columns are duplicated, invalid, or over the limit.
+        ValueError: If selected columns are duplicated, out of bounds, or over
+            `MAX_COLUMNS`.
     """
     indices = (
         tuple(range(min(len(query_result.columns), MAX_COLUMNS)))

@@ -1,4 +1,10 @@
-"""Run Bolt installation-store operations outside the HTTP event loop."""
+"""Thread-offloaded async SQLite installation store for Slack Bolt.
+
+`AsyncSQLiteInstallationStore` wraps `SQLite3InstallationStore` so lazy table
+initialization and async SQLite reads and writes run behind one lock on worker
+threads without blocking FastAPI's event loop, closing each connection on
+context exit.
+"""
 
 import asyncio
 import sqlite3
@@ -13,7 +19,14 @@ from rowside.auth.sqlite_connection import ClosingSQLiteConnection
 
 
 class AsyncSQLiteInstallationStore(SQLite3InstallationStore):
-    """Offload complete SQLite operations and serialize the SDK's lazy initialization."""
+    """Run Bolt's SQLite installation store off the event loop under one process-local lock.
+
+    Uses `ClosingSQLiteConnection` so every `with self.connect()` block closes
+    its SQLite connection after committing or rolling back. Only the
+    `async_save*` and `async_find*` methods acquire the process-local lock and
+    offload work via `asyncio.to_thread`; inherited sync methods from
+    `SQLite3InstallationStore` bypass the lock.
+    """
 
     def __init__(self, *, database: str, client_id: str) -> None:
         """Keep one operation lock for this process-local store."""

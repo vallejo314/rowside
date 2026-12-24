@@ -1,4 +1,9 @@
-"""Serve the ticketed Work Object iframe and its public frontend assets."""
+"""Iframe HTML routes (`create_embed_router`) and static-asset app (`create_embed_assets_app`) for Slack embeds.
+
+Serves the built Vite frontend for `/embed/viewer` (inside Slack's Work Object
+iframe) and the public `/reader` landing page, enforces strict CSP policies,
+and logs sanitized CSP violation reports without recording launch URLs.
+"""
 
 import json
 import logging
@@ -47,7 +52,23 @@ class _CspReport(BaseModel):
 
 
 def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_origin: str) -> APIRouter:
-    """Serve viewer navigation without consuming its one-time launch ticket."""
+    """Build `/embed/viewer`, `/reader`, and `/embed/csp-report` routes.
+
+    Requires `frontend_dist / "index.html"` to exist at startup (raises
+    `FileNotFoundError` if the frontend hasn't been built).
+
+    - `GET /embed/viewer`: checks the launch ticket via `inspect_launch`
+      without consuming it, returning `index.html` with HTTP 200 if valid or
+      HTTP 403 so the frontend can show its expiry/recovery UI. Sends
+      `frame-ancestors` for Slack's desktop/mobile origins, `no-store`, and
+      `no-referrer`.
+    - `GET /reader`: serves `index.html` as a public landing page with
+      `connect-src 'none'` and `frame-ancestors 'none'`.
+    - `POST /embed/csp-report`: caps bodies at 16 KiB (HTTP 413), ignores
+      invalid payloads with 204, and logs only the validated directive,
+      origin-only `blocked_origin` (paths/queries/credentials stripped), and
+      disposition.
+    """
     index = frontend_dist / "index.html"
     if not index.is_file():
         raise FileNotFoundError("Build the frontend before serving the Slack iframe")
@@ -123,7 +144,11 @@ def create_embed_router(sessions: ViewerSessions, frontend_dist: Path, viewer_or
 
 
 def create_embed_assets_app(frontend_dist: Path) -> ASGIApp:
-    """Allow Slack's opaque-origin iframe to load the Vite module bundle."""
+    """Serve `frontend_dist / "assets"` with read-only CORS for Slack's opaque iframe.
+
+    Allows `GET` requests from `allow_origins=["null"]` without credentials so
+    sandboxed Slack iframes can fetch Vite ES module chunks and stylesheets.
+    """
     return CORSMiddleware(
         StaticFiles(directory=frontend_dist / "assets"),
         allow_origins=["null"],

@@ -1,4 +1,8 @@
-"""List configured database resources for a signed Slack reader launch."""
+"""FastAPI router (`create_database_resource_router`) and response model (`DatabaseLaunch`) for database discovery.
+
+Lists the database resources granted to a signed viewer session and resolves
+shared database Work Object cards after rechecking current resource grants.
+"""
 
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel
@@ -27,7 +31,19 @@ def create_database_resource_router(
     prefix: str = "/api/viewer",
     store: ViewerStateStore | None = None,
 ) -> APIRouter:
-    """Expose only the IDs and names granted to this database-reader session."""
+    """Build `/database/resources` and `/database/launch` routes for database sessions.
+
+    Sets `Cache-Control: no-store` on successful responses. `/database/resources`
+    returns granted resource metadata (`id`, `label`, `kind`) from `registry`
+    without opening a database connection.
+
+    `/database/launch` returns `DatabaseLaunch(launch=...)` with no
+    `initial_view` when `shared_view_id` or `store` is absent. Otherwise it
+    looks up `shared_view_id` in `store` and requires a `DatabaseSavedSource`
+    whose `resource_id` and `engine` still match a granted resource in
+    `registry` (returning HTTP 404 on missing/denied views, 500 on corrupt
+    stored data, or 503 if `store` is closed).
+    """
     router = APIRouter(prefix=prefix, tags=["database-resources"])
 
     @router.get("/database/resources")

@@ -1,4 +1,8 @@
-"""Load host-owned settings for the local hosted-flow pilot."""
+"""Uvicorn ASGI entrypoint (`create_app_from_env`) for the hosted Rowside API.
+
+Bootstraps `[API]` console logging and constructs the FastAPI app from
+environment variables supplied by the launcher (`scripts/hosted_demo.py`).
+"""
 
 import os
 from pathlib import Path
@@ -14,10 +18,13 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def create_app_from_env() -> FastAPI:
-    """Build the API from validated environment settings.
+    """Build the hosted FastAPI app from `os.environ`.
 
-    The launcher supplies fresh local signing and supervisor secrets. No
-    development credentials are read from a repository file here.
+    Configures `[API]` console logging, parses `HostedPilotConfig` against the
+    repository root, and serves built frontend assets from
+    `ROWSIDE_FRONTEND_DIST` (defaulting to `DEFAULT_FRONTEND_DIST`). The
+    launcher supplies runtime secrets and `--no-access-log`; no credentials are
+    read from repository files here.
     """
     configure_console_logging("API")
     config = hosted_config_from_env(os.environ, workspace_root=ROOT)

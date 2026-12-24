@@ -1,4 +1,9 @@
-"""Validate configuration for one hosted Slack workspace pilot."""
+"""Validated settings model (`HostedPilotConfig`) and env loader (`hosted_config_from_env`) for the hosted pilot.
+
+Wraps Slack tokens, signing keys, and supervisor bearer tokens in Pydantic
+secret types with `hide_input_in_errors=True` so credentials don't leak into
+reprs or validation errors.
+"""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,7 +17,12 @@ from rowside.settings import DEFAULT_OAUTH_DATABASE, DEFAULT_PRIVATE_FILE_ROOT, 
 
 
 class HostedPilotConfig(BaseModel):
-    """Hide credentials in repr output and rendered validation errors."""
+    """Frozen single-workspace settings for the hosted API.
+
+    Forbids unknown fields, hides input values in validation errors, and
+    requires `pending_export_mib >= worker_limits.max_export_mib` so the API's
+    download cache can always hold at least one full export.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -42,10 +52,18 @@ class HostedPilotConfig(BaseModel):
 
 
 def hosted_config_from_env(environ: Mapping[str, str], *, workspace_root: Path) -> HostedPilotConfig:
-    """Parse hosted settings without constructing clients or starting the application.
+    """Parse hosted settings from `environ` without creating clients or starting the app.
 
-    Configured paths retain their supplied form. The launcher resolves profile
-    paths before passing them to the entrypoint.
+    Reads required `SLACK_*` and `ROWSIDE_*` keys (decoding
+    `ROWSIDE_VIEWER_SIGNING_KEY_HEX` from hex) and applies `DEFAULT_*` fallbacks
+    for optional storage paths. Keeps configured paths as supplied; the launcher
+    resolves profile paths before invoking the entrypoint.
+
+    Raises:
+        KeyError: If a required environment variable is missing.
+        ValueError: If `ROWSIDE_VIEWER_SIGNING_KEY_HEX` is not valid hex, a
+            legacy `SPV_*` or web-demo env var is set, or Pydantic validation
+            fails (`ValidationError`).
     """
     return HostedPilotConfig.model_validate(
         {

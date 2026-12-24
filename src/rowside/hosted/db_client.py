@@ -1,4 +1,9 @@
-"""Call the private database supervisor through its loopback API."""
+"""Loopback HTTP client (`DatabaseSupervisorClient`) for the private database supervisor.
+
+Sends typed `DatabaseWorkerRequest` payloads with a shared bearer token, checks
+that responses match the initiating `request_id`, and delivers bounded
+cancellation requests when a caller times out or cancels.
+"""
 
 import asyncio
 import logging
@@ -18,7 +23,13 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class DatabaseSupervisorClient:
-    """Transport correlated database operations with a private bearer token."""
+    """HTTP client for correlated database worker requests over loopback.
+
+    Caps response bodies at `limits.max_response_bytes + 2048` and uses a
+    45-second timeout for normal operations or
+    `limits.export_timeout_seconds + TRANSPORT_MARGIN_SECONDS` for `"export"`.
+    Call `aclose` on shutdown to release the underlying HTTP pool.
+    """
 
     def __init__(
         self,
@@ -28,17 +39,30 @@ class DatabaseSupervisorClient:
         limits: WorkerLimits | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        """Require a plain loopback origin for the supervisor connection."""
+        """Create a loopback transport authenticated with `api_token`.
+
+        Raises `ValueError` if `base_url` is not a plain loopback HTTP origin
+        or `api_token` is shorter than 32 visible ASCII characters.
+        """
         self._limits = limits if limits is not None else WorkerLimits()
         self._max_response_bytes = self._limits.max_response_bytes + _RESPONSE_HEADROOM_BYTES
         self._transport = SupervisorTransport(base_url, api_token=api_token, transport=transport)
 
     async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
-        """Validate a correlated response and cancel interrupted executions.
+        """Send one database operation and verify its `request_id` in the reply.
 
-        Cancellation delivery is bounded and best effort. It may race request
-        admission, and a failed delivery does not replace the caller's timeout
-        or cancellation.
+        On caller `CancelledError` or a transport timeout (`WorkerTimeoutError`),
+        sends a best-effort 5-second `DELETE` cancellation to the supervisor
+        (shielded from repeated caller cancellation) before re-raising the
+        original error. An HTTP 504 from the supervisor raises
+        `WorkerTimeoutError` directly without sending a `DELETE` request.
+
+        Raises:
+            WorkerTimeoutError: On transport timeout or HTTP 504 from the
+                supervisor.
+            WorkerProcessError: On transport errors, oversized responses
+                (`WorkerOutputTooLargeError`), other non-200 status codes,
+                invalid response JSON, or a mismatched `request_id`.
         """
         try:
             response = await self._transport.send(

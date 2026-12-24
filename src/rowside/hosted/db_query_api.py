@@ -1,4 +1,10 @@
-"""Serve resource-scoped database results to authenticated viewers."""
+"""FastAPI router (`create_database_query_router`) and protocol (`DatabaseWorkerClient`) for database queries.
+
+Exposes catalog inspection, SQL execution, Table/JSON paging, filter value
+choices, and one-time export downloads for PostgreSQL and StarRocks resources.
+Every authenticated route rechecks the caller's resource grant in
+`DatabaseResourceRegistry` before calling the private supervisor.
+"""
 
 from typing import Annotated, Protocol
 from uuid import uuid4
@@ -43,7 +49,7 @@ class _ValueResult(BaseModel):
 
 
 class DatabaseWorkerClient(Protocol):
-    """Expose only the provisioned resource operation to the hosted API."""
+    """Minimal supervisor transport interface used by database query routes."""
 
     async def execute(self, resource_id: str, request: DatabaseWorkerRequest) -> DatabaseWorkerResponse:
         """Return a correlated private worker response."""
@@ -60,7 +66,21 @@ def create_database_query_router(
     limits: WorkerLimits | None = None,
     pending_export_mib: int = 32,
 ) -> APIRouter:
-    """Recheck grants on every source and result operation."""
+    """Build routes for database catalog, SQL queries, paging, and exports.
+
+    Mounts `/database/{resource_id}/catalog` and
+    `/database/query/{run,rows,json,values,export/{format},download/{format}/{ticket}}`.
+    All routes except the single-use download endpoint verify the database
+    bearer session and recheck `registry.require(...)` (returning HTTP 404 when
+    access is missing or revoked).
+
+    Query publication and pending export tickets are scoped per
+    `(session_id, resource_id)` so a newer run on one database supersedes older
+    runs on that same database (HTTP 409) without disrupting other resources in
+    the session. Worker errors map to structured `{"code", "message"}` HTTP
+    responses (403, 409, 410, 413, 422, 502, 503, 504), and download tickets
+    are single-use (HTTP 410 if expired or already redeemed).
+    """
     router = APIRouter(tags=["database-query"])
     limits = limits if limits is not None else WorkerLimits()
     downloads = ExportDownloadTickets(

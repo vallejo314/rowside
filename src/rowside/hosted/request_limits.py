@@ -1,4 +1,9 @@
-"""Bound viewer request bodies before FastAPI parses JSON or checks fields."""
+"""ASGI body-size limit middleware (`ViewerRequestLimitsMiddleware`) for viewer POST requests.
+
+Streams and counts raw request bytes against `MAX_SESSION_BODY_BYTES` (4 KiB)
+and `MAX_VIEWER_BODY_BYTES` (1 MiB) before FastAPI buffers or parses JSON so
+oversized payloads fail early with HTTP 413.
+"""
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -10,14 +15,22 @@ MAX_VIEWER_BODY_BYTES = 1024 * 1024
 
 
 class ViewerRequestLimitsMiddleware:
-    """Admit bounded POST bodies before the viewer router buffers or parses them."""
+    """Enforce raw byte caps on HTTP `POST` bodies mounted under `/api/viewer`.
+
+    Non-HTTP scopes and non-POST requests pass straight through. For `POST`
+    requests, strips `root_path` and caps `/session` at
+    `MAX_SESSION_BODY_BYTES` (4 KiB) and all other routes at
+    `MAX_VIEWER_BODY_BYTES` (1 MiB). Returns HTTP 413 with
+    `Cache-Control: no-store` as soon as a chunk exceeds the limit, or replays
+    the buffered body once to the downstream app.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
-        """Keep the viewer app behind its server-owned body budgets."""
+        """Wrap the viewer ASGI app with POST body byte limits."""
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Stop oversized streams without parsing or reflecting their contents."""
+        """Check POST body size while streaming, then replay or reject with 413."""
         if scope["type"] != "http" or scope["method"] != "POST":
             await self._app(scope, receive, send)
             return

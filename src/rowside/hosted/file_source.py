@@ -1,4 +1,10 @@
-"""Prepare one authorized Slack file for an isolated worker."""
+"""Slack file access check and private download helpers (`SlackFilePreparer`, `PreparedSlackFile`).
+
+Includes the `SlackFileDownload` protocol and `MissingSlackUserTokenError`.
+Downloads each authorized Slack file into a fresh `0o700` directory so the
+private supervisor can mount one read-only file per worker without sharing host
+paths.
+"""
 
 import logging
 import secrets
@@ -31,7 +37,12 @@ class MissingSlackUserTokenError(PermissionError):
 
 @dataclass(frozen=True)
 class PreparedSlackFile:
-    """Keep checked file metadata with its private worker-mount path."""
+    """Checked Slack file metadata paired with its private host-side mount path.
+
+    Omits `path` from `repr` so private filesystem paths stay out of logs.
+    `source_key` exposes only the random parent directory name to the
+    supervisor, and `metadata` returns the browser-safe `ViewerSourceInfo`.
+    """
 
     scope: ViewerScope
     filename: str
@@ -69,7 +80,7 @@ class PreparedSlackFile:
 
 
 class SlackFilePreparer:
-    """Recheck a viewer's Slack access before writing a private source copy."""
+    """Verify a viewer's Slack access and download a bounded private file copy."""
 
     def __init__(
         self,
@@ -79,26 +90,30 @@ class SlackFilePreparer:
         user_client_factory: UserClientFactory = AsyncWebClient,
         download: SlackFileDownload = download_slack_file_async,
     ) -> None:
-        """Keep the private root and injected Slack access clients."""
+        """Store the resolved private-file root and injected Slack access helpers."""
         self._root = root.resolve()
         self._user_token_for = user_token_for
         self._user_client_factory = user_client_factory
         self._download = download
 
     async def prepare(self, scope: ViewerScope) -> PreparedSlackFile:
-        """Check user/file identity, then download a bounded private copy.
+        """Check user and file access in Slack, then download a bounded private copy.
 
-        Args:
-            scope: Viewer-session scope assigned after the Slack click.
-
-        Returns:
-            File metadata and the host-only path for a worker mount.
+        Creates a random `0o700` subdirectory under `root` and writes the file
+        as `source`. If the download fails or is cancelled (`BaseException`),
+        removes the partial copy via `discard_after_failure` before re-raising.
 
         Raises:
             MissingSlackUserTokenError: If the user has no stored OAuth grant.
-            SlackFileAccessDeniedError: If the token or file is no longer visible.
-            UnsupportedSlackFileError: If the file is outside the preview limits.
-            SlackFileDownloadError: If the private transfer is incomplete.
+            SlackUserReauthorizationRequiredError: If Slack rejects the stored
+                user token and requires re-authorization.
+            SlackFileAccessDeniedError: If the user can no longer view the file.
+            SlackFileLookupUnavailableError: If Slack's lookup API is
+                temporarily unavailable.
+            UnsupportedSlackFileError: If the file format or size is outside
+                preview limits.
+            SlackFileDownloadError: If the private transfer fails or is
+                incomplete.
         """
         token = await self._user_token_for(scope.team_id, scope.user_id)
         if token is None:

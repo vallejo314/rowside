@@ -1,4 +1,12 @@
-"""Assemble one workspace's Slack ingress and scoped file queries."""
+"""FastAPI application factory (`create_hosted_app`) for one Slack workspace's hosted pilot.
+
+Wires Slack OAuth, signed Work Object events, file and database query routers,
+saved views, viewer auth, and (when `frontend_dist` is supplied) the embedded
+iframe HTML and static assets. Sets `allow_origins=["null"]` CORS on
+`/api/viewer` for Slack's opaque-origin iframe, enforces POST body limits, logs
+redacted route categories without ticket-bearing URLs, and closes workers, the
+database client, and `ViewerStateStore` on shutdown.
+"""
 
 import asyncio
 import logging
@@ -66,20 +74,38 @@ def create_hosted_app(
     download: SlackFileDownload = download_slack_file_async,
     frontend_dist: Path | None = None,
 ) -> FastAPI:
-    """Wire Slack OAuth, signed Work Object events, and scoped SQL routes.
+    """Build the hosted FastAPI app with OAuth, Work Object events, and scoped SQL routes.
+
+    Disables Swagger/ReDoc/OpenAPI endpoints. Mounts Slack event and OAuth
+    routes at the app root, mounts all viewer APIs under `/api/viewer`, and
+    serves `/embed/viewer`, `/embed/csp-report`, `/reader`, and `/assets` when
+    `frontend_dist` is set. Mounts database query routes only when
+    `database_client` is set or `db_resources_file` configures at least one
+    resource.
+
+    On shutdown, the app lifespan runs `_close_hosted_resources` under
+    `complete_cleanup` to close file workers (including an injected
+    `supervisor_client`), the database client (including an injected
+    `database_client`), and `ViewerStateStore`.
 
     Args:
         config: Validated single-workspace settings and host-owned secrets.
-        oauth_client: Optional Slack client for the OAuth code exchange.
-        bot_client: Optional Slack client for per-click details responses.
-        user_client_factory: Builds a user-token client for file access checks.
-        supervisor_client: Optional private worker client for tests or another transport.
-        database_client: Optional private database worker client for tests.
-        download: Optional alternate bounded file transfer for tests.
-        frontend_dist: Built Vite files to serve in the Slack iframe.
+        oauth_client: Slack client override for the OAuth code exchange.
+        bot_client: Slack client override for Work Object details and shared
+            view replies.
+        user_client_factory: Builds a per-user Slack client for file access
+            checks.
+        supervisor_client: Private file-worker client override (defaults to
+            `SupervisorHttpClient`).
+        database_client: Private database-worker client override (defaults to
+            `DatabaseSupervisorClient` when database resources are configured).
+        download: Bounded Slack file downloader override for tests.
+        frontend_dist: Built Vite directory for `/embed/viewer`, `/reader`, and
+            `/assets`; omit to run API routes without static frontend serving.
 
     Returns:
-        A FastAPI app whose routes share one OAuth and viewer-session scope.
+        Configured FastAPI app sharing one OAuth store, session signer, and
+        viewer-state database.
     """
     oauth = create_bolt_user_oauth(
         client_id=config.client_id,
@@ -179,6 +205,7 @@ def create_hosted_app(
         )
 
     def database_launch_context(request: Request) -> ViewerLaunchContext:
+        # /database/launch resolves shared_view_id after checking the resource grant, so /state skips it.
         launch = database_identity_from_authorization(request.headers.get("authorization"), sessions).launch
         return launch.model_copy(update={"shared_view_id": None})
 

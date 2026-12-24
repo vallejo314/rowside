@@ -1,4 +1,8 @@
-"""Return Slack file details without host paths or credentials."""
+"""Public file metadata model (`ViewerSourceInfo`) safe to return to the browser viewer.
+
+Exposes filename, size, and reader format while keeping host paths and Slack
+credentials strictly server-side.
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 

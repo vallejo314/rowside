@@ -1,4 +1,10 @@
-"""Bind a viewer's Slack file to one private supervisor worker."""
+"""Viewer-scoped file worker pool (`HostedQueryManager`) and supervisor client protocol (`PrivateWorkerClient`).
+
+Reuses one isolated supervisor worker per `(team_id, user_id, file_id)` scope
+within `DEFAULT_MAX_VIEWER_WORKERS` / `DEFAULT_VIEWER_WORKER_IDLE_SECONDS`,
+raising `HostedWorkerCapacityError` when active workers hit the cap and
+cleaning up private file copies when workers stop.
+"""
 
 import asyncio
 import logging
@@ -109,7 +115,23 @@ class _ScopedWorker:
 
 
 class HostedQueryManager:
-    """Reuse one isolated worker per Slack user and file scope."""
+    """Pool and lifecycle owner for per-viewer file workers.
+
+    Maps each `ViewerScope` to at most one isolated worker, capped at
+    `max_workers` (default 4) with `idle_seconds` (default 600s) idle expiry.
+
+    - Concurrent requests for the same `scope` share one in-flight admission
+      task (shielded so one client disconnect doesn't abort admission for other
+      waiters).
+    - Idle expiry is checked lazily during acquisition (no background timer): a
+      returning `scope` past `idle_seconds` evicts its old worker and re-runs
+      Slack access checks, and an acquisition at `max_workers` evicts an idle
+      expired or closing worker before raising `HostedWorkerCapacityError`.
+    - If a supervisor call raises `UnknownSupervisorSessionError`, awaits
+      `complete_cleanup` on the release task before re-raising (removing the
+      entry on success or leaving it attached for retry if cleanup fails).
+    - Once `close_all` starts, new requests fail with `WorkerProcessError`.
+    """
 
     def __init__(
         self,
@@ -120,7 +142,10 @@ class HostedQueryManager:
         idle_seconds: int = DEFAULT_VIEWER_WORKER_IDLE_SECONDS,
         clock: Callable[[], float] = monotonic,
     ) -> None:
-        """Configure viewer capacity and idle expiry for one API process."""
+        """Create a worker pool with positive `max_workers` and `idle_seconds` bounds.
+
+        Raises `ValueError` if either bound is less than 1.
+        """
         if max_workers < 1 or idle_seconds < 1:
             raise ValueError("Viewer worker and idle bounds must be positive")
         self._preparer = preparer
@@ -195,10 +220,16 @@ class HostedQueryManager:
         return await self._call(scope, lambda session_id: self._supervisor.fetch_query_values(session_id, request))
 
     async def close_all(self) -> None:
-        """Drain admissions and active requests, then release workers and the pool.
+        """Drain admissions and active requests, stop all workers, and close the supervisor pool.
 
-        Failed cleanup remains owned for a later retry. Concurrent callers share
-        one attempt, which finishes before caller cancellation propagates.
+        Marks the manager permanently closed first, waits for in-flight
+        admissions and active operations to finish, stops every worker and
+        removes its private file, then closes the supervisor HTTP pool.
+        Concurrent callers share one attempt shielded by `complete_cleanup`.
+        If any worker cleanup fails, raises that error (or a
+        `BaseExceptionGroup` for multiple failures) without calling
+        `supervisor.aclose()` so retrying `close_all` can still reach the
+        supervisor.
         """
         self._closed = True
         if self._close_task is None or (

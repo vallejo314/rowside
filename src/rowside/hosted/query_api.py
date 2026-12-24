@@ -1,4 +1,9 @@
-"""Serve viewer-scoped SQL results and one-time export downloads."""
+"""FastAPI router (`create_hosted_query_router`) for file and workbook queries and exports.
+
+Binds source inspection, Excel workbook selection, SQL execution, Table/JSON
+paging, filter value pickers, and one-time export downloads to the caller's
+bearer session while keeping host file paths out of responses and errors.
+"""
 
 import logging
 from collections.abc import Awaitable
@@ -73,7 +78,24 @@ def create_hosted_query_router(
     pending_export_mib: int = DEFAULT_PENDING_EXPORT_MIB,
     prefix: str = "/api/viewer",
 ) -> APIRouter:
-    """Bind each query route to the bearer session's Slack user and file."""
+    """Build viewer-scoped routes for Slack files, workbooks, SQL, and exports.
+
+    All routes except `/query/download/{format}/{ticket}` require a live file
+    viewer bearer session (`ViewerSessionIdentity`).
+
+    `POST /query/apply`, `POST /workbook/select`, and `POST /query/run` track
+    the active dataset and query per `session_id` through `ViewerPublication`
+    so a slower superseded request returns HTTP 409 instead of overwriting a
+    newer result. `POST /query/apply` also rejects definitions targeting a
+    different file (HTTP 422).
+
+    `POST /query/export/{format}` prepares a one-time download ticket bounded
+    by `limits.max_export_bytes` and `pending_export_mib`; redeeming the ticket
+    at `GET /query/download/{format}/{ticket}` requires no bearer header and
+    returns HTTP 410 if expired or already used. Worker, workbook, Excel
+    export, and Slack access errors map to sanitized HTTP status codes without
+    disclosing host paths.
+    """
     router = APIRouter(prefix=prefix, tags=["viewer-data"])
     limits = limits if limits is not None else WorkerLimits()
     downloads = ExportDownloadTickets(

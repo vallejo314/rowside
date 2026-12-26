@@ -1,0 +1,27 @@
+FROM ghcr.io/prefix-dev/pixi:0.81.0 AS build
+
+WORKDIR /app
+COPY pyproject.toml pixi.lock ./
+COPY src ./src
+RUN pixi install --locked -e default
+RUN pixi shell-hook -e default -s bash > /shell-hook
+
+FROM debian:trixie-slim
+
+WORKDIR /app
+COPY --from=build /app/.pixi/envs/default /app/.pixi/envs/default
+COPY --from=build /app/src /app/src
+COPY --from=build /shell-hook /shell-hook
+RUN printf '#!/usr/bin/env bash\n' > /entrypoint.sh \
+    && cat /shell-hook >> /entrypoint.sh \
+    && printf '\nexec "$@"\n' >> /entrypoint.sh \
+    && chmod 0755 /entrypoint.sh
+
+# Runs with Docker socket and 0600 host-secret access; keep Slack and viewer secrets out of this container.
+ENV PATH=/app/.pixi/envs/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PYTHONPATH=/app/src
+ENV PYTHONDONTWRITEBYTECODE=1
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["python", "-I", "-B", "-c", "import urllib.request; resp = urllib.request.urlopen('http://127.0.0.1:8010/healthz', timeout=2); assert resp.status == 200"]
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "-I", "-B", "-m", "uvicorn", "rowside.worker.supervisor.entrypoint:create_app_from_env", "--factory", "--host", "127.0.0.1", "--port", "8010", "--no-access-log"]

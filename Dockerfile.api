@@ -1,0 +1,38 @@
+FROM node:24-slim AS frontend-build
+
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+FROM ghcr.io/prefix-dev/pixi:0.81.0 AS python-build
+
+WORKDIR /app
+COPY pyproject.toml pixi.lock ./
+COPY src ./src
+RUN pixi install --locked -e default
+RUN pixi shell-hook -e default -s bash > /shell-hook
+
+FROM debian:trixie-slim
+
+WORKDIR /app
+COPY --from=python-build /app/.pixi/envs/default /app/.pixi/envs/default
+COPY --from=python-build /app/src /app/src
+COPY --from=python-build /shell-hook /shell-hook
+COPY --from=frontend-build /frontend/dist /app/frontend/dist
+RUN printf '#!/usr/bin/env bash\n' > /entrypoint.sh \
+    && cat /shell-hook >> /entrypoint.sh \
+    && printf '\nexec "$@"\n' >> /entrypoint.sh \
+    && chmod 0755 /entrypoint.sh
+
+ENV PATH=/app/.pixi/envs/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PYTHONPATH=/app/src
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV ROWSIDE_FRONTEND_DIST=/app/frontend/dist
+USER 65532:65532
+EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["python", "-I", "-B", "-c", "import urllib.request; resp = urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2); assert resp.status == 200"]
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "-I", "-B", "-m", "uvicorn", "rowside.hosted.entrypoint:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

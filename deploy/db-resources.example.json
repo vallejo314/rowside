@@ -1,0 +1,52 @@
+{
+  "resources": [
+    {
+      "id": "demo-postgres",
+      "label": "Demo Postgres",
+      "kind": "postgres",
+      "team_id": "T0123456789",
+      "allowed_user_ids": ["U0123456789"],
+      "host": "db",
+      "port": 5432,
+      "database": "rowside_demo",
+      "username": "rowside_reader",
+      "password_file": "/etc/rowside/db/secrets/demo-postgres.secret",
+      "docker_network": "rowside-pg-demo_database",
+      "transport": "isolated_local"
+    },
+    {
+      "id": "prod-pg",
+      "label": "Analytics Postgres",
+      "kind": "postgres",
+      "team_id": "T0123456789",
+      "allowed_user_ids": ["U0123456789"],
+      "host": "db.corp.example.com",
+      "port": 25060,
+      "connect_host": "egress-prod-pg",
+      "connect_port": 15432,
+      "database": "analytics",
+      "username": "rowside_reader",
+      "password_file": "/etc/rowside/db/secrets/prod-pg.secret",
+      "ca_cert_file": "/etc/rowside/db/certs/prod-pg.crt",
+      "docker_network": "rowside-egress-prod-pg",
+      "transport": "verify_full"
+    },
+    {
+      "id": "prod-starrocks",
+      "label": "Warehouse StarRocks",
+      "kind": "starrocks",
+      "team_id": "T0123456789",
+      "allowed_user_ids": ["U0123456789"],
+      "host": "starrocks.corp.example.com",
+      "port": 9030,
+      "connect_host": "egress-prod-starrocks",
+      "connect_port": 19030,
+      "database": "warehouse",
+      "username": "rowside_reader",
+      "password_file": "/etc/rowside/db/secrets/prod-starrocks.secret",
+      "ca_cert_file": "/etc/rowside/db/certs/prod-starrocks.crt",
+      "docker_network": "rowside-egress-prod-starrocks",
+      "transport": "verify_full"
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+name: rowside
+
+services:
+  supervisor:
+    image: ${ROWSIDE_SUPERVISOR_IMAGE:-ghcr.io/vallejo314/rowside-supervisor:v1.0.0}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=32m
+    environment:
+      ROWSIDE_SUPERVISOR_API_TOKEN: ${ROWSIDE_SUPERVISOR_API_TOKEN:?ROWSIDE_SUPERVISOR_API_TOKEN is required}
+      ROWSIDE_PRIVATE_FILE_ROOT: ${ROWSIDE_PRIVATE_FILE_ROOT:-/var/lib/rowside/private-files}
+      ROWSIDE_WORKER_IMAGE: ${ROWSIDE_WORKER_IMAGE:-ghcr.io/vallejo314/rowside-worker:v1.0.0}
+      ROWSIDE_PG_WORKER_IMAGE: ${ROWSIDE_PG_WORKER_IMAGE:-ghcr.io/vallejo314/rowside-pg-worker:v1.0.0}
+      ROWSIDE_STARROCKS_WORKER_IMAGE: ${ROWSIDE_STARROCKS_WORKER_IMAGE:-ghcr.io/vallejo314/rowside-starrocks-worker:v1.0.0}
+      ROWSIDE_DB_RESOURCES_FILE: ${ROWSIDE_DB_RESOURCES_FILE:-}
+      ROWSIDE_WORKER_MEMORY_MIB: ${ROWSIDE_WORKER_MEMORY_MIB:-1300}
+      ROWSIDE_DUCKDB_MEMORY_MIB: ${ROWSIDE_DUCKDB_MEMORY_MIB:-512}
+      ROWSIDE_WORKER_SCRATCH_MIB: ${ROWSIDE_WORKER_SCRATCH_MIB:-256}
+      ROWSIDE_MAX_EXPORT_MIB: ${ROWSIDE_MAX_EXPORT_MIB:-32}
+      ROWSIDE_EXPORT_TIMEOUT_SECONDS: ${ROWSIDE_EXPORT_TIMEOUT_SECONDS:-60}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Identical host and container paths so Docker-out-of-Docker bind mounts align 1:1.
+      # Mount only the DB config directory (never /etc/rowside/.env) so supervisor has zero Slack secrets.
+      - ${ROWSIDE_PRIVATE_FILE_ROOT:-/var/lib/rowside/private-files}:${ROWSIDE_PRIVATE_FILE_ROOT:-/var/lib/rowside/private-files}
+      - ${ROWSIDE_DB_CONFIG_DIR:-/etc/rowside/db}:${ROWSIDE_DB_CONFIG_DIR:-/etc/rowside/db}:ro
+    networks:
+      edge:
+        aliases:
+          - rowside-api
+    healthcheck:
+      test: ["CMD", "python", "-I", "-B", "-c", "import urllib.request; resp = urllib.request.urlopen('http://127.0.0.1:8010/healthz', timeout=2); assert resp.status == 200"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+  api:
+    image: ${ROWSIDE_API_IMAGE:-ghcr.io/vallejo314/rowside-api:v1.0.0}
+    restart: unless-stopped
+    # Shares supervisor's network namespace so API->supervisor stays strictly on 127.0.0.1:8010
+    # while keeping separate filesystems, env vars, UID 65532, and zero Docker socket access.
+    network_mode: "service:supervisor"
+    depends_on:
+      supervisor:
+        condition: service_healthy
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=64m
+    environment:
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:?SLACK_BOT_TOKEN is required}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:?SLACK_SIGNING_SECRET is required}
+      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:?SLACK_CLIENT_ID is required}
+      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:?SLACK_CLIENT_SECRET is required}
+      ROWSIDE_TEAM_ID: ${ROWSIDE_TEAM_ID:?ROWSIDE_TEAM_ID is required}
+      ROWSIDE_PUBLIC_ORIGIN: ${ROWSIDE_PUBLIC_ORIGIN:?ROWSIDE_PUBLIC_ORIGIN is required}
+      ROWSIDE_VIEWER_SIGNING_KEY_HEX: ${ROWSIDE_VIEWER_SIGNING_KEY_HEX:?ROWSIDE_VIEWER_SIGNING_KEY_HEX is required}
+      ROWSIDE_SUPERVISOR_URL: http://127.0.0.1:8010
+      ROWSIDE_SUPERVISOR_API_TOKEN: ${ROWSIDE_SUPERVISOR_API_TOKEN:?ROWSIDE_SUPERVISOR_API_TOKEN is required}
+      ROWSIDE_PRIVATE_FILE_ROOT: ${ROWSIDE_PRIVATE_FILE_ROOT:-/var/lib/rowside/private-files}
+      ROWSIDE_STATE_DIRECTORY: /var/lib/rowside/state
+      ROWSIDE_OAUTH_DATABASE: /var/lib/rowside/oauth/oauth.sqlite3
+      ROWSIDE_DB_RESOURCES_FILE: ${ROWSIDE_DB_RESOURCES_FILE:-}
+      ROWSIDE_WORKER_MEMORY_MIB: ${ROWSIDE_WORKER_MEMORY_MIB:-1300}
+      ROWSIDE_DUCKDB_MEMORY_MIB: ${ROWSIDE_DUCKDB_MEMORY_MIB:-512}
+      ROWSIDE_WORKER_SCRATCH_MIB: ${ROWSIDE_WORKER_SCRATCH_MIB:-256}
+      ROWSIDE_MAX_EXPORT_MIB: ${ROWSIDE_MAX_EXPORT_MIB:-32}
+      ROWSIDE_PENDING_EXPORT_MIB: ${ROWSIDE_PENDING_EXPORT_MIB:-64}
+      ROWSIDE_EXPORT_TIMEOUT_SECONDS: ${ROWSIDE_EXPORT_TIMEOUT_SECONDS:-60}
+    volumes:
+      - ${ROWSIDE_PRIVATE_FILE_ROOT:-/var/lib/rowside/private-files}:${ROWSIDE_PRIVATE_FILE_ROOT:-/var/lib/rowside/private-files}
+      - ${ROWSIDE_STATE_HOST_DIR:-/var/lib/rowside/state}:/var/lib/rowside/state
+      - ${ROWSIDE_OAUTH_HOST_DIR:-/var/lib/rowside/oauth}:/var/lib/rowside/oauth
+      - ${ROWSIDE_DB_CONFIG_DIR:-/etc/rowside/db}:${ROWSIDE_DB_CONFIG_DIR:-/etc/rowside/db}:ro
+    healthcheck:
+      test: ["CMD", "python", "-I", "-B", "-c", "import urllib.request; resp = urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2); assert resp.status == 200"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      ROWSIDE_DOMAIN: ${ROWSIDE_DOMAIN:?ROWSIDE_DOMAIN is required}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ${ROWSIDE_CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${ROWSIDE_CADDY_DATA_DIR:-/var/lib/rowside/caddy/data}:/data
+      - ${ROWSIDE_CADDY_CONFIG_DIR:-/var/lib/rowside/caddy/config}:/config
+    networks:
+      - edge
+
+networks:
+  edge:
+    driver: bridge
+    enable_ipv6: false

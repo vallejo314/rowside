@@ -1,0 +1,66 @@
+# Example L4 TCP pass-through egress forwarders for external verify_full databases.
+#
+# Copy and customize one service + one internal network per external database resource:
+#   docker compose --env-file /etc/rowside/.env -f deploy/compose.yaml -f deploy/compose.egress.yaml up -d
+#
+# Security model:
+# - Every DB worker attaches ONLY to its resource's `internal: true` network (zero internet
+#   egress, zero access to 169.254.169.254, IPv6 disabled).
+# - Each forwarder listens on an unprivileged port inside that internal network and forwards
+#   raw TCP strictly to ONE pinned upstream `(host, port)`.
+# - The DB worker performs end-to-end TLS `verify_full` (CA + SNI + hostname verification)
+#   against the real upstream `host` while dialing `connect_host` / `connect_port`.
+
+services:
+  egress-prod-pg:
+    image: alpine/socat:1.8.0.1
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 32m
+    memswap_limit: 32m
+    pids_limit: 64
+    command:
+      - TCP4-LISTEN:15432,fork,reuseaddr
+      - TCP:db.corp.example.com:25060
+    networks:
+      - egress_outbound
+      - egress_prod_pg
+
+  egress-prod-starrocks:
+    image: alpine/socat:1.8.0.1
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 32m
+    memswap_limit: 32m
+    pids_limit: 64
+    command:
+      - TCP4-LISTEN:19030,fork,reuseaddr
+      - TCP:starrocks.corp.example.com:9030
+    networks:
+      - egress_outbound
+      - egress_prod_starrocks
+
+networks:
+  egress_outbound:
+    driver: bridge
+    enable_ipv6: false
+  egress_prod_pg:
+    name: rowside-egress-prod-pg
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+  egress_prod_starrocks:
+    name: rowside-egress-prod-starrocks
+    driver: bridge
+    internal: true
+    enable_ipv6: false

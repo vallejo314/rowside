@@ -12,6 +12,7 @@ dependencies = [
     "slack-bolt>=1.24,<2",
     "python-dotenv>=1,<2",
     "fastapi>=0.115,<1",
+    "uvicorn>=0.35,<1",
     "duckdb>=1.5,<2",
     "cachetools>=7.2,<8",
     "aiodocker>=0.27,<0.28",
@@ -39,7 +40,6 @@ rowside = { path = ".", editable = true }
 
 [tool.pixi.feature.dev.dependencies]
 nodejs = ">=24,<25"
-uvicorn = ">=0.35,<1"
 pytest = ">=8,<10"
 coverage = ">=7.10,<8"
 ruff = ">=0.13,<1"

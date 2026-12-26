@@ -3,10 +3,10 @@
 Provides `docker_worker_config`, `docker_pg_worker_config`, and
 `docker_database_worker_config`, along with the fixed mount paths
 (`CONTAINER_*`), `DOCKER_STDOUT_STREAM`, default image names
-(`DEFAULT_*_IMAGE`), and non-root `WORKER_UID` (65532). Every payload enforces a read-only rootfs, 2 CPUs, 64
-PIDs, no swap, dropped capabilities, `no-new-privileges`, `AutoRemove`,
-disabled Docker logs, and bounded `nosuid,noexec` tmpfs mounts for `/scratch`
-and `/export`.
+(`DEFAULT_*_IMAGE`), and non-root `WORKER_UID` (65532). Every payload enforces
+a read-only rootfs, 2 CPUs, 64 PIDs, no swap, dropped capabilities,
+`no-new-privileges`, `AutoRemove`, disabled Docker logs, and bounded
+`nosuid,noexec` tmpfs mounts for `/scratch` and `/export`.
 """
 
 from pathlib import Path
@@ -59,8 +59,14 @@ def docker_pg_worker_config(
 ) -> dict[str, Any]:
     """Build a PostgreSQL worker config on `resource.docker_network`.
 
-    Raises `ValueError` if `resource.kind != "postgres"`, `image` is invalid,
-    or `ca_cert_host_path` does not match `resource.ca_cert_file`.
+    Delegates to `docker_database_worker_config` after checking
+    `resource.kind == "postgres"`.
+
+    Raises:
+        FileNotFoundError: If `ca_cert_host_path` does not exist.
+        ValueError: If `resource.kind != "postgres"`, `image` is invalid,
+            `ca_cert_host_path` is a symlink or not a regular file, or only one
+            of `resource.ca_cert_file` and `ca_cert_host_path` is set.
     """
     if resource.kind != "postgres":
         raise ValueError("PostgreSQL worker requires a PostgreSQL resource")
@@ -85,8 +91,8 @@ def docker_database_worker_config(
     Raises:
         FileNotFoundError: If `ca_cert_host_path` does not exist.
         ValueError: If `image` is invalid, `ca_cert_host_path` is a symlink or
-            not a file, or `ca_cert_host_path` disagrees with
-            `resource.ca_cert_file`.
+            not a regular file, or only one of `resource.ca_cert_file` and
+            `ca_cert_host_path` is set.
     """
     config = _base_worker_config(image=image, limits=limits)
     config["HostConfig"]["NetworkMode"] = resource.docker_network

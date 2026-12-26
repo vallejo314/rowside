@@ -53,8 +53,9 @@ class StarRocksWorkerEngine:
     `pool_max` active jobs (at most one per `viewer_key` via
     `FairRequestQueue`) on a `ThreadPoolExecutor`.
 
-    Opens a fresh connection via `connect_starrocks` for each `run` or
-    `metadata` (500-column cap) operation and closes it in `finally`; snapshot
+    Opens a fresh connection via `connect_starrocks` (forwarding `connect_host`,
+    `connect_port`, and `ca_cert_path` from `start`) for each `run` or
+    `metadata` (500-column cap) operation and closes it in `finally`. Snapshot
     operations (`rows`, `json`, `values`, `export`) run against DuckDB without
     contacting StarRocks. Maps `pymysql.OperationalError` and
     `DatabaseSourceUnavailableError` to `"source_unavailable"`, other
@@ -264,9 +265,10 @@ class StarRocksWorkerEngine:
 def serve_starrocks_worker() -> None:
     """Read `DatabaseWorkerStart` from stdin, probe StarRocks connectivity, and serve requests.
 
-    Returns without emitting `READY` if stdin is empty, startup JSON fails
-    validation, `start` is not a supported StarRocks configuration, or the
-    initial `connect_starrocks` probe fails with
+    Forwards `connect_host`, `connect_port`, and `ca_cert_path` from `start` to
+    the startup `connect_starrocks` probe. Returns without emitting `READY` if
+    stdin is empty, startup JSON fails validation, `start` is not a supported
+    StarRocks configuration, or the probe raises
     `DatabaseSourceUnavailableError`.
     """
     first = sys.stdin.readline()

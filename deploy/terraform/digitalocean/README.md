@@ -5,9 +5,9 @@ Provisions a single-workspace Rowside deployment on DigitalOcean using prebuilt 
 ## Security Posture
 
 - `cloud-init` (`user_data`) installs Docker, mounts `/var/lib/rowside`, and prepares host directories with zero secrets and zero overlay-specific units, so adding `data_sources` or toggling `enable_demo_db` never forces Droplet replacement.
-- Secrets (`slack`, external `data_sources` passwords, generated `ROWSIDE_VIEWER_SIGNING_KEY_HEX` and `ROWSIDE_SUPERVISOR_API_TOKEN`, and optional `ghcr_pull_token`) are delivered over root SSH after boot through a `0700 root:root` staging directory, installed atomically with mode `0600` (and `0644` for public PEM CA certificates), pruned when removed, and deleted from staging when installation completes (if SSH drops mid-upload, the staged payload remains inside `0700 root:root` until the next apply).
+- `terraform_data.sync_config` uploads a staged payload over root SSH into `/root/.rowside-stage` (`0700 root:root`), atomically writes `/etc/rowside/.env` (`0600`), database secrets (`0600`), and public PEM CA certificates (`0644`), and prunes removed secret/cert files. The installer passes any `ghcr_pull_token` to `docker login --password-stdin` (followed by `docker logout` in `finally`) without writing it to `/etc/rowside`, and deletes the staged payload on exit (if SSH drops mid-upload, the staged payload remains inside `0700 root:root` until the next apply).
 - Store local state and plans with OpenTofu client-side AES-GCM encryption (`terraform { encryption { ... } }`) in your private infrastructure repository.
-- Every external `verify_full` database source gets its own `internal: true`, IPv6-disabled Docker network and a hardened `alpine/socat` L4 TCP pass-through forwarder pinned to that source's `host:port`. Outbound connections from the Droplet originate from `droplet_ipv4_address` (not `reserved_ip`); allowlist `droplet_ipv4_address` on external database firewalls.
+- Every external `verify_full` database source gets its own `internal: true`, IPv6-disabled Docker network and an `alpine/socat` L4 TCP pass-through forwarder pinned to that source's `host:port`. Outbound connections from the Droplet originate from `droplet_ipv4_address` (not `reserved_ip`); allowlist `droplet_ipv4_address` on external database firewalls.
 
 ## Usage
 
@@ -19,7 +19,7 @@ module "rowside" {
 
   domain                = "rowside.example.com"
   region                = "nyc3"
-  droplet_size          = "s-1vcpu-2gb" # Use s-2vcpu-4gb for default 1.3 GiB workers
+  droplet_size          = "s-1vcpu-2gb" # Use s-2vcpu-4gb for default 1,300 MiB workers
   ssh_key_fingerprints  = [digitalocean_ssh_key.admin.fingerprint]
   admin_ssh_cidrs       = [var.admin_ipv4_cidr]
   rowside_version       = "v1.0.0"
@@ -32,4 +32,4 @@ module "rowside" {
 }
 ```
 
-Pass `data_sources` for external PostgreSQL or StarRocks servers (`transport = "verify_full"`, optional `ca_cert_pem`). Leave `ssh_private_key_path = null` if you prefer to provision infrastructure only and deliver `/etc/rowside` with your own SSH automation.
+Pass `data_sources` for external PostgreSQL or StarRocks servers (`transport = "verify_full"`, optional `ca_cert_pem`). Leave `ssh_private_key_path = null` (and set `enable_uptime_check = false` until Rowside is running) if you prefer to provision infrastructure only and deliver `/etc/rowside` with your own SSH automation.

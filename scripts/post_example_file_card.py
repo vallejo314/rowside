@@ -1,7 +1,8 @@
-"""Slack CLI for uploading a synthetic fixture and replying with its Work Object file card.
+"""Repo-rooted CLI wrapper for uploading a synthetic fixture and posting its file card.
 
-Delegates to `rowside.ops.cards.run_post_file_card` while keeping Pixi's
-`post-example-card file` task rooted at the repository checkout.
+Pins `root` to the checkout directory before calling
+`rowside.ops.cards.run_post_file_card` for Pixi's `post-example-card file`
+task.
 """
 
 from pathlib import Path
@@ -15,7 +16,7 @@ _SHARE_RETRY_DELAYS = SHARE_RETRY_DELAYS
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Generate, upload, and attach a Work Object card for a synthetic fixture."""
+    """Generate, upload, and attach a Work Object file card from `argv` (or `sys.argv[1:]`)."""
     run_post_file_card(
         argv,
         root=ROOT,

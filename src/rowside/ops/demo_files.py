@@ -1,7 +1,7 @@
-"""Synthetic demo fixture generator (`generate_demo_files`, `run_generate_demo_files`).
+"""Synthetic Parquet, CSV, JSON, and XLSX demo fixture commands.
 
-Writes small synthetic Parquet, CSV, JSON, and XLSX fixtures for demos and
-smoke verification using the shared fixture writers in `rowside.demo.fixtures`.
+Wraps the shared fixture writers in `rowside.demo.fixtures` for smoke checks
+and the `rowside generate-demo-files` subcommand.
 """
 
 import argparse
@@ -29,13 +29,12 @@ _FILENAMES: dict[FileFormat, str] = {
 def generate_demo_files(output_dir: Path, *, formats: Sequence[FileFormat] = tuple(FileFormat)) -> tuple[Path, ...]:
     """Generate synthetic demo files for `formats` inside `output_dir`.
 
-    Creates `output_dir` if needed and writes each requested format using the
-    canonical fixture filename (`example-orders.{parquet,csv,json}` and
-    `example-workbook.xlsx`). Deduplicates repeated format entries while
-    preserving order.
+    Creates `output_dir` if needed, writes each format under its canonical
+    filename (`example-orders.{parquet,csv,json}` and `example-workbook.xlsx`),
+    deduplicates repeated entries in order, and returns the written paths.
 
-    Returns:
-        Tuple of written fixture paths in requested order.
+    Raises:
+        ValueError: If `formats` is empty or contains an unsupported format.
     """
     selected = tuple(dict.fromkeys(formats))
     if not selected:
@@ -49,7 +48,11 @@ def generate_demo_files(output_dir: Path, *, formats: Sequence[FileFormat] = tup
 
 
 def run_generate_demo_files(argv: Sequence[str] | None = None, *, prog: str = "rowside generate-demo-files") -> int:
-    """CLI handler for generating synthetic Parquet, CSV, JSON, and XLSX demo files."""
+    """Parse CLI flags and write synthetic demo fixtures, returning `0`.
+
+    Defaults `--output-dir` to `DEFAULT_FIXTURE_PATH.parent` (`data`) and
+    writes all four formats unless one or more `--format` flags are passed.
+    """
     parser = argparse.ArgumentParser(
         prog=prog, description="Generate synthetic Parquet, CSV, JSON, and XLSX demo fixtures"
     )

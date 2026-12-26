@@ -1,8 +1,7 @@
-"""Slack app manifest renderer (`manifest_for_origin`, `main`) for one HTTPS deployment origin.
+"""Repository-rooted wrapper for Pixi's `slack-manifest` task.
 
-Delegates to `rowside.slack.manifest.manifest_for_origin` and
-`rowside.cli.run_slack_manifest_cli` while keeping Pixi's `slack-manifest`
-task rooted at the repository checkout.
+Re-exports `manifest_for_origin` and delegates CLI execution to
+`rowside.cli.run_slack_manifest_cli` with `root` pinned to the repo checkout.
 """
 
 from pathlib import Path

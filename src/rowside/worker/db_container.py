@@ -60,7 +60,10 @@ class DatabaseContainerSession:
         image: str | None = None,
         limits: WorkerLimits | None = None,
     ) -> None:
-        """Configure the container lifecycle without opening Docker or reading host files."""
+        """Configure the container lifecycle without opening Docker or reading host files.
+
+        Raises `ValueError` if an explicit `image` is empty or starts with `-`.
+        """
         self._resource = resource
         self._root = root
         self._limits = limits if limits is not None else WorkerLimits()
@@ -102,20 +105,23 @@ class DatabaseContainerSession:
     async def start(self) -> None:
         """Verify network isolation, start the container, send the secret on stdin, and wait for `READY`.
 
-        Reads the stripped password from `root / resource.password_file` and
-        delivers it only inside the `DatabaseWorkerStart` stdin line (never via
-        env vars or CLI args). When `resource.ca_cert_file` is configured,
-        validates it as a regular non-symlink file and mounts it read-only at
-        `CONTAINER_CA_CERT_PATH`. Enforces a 25-second startup timeout, requires
-        `resource.docker_network` to be internal with IPv6 disabled (plus
+        Reads the stripped password from `root / resource.password_file`
+        (rejecting symlinks, unreadable files, or empty content with
+        `WorkerProcessError`) and delivers it only inside the
+        `DatabaseWorkerStart` stdin line, never via env vars or CLI args. When
+        `resource.ca_cert_file` is configured, verifies it is a regular
+        non-symlink file with parseable PEM (`WorkerProcessError` otherwise)
+        and mounts it read-only at `CONTAINER_CA_CERT_PATH`. These host-file
+        checks run before container creation without calling `close()`.
+
+        Enforces a 25-second startup timeout, requires `resource.docker_network`
+        to be internal with IPv6 disabled (plus
         `com.docker.network.bridge.gateway_mode_ipv4 == "isolated"` for
         `isolated_local` and `starrocks_demo`), and starts the background
-        stdout reader once ready.
-
-        If Docker startup or the handshake fails or is cancelled, calls
-        `close()` (logging any cleanup error), wraps unexpected exceptions as
-        `WorkerProcessError`, and re-raises `BaseException` (such as
-        `CancelledError`).
+        stdout reader once ready. If Docker startup or the handshake fails or
+        is cancelled, calls `close()` (logging any cleanup error), wraps
+        unexpected exceptions as `WorkerProcessError`, and re-raises
+        `BaseException` (such as `CancelledError`).
         """
         if self._started or self._closed:
             raise WorkerProcessError("Database worker session cannot be restarted")

@@ -26,7 +26,7 @@ variable "region" {
 }
 
 variable "droplet_size" {
-  description = "DigitalOcean Droplet size slug (>= 2 GiB RAM; s-1vcpu-2gb for compact demo/pilot, s-2vcpu-4gb for default 1.3 GiB workers)."
+  description = "DigitalOcean Droplet size slug (>= 2 GiB RAM; s-1vcpu-2gb for compact demo/pilot, s-2vcpu-4gb for default 1,300 MiB workers)."
   type        = string
   default     = "s-1vcpu-2gb"
 }

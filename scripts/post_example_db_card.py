@@ -1,7 +1,7 @@
-"""Slack CLI for posting a synthetic database-reader Item Work Object card.
+"""Repo-rooted CLI wrapper for posting a synthetic database-reader Item card.
 
-Delegates to `rowside.ops.cards.run_post_db_card` while keeping Pixi's
-`post-example-card db` task rooted at the repository checkout.
+Pins `root` to the checkout directory before calling
+`rowside.ops.cards.run_post_db_card` for Pixi's `post-example-card db` task.
 """
 
 from pathlib import Path

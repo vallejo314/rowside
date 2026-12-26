@@ -1,8 +1,7 @@
-"""Packaged Slack app manifest renderer (`manifest_for_origin`) for one HTTPS origin.
+"""Bundled Slack app manifest renderer for deployed Rowside origins.
 
-Loads the bundled `manifest.json` template via `importlib.resources` and
-substitutes deployment OAuth redirect and Events API URLs without contacting
-Slack or embedding credentials.
+Reads the packaged `manifest.json` resource offline so deployment tools can
+generate Slack app manifests without contacting Slack or storing secrets.
 """
 
 import json

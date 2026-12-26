@@ -1,8 +1,9 @@
 """Operator-configured database resource models, registry, and startup loader.
 
 Defines `DatabaseResource`, `DatabaseResourceRegistry`, `DatabaseResourceInfo`,
-`database_scope_key`, and `load_database_resources` to bind Slack user grants
-to dedicated Docker networks and transport policies without leaking secrets.
+`validate_database_connection_overrides`, `database_scope_key`, and
+`load_database_resources` to bind Slack user grants to dedicated Docker
+networks and transport policies without leaking secrets.
 """
 
 from pathlib import Path
@@ -36,12 +37,13 @@ class DatabaseResource(BaseModel):
 
     `password_file` and `ca_cert_file` are excluded from `repr`. Rejects shared
     Docker networks (`bridge`, `host`, `none`), StarRocks system databases,
-    PostgreSQL database names over 128 characters, plaintext transports outside
-    their exact isolated local demo host and network, and custom CA or forwarder
-    connection overrides (`connect_host`, `connect_port`, `ca_cert_file`)
-    outside `verify_full`. Because `ca_cert_file` is public PEM material
-    bind-mounted read-only into unprivileged DB workers, it must be readable by
-    `WORKER_UID` (`65532:65532`, such as mode `0644`).
+    PostgreSQL database names over 128 characters, and plaintext transports
+    outside their isolated local demo host and network. Restricts forwarder and
+    custom CA overrides (`connect_host`, `connect_port`, `ca_cert_file`) to
+    `verify_full` and requires `connect_host` whenever `connect_port` is set.
+    Because `ca_cert_file` is public PEM material bind-mounted read-only into
+    unprivileged DB workers, it must be readable by worker UID `65532`
+    (`65532:65532`, such as mode `0644`).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -143,7 +145,12 @@ def validate_database_connection_overrides(
     connect_port: int | None,
     has_ca_cert: bool,
 ) -> None:
-    """Reject forwarder or custom CA overrides outside `verify_full` or without `connect_host`."""
+    """Validate forwarder and custom CA overrides against `transport` and `connect_host`.
+
+    Raises `ValueError` if `connect_host` is an empty string, if `connect_port`
+    is set without `connect_host`, or if `connect_host`, `connect_port`, or
+    `has_ca_cert` is used outside `transport="verify_full"`.
+    """
     if connect_host == "":
         raise ValueError("connect_host must not be empty")
     if connect_port is not None and connect_host is None:

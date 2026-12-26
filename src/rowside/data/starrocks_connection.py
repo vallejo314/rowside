@@ -38,15 +38,15 @@ def connect_starrocks(
 ) -> Connection:
     """Connect to StarRocks, verify server identity, and configure session read limits.
 
-    Uses `transport="verify_full"` for full TLS 1.2+ certificate and hostname
+    Uses `transport="verify_full"` for TLS 1.2+ certificate and hostname
     verification via an explicit `ssl.SSLContext` (loading `ca_cert_path` when
-    provided, or system CAs otherwise), or `transport="starrocks_demo"` with
+    provided, or system CAs otherwise). Uses `transport="starrocks_demo"` with
     TLS disabled for local demo use. When `connect_host` is provided, dials the
-    internal L4 TCP forwarder at `(connect_host, connect_port or port)` and
-    passes the connected socket to PyMySQL while keeping `host` for TLS SNI and
-    certificate hostname verification. Connects with `utf8mb4`,
-    `autocommit=True`, and short socket timeouts (5s connect/write, 20s read).
-    Verifies `@@version_comment` and `current_version()` via
+    internal L4 TCP forwarder at `(connect_host, connect_port)` (falling back
+    to `port` when `connect_port` is `None`) and passes the socket to PyMySQL
+    while keeping `host` for TLS SNI and hostname checks. Connects with
+    `utf8mb4`, `autocommit=True`, and short socket timeouts (5s connect/write,
+    20s read). Verifies `@@version_comment` and `current_version()` via
     `is_starrocks_fingerprint`, pins `default_catalog` and `database`
     (confirming `catalog()` and `database()`), and sets
     `sql_dialect = 'starrocks'`, `query_timeout = STARROCKS_TIMEOUT_SECONDS`,
@@ -56,7 +56,8 @@ def connect_starrocks(
     the caller owns closing the returned connection.
 
     Raises:
-        ValueError: If `connect_port` is given without `connect_host`, or if
+        ValueError: If `ca_cert_path` or `connect_host` is empty, if
+            `connect_port` is given without `connect_host`, or if
             `connect_host`, `connect_port`, or `ca_cert_path` is passed outside
             `verify_full`.
         DatabaseSourceUnavailableError: If TCP/TLS connection, StarRocks

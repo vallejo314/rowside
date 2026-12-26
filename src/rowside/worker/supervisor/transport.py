@@ -30,10 +30,8 @@ class SupervisorResponse:
 class SupervisorTransport:
     """Loopback `httpx2.AsyncClient` wrapper enforcing total deadlines and byte caps.
 
-    Validates `api_token` via `require_supervisor_token` and requires
-    `base_url` to be a plain `http://` loopback origin (`127.0.0.1`,
-    `localhost`, or `::1`) with an explicit port and no non-root path, query,
-    fragment, or credentials (`ValueError` otherwise). Disables environment
+    Validates `api_token` via `require_supervisor_token` and `base_url` via
+    `require_supervisor_url` (`ValueError` otherwise). Disables environment
     proxies (`trust_env=False`) and redirects (`follow_redirects=False`).
     """
 
@@ -104,7 +102,11 @@ def require_supervisor_token(api_token: str) -> None:
 
 
 def require_supervisor_url(base_url: str) -> None:
-    """Require `base_url` to be a plain loopback `http://` origin with an explicit port, or raise `ValueError`."""
+    """Require `base_url` to be a plain loopback `http://` origin, or raise `ValueError`.
+
+    Accepts only `http` on `127.0.0.1`, `localhost`, or `::1` with an explicit
+    port, path `""` or `"/"`, and no query, fragment, or credentials.
+    """
     try:
         parts = urlsplit(base_url)
         valid = (

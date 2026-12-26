@@ -1,10 +1,10 @@
 """Wire protocol models and type aliases for database worker containers.
 
 Defines `DatabaseWorkerStart`, `DatabaseWorkerRequest`, `DatabaseWorkerCancel`,
-`DatabaseWorkerResponse`, `DatabaseOperation`, `DatabaseSnapshotResult`, and
-`DatabaseOperationResult` for the newline-delimited JSON stdin/stdout protocol
-shared by PostgreSQL and StarRocks workers. All models freeze fields and reject
-unknown keys.
+`DatabaseWorkerResponse`, `DatabaseOperation`, `DatabaseWorkerErrorCode`,
+`DatabaseSnapshotResult`, and `DatabaseOperationResult` for the
+newline-delimited JSON stdin/stdout protocol shared by PostgreSQL and
+StarRocks workers. All models freeze fields and reject unknown keys.
 """
 
 from typing import Any, Literal, Self
@@ -73,7 +73,7 @@ class DatabaseWorkerStart(BaseModel):
 
     @model_validator(mode="after")
     def validate_connection_overrides(self) -> Self:
-        """Keep forwarder and CA overrides restricted to `verify_full`."""
+        """Require `verify_full` for forwarder or CA overrides and `connect_host` whenever `connect_port` is set."""
         validate_database_connection_overrides(
             transport=self.transport,
             connect_host=self.connect_host,

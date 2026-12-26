@@ -9,7 +9,7 @@ pixi run -e dev npm --prefix frontend ci
 
 This report does not need Docker or `setup-demo`.
 
-For `coverage`, follow the [local demo setup](../README.md#local-web-demo) with Docker available. `setup-demo` builds the worker images and installs Chromium.
+For `coverage`, follow the [local demo setup](../README.md#local-development--testing) with Docker available. `setup-demo` builds the worker images and installs Chromium.
 
 Run either report alongside `pixi run -e dev check`:
 

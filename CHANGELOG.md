@@ -15,5 +15,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Support for custom `ca_cert_file` mounts and `connect_host` / `connect_port` overrides so `verify_full` external PostgreSQL and StarRocks sources connect through pinned internal L4 TCP forwarders while keeping end-to-end TLS CA, SNI, and hostname verification.
 - Unauthenticated `GET /healthz` endpoints on both the hosted API and supervisor plus a static dark-mode `GET /` landing page.
 - Packaged `rowside` operator CLI (`rowside doctor` with `--check-db` and POSIX secret/CA permission checks, `rowside slack-manifest`, `rowside post-card`, and `rowside generate-demo-files`).
-- Production `Dockerfile.api`, `Dockerfile.supervisor`, manual Docker Compose + Caddy deployment bundle (`deploy/`), and deployment guide (`docs/deployment.md`).
+- Production `Dockerfile.api`, `Dockerfile.supervisor`, manual Docker Compose + Caddy deployment bundle (`deploy/`), reusable DigitalOcean OpenTofu/Terraform module (`deploy/terraform/digitalocean/`), and deployment guide (`docs/deployment.md`).
 - GitHub Actions CI (`ci.yml`) and GHCR release image publishing (`release.yml`) workflows.

@@ -1,9 +1,9 @@
-"""Operator preflight diagnostics (`run_doctor`, `DoctorReport`, `DoctorCheck`).
+"""Operator preflight diagnostics for hosted Rowside deployments.
 
-Validates environment settings, POSIX secret/CA file permissions, Slack bot
-workspace auth, loopback supervisor `/healthz`, required Docker worker images,
-database resource registries, and optional read-only `--check-db` probes via
-the supervisor without ever printing credentials or query data.
+Checks environment variables, POSIX secret and CA permissions, Slack bot auth,
+supervisor `/healthz`, local Docker worker images, and database resource
+registries. Supports optional read-only `--check-db` probes through the
+supervisor without printing credentials or query data.
 """
 
 import argparse
@@ -75,11 +75,11 @@ class DoctorReport(BaseModel):
 
     @property
     def ok(self) -> bool:
-        """Report whether every executed check avoided `fail`."""
+        """Return `True` when no check has status `"fail"` (warnings and skips still pass)."""
         return all(check.status != "fail" for check in self.checks)
 
     def format_text(self) -> str:
-        """Render aligned `[PASS]` / `[WARN]` / `[FAIL]` / `[SKIP]` lines."""
+        """Render aligned `[PASS]` / `[WARN]` / `[FAIL]` / `[SKIP]` lines ending with `Overall: PASS|FAIL`."""
         lines = [f"[{check.status.upper():4}] {check.name}: {check.summary}" for check in self.checks]
         lines.append("Overall: PASS" if self.ok else "Overall: FAIL")
         return "\n".join(lines)
@@ -99,7 +99,15 @@ def run_doctor(
     image_inspector: ImageInspector | None = None,
     db_probe: DatabaseProbe | None = None,
 ) -> DoctorReport:
-    """Run all enabled operator preflight checks and return a structured `DoctorReport`."""
+    """Run all enabled operator preflight checks and return a `DoctorReport`.
+
+    Short-circuits with a single failing `environment` check if
+    `load_environment` raises `ValueError`. Passes `ROWSIDE_TEAM_ID` (or the
+    workspace ID returned by `check_slack_auth` when enabled) as
+    `expected_team_id` to `check_database_resources`. When `check_db=True` and
+    `db_resources` fails, records `db_connectivity` as `skip` instead of
+    probing.
+    """
     try:
         env = load_environment(root, env_file)
     except ValueError as error:
@@ -157,7 +165,12 @@ def check_environment(env: Mapping[str, str]) -> DoctorCheck:
 
 
 def check_env_permissions(root: Path, env_file: Path | None, *, posix_permissions: bool | None = None) -> DoctorCheck:
-    """Verify the active `.env` file is not a symlink and restricts group/other access on POSIX hosts."""
+    """Verify the active `.env` file is not a symlink and restricts group/other bits on POSIX.
+
+    Fails on any platform if the file is a symlink. Returns `skip` when no
+    `.env` file exists on disk or when POSIX checks are disabled on the host
+    (unless `posix_permissions=True`).
+    """
     raw_path = root / env_file.expanduser() if env_file is not None else (root / ".env")
     if raw_path.is_symlink():
         return DoctorCheck(name="env_permissions", status="fail", summary=f"{raw_path.name} cannot be a symlink")
@@ -181,7 +194,12 @@ def check_env_permissions(root: Path, env_file: Path | None, *, posix_permission
 def check_slack_auth(
     env: Mapping[str, str], *, client_factory: SlackClientFactory = WebClient
 ) -> tuple[DoctorCheck, str | None]:
-    """Run Slack `auth.test` and verify the bot workspace matches `ROWSIDE_TEAM_ID` when set."""
+    """Run Slack `auth.test` and verify the bot workspace matches `ROWSIDE_TEAM_ID` when set.
+
+    Returns `(check, team_id)`, where `team_id` is the validated workspace ID
+    from `auth.test` (even when it fails to match `ROWSIDE_TEAM_ID`), or `None`
+    if the token is invalid or the API call fails.
+    """
     bot_token = env.get("SLACK_BOT_TOKEN") or ""
     if not bot_token.startswith("xoxb-"):
         return (
@@ -214,7 +232,13 @@ def check_slack_auth(
 
 
 def check_supervisor_health(env: Mapping[str, str], *, probe: HealthProbe | None = None) -> DoctorCheck:
-    """Probe the configured loopback supervisor's unauthenticated `GET /healthz` endpoint."""
+    """Probe the configured loopback supervisor's unauthenticated `GET /healthz` endpoint.
+
+    Validates `ROWSIDE_SUPERVISOR_URL` via `require_supervisor_url` and
+    requires HTTP 200 with exact JSON body `{"status": "ok"}`. The default
+    probe disables env proxies and redirects with a 3s timeout and 4096-byte
+    body cap.
+    """
     url = env.get("ROWSIDE_SUPERVISOR_URL") or ""
     if not url:
         return DoctorCheck(name="supervisor_health", status="fail", summary="ROWSIDE_SUPERVISOR_URL is unset")
@@ -248,7 +272,16 @@ def check_database_resources(
     expected_team_id: str | None = None,
     posix_permissions: bool | None = None,
 ) -> tuple[DoctorCheck, DatabaseResourceRegistry]:
-    """Validate `db-resources.json`, secret files (`0600`), and PEM `ca_cert_file` mounts (UID `65532`)."""
+    """Validate `ROWSIDE_DB_RESOURCES_FILE`, its reader secret files, and optional CA PEM files.
+
+    Skips with an empty `DatabaseResourceRegistry` when
+    `ROWSIDE_DB_RESOURCES_FILE` is unset. Verifies every secret file is
+    readable non-empty UTF-8 and every `ca_cert_file` parses as PEM. On POSIX
+    hosts (or when `posix_permissions=True`), also rejects group/other bits on
+    secret files and requires `ca_cert_file` to be readable by `WORKER_UID`
+    (`65532`). Returns the loaded registry even if secret or CA file checks
+    fail, or an empty registry if loading the registry file fails.
+    """
     configured = env.get("ROWSIDE_DB_RESOURCES_FILE")
     if not configured:
         return (
@@ -281,7 +314,13 @@ def check_docker_images(
     *,
     inspector: ImageInspector | None = None,
 ) -> DoctorCheck:
-    """Verify the required local Docker worker images are present for configured workloads."""
+    """Verify required local Docker worker images exist for configured workloads.
+
+    Always checks the base file-worker image and adds the PostgreSQL or
+    StarRocks worker image when matching resources are configured. The default
+    `inspector` uses `asyncio.run` and must be called outside a running event
+    loop.
+    """
     required = _required_worker_images(env, resources)
     inspect_fn = inspector if inspector is not None else _inspect_docker_images_sync
     missing, error = inspect_fn(required)
@@ -306,7 +345,13 @@ def check_database_connectivity(
     *,
     probe: DatabaseProbe | None = None,
 ) -> tuple[DoctorCheck, ...]:
-    """Run read-only metadata probes for every configured database resource via the supervisor."""
+    """Run sequential read-only metadata probes for each configured database resource via the supervisor.
+
+    Returns one `skip` check when `resources` is empty, one `fail` check if
+    `ROWSIDE_SUPERVISOR_URL` or `ROWSIDE_SUPERVISOR_API_TOKEN` is invalid, or
+    one `db_connectivity:<resource_id>` check per resource. Executes via
+    `asyncio.run` and must be called outside a running event loop.
+    """
     if not resources.resources:
         return (DoctorCheck(name="db_connectivity", status="skip", summary="No database resources configured"),)
     url = env.get("ROWSIDE_SUPERVISOR_URL") or ""
@@ -321,7 +366,7 @@ def check_database_connectivity(
 
 
 def run_doctor_cli(argv: Sequence[str] | None = None, *, root: Path | None = None, prog: str = "rowside doctor") -> int:
-    """CLI handler for `rowside doctor`."""
+    """Parse `rowside doctor` flags, print text or JSON diagnostics, and return `0` if `report.ok` else `1`."""
     parser = argparse.ArgumentParser(prog=prog, description="Validate Rowside deployment configuration and readiness")
     parser.add_argument("--env-file", type=Path, help="Isolated .env profile to validate instead of root .env")
     parser.add_argument("--root", type=Path, default=root, help="Base directory for relative paths (default: cwd)")

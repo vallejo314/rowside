@@ -1,1 +1,1 @@
-"""Operator utilities backing the packaged `rowside` CLI (`doctor`, manifest, cards, demo fixtures)."""
+"""Operator diagnostics, Slack demo card posting, and fixture generation for the `rowside` CLI."""

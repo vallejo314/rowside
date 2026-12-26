@@ -52,14 +52,14 @@ class PgWorkerEngine:
 
     Requires `start.kind == "postgres"` and rejects `transport == "starrocks_demo"`
     (`ValueError`). Opens a `psycopg_pool.ConnectionPool` (`min_size=0`,
-    `max_size=pool_max`, `autocommit=True`, `sslmode="disable"` for
-    `isolated_local` else `"verify-full"` with `sslrootcert` set to
-    `start.ca_cert_path`, the active Python CA bundle when present, or
-    `"system"`, 5s connect timeout, 7s pool wait) and a
-    `ThreadPoolExecutor(max_workers=pool_max)`. When `start.connect_host` is
-    configured, resolves the internal forwarder address per connection into
-    libpq `hostaddr` while keeping `host=start.host` for TLS SNI and
-    `verify-full` hostname verification.
+    `max_size=pool_max`, `autocommit=True`, 5s connect timeout, 7s pool wait)
+    and a `ThreadPoolExecutor(max_workers=pool_max)`. Uses `sslmode="disable"`
+    for `isolated_local` and `sslmode="verify-full"` otherwise, setting
+    `sslrootcert` to `start.ca_cert_path`, Python's active CA bundle when
+    present, or `"system"`. When `start.connect_host` is set, resolves the
+    forwarder address per connection (preferring IPv4) into libpq `hostaddr`
+    on `start.connect_port` (or `start.port`) while keeping `host=start.host`
+    for TLS SNI and hostname checks.
 
     Dispatches up to `pool_max` active jobs at once (at most one per
     `viewer_key` via `FairRequestQueue`). Leases a PostgreSQL connection only

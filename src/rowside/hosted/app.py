@@ -137,14 +137,14 @@ def create_hosted_app(
     """Build the hosted FastAPI app with OAuth, Work Object events, and scoped SQL routes.
 
     Disables Swagger/ReDoc/OpenAPI endpoints. Exposes unauthenticated
-    `GET /healthz` (`{"status": "ok"}`) and static `GET /` landing page routes,
-    mounts Slack event and OAuth routes at the app root, mounts all viewer APIs
+    `GET /healthz` (`{"status": "ok"}`) and a static `GET /` landing page, and
+    mounts Slack event and OAuth routes at the app root. Mounts viewer APIs
     under `/api/viewer`, and serves `/embed/viewer`, `/embed/csp-report`,
     `/reader`, and `/assets` when `frontend_dist` is set. Mounts database query
     routes only when `database_client` is set or `db_resources_file` configures
     at least one resource.
 
-    On shutdown, the app lifespan runs `_close_hosted_resources` under
+    On shutdown, the app lifespan runs resource cleanup under
     `complete_cleanup` to close file workers (including an injected
     `supervisor_client`), the database client (including an injected
     `database_client`), and `ViewerStateStore`.

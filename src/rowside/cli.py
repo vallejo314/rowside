@@ -1,7 +1,7 @@
-"""Packaged `rowside` operator CLI (`main`).
+"""Top-level `rowside` operator CLI entrypoint and Slack manifest subcommand.
 
-Dispatches `doctor`, `slack-manifest`, `post-card`, and `generate-demo-files`
-subcommands for production deployment checks and demo setup.
+Routes `doctor`, `slack-manifest`, `post-card`, and `generate-demo-files`
+subcommands for deployment checks, manifest rendering, and demo setup.
 """
 
 import argparse
@@ -18,7 +18,12 @@ from rowside.slack.manifest import manifest_for_origin
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Parse the top-level `rowside` subcommand and forward remaining arguments."""
+    """Parse the top-level `rowside` subcommand and forward remaining arguments.
+
+    Catches `ValueError` and `RuntimeError` from subcommands, printing the
+    message to `stderr` and returning `1`. Argument-parsing errors exit via
+    `argparse` (`SystemExit`).
+    """
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(prog="rowside", description="Rowside operator CLI")
     parser.add_argument(
@@ -47,7 +52,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 def run_slack_manifest_cli(
     argv: Sequence[str] | None = None, *, root: Path | None = None, prog: str = "rowside slack-manifest"
 ) -> int:
-    """Render the packaged Slack manifest template to stdout or `--output` without contacting Slack."""
+    """Render the packaged Slack manifest template to stdout or `--output` without contacting Slack.
+
+    Uses `--origin` when given, or reads `ROWSIDE_PUBLIC_ORIGIN` via
+    `load_environment` rooted at `root` (defaulting to `Path.cwd()`). Exits via
+    `argparse` if no origin is configured, raises `ValueError` if `--env-file`
+    or the origin is invalid, omits `event_subscriptions` when `--bootstrap` is
+    passed, and creates parent directories before writing `--output`. Returns
+    `0` on success.
+    """
     base_root = root if root is not None else Path.cwd()
     parser = argparse.ArgumentParser(prog=prog, description="Render the Rowside Slack app manifest")
     parser.add_argument("--origin", help="Public HTTPS origin; otherwise read ROWSIDE_PUBLIC_ORIGIN")

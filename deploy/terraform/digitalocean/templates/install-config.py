@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Atomically install Rowside host config, secrets, CA certs, and pull GHCR images."""
+"""DigitalOcean droplet provisioning helper for Rowside config, secrets, certs, and images.
+
+Consumes `/root/.rowside-stage/payload.json`, replaces each target file under
+`/etc/rowside` atomically with explicit permissions, pulls worker and Compose
+images, and always scrubs the staged payload and registry login in `finally`.
+"""
 
 import json
 import os
@@ -16,7 +21,11 @@ CERTS_DIR = DB_DIR / "certs"
 
 
 def write_atomic(path: Path, text: str, mode: int) -> None:
-    """Write `text` to `path` with exact `mode` before replacing the destination."""
+    """Write UTF-8 `text` to a `.tmp` sibling, apply exact `mode` (overriding umask), and replace `path`.
+
+    Creates parent directories as needed and unlinks the `.tmp` file if
+    writing, `chmod`, or `os.replace` raises.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
@@ -31,7 +40,12 @@ def write_atomic(path: Path, text: str, mode: int) -> None:
 
 
 def sync_directory(directory: Path, desired: dict[str, str], *, suffix: str, mode: int, dir_mode: int) -> None:
-    """Write every active file in `desired` and delete any stale files matching `suffix`."""
+    r"""Atomically write every file in `desired` and delete stale files matching `suffix`.
+
+    Creates `directory` if needed, applies `dir_mode`, and leaves files not
+    ending with `suffix` untouched. Raises `ValueError` if any filename in
+    `desired` contains `/` or `\` or does not end with `suffix`.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, dir_mode)
     for name, value in desired.items():
@@ -44,7 +58,14 @@ def sync_directory(directory: Path, desired: dict[str, str], *, suffix: str, mod
 
 
 def main() -> None:
-    """Install staged payload files, pull required images, and scrub staging credentials."""
+    """Install staged payload files, pull required images, and scrub staging credentials.
+
+    Writes `/etc/rowside/.env` (`0600`), writes or removes `db-resources.json`
+    (`0644`), and syncs `.secret` (`0600`) and `.crt` (`0644`) directories.
+    Logs into `registry_host` via stdin only when registry credentials are
+    present, pulls `worker_images` and Compose images, and always runs
+    best-effort `docker logout` plus unlinking `PAYLOAD_PATH` in `finally`.
+    """
     logged_in_registry: str | None = None
     try:
         data = json.loads(PAYLOAD_PATH.read_text(encoding="utf-8"))

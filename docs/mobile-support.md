@@ -4,7 +4,7 @@ Rowside has a desktop Chromium preview and automated touch tests for file readin
 
 ## Start beside an existing hosted demo
 
-Run the Bash commands below in Git Bash on Windows, or Bash on Linux. Complete the [local setup](../README.md#local-web-demo) first. If a suitable local demo is already running, use its printed Vite URL and skip starting another one.
+Run the Bash commands below in Git Bash on Windows, or Bash on Linux. Complete the [local setup](../README.md#local-development--testing) first. If a suitable local demo is already running, use its printed Vite URL and skip starting another one.
 
 When `hosted-demo` already uses API port 8000, start a separate local file demo in another terminal:
 
@@ -95,7 +95,7 @@ The Android reference uses Playwright's Pixel 10 Pro descriptor, not an exact Pi
 
 For physical Chrome, use the connected local demo. Following [Chrome's USB port-forwarding guide](https://developer.chrome.com/docs/devtools/remote-debugging/local-server#case-2-set-up-port-forwarding-through-usb-for-your-android-device), authorize the device and forward device port 5174 to `localhost:5174` on the workstation. Open `http://localhost:5174` in phone Chrome. Vite proxies the API, so only the frontend port needs forwarding. The user controls USB authorization and forwarding; the preview launcher does not configure them.
 
-Browser-context fixtures are not transferred to the phone by port forwarding. Use the real local file/workbook demo for Chrome, and the existing [hosted Slack pilot](../README.md#hosted-slack-pilot) for hosted file/database cards. Slack embeds require a public HTTPS endpoint and the existing framing/authentication configuration; see [Slack's embed requirements](https://docs.slack.dev/messaging/work-objects-embeds/#required-configurations). A desktop fixture preview does not establish Slack behavior.
+Browser-context fixtures are not transferred to the phone by port forwarding. Use the real local file/workbook demo for Chrome, and the [hosted Slack setup](../README.md#slack-app-setup-rowside-slack-manifest--rowside-doctor) for hosted file/database cards. Slack embeds require a public HTTPS endpoint and the existing framing/authentication configuration; see [Slack's embed requirements](https://docs.slack.dev/messaging/work-objects-embeds/#required-configurations). A desktop fixture preview does not establish Slack behavior.
 
 Record Chrome and Slack acceptance separately, using synthetic data:
 

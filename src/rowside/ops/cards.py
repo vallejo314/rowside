@@ -1,8 +1,8 @@
-"""Packaged Slack card-posting commands (`run_post_card`, `run_post_file_card`, `run_post_db_card`).
+"""Slack demo card posting commands for synthetic files and database readers.
 
 Uploads synthetic Parquet, CSV, JSON, or XLSX fixtures with Work Object file
-cards, or posts synthetic database-reader Item cards, recording local posting
-state without exposing credentials.
+cards, or posts synthetic database-reader Item cards. Tracks local posting
+state on disk without storing Slack credentials.
 """
 
 import argparse
@@ -64,18 +64,20 @@ def run_post_file_card(
 ) -> int:
     """Generate, upload, and attach a Work Object card for a synthetic fixture.
 
-    Args:
-        argv: CLI arguments (defaults to `sys.argv[1:]`).
-        root: Base directory for resolving `.env`, fixtures, and posting
-            records (defaults to `Path.cwd()`).
-        client_factory: Builds a Slack `WebClient` from `token=...`.
-        share_retry_delays: Backoff seconds when polling `files.info` for the
-            uploaded file's channel share timestamp.
-        prog: Program name shown in CLI usage output.
+    Resolves `.env`, fixtures, and posting records relative to `root` (or
+    `Path.cwd()`). When no `channel_id` argument is passed, reuses the last
+    recorded channel from the card or per-format upload records. Writes the
+    requested fixture even under `--dry-run`, which returns `0` without
+    checking `ROWSIDE_PUBLIC_ORIGIN`, checking `SLACK_BOT_TOKEN`, or calling
+    Slack. Otherwise uploads via `client_factory(token=...)`, polls
+    `files.info` using `share_retry_delays` only if the upload reply omits the
+    channel share timestamp, posts the threaded card, and records local state
+    transitions without storing credentials. Returns `0` on success.
 
     Raises:
-        ValueError: If `--env-file`, channel ID, origin, or bot token is
-            missing or invalid.
+        ValueError: If an explicit `--env-file` does not exist or has legacy
+            settings, or if the channel ID, `ROWSIDE_PUBLIC_ORIGIN`, or
+            `SLACK_BOT_TOKEN` is missing or invalid.
         RuntimeError: If upload, share-post lookup, or card posting fails.
     """
     base_root = root if root is not None else Path.cwd()
@@ -150,17 +152,19 @@ def run_post_db_card(
 ) -> int:
     """Post a synthetic database-reader Item Work Object card to Slack.
 
-    Args:
-        argv: CLI arguments (defaults to `sys.argv[1:]`).
-        root: Base directory for resolving `.env` and posting records (defaults
-            to `Path.cwd()`).
-        client_factory: Builds a Slack `WebClient` from `token=...`.
-        prog: Program name shown in CLI usage output.
+    Resolves `.env` and posting records relative to `root` (or `Path.cwd()`).
+    When no `channel_id` argument is passed, falls back to the last recorded
+    database-card or file-card channel. `--dry-run` validates the channel ID
+    and `ROWSIDE_PUBLIC_ORIGIN` and returns `0` without checking
+    `SLACK_BOT_TOKEN`, writing records, or calling Slack. Otherwise posts via
+    `client_factory(token=...)`, persists `pending` then `posted` local state
+    without storing credentials, and returns `0`.
 
     Raises:
-        ValueError: If `--env-file`, channel ID, `ROWSIDE_PUBLIC_ORIGIN`, or
+        ValueError: If an explicit `--env-file` does not exist or has legacy
+            settings, or if the channel ID, `ROWSIDE_PUBLIC_ORIGIN`, or
             `SLACK_BOT_TOKEN` is missing or invalid.
-        RuntimeError: If Slack rejects `chat.postMessage` or omits `ts`.
+        RuntimeError: If Slack rejects `chat.postMessage` or omits a string `ts`.
     """
     base_root = root if root is not None else Path.cwd()
     parser = argparse.ArgumentParser(prog=prog, description="Post a synthetic database-reader Work Object card")

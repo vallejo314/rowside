@@ -29,7 +29,26 @@ Optional overlays in `deploy/`:
 
 ## DigitalOcean Deployment (OpenTofu / Terraform)
 
-The reusable DigitalOcean OpenTofu/Terraform module will live under `deploy/terraform/digitalocean/` (added in the next release step). Until then, deploy on a DigitalOcean Droplet using the manual Docker Compose + Caddy steps in [docs/deployment.md](docs/deployment.md) (`s-1vcpu-2gb` for the compact demo profile or `s-2vcpu-4gb` for default 1.3 GiB workers).
+A reusable DigitalOcean module lives at [deploy/terraform/digitalocean/](deploy/terraform/digitalocean/README.md). Consumers pin a release tag and keep sensitive Slack and database variables in encrypted local OpenTofu state:
+
+```hcl
+module "rowside" {
+  source = "github.com/vallejo314/rowside//deploy/terraform/digitalocean?ref=v1.0.0"
+
+  domain                = "rowside.example.com"
+  region                = "nyc3"
+  droplet_size          = "s-1vcpu-2gb" # Use s-2vcpu-4gb for default 1.3 GiB workers
+  ssh_key_fingerprints  = var.ssh_key_fingerprints
+  admin_ssh_cidrs       = var.admin_ssh_cidrs
+  rowside_version       = "v1.0.0"
+  slack                 = var.slack
+  enable_demo_db        = true
+  demo_allowed_user_ids = var.demo_allowed_user_ids
+  ssh_private_key_path  = var.ssh_private_key_path
+}
+```
+
+`cloud-init` installs Docker and mounts `/var/lib/rowside` with zero secrets in DigitalOcean `user_data` metadata. When `ssh_private_key_path` is set, the module uploads `/etc/rowside/.env`, database secrets (`0600`), public CA certificates (`0644`), and per-resource `alpine/socat` L4 TCP forwarder configs over SSH through a `0700` staging directory, pulls the GHCR images, starts `rowside.service`, and runs `rowside doctor`.
 
 ## Slack App Setup (`rowside slack-manifest` & `rowside doctor`)
 
@@ -102,7 +121,7 @@ Useful development tasks (`pixi task list -e dev` lists all tasks):
 - `src/rowside/hosted`, `src/rowside/auth`, `src/rowside/slack`, `src/rowside/viewer_state`: Slack OAuth, Work Object event handling, scoped file/database query APIs, and saved/shared viewer state.
 - `src/rowside/ops` and `src/rowside/cli.py`: packaged `rowside` operator CLI (`doctor`, `slack-manifest`, `post-card`, `generate-demo-files`).
 - `frontend/src`: React 19 + Mantine + AG Grid + CodeMirror viewer and Vitest unit/browser/mobile tests.
-- `deploy/`: production Docker Compose bundle, Caddyfile, demo and L4 TCP forwarder overlays, and example configurations.
+- `deploy/`: production Docker Compose bundle, Caddyfile, demo and L4 TCP forwarder overlays, example configurations, and the reusable DigitalOcean OpenTofu/Terraform module (`deploy/terraform/digitalocean/`).
 - `tests/`: Python tests organized to mirror `src/rowside/` and `scripts/`.
 
 ## License

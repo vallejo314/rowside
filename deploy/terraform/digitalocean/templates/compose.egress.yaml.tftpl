@@ -1,0 +1,34 @@
+# Managed by OpenTofu/Terraform: per-resource L4 TCP forwarders for external verify_full databases.
+services:
+%{ for src in sources ~}
+  egress-${src.id}:
+    image: alpine/socat:1.8.0.1
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 32m
+    memswap_limit: 32m
+    pids_limit: 64
+    command:
+      - TCP4-LISTEN:${src.connect_port},fork,reuseaddr
+      - TCP:${src.host}:${src.port}
+    networks:
+      - rowside_egress_outbound
+      - egress_${replace(src.id, "-", "_")}
+%{ endfor ~}
+
+networks:
+  rowside_egress_outbound:
+    driver: bridge
+    enable_ipv6: false
+%{ for src in sources ~}
+  egress_${replace(src.id, "-", "_")}:
+    name: rowside-egress-${src.id}
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+%{ endfor ~}

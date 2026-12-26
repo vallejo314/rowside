@@ -1,0 +1,32 @@
+#cloud-config
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - e2fsprogs
+
+runcmd:
+  - set -eu
+  - systemctl enable --now docker
+  - |
+    DEVICE="/dev/disk/by-id/scsi-0DO_Volume_${volume_name}"
+    for _ in $(seq 1 30); do
+      [ -b "$DEVICE" ] && break
+      sleep 1
+    done
+    [ -b "$DEVICE" ] || { echo "Volume device $DEVICE did not appear" >&2; exit 1; }
+    if ! blkid "$DEVICE" >/dev/null 2>&1; then
+      mkfs.ext4 -F "$DEVICE"
+    fi
+    mkdir -p /var/lib/rowside
+    if ! grep -q "$DEVICE" /etc/fstab; then
+      echo "$DEVICE /var/lib/rowside ext4 defaults,nofail,discard 0 2" >> /etc/fstab
+    fi
+    mountpoint -q /var/lib/rowside || mount /var/lib/rowside
+    mountpoint -q /var/lib/rowside || { echo "/var/lib/rowside failed to mount" >&2; exit 1; }
+  - install -d -m 0700 -o root -g root /root/.rowside-stage
+  - install -d -m 0755 -o root -g root /etc/rowside /etc/rowside/db /etc/rowside/db/certs /etc/rowside/demo /etc/rowside/demo/init
+  - install -d -m 0711 -o root -g root /etc/rowside/db/secrets
+  - install -d -m 0700 -o 65532 -g 65532 /var/lib/rowside/private-files /var/lib/rowside/state /var/lib/rowside/oauth /var/lib/rowside/demo-files
+  - install -d -m 0755 -o root -g root /var/lib/rowside/caddy/data /var/lib/rowside/caddy/config
+  - install -d -m 0700 -o root -g root /var/lib/rowside/demo-pg

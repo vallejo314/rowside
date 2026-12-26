@@ -1,0 +1,20 @@
+[Unit]
+Description=Rowside Slack Data Viewer
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/rowside
+ConditionPathExists=/etc/rowside/.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/etc/rowside
+ExecStart=/usr/bin/docker compose --env-file /etc/rowside/.env up -d --wait --remove-orphans
+ExecReload=/usr/bin/docker compose --env-file /etc/rowside/.env up -d --remove-orphans
+ExecReload=/usr/bin/docker compose --env-file /etc/rowside/.env up -d --force-recreate --wait supervisor api caddy
+ExecStop=/usr/bin/docker compose --env-file /etc/rowside/.env down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

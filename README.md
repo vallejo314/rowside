@@ -1,20 +1,74 @@
 # Rowside
 
-Rowside lets you explore and query Parquet, headered CSV, JSON, and Excel (`.xlsx`) files shared in Slack. Open a Work Object card to inspect the file, run SQL, sort and filter the result, and export it as Parquet, CSV, or Excel.
+Rowside lets teams explore and query Parquet, headered CSV, JSON/JSONL, and Excel (`.xlsx`) files shared in Slack, plus read-only PostgreSQL and StarRocks databases. Open a Work Object card in Slack to inspect data, run SQL, sort and filter results, save or share views in threads, and export results as Parquet, CSV, or Excel.
 
-Save private views for your own work. Sharing a view copies its saved definition into a separate shared view and posts a card in the Slack thread where you opened the viewer. Teammates with access to the source file can open the shared view, update it, or copy it to their private views. Shared cards open the latest saved definition. Views retain the source or Excel selection, last successful SQL, filters, sorts, column layout, and Table/JSON mode. Theme stays personal.
+CodeMirror and AG Grid Community power the browser viewer. FastAPI serves the Slack app and viewer API, while isolated Docker workers execute DuckDB queries and read-only database sessions. File workers run with `NetworkMode: none`, a read-only root filesystem, dropped capabilities, and a single read-only bind-mounted file copy. Database workers run on per-resource `Internal: true`, IPv6-disabled Docker networks, receive credentials only on stdin, and connect to external `verify_full` databases through pinned L4 TCP pass-through forwarders with end-to-end TLS verification.
 
-CodeMirror and AG Grid Community power the browser viewer. FastAPI serves it, and DuckDB runs in a constrained Docker worker. The hosted pilot verifies the user's Slack access before opening a file. The API downloads a private copy and sends queries through a separate Docker supervisor.
+## Manual Deployment (Docker Compose + GHCR)
 
-The file-worker image uses the locked Pixi environment and Debian trixie-slim. Each container mounts one read-only file and gets private, bounded scratch space. It has no external network, a read-only root filesystem, two CPUs, and 64 PIDs. Worker memory defaults to about 1.3 GiB with no swap. DuckDB has a separate 512 MiB memory limit by default. The local demo starts its worker directly; the hosted pilot sends typed requests to a loopback supervisor, which owns Docker access. Both pilot processes run under one local OS account. A production deployment needs a stronger boundary around Docker and credential storage.
+GitHub Actions publishes prebuilt `linux/amd64` images to GHCR on release tags (`ghcr.io/vallejo314/rowside-{api,supervisor,worker,pg-worker,starrocks-worker}:v1.0.0`). See [docs/deployment.md](docs/deployment.md) for the complete Linux setup, host permissions, and upgrade walkthrough.
 
-All three worker builds use the root `.dockerignore`, which makes only `pyproject.toml`, `pixi.lock`, and `src/` available to `COPY`, with Python bytecode excluded. Root settings, local data, posting records, environments, repository metadata, and frontend assets are excluded. Docker still supplies the Dockerfile and ignore file as special build inputs.
+Quick overview:
 
-## Local web demo
+1. Create host directories (`/etc/rowside`, `/etc/rowside/db/{secrets,certs}`, `/var/lib/rowside/{private-files,state,oauth,caddy/{data,config}}`) with mode `0600` on `.env` and secret files, `0711` on `/etc/rowside/db/secrets`, `0644` on public CA bundles, and mode `0700` owned by `65532:65532` on `private-files`, `state`, and `oauth`.
+2. Copy `deploy/.env.example` to `/etc/rowside/.env` (`0600`) and `deploy/Caddyfile` to `/etc/rowside/Caddyfile`. Set `ROWSIDE_DOMAIN` and `ROWSIDE_PUBLIC_ORIGIN`, generate `ROWSIDE_VIEWER_SIGNING_KEY_HEX` and `ROWSIDE_SUPERVISOR_API_TOKEN` with `openssl rand -hex 32`, and populate the Slack app credentials from Slack App Setup below.
+3. Pull the five release images and start Caddy, the loopback supervisor, and the unprivileged API container:
 
-`demo` runs the local API with Vite. `hosted-demo` runs the Slack API with its private Docker supervisor. Both default to API port 8000. To run a local demo beside the hosted pilot, use separate ports as shown in the [mobile guide](docs/mobile-support.md#start-beside-an-existing-hosted-demo). Use root `docker compose` for PostgreSQL and StarRocks.
+```bash
+docker pull ghcr.io/vallejo314/rowside-worker:v1.0.0
+docker pull ghcr.io/vallejo314/rowside-pg-worker:v1.0.0
+docker pull ghcr.io/vallejo314/rowside-starrocks-worker:v1.0.0
+docker compose --env-file /etc/rowside/.env -f deploy/compose.yaml pull
+docker compose --env-file /etc/rowside/.env -f deploy/compose.yaml up -d
+```
 
-Install [Pixi](https://pixi.sh) and Docker with Linux containers. Docker Desktop works on Windows with its WSL 2 engine. Then run:
+Optional overlays in `deploy/`:
+
+- `deploy/compose.demo.yaml` adds a memory-capped on-host demo PostgreSQL (`rowside_demo`, 400 synthetic orders) and a `demo-files` profile that generates Parquet, CSV, JSON, and XLSX fixtures.
+- `deploy/compose.egress.example.yaml` shows the per-resource `alpine/socat` L4 TCP forwarder pattern for external corporate PostgreSQL and StarRocks servers using `transport: "verify_full"`, `connect_host`, `connect_port`, and optional `ca_cert_file` (`deploy/db-resources.example.json`).
+
+## DigitalOcean Deployment (OpenTofu / Terraform)
+
+The reusable DigitalOcean OpenTofu/Terraform module will live under `deploy/terraform/digitalocean/` (added in the next release step). Until then, deploy on a DigitalOcean Droplet using the manual Docker Compose + Caddy steps in [docs/deployment.md](docs/deployment.md) (`s-1vcpu-2gb` for the compact demo profile or `s-2vcpu-4gb` for default 1.3 GiB workers).
+
+## Slack App Setup (`rowside slack-manifest` & `rowside doctor`)
+
+1. Render a bootstrap manifest before HTTPS is live (omits Event Subscriptions):
+
+```bash
+docker run --rm ghcr.io/vallejo314/rowside-api:v1.0.0 \
+  rowside slack-manifest --origin https://rowside.example.com --bootstrap
+```
+
+2. Create the Slack app at [Your Apps](https://api.slack.com/apps) from that manifest, install it to your workspace, and put `ROWSIDE_TEAM_ID`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, and `SLACK_CLIENT_SECRET` into `/etc/rowside/.env`.
+3. In Slack app settings under Work Object Previews, turn on previews, add `File` and `Item` entity types, and allowlist your exact Rowside hostname for embeds. Keep Slack's opaque iframe origin.
+4. Start Rowside and confirm `https://rowside.example.com/healthz` returns `{"status":"ok"}`. Render the full manifest (without `--bootstrap`) and apply it in Slack so Event Subscriptions verify `https://rowside.example.com/slack/events`.
+5. Run `rowside doctor` against the running stack (using a short-lived container so `/etc/rowside/.env` stays out of `supervisor`):
+
+```bash
+docker run --rm \
+  --network container:rowside-supervisor-1 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /etc/rowside:/etc/rowside:ro \
+  ghcr.io/vallejo314/rowside-supervisor:v1.0.0 \
+  rowside doctor --env-file /etc/rowside/.env --check-db
+```
+
+6. Each Slack viewer authorizes `files:read` once by opening `https://rowside.example.com/slack/install?team=<TEAM_ID>`. Invite the bot to a channel and post synthetic verification cards:
+
+```bash
+docker compose --env-file /etc/rowside/.env -f deploy/compose.yaml \
+  exec -T -w /tmp -e ROWSIDE_POST_RECORD_DIRECTORY=/tmp/rowside-posts api \
+  rowside post-card file C0123456789 --format parquet
+
+docker compose --env-file /etc/rowside/.env -f deploy/compose.yaml \
+  exec -T -w /tmp -e ROWSIDE_POST_RECORD_DIRECTORY=/tmp/rowside-posts api \
+  rowside post-card db C0123456789
+```
+
+## Local Development & Testing
+
+Install [Pixi](https://pixi.sh) and Docker with Linux containers (Docker Desktop with WSL 2 on Windows). Then run:
 
 ```bash
 pixi install --locked -e dev
@@ -23,183 +77,34 @@ pixi run -e dev check
 pixi run -e dev demo
 ```
 
-After `setup-demo` prepares the local files and worker images, `demo` starts FastAPI and Vite. Open the URL Vite prints. The default query is `SELECT * FROM data`. Click Run or press Ctrl+Enter to store its result in a worker-local DuckDB temporary table.
+`setup-demo` builds the three worker images, installs locked frontend dependencies and Chromium, builds the frontend, generates synthetic Parquet, CSV, JSON, and Excel fixtures under ignored `data/`, and prepares local reader password files for root `docker compose`. `demo` starts FastAPI (port 8000) and Vite (port 5173) against the synthetic fixtures; set `ROWSIDE_DEMO_FILE=data/example-workbook.xlsx` to open the synthetic workbook.
 
-AG Grid loads results in 50-row blocks and applies sorting and filtering. Picker values come from the stored result. The View dropdown displays the SQL result as a table or as formatted JSON pages with bounded row counts. JSON follows the grid's current sorts and filters. The worker keeps up to two results, expiring each after ten idle minutes or when LRU eviction removes it. Queries returning more than 100,000 rows need to be narrowed.
+Useful development tasks (`pixi task list -e dev` lists all tasks):
 
-The fixture in ignored `data/` contains 400 orders and 12 columns. The local demo has no Slack event or embed routes. Stop it before starting `hosted-demo` on the same API port.
+- `pixi run -e dev check`: builds the worker images and runs Python lint, format check, mypy strict typecheck, pytest, both disposable PostgreSQL and StarRocks Docker integrations, frontend ESLint, declaration-order check, Prettier check, build, unit tests, desktop Chromium browser tests, and two-profile mobile smoke tests.
+- `docker compose up -d --wait`: starts local PostgreSQL and StarRocks demo databases with their read-only setup sidecars. See [docs/local-postgres-demo.md](docs/local-postgres-demo.md).
+- `pixi run -e dev hosted-demo`: runs the hosted Slack pilot API and loopback supervisor locally (for example behind `tailscale funnel --bg 8000`). Use `--dry-run` to inspect resolved paths and images without contacting Slack.
+- `pixi run -e dev rowside --help`: runs the packaged operator CLI in the dev environment.
+- `pixi run -e dev mobile-test` and `pixi run -e dev mobile-test-all`: run mobile smoke and five-profile touch tests. See [docs/mobile-support.md](docs/mobile-support.md).
+- `pixi run -e dev coverage` and `pixi run -e dev complexity`: write coverage and complexity reports under `.tools/quality/`. See [docs/code-quality.md](docs/code-quality.md).
 
-`setup-demo` builds the three worker images, installs the locked frontend packages and Chromium, builds the frontend, and generates synthetic Parquet, CSV, JSON, and Excel files under ignored `data/`. It also creates the two ignored reader password files that Compose mounts. It does not start services or contact Slack. Rerun it after changing frontend or worker code or dependencies, or when you need fresh fixtures. On Windows, stop the dev server first so npm can replace its native modules. Stop the Compose stack before changing database passwords.
+### File and Export Limits
 
-On an older checkout, `setup-demo` copies the existing database passwords into ignored `.env` without printing them. It refuses to overwrite a conflicting personal password. On Linux, it records your UID and GID so the Compose setup files remain readable to your account. If an earlier container made `.tools` root-owned, restore ownership before running setup. Before switching from the standalone StarRocks project, run `docker compose -f sql/starrocks_demo/compose.yaml down` once. This removes its container and network. Root Compose recreates the synthetic data. The PostgreSQL volume remains intact.
+- Rowside caps Slack source copies at 25 MiB. CSV requires a header row; JSON arrays and JSON Lines both query through `data`.
+- Excel import reads saved formula values with `openpyxl` (unencrypted `.xlsx` only), enforces ZIP/XML admission budgets, and caps each selection at 500,000 cells, 200 columns, and 16 MiB of cell content.
+- File query results cap at 100,000 rows (database queries cap at 10,000 rows, 128 columns, and 16 MiB). Default exports cap at 32 MiB (`ROWSIDE_MAX_EXPORT_MIB`), worker memory defaults to 1,332 MiB in code (1,300 MiB in `deploy/compose.yaml`), DuckDB memory defaults to 512 MiB (`ROWSIDE_DUCKDB_MEMORY_MIB`), and prepared download links expire after two minutes.
+- Viewer POST bodies cap at 4 KiB for ticket exchange and 1 MiB for SQL, filters, and saved views.
 
-`pixi run -e dev check` builds all three worker images, runs the Python checks and both disposable database integrations, runs frontend lint and formatting checks, builds the frontend, and runs unit, desktop Chromium and two-profile mobile smoke tests. Use `pixi run -e dev frontend-format` to apply frontend formatting. Docker must be running for setup, the demo, and the check task. Pixi installs Node.js in its ignored `dev` environment; `frontend/package-lock.json` locks browser dependencies installed under ignored `frontend/node_modules/`.
+### Project Layout
 
-`setup-demo` downloads Chromium to Playwright's user cache. Run `pixi run -e dev frontend-test` for the unit suite or `pixi run -e dev frontend-browser-test` for browser tests. The browser task generates MSW's worker in ignored `frontend/.browser-public/` and starts a temporary test server; it does not use the demo server. Browser tests live beside their components as `*.browser.test.tsx` and use the real grid and styles.
+- `src/rowside/data`: DuckDB query/export logic, PostgreSQL and StarRocks snapshots, and `data/excel` workbook admission and typed imports.
+- `src/rowside/worker`: Docker container lifecycle, file-worker runner, PostgreSQL/StarRocks worker engines, and private loopback supervisor.
+- `src/rowside/hosted`, `src/rowside/auth`, `src/rowside/slack`, `src/rowside/viewer_state`: Slack OAuth, Work Object event handling, scoped file/database query APIs, and saved/shared viewer state.
+- `src/rowside/ops` and `src/rowside/cli.py`: packaged `rowside` operator CLI (`doctor`, `slack-manifest`, `post-card`, `generate-demo-files`).
+- `frontend/src`: React 19 + Mantine + AG Grid + CodeMirror viewer and Vitest unit/browser/mobile tests.
+- `deploy/`: production Docker Compose bundle, Caddyfile, demo and L4 TCP forwarder overlays, and example configurations.
+- `tests/`: Python tests organized to mirror `src/rowside/` and `scripts/`.
 
-The [mobile guide](docs/mobile-support.md) covers the user-started preview, connected and fixture modes, the five-profile `mobile-test-all` matrix, screenshots and the separate Pixel Chrome/Slack acceptance checklist. `mobile-test` runs the two-profile smoke set without starting the demo or requiring Docker.
+## License
 
-`demo` loads settings from root `.env`, with shell variables taking precedence, and passes them to both servers. `ROWSIDE_DEMO_API_PORT` and `ROWSIDE_DEMO_FRONTEND_PORT` change the local API and Vite ports; they default to 8000 and 5173. To start one server separately, run `pixi run -e dev python -m scripts.web_demo api` or replace `api` with `frontend`.
-
-To use the synthetic Excel workbook created by `setup-demo`:
-
-```bash
-ROWSIDE_DEMO_FILE=data/example-workbook.xlsx pixi run -e dev demo
-```
-
-The workbook contains a 12-column OrdersData Table, a separate Rates Table, the cell block `B30:D35`, another visible sheet, and a hidden sheet. `ROWSIDE_DEMO_FILE` selects the local file at server startup. Requests cannot change the path.
-
-## Local Slack-file test
-
-If `post-example-card file --format parquet` has posted the synthetic fixture, use the same Rowside credentials as the hosted pilot, including a bot token with `files:read`. The download task uses the file ID in `.tools/rowside/example-parquet-upload.json`, or the selected profile's record directory. Run:
-
-```bash
-pixi run -e dev download-example-slack-file
-ROWSIDE_DEMO_USE_SLACK_FILE=1 pixi run -e dev demo
-```
-
-The download task accepts only the recorded `example-orders.parquet`, enforces a 25 MiB file-size cap, and downloads only from `files.slack.com`; it rejects redirects. It saves a complete Parquet copy under ignored `data/`, which the Docker worker mounts read-only. The browser labels this source **Slack file test** while SQL, sorting, filtering, and paging use it in the local worker. The demo API binds to loopback and does not authenticate Slack viewers or grant access to other Slack files. Use the hosted pilot below for the Work Object path. Stop the demo before refreshing the downloaded copy on Windows.
-
-The `post-example-card file` command uploads a synthetic Parquet, CSV, JSON, or Excel fixture as a new channel post, then replies with its Work Object card. `post-example-card db` posts the synthetic database-reader Item card. Give the bot `files:write` access before uploading file fixtures. The first run needs a channel ID beginning with `C` or `G`; later runs reuse the recorded channel.
-
-## Hosted Slack pilot
-
-The hosted pilot uses a new Rowside Slack app, Docker with Linux containers, and a public HTTPS origin. It receives events over HTTP. Existing apps, user grants, and posted cards remain separate from the new app.
-
-Run `pixi task list -e dev` to see task descriptions. File and database cards use `pixi run post-example-card file|db`. The [local PostgreSQL guide](docs/local-postgres-demo.md) covers database resource configuration and the fixture.
-
-After `setup-demo` creates the local reader files, run `docker compose up -d --wait` from the repository root to start PostgreSQL and StarRocks with their setup sidecars. Compose waits for both databases and their sidecars to become healthy. Each sidecar verifies its grants, updates only its own reader password file under `.tools/`, and stays running. Compose supplies local password defaults. `.env.example` lists those defaults, and ignored `.env` can override them. Use `docker compose ps` to inspect the stack. `docker compose stop` stops it and retains the PostgreSQL volume. `hosted-demo` and Funnel run separately. The [local database guide](docs/local-postgres-demo.md) covers the occasional Slack grant and read checks.
-
-An unchanged `docker compose up` reuses healthy setup sidecars. To recheck grants after changing database permissions, run `docker compose restart pg-setup starrocks-setup`, then `docker compose up -d --wait`.
-
-For a new checkout, copy the example only if ignored root `.env` does not exist. `setup-demo` may have created it with local database settings. Add the new app's bot token, signing secret, client ID, and client secret. Set `ROWSIDE_PUBLIC_ORIGIN` to your public HTTPS origin:
-
-```bash
-test -f .env || cp .env.example .env
-```
-
-The commands below read root `.env` by default; values already set in the process environment take precedence. If you use a separate profile such as `.tools/rowside.env`, populate it and pass `--env-file .tools/rowside.env` to each command that needs its settings. An explicit file supplies Slack and `ROWSIDE_*` settings without falling back to root `.env` or the process environment. Paths are relative to the checkout. Defaults keep OAuth grants, saved views, and downloaded files under `data/rowside/`, with posting records under `.tools/rowside/`. Obsolete `SPV_*` settings are rejected so configured limits are not silently lost.
-
-For a development HTTPS origin, [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel/) can expose the default hosted API port with `tailscale funnel --bg 8000`. Run `tailscale funnel status` to check its local target. The local web demo also defaults to port 8000, so stop it before starting the hosted pilot. Reusing a hostname does not transfer old Slack cards to Rowside.
-
-Render a bootstrap manifest before creating the app:
-
-```bash
-pixi run -e dev slack-manifest --bootstrap --output .tools/rowside/bootstrap-manifest.json
-```
-
-At [Your Apps](https://api.slack.com/apps), create a new app from this generated manifest in the development workspace. Bootstrap mode omits event subscriptions until Rowside's backend can verify Slack's requests. Install the app and put its bot token, signing secret, client ID, and client secret in `.env`. Users will authorize `files:read` through this new app when opening a card. The manifest requests bot `chat:write` and `files:read`, plus `files:write` for the synthetic upload task. If fixtures are uploaded manually, remove that development-only upload scope. See Slack's [manifest configuration guide](https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests/).
-
-Inspect the selected settings without contacting Slack or starting services, then start the hosted pilot:
-
-```bash
-pixi run -e dev python -m scripts.hosted_demo --dry-run
-pixi run -e dev hosted-demo
-```
-
-The dry run reports paths, ports, and missing setting names without printing credential values. Check that `missing_values` is empty and `api_port` is 8000. `hosted-demo` starts the API and private supervisor on loopback without rebuilding the frontend or worker images. `ROWSIDE_API_PORT` and `ROWSIDE_SUPERVISOR_PORT` default to 8000 and 8010. The launcher checks the bot's workspace. If set, `ROWSIDE_TEAM_ID` must match. Keep both services and the public tunnel running during Slack validation.
-
-With the hosted app running and Funnel pointing at its port, check these public routes, replacing the hostname with your own:
-
-```bash
-curl -i https://your-hostname.ts.net/slack/events
-curl -i https://your-hostname.ts.net/embed/viewer
-```
-
-The hosted app returns 405 for a GET to `/slack/events`, which accepts POST requests, and 422 for `/embed/viewer` without a ticket. The local `demo` returns 404 for both. If the public hostname responds with the same 404s as the local demo, changing DNS will not fix the route.
-
-The ticketed `/embed/viewer` page sends this CSP directive:
-
-```text
-frame-ancestors https://*.slack.com https://*.slack-gov.com https://*.slack-mcps.com https://slack-mcps-host.com
-```
-
-Slack requires the three wildcard origins for all clients and the additional exact host for mobile. The app's embed-domain allow list is separate and contains your Rowside origin. Restart or redeploy the hosted service after changing its framing policy. See Slack's [embed configuration requirements](https://docs.slack.dev/messaging/work-objects-embeds/#required-configurations).
-
-Once the public origin reaches Rowside, render the full manifest:
-
-```bash
-pixi run -e dev slack-manifest --output .tools/rowside/manifest.json
-```
-
-Apply it to the new app. The bootstrap manifest has no event subscription. Confirm that Slack verifies `<origin>/slack/events`, that the bot subscribes to `entity_details_requested`, and that the OAuth redirect is `<origin>/slack/oauth_redirect`. Socket Mode stays disabled. The JSON template lives in `slack/manifest.json`; the renderer substitutes deployment URLs without credentials.
-
-Exports default to 32 MiB per file. `ROWSIDE_MAX_EXPORT_MIB` sets the server-side limit. Larger exports may need more worker memory; set `ROWSIDE_WORKER_MEMORY_MIB` for that (default 1332 MiB). `ROWSIDE_DUCKDB_MEMORY_MIB` sets DuckDB's separate limit (default 512 MiB). `ROWSIDE_WORKER_SCRATCH_MIB` sets shared scratch space for DuckDB and Excel writing (default 256 MiB). Parquet and Excel output use a separate size-limited mount. `ROWSIDE_PENDING_EXPORT_MIB` caps the API's prepared download bytes and reserves room for in-flight exports (default 64 MiB; enough for at least one export). `ROWSIDE_EXPORT_TIMEOUT_SECONDS` defaults to 60. Set these values in the environment or ignored `.env` before starting `hosted-demo`. The launcher passes worker settings to the private supervisor.
-
-`ROWSIDE_WORKER_IMAGE` and `ROWSIDE_PG_WORKER_IMAGE` select the file-worker and PostgreSQL-worker images. The hosted launcher's `--dry-run` output shows both selections.
-
-The `hosted-demo` terminal prints timestamped project logs, including Slack event delivery, Work Object handler outcomes, Slack API error codes, and status codes for the iframe, assets, and session exchange. It does not print event bodies, credentials, file IDs, or launch URLs. Uvicorn access logs stay off because request URLs can contain OAuth codes or viewer tickets. The pilot does not write a log file.
-
-In Work Object Previews, turn on previews, add File under Types, save, and allowlist the exact public hostname for embeds. Check these settings in Slack's UI in addition to the manifest. Keep Slack's default opaque iframe origin and invite the Rowside bot to the test conversation. Reinstall after changing scopes. See Slack's [Work Objects embed setup](https://docs.slack.dev/messaging/work-objects-embeds/).
-
-Each viewer must authorize `files:read` through Rowside before opening a file. Installing the bot from Slack's app settings does not create a per-user grant in Rowside's local store. With `hosted-demo` and Funnel running, open this URL as the viewer and approve the request:
-
-```text
-https://your-hostname.ts.net/slack/install?team=T0123456789
-```
-
-Replace the hostname with `ROWSIDE_PUBLIC_ORIGIN`'s host and the `T...` value with your workspace ID. In Slack's browser URL, the workspace ID is the `T...` segment in `app.slack.com/client/T.../C...` ([Slack's ID guide](https://slack.com/help/articles/221769328-Locate-your-Slack-URL-or-ID)). If Slack's auth prompt leaves the panel on **Loading** and then fails, use this direct URL. After authorization completes, open the Work Object again.
-
-If the public hostname changes, update `ROWSIDE_PUBLIC_ORIGIN`, Slack's Events and OAuth URLs, and the embed allowlist before posting another card.
-
-Generate a fixture, upload it as a new channel post, and reply with a Work Object card. Pass the channel ID the first time; later runs reuse the recorded channel:
-
-```bash
-pixi run post-example-card file C0123456789 --format parquet --dry-run
-pixi run post-example-card file C0123456789 --format parquet
-pixi run post-example-card file --format csv
-pixi run post-example-card file --format json
-pixi run post-example-card file --format xlsx
-```
-
-Each run posts a new file and a Work Object reply. The task records uploads in ignored `.tools/rowside/example-<format>-upload.json` files; `.tools/rowside/example-file-card.json` records the latest card stage. `ROWSIDE_POST_RECORD_DIRECTORY` overrides that directory for a separate profile. If Slack accepts a post but its response is lost, rerunning may create a duplicate. Check the conversation when that happens.
-
-If a card does not open as expected:
-
-- Only fallback text appears: check that File is enabled under Work Object Previews.
-- The panel stays on **Loading** and fails: check the public route responses, the verified event subscription, and the `work_object_open` lines in the hosted terminal.
-- `work_object_open auth_prompt_presented` repeats: Rowside has no stored grant for that viewer. Complete or repeat the authorization above, then open the card again.
-
-The iframe exchanges a short-lived, one-use ticket for an in-memory bearer token. Before downloading the file, the API checks that the user can access it.
-
-CSV must be comma-delimited and include a header row. DuckDB samples the full, size-limited CSV or JSON file to infer column types. JSON arrays of objects and JSON Lines both use the `data` table view; `.jsonl` and `.ndjson` files contain one complete JSON value per line. The file copy is limited to 25 MiB. Each worker is scoped to one user and file and idles out after ten minutes. A cached worker can take up to ten minutes to reflect revoked access. The service reaps unowned copies after an hour. This pilot serves one Slack workspace.
-
-Viewer POST requests are limited to 4 KiB for launch-ticket exchange and 1 MiB for SQL, filters, and other viewer operations. The API counts streamed bytes before parsing JSON. Oversized requests return HTTP 413; shorten the SQL or filters and retry.
-
-### Excel import
-
-Choose a worksheet and a native Excel Table, or choose **Custom Range**. Drag across the loaded cells or enter an A1 rectangle such as `B30:D35`. Use **Jump to Cell** and the navigation buttons to browse other windows. The preview loads at most 50 rows and 20 columns at a time and marks truncated values. For a custom range, choose whether the first selected row contains headers.
-
-Click **Preview Selection** to inspect the complete selected range and review its SQL column names, types, and row count. Then click **Use Selection** to import it as `data`. Consistent columns retain numeric, boolean, date, time, or text types; incompatible mixtures become text with a notice. Blank or duplicate headers receive unique names. Text identifiers such as `001` retain their leading zeros. Blank rows and hidden/filter-hidden rows remain in the selection; native Table totals are excluded. Merged cells require choosing an unmerged range. Hidden worksheets are available through **Show Hidden Worksheets**.
-
-The viewer displays **Uses saved formula results. Recalculate and save the workbook before uploading.** It reads cached values with openpyxl and does not recalculate formulas or refresh external data. Saved results may be stale or placeholders. Missing formula results and Excel error cells reject the selection with cell coordinates; valid cached empty strings are preserved. Import supports ordinary, unencrypted `.xlsx` files. Named ranges and automatic block suggestions are deferred.
-
-Each selection is limited to 500,000 cells including headers and blanks, 200 columns, and 16 MiB of cell content. One user/file worker keeps at most eight selections, one million aggregate cells, and 32 MiB aggregate content until it expires. Repeating an identical selection reuses its dataset. Browsing and inspecting candidates do not consume selection slots. ZIP/XML admission limits also apply.
-
-Different cards can choose different datasets from the same workbook. A failed selection or **Cancel** preserves the previous dataset and SQL. A successful switch resets SQL to `SELECT * FROM data` and clears the previous result, sorts, filters, JSON view, and download link. Imports may exceed 100,000 rows within the cell/content limits; those selections wait for you to narrow the query instead of running an unrestricted startup query. Query results retain their separate 100,000-row cap.
-
-Choose **View → JSON** in the side panel to scroll through the current SQL result as formatted JSON. The viewer fetches 25 rows ahead as needed. This rendering reflects SQL and the active grid sorts and filters; it does not reproduce the source file's original JSON text.
-
-JSON formatting preserves exact SQL number tokens, including nested decimals. Grid, CSV, and XLSX output use SQL text where needed to preserve nanosecond precision and infinite dates. CSV and XLSX also retain calendar intervals such as `1 month`.
-
-Choose **Export Query Result → Excel (.xlsx)** to download the complete SQL result with the active grid sorts and filters. The workbook contains a native Excel table with filter buttons, banded rows, and a frozen header. Booleans, ordinary numbers, and supported dates and times use native Excel cells; decimal columns retain their SQL scale. Large integers, high-precision decimals, timestamps with timezones or sub-millisecond precision, and unsupported types use text to preserve their values. Empty results contain a header and one blank table row.
-
-Excel exports are limited to 500,000 cells, including headers, and 16 MiB of cell content. The configured file-size cap also applies. Excel also limits cells to 32,767 characters and table headers to 255 characters. Results that exceed these limits return an error; narrow the query, shorten SQL aliases, or choose CSV or Parquet.
-
-Excel stores strings, including formula-like strings and URLs, as literal text. Grid copy and CSV export prefix formula-like strings with a tab. Numeric cells keep their values. Prepared export links expire after two minutes, and the viewer asks you to export again when a link expires.
-
-If the first card was posted before Work Object Previews was enabled, run the task again after enabling it. The old `--repost` flag is accepted for compatibility but is no longer required.
-
-## Project layout
-
-`src/rowside/data` contains DuckDB query and display logic; `data/excel` owns workbook admission, metadata, and typed imports behind the reader interface. `worker/container` owns Docker launch and child execution; `worker/supervisor` owns the private HTTP client and supervisor service. Shared protocol and failure contracts stay at the worker package root. `hosted` owns the viewer-scoped file and query service. `demo/fixtures` and `demo/web` provide synthetic files and the local HTTP app. The React viewer groups API, grid, JSON, SQL editor, export, workbook selection, and embed code under `frontend/src`.
-
-Database worker messages use the `DatabaseWorker*` models in `worker/db_protocol.py` for both PostgreSQL and StarRocks. `worker/pg_protocol.py` retains the old import aliases for compatibility. Demo card commands share local record I/O through `rowside.demo.posting_records`; each command still owns its posting flow.
-
-Shared database orchestration lives in `worker/db_container.py`, `worker/db_supervisor.py`, `hosted/db_client.py`, and `hosted/db_query_api.py`. The former `pg_*` modules remain as compatibility shims for their public imports. PostgreSQL and StarRocks keep separate engine modules.
-
-`pyproject.toml` defines Python packaging, Pixi environments and tasks, and tool settings. `pixi.lock` pins the resolved dependencies. The default environment contains runtime dependencies; `dev` adds Node.js, Uvicorn, Ruff, mypy, pytest, and ipykernel. The Pixi workspace targets `win-64`, `linux-64`, and `osx-arm64`; the current worker image is built for Linux x86-64.
-
-Python tests live under `tests/`, grouped by the source package responsible for each behavior, including `data/excel`, `worker/container`, and `worker/supervisor`. Frontend tests stay beside their modules. Run the complete checks with `pixi run -e dev check`.
-
-Run `pixi run -e dev coverage` or `pixi run -e dev complexity` to generate optional review reports. The [code quality guide](docs/code-quality.md) lists their output files and explains coverage limits for Docker workers.
+MIT. See [LICENSE](LICENSE). Security disclosures follow [SECURITY.md](SECURITY.md).

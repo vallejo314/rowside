@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python lint, typecheck, and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@v0.9.4
+        with:
+          environments: dev
+          locked: true
+          cache: true
+
+      - name: Lint and format check
+        run: |
+          pixi run -e dev lint
+          pixi run -e dev format-check
+
+      - name: Typecheck
+        run: pixi run -e dev typecheck
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local file-worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.worker
+          platforms: linux/amd64
+          load: true
+          tags: rowside-worker:local
+          cache-from: type=gha,scope=ci-worker
+          cache-to: type=gha,scope=ci-worker,mode=min
+
+      - name: Run non-integration pytest suite
+        env:
+          ROWSIDE_PG_INTEGRATION: "0"
+          ROWSIDE_STARROCKS_INTEGRATION: "0"
+        run: pixi run -e dev python -m pytest --basetemp .tools/pytest-check
+
+  frontend:
+    name: Frontend lint, build, and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Lint, declaration order, and format check
+        run: |
+          npm --prefix frontend run lint
+          node frontend/scripts/check-type-declaration-order.ts
+          npm --prefix frontend run format-check
+
+      - name: Build frontend
+        run: npm --prefix frontend run build
+
+      - name: Run frontend unit tests
+        run: npm --prefix frontend test

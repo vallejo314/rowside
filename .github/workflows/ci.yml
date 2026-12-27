@@ -55,7 +55,9 @@ jobs:
         env:
           ROWSIDE_PG_INTEGRATION: "0"
           ROWSIDE_STARROCKS_INTEGRATION: "0"
-        run: pixi run -e dev python -m pytest --basetemp .tools/pytest-check
+        run: |
+          mkdir -p .tools
+          pixi run -e dev python -m pytest --basetemp .tools/pytest-check
 
   frontend:
     name: Frontend lint, build, and unit tests

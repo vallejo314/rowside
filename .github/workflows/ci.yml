@@ -84,5 +84,8 @@ jobs:
       - name: Build frontend
         run: npm --prefix frontend run build
 
+      - name: Install Playwright Chromium for preview unit tests
+        run: npx --prefix frontend playwright install --with-deps chromium
+
       - name: Run frontend unit tests
         run: npm --prefix frontend test

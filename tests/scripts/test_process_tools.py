@@ -13,6 +13,7 @@ import pytest
 from scripts import process_tools
 
 ROOT = Path(__file__).resolve().parents[2]
+_TEST_CTRL_BREAK_EVENT = 1
 _TEST_SIGKILL = 9
 
 
@@ -49,11 +50,11 @@ def test_stop_signals_the_group_even_when_the_parent_has_exited(monkeypatch: pyt
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(os, "kill", signal_group)
     monkeypatch.setattr(os, "killpg", signal_group, raising=False)
-    monkeypatch.setattr(signal, "CTRL_BREAK_EVENT", 1, raising=False)
+    monkeypatch.setattr(signal, "CTRL_BREAK_EVENT", _TEST_CTRL_BREAK_EVENT, raising=False)
 
     process_tools.stop([cast(subprocess.Popen[bytes], process)])
 
-    expected = signal.CTRL_BREAK_EVENT if platform == "win32" else signal.SIGTERM
+    expected = _TEST_CTRL_BREAK_EVENT if platform == "win32" else signal.SIGTERM
     signal_group.assert_called_once_with(123, expected)
     process.wait.assert_called_once_with(timeout=5)
 

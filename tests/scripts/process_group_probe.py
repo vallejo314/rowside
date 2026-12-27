@@ -11,8 +11,12 @@ from scripts.process_tools import spawn, stop
 
 if sys.platform == "win32":
     import msvcrt
+
+    _STOP_SIGNAL = signal.SIGBREAK
 else:
     import fcntl
+
+    _STOP_SIGNAL = signal.SIGTERM
 
 
 def main() -> None:
@@ -25,7 +29,7 @@ def main() -> None:
         return
     if mode.startswith("leader"):
         if stubborn:
-            signal.signal(signal.SIGBREAK if sys.platform == "win32" else signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(_STOP_SIGNAL, signal.SIG_IGN)
         child_mode = "child-stubborn" if stubborn else "child"
         subprocess.Popen([sys.executable, __file__, child_mode, str(root)])
         _wait_for(root / "ready")
@@ -64,7 +68,7 @@ def _run_child(root: Path, *, stubborn: bool) -> None:
         raise SystemExit(0)
 
     signal.signal(
-        signal.SIGBREAK if sys.platform == "win32" else signal.SIGTERM,
+        _STOP_SIGNAL,
         signal.SIG_IGN if stubborn else record_signal,
     )
     lock = (root / "child.lock").open("w+b")

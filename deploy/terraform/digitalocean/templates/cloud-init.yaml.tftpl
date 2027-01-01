@@ -29,4 +29,4 @@ runcmd:
   - install -d -m 0711 -o root -g root /etc/rowside/db/secrets
   - install -d -m 0700 -o 65532 -g 65532 /var/lib/rowside/private-files /var/lib/rowside/state /var/lib/rowside/oauth /var/lib/rowside/demo-files
   - install -d -m 0755 -o root -g root /var/lib/rowside/caddy/data /var/lib/rowside/caddy/config
-  - install -d -m 0700 -o root -g root /var/lib/rowside/demo-pg
+  - install -d -m 0700 -o 999 -g 999 /var/lib/rowside/demo-pg

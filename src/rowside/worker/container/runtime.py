@@ -4,11 +4,12 @@ Provides `docker_worker_config`, `docker_pg_worker_config`, and
 `docker_database_worker_config`, along with the fixed mount paths
 (`CONTAINER_*`), `DOCKER_STDOUT_STREAM`, default image names
 (`DEFAULT_*_IMAGE`), and non-root `WORKER_UID` (65532). Every payload enforces
-a read-only rootfs, 2 CPUs, 64 PIDs, no swap, dropped capabilities,
-`no-new-privileges`, `AutoRemove`, disabled Docker logs, and bounded
-`nosuid,noexec` tmpfs mounts for `/scratch` and `/export`.
+a read-only rootfs, up to 2 CPUs (capped to host CPU count), 64 PIDs, no swap,
+dropped capabilities, `no-new-privileges`, `AutoRemove`, disabled Docker logs,
+and bounded `nosuid,noexec` tmpfs mounts for `/scratch` and `/export`.
 """
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -132,7 +133,7 @@ def _base_worker_config(*, image: str, limits: WorkerLimits | None) -> dict[str,
             "NetworkMode": "none",
             "Memory": limits.memory_mib * MIB,
             "MemorySwap": limits.memory_mib * MIB,
-            "NanoCpus": _WORKER_NANO_CPUS,
+            "NanoCpus": _worker_nano_cpus(),
             "PidsLimit": _WORKER_PIDS_LIMIT,
             "ReadonlyRootfs": True,
             "CapDrop": ["ALL"],
@@ -144,3 +145,9 @@ def _base_worker_config(*, image: str, limits: WorkerLimits | None) -> dict[str,
             },
         },
     }
+
+
+def _worker_nano_cpus() -> int:
+    """Cap worker CPU quota at 2 CPUs without exceeding the host's available CPUs."""
+    host_cpus = max(1, os.cpu_count() or 1)
+    return min(_WORKER_NANO_CPUS, host_cpus * 1_000_000_000)

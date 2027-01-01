@@ -106,7 +106,7 @@ Before using `deploy/compose.demo.yaml`, set `ROWSIDE_DEMO_PG_ADMIN_PASSWORD` an
 Start the demo PostgreSQL (`rowside_demo`, 400 synthetic orders) alongside Rowside:
 
 ```bash
-sudo install -d -m 0700 -o root -g root /var/lib/rowside/demo-pg
+sudo install -d -m 0700 -o 999 -g 999 /var/lib/rowside/demo-pg
 sudo install -m 0600 -o root -g root /dev/null /etc/rowside/db/secrets/demo-postgres.secret
 docker compose --env-file /etc/rowside/.env \
   -f deploy/compose.yaml \

@@ -4,6 +4,13 @@ All notable changes to Rowside are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-27
+
+### Fixed
+
+- Cap worker `NanoCpus` at `min(2 CPUs, host CPU count)` in `rowside.worker.container.runtime` so file and database workers start cleanly on 1-vCPU hosts such as DigitalOcean `s-1vcpu-2gb`.
+- Set `/var/lib/rowside/demo-pg` ownership to `999:999` (`postgres` UID/GID in `postgres:18.6`) in the DigitalOcean module `cloud-init` template and `docs/deployment.md`.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

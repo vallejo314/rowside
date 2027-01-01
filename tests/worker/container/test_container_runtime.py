@@ -1,5 +1,6 @@
 """Check the Docker Engine configuration's file and resource contract."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ def test_docker_config_constrains_one_file_and_private_scratch(tmp_path: Path) -
     assert host["NetworkMode"] == "none"
     assert host["Memory"] == 1332 * 1024 * 1024  # About 1.3 GiB container memory ceiling.
     assert host["MemorySwap"] == host["Memory"]
-    assert host["NanoCpus"] == 2_000_000_000
+    assert host["NanoCpus"] == min(2_000_000_000, max(1, os.cpu_count() or 1) * 1_000_000_000)
     assert host["PidsLimit"] == 64
     assert host["ReadonlyRootfs"] is True
     assert host["CapDrop"] == ["ALL"]
@@ -67,3 +68,19 @@ def test_docker_config_scales_with_server_worker_limits(tmp_path: Path) -> None:
 def test_container_session_rejects_invalid_deadlines(timeout_seconds: float) -> None:
     with pytest.raises(ValueError, match="at most 600 seconds"):
         ContainerWorkerSession(Path("unused.parquet"), image="worker:test", timeout_seconds=timeout_seconds)
+
+
+@pytest.mark.parametrize(
+    ("host_cpus", "expected_nano_cpus"),
+    [(1, 1_000_000_000), (2, 2_000_000_000), (8, 2_000_000_000), (None, 1_000_000_000)],
+)
+def test_docker_config_caps_worker_cpus_to_host_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host_cpus: int | None, expected_nano_cpus: int
+) -> None:
+    source = tmp_path / "orders.parquet"
+    source.write_bytes(b"example")
+    monkeypatch.setattr(os, "cpu_count", lambda: host_cpus)
+
+    config = docker_worker_config(source, image="worker:test")
+
+    assert config["HostConfig"]["NanoCpus"] == expected_nano_cpus

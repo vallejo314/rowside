@@ -679,6 +679,7 @@ function useDatabaseReaderSession(token: string, scope?: DatabaseScope, lease?: 
       operationRequest.current = controller;
       setRunning(true);
       invalidateExport();
+      updateSession((current) => (current.notice === null ? current : { ...current, notice: null }));
       const execution = recoveryRevision();
       clearResume(selectedKey)?.abort();
       try {

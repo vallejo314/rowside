@@ -1139,6 +1139,23 @@ describe("private saved views", () => {
           );
           expect(ui.container.textContent).toContain("This shared view was deleted.");
           expect(ui.container.querySelector("#query-heading")?.textContent).toBe("Query");
+          let finishRerun!: (value: Awaited<ReturnType<ViewerApi["fetchRun"]>>) => void;
+          vi.mocked(api.fetchRun).mockReturnValueOnce(
+            new Promise((resolve) => {
+              finishRerun = resolve;
+            }),
+          );
+          await act(async () => {
+            button(ui.container, "Run")!.click();
+          });
+          expect(ui.container.textContent).not.toContain("This shared view was deleted.");
+          await act(async () => {
+            finishRerun({
+              result_id: "rerun-result",
+              block: { columns: [{ name: "id", data_type: "BIGINT" }], rows: [[1]], start_row: 0, end_of_result: true },
+            });
+          });
+          expect(ui.container.textContent).not.toContain("This shared view was deleted.");
         } else {
           expect(api.fetchRun).not.toHaveBeenCalled();
           expect(api.fetchApply).toHaveBeenCalledExactlyOnceWith(view.definition, expect.any(AbortSignal));

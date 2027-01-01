@@ -234,8 +234,8 @@ class ViewerController {
       choosingDataset: false,
       viewNotice: "This shared view was deleted.",
     });
-    const outcome = source.workbook ? await this.importDataset(source.workbook) : await this.runQuery(DEFAULT_SQL);
-    this._publish({ viewNotice: "This shared view was deleted." });
+    const outcome = source.workbook ? await this.importDataset(source.workbook) : await this._executeQuery(DEFAULT_SQL);
+    if (outcome.status !== "cancelled") this._publish({ viewNotice: "This shared view was deleted." });
     return outcome;
   };
 
@@ -456,6 +456,8 @@ class ViewerController {
     signal?: AbortSignal,
   ): Promise<ViewOperationOutcome> => {
     if (!this._matches(expectedRevision)) return this._conflict();
+    if (this._exclusive()) return this._busy();
+    if (this._state.viewNotice !== null) this._publish({ viewNotice: null });
     return this._executeQuery(sql, signal);
   };
 

@@ -462,6 +462,29 @@ it("keeps initial recovery available when the editor repeats its current draft",
   expect(ui.result.current.initialViewFailed).toBe(true);
 });
 
+it("clears the deleted shared view notice the moment a query is re-run", async () => {
+  const { query } = _apis();
+  vi.mocked(fetchDatabaseLaunch).mockResolvedValueOnce({
+    ..._sharedLaunch(),
+    initial_view: { source: { kind: "database", resource_id: "warehouse", engine: "postgres" }, view: null },
+  });
+  const pending = _deferred<ReturnType<typeof queryRunResponseFactory.build>>();
+  query.fetchRun.mockReturnValueOnce(pending.promise);
+  const ui = renderHook(() => useDatabaseReaderSession("session-token"));
+  await waitFor(() => expect(ui.result.current.session.notice).toBe("This shared view was deleted."));
+
+  let runPromise!: Promise<void>;
+  act(() => {
+    runPromise = ui.result.current.runQuery("SELECT 1");
+  });
+  expect(ui.result.current.session.notice).toBeNull();
+  await act(async () => {
+    pending.resolve(queryRunResponseFactory.build());
+    await runPromise;
+  });
+  expect(ui.result.current.session.notice).toBeNull();
+});
+
 it("recovers the regular card's latest source and independent drafts without running SQL", async () => {
   const { query } = _apis();
   vi.mocked(fetchDatabaseResources).mockResolvedValue([WAREHOUSE, ARCHIVE]);
